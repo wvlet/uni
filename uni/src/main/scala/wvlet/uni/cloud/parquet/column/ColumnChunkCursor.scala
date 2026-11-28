@@ -84,6 +84,10 @@ private[parquet] final class ColumnChunkCursor(
   // values are committed. pageOffset is where the last page starts in the array pageBytes returned.
   private var pageBuffer: Array[Byte] = null
   private var pageOffset              = 0
+  // Whether a page decoded in steps used pageBuffer: such a buffer is held while the other
+  // columns' are, so pooling it would keep a buffer per column in each thread's pool; it is left to
+  // the GC instead, and the pool keeps what whole-page reads leave in it
+  private var pageBufferHeld = false
 
   // Level entries [0, base) are handed out, [base, committed) are committed (values decoded), and
   // [committed, levelEnd) belong to the held page; values [0, valueBase) are handed out. Handed-out
@@ -628,6 +632,8 @@ private[parquet] final class ColumnChunkCursor(
   private def commitPart(k: Int): Unit =
     val h = held
     if h.reader == null then
+      if pageBuffer != null && (h.buf eq pageBuffer) then
+        pageBufferHeld = true
       h.reader = PageValueReader(
         h.encoding,
         field.physicalType,
@@ -834,8 +840,7 @@ private[parquet] final class ColumnChunkCursor(
     end while
     if held == null && pageBuffer != null then
       // The chunk has ended, and its last page's values are committed
-      PageBuffers.release(pageBuffer)
-      pageBuffer = null
+      releasePageBuffer()
     if held == null then
       nullMask.release()
 
@@ -864,7 +869,7 @@ private[parquet] final class ColumnChunkCursor(
       chunk
     else if Codecs.decodesInto(meta.codec) then
       if pageBuffer == null || pageBuffer.length < uncompressedSize then
-        PageBuffers.release(pageBuffer)
+        releasePageBuffer()
         pageBuffer = PageBuffers.borrow(uncompressedSize)
       Codecs.decompressInto(meta.codec, chunk, start, length, pageBuffer, uncompressedSize)
       pageOffset = 0
@@ -872,6 +877,13 @@ private[parquet] final class ColumnChunkCursor(
     else
       pageOffset = 0
       Codecs.decompress(meta.codec, chunk, start, length, uncompressedSize)
+
+  /** Returns [[pageBuffer]] to the pool, unless a page decoded in steps held it */
+  private def releasePageBuffer(): Unit =
+    if pageBuffer != null && !pageBufferHeld then
+      PageBuffers.release(pageBuffer)
+    pageBuffer = null
+    pageBufferHeld = false
 
   /** Holds a page of `n` level entries, `nonNull` of which have a value */
   private def hold(
