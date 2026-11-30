@@ -4,9 +4,15 @@ description: Async tests in UniTest — return a Future or an Rx from a test bod
 
 # Async Tests
 
-A test body can return a `Future` or an `Rx`. UniTest waits for it and reports its
-result on the JVM, Scala.js, and Scala Native, so a test needs no blocking `await`
-and runs unchanged in a browser.
+Some code finishes later than the call that starts it: an HTTP request, a database
+query, or work on another thread. In Scala, such code often returns a `Future`, a
+value that is not there yet. This makes testing tricky, because a test body can reach
+its end before the result arrives, and an assertion that runs after that is too late
+to fail the test.
+
+To test such code, return the `Future` or the `Rx` (Uni's stream type) from the test
+body. UniTest waits for it and reports its result on the JVM, Scala.js, and Scala Native,
+so a test needs no blocking `await` and runs unchanged in a browser.
 
 ## Future
 
@@ -22,6 +28,29 @@ class FutureTest extends UniTest:
   test("double a value later") {
     Future(21).map { n =>
       n * 2 shouldBe 42
+    }
+  }
+```
+
+To use several results, chain them with `for`:
+
+```scala
+class FutureChainTest extends UniTest:
+  test("use one result to get the next") {
+    for
+      a <- Future(1)
+      b <- Future(a + 1)
+    yield b shouldBe 2
+  }
+```
+
+To check that a `Future` fails, turn its exception into a value with `failed`:
+
+```scala
+class FutureFailureTest extends UniTest:
+  test("reject bad input") {
+    Future[Int](throw IllegalArgumentException("bad input")).failed.map { e =>
+      e shouldMatch { case _: IllegalArgumentException => }
     }
   }
 ```

@@ -208,14 +208,21 @@ class LinkServiceTest extends UniTest:
 ```
 
 UniTest builds the arguments from their constructors. `addTestDesign` gives each
-test its own objects, and `addDesign` shares them across the suite. Either way,
-those that are `AutoCloseable`, such as servers and temp directories, are closed for you.
+test its own objects, so one test cannot affect another. [Step 6](#_6-open-and-close-resources)
+shows how to share objects across tests and close them.
 
 More: [Fixtures & Lifecycle](./fixtures)
 
 ## 5. Test async code
 
-Return a `Future` from the test, and UniTest waits for it:
+Some code finishes later than the call that starts it: an HTTP request, a database
+query, or work on another thread. In Scala, such code often returns a `Future`, a
+value that is not there yet. This makes testing tricky, because a test body can reach
+its end before the result arrives, and an assertion that runs after that is too late
+to fail the test.
+
+The rule in UniTest is simple: **make the `Future` the last expression of the test**.
+UniTest waits for it and reports its result, so you don't need `Await` or `sleep`:
 
 ```scala
 import scala.concurrent.Future
@@ -231,9 +238,100 @@ class AsyncLinkTest extends UniTest:
   }
 ```
 
+Put the assertions inside `map`, which runs them once the value is there. The test fails
+if an assertion fails or if the `Future` itself fails. If you don't return the `Future`,
+the test passes without waiting, even when the assertion is wrong:
+
+```scala skip
+  test("a mistake: the Future is not returned") {
+    Future(1).map(n => n shouldBe 2)
+    ()
+  }
+```
+
 More: [Async Tests](./async), which also covers `Rx` streams
 
-## 6. Property-based testing: check a rule
+## 6. Open and close resources
+
+Many tests need something that has to be opened before and closed after: a database,
+a server, a temp directory. Forgetting to close it leaks ports and files into the next
+test, above all when a test fails halfway.
+
+With UniTest you don't write that cleanup in each test. Make the resource a class that
+extends `AutoCloseable`, acquire it in the constructor, and release it in `close()`.
+Then bind it in the suite's **Design**, a description of how to build the objects your
+tests need, and take it as a test argument:
+
+```scala
+import scala.concurrent.Future
+import scala.concurrent.ExecutionContext.Implicits.global
+import wvlet.uni.test.*
+
+// Slow to start, so the whole suite shares one
+class TestDatabase extends AutoCloseable:
+  println("start database")
+  override def close(): Unit = println("stop database")
+
+// Cheap to open, so each test gets its own
+class Connection(db: TestDatabase) extends AutoCloseable:
+  println("  open connection")
+  def query(sql: String): Int = 1
+  override def close(): Unit = println("  close connection")
+
+class DatabaseTest extends UniTest:
+  addDesign(_.bindSingleton[TestDatabase])   // shared by the tests of this suite
+  addTestDesign(_.bindSingleton[Connection]) // new for each test
+
+  test("query") { (conn: Connection) =>
+    conn.query("select 1") shouldBe 1
+  }
+
+  test("async query") { (conn: Connection) =>
+    Future(conn.query("select 1")).map { result =>
+      result shouldBe 1
+    }
+  }
+```
+
+`Connection` needs a `TestDatabase`, and UniTest passes it the shared one. The output
+shows when each resource is opened and closed:
+
+```text
+start database
+  open connection
+  close connection
+  open connection
+  close connection
+stop database
+```
+
+| Bind with | Created | Closed | Use for |
+|-----------|---------|--------|---------|
+| `addDesign` | Once, when a test first needs it | After the last test of the suite | Slow resources: servers, databases |
+| `addTestDesign` | For each test that needs it | After that test | Cheap or changeable state: connections, temp directories |
+
+- **Failing tests:** resources are closed when a test fails, too.
+- **Async tests:** a test's resources stay open until its `Future` completes.
+- **Order:** resources close in reverse order of creation, so a connection closes before its database.
+- **Only when needed:** a resource that no test asks for is never opened.
+
+For a class that is not `AutoCloseable`, say how to release it:
+
+```scala
+class EmbeddedServer:
+  def stop(): Unit = println("stop server")
+
+class ServerTest extends UniTest:
+  addDesign(_.bindSingleton[EmbeddedServer].onShutdown(_.stop()))
+
+  test("use the server") { (server: EmbeddedServer) =>
+    server shouldNotBe null
+  }
+```
+
+More: [Reusable Fixtures](./fixtures#reusable-fixtures), to share resources across suites
+
+## 7. Property-based testing: check a rule
 
 The tests so far are *example-based*: you choose an input and write the answer you
 expect. They only cover the inputs you thought of. In a *property-based* test, you
@@ -300,7 +398,7 @@ You don't need to know the answer to write a property. These rules fit a lot of 
 
 More: [Property-Based Testing](./property)
 
-## 7. Fuzz testing: look for crashes
+## 8. Fuzz testing: look for crashes
 
 Some code has to survive input that nobody planned for: text typed by a user, a file,
 a network message. **Fuzz testing** throws strange input at such code to see if it

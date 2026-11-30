@@ -7,7 +7,7 @@ description: Property-based testing in UniTest with forAll — generators, deriv
 An example-based test checks inputs you choose. A property-based test states a rule
 that holds for every input, such as "reversing a list twice gives it back", and UniTest
 generates the inputs to check it. New to the idea? Read the
-[introduction in the Quick Start](./#_6-property-based-testing-check-a-rule) first.
+[introduction in the Quick Start](./#_7-property-based-testing-check-a-rule) first.
 
 UniTest ships a self-contained property-based testing toolkit — no external
 dependency — and it's part of the base `UniTest` trait. Any test class
