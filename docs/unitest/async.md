@@ -131,7 +131,7 @@ that was neither cancelled nor ended with `OnCompletion` / `OnFailure`:
 test("cancels its binding") {
   val counter = wvlet.uni.rx.Rx.variable(0)
   assertNoRxLeaks {
-    val c = counter.subscribe(v => println(v))
+    val c = counter.subscribe(v => info(v))
     c.cancel
   }
 }

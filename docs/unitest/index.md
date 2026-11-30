@@ -208,12 +208,89 @@ class LinkServiceTest extends UniTest:
 ```
 
 UniTest builds the arguments from their constructors. `addTestDesign` gives each
-test its own objects, so one test cannot affect another. [Step 6](#_6-open-and-close-resources)
+test its own objects, so one test cannot affect another. [Step 6](#_5-open-and-close-resources)
 shows how to share objects across tests and close them.
 
 More: [Fixtures & Lifecycle](./fixtures)
 
-## 5. Test async code
+## 5. Open and close resources
+
+Many tests need something that has to be opened before and closed after: a database,
+a server, a temp directory. Forgetting to close it leaks ports and files into the next
+test, above all when a test fails halfway.
+
+With UniTest you don't write that cleanup in each test. Make the resource a class that
+extends `AutoCloseable`, acquire it in the constructor, and release it in `close()`.
+Then bind it in the suite's **Design**, a description of how to build the objects your
+tests need, and take it as a test argument:
+
+```scala
+import wvlet.uni.log.LogSupport
+import wvlet.uni.test.*
+
+// Slow to start, so the whole suite shares one
+class TestDatabase extends LogSupport with AutoCloseable:
+  info("start database")
+  override def close(): Unit = info("stop database")
+
+// Cheap to open, so each test gets its own
+class Connection(db: TestDatabase) extends LogSupport with AutoCloseable:
+  info("open connection")
+  def query(sql: String): Int = 1
+  override def close(): Unit = info("close connection")
+
+class DatabaseTest extends UniTest:
+  addDesign(_.bindSingleton[TestDatabase])   // shared by the tests of this suite
+  addTestDesign(_.bindSingleton[Connection]) // new for each test
+
+  test("query") { (conn: Connection) =>
+    conn.query("select 1") shouldBe 1
+  }
+
+  test("another query") { (conn: Connection) =>
+    conn.query("select 2") shouldBe 1
+  }
+```
+
+`Connection` needs a `TestDatabase`, and UniTest passes it the shared one. `info`
+comes from `LogSupport`, Uni's logger, and shows the source line of each message. The
+output, with timestamps removed and columns aligned, shows when each resource is opened and closed:
+
+```text
+info [TestDatabase] start database    - (DatabaseTest.scala:6)
+info [Connection]   open connection   - (DatabaseTest.scala:11)
+info [Connection]   close connection  - (DatabaseTest.scala:13)
+info [Connection]   open connection   - (DatabaseTest.scala:11)
+info [Connection]   close connection  - (DatabaseTest.scala:13)
+info [TestDatabase] stop database     - (DatabaseTest.scala:7)
+```
+
+| Bind with | Created | Closed | Use for |
+|-----------|---------|--------|---------|
+| `addDesign` | Once, when a test first needs it | After the last test of the suite | Slow resources: servers, databases |
+| `addTestDesign` | For each test that needs it | After that test | Cheap or changeable state: connections, temp directories |
+
+- **Failing tests:** resources are closed when a test fails, too.
+- **Order:** resources close in reverse order of creation, so a connection closes before its database.
+- **Only when needed:** a resource that no test asks for is never opened.
+
+For a class that is not `AutoCloseable`, say how to release it:
+
+```scala
+class EmbeddedServer extends LogSupport:
+  def stop(): Unit = info("stop server")
+
+class ServerTest extends UniTest:
+  addDesign(_.bindSingleton[EmbeddedServer].onShutdown(_.stop()))
+
+  test("use the server") { (server: EmbeddedServer) =>
+    server shouldNotBe null
+  }
+```
+
+More: [Reusable Fixtures](./fixtures#reusable-fixtures), to share resources across suites
+
+## 6. Test async code
 
 Some code finishes later than the call that starts it: an HTTP request, a database
 query, or work on another thread. Testing it is tricky, because a test body can reach
@@ -224,53 +301,88 @@ Uni represents such work as an **`Rx`**: a description of a value, or a stream o
 values, that arrives later. Use `map` to say what to do with the value. Nothing runs
 until someone subscribes to the `Rx`, and in a test, that someone is UniTest. So the rule is
 simple: **make the `Rx` the last expression of the test**. UniTest runs it, waits for
-its first value, and reports the result, with no blocking or `sleep`:
+its first value, and reports the result, with no blocking or `sleep`.
+
+Let's test a real HTTP client. Uni's HTTP client and server are in `uni`, so this step
+needs one more test dependency:
+
+```scala sbt
+libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__" % Test
+
+// On JDK 23 or older, also add a server backend
+libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__" % Test
+```
+
+The test starts its own server on a free port, so it needs no network and cannot fail
+because some other site is down. The server is a resource like the database in step 5,
+and the client is built from it:
 
 ```scala
-import java.util.concurrent.TimeUnit
-import wvlet.uni.rx.Rx
+import wvlet.uni.http.{Http, HttpAsyncClient, HttpException, Request, Response}
+import wvlet.uni.log.LogSupport
 import wvlet.uni.test.*
 
-// Stands in for an HTTP request that takes 50 ms
-def fetchTitle(url: String): Rx[String] =
-  if url.isEmpty then
-    Rx.exception(IllegalArgumentException("empty URL"))
-  else
-    Rx.delay(50, TimeUnit.MILLISECONDS).map(_ => s"Title of ${url}")
+class TestServer extends LogSupport with AutoCloseable:
+  private val server = Http
+    .server
+    .withPort(0) // use any free port
+    .withHandler { request =>
+      if request.path.startsWith("/hello/") then
+        Response.ok(s"Hello, ${request.path.stripPrefix("/hello/")}!")
+      else
+        Response.notFound
+    }
+    .start()
 
-class FetchTitleTest extends UniTest:
-  test("fetch a title") {
-    fetchTitle("a.org").map { title =>
-      title shouldBe "Title of a.org"
+  def uri: String = s"http://localhost:${server.localPort}"
+
+  override def close(): Unit =
+    server.close()
+    info("stop server")
+
+class HttpClientTest extends UniTest:
+  addDesign(
+    _.bindSingleton[TestServer]
+      .bindProvider[TestServer, HttpAsyncClient](server =>
+        Http.client.withBaseUri(server.uri).newAsyncClient
+      )
+  )
+
+  test("send a request") { (client: HttpAsyncClient) =>
+    client.send(Request.get("/hello/Ann")).map { response =>
+      response.contentAsString shouldBe Some("Hello, Ann!")
     }
   }
 
-  test("fetch two titles, one after the other") {
+  test("send two requests, one after the other") { (client: HttpAsyncClient) =>
     for
-      a <- fetchTitle("a.org")
-      b <- fetchTitle("b.org")
-    yield Seq(a, b) shouldBe Seq("Title of a.org", "Title of b.org")
+      ann <- client.send(Request.get("/hello/Ann"))
+      bob <- client.send(Request.get("/hello/Bob"))
+    yield
+      ann.contentAsString shouldBe Some("Hello, Ann!")
+      bob.contentAsString shouldBe Some("Hello, Bob!")
   }
 
-  test("reject an empty URL") {
-    fetchTitle("")
-      .recover { case e: IllegalArgumentException => e.getMessage }
-      .map { message =>
-        message shouldBe "empty URL"
+  test("expect an error") { (client: HttpAsyncClient) =>
+    client
+      .send(Request.get("/missing"))
+      .map(response => response.status.code)
+      .recover { case e: HttpException => e.statusCode.getOrElse(0) }
+      .map { status =>
+        status shouldBe 404
       }
   }
 ```
 
-The test fails if an assertion fails or if the `Rx` itself fails, so use `recover` when
-you expect a failure. The mistake to avoid is not returning the `Rx`. It never runs, and
-the test passes even though its assertion is wrong:
+- **The result:** `send` returns an `Rx` of the response, and the assertions go in `map`.
+- **Failures:** the test fails if an assertion fails or if the `Rx` itself fails. A 404
+  makes `send` fail, so the last test turns the error into a value with `recover`.
+- **Cleanup:** the client and the server stay open until the last `Rx` ends, and then close.
+- **Platforms:** this example runs on the JVM and Scala Native. On Node.js a server starts
+  in the background, so wait for its `whenReady` before using the port.
 
-```scala skip
-  test("a mistake: the Rx is not returned") {
-    fetchTitle("a.org").map(title => title shouldBe "wrong")
-    ()
-  }
-```
+Always end the test with the `Rx`: one that is left out of the result never runs, so its
+assertions are not checked.
 
 Code that uses Scala's `Future` works the same way: return the `Future`, and UniTest
 waits for it.
@@ -291,86 +403,6 @@ class AsyncLinkTest extends UniTest:
 
 More: [Async Tests](./async), and [Rx Basics](../rx/basics) if `Rx` is new to you
 
-## 6. Open and close resources
-
-Many tests need something that has to be opened before and closed after: a database,
-a server, a temp directory. Forgetting to close it leaks ports and files into the next
-test, above all when a test fails halfway.
-
-With UniTest you don't write that cleanup in each test. Make the resource a class that
-extends `AutoCloseable`, acquire it in the constructor, and release it in `close()`.
-Then bind it in the suite's **Design**, a description of how to build the objects your
-tests need, and take it as a test argument:
-
-```scala
-import java.util.concurrent.TimeUnit
-import wvlet.uni.rx.Rx
-import wvlet.uni.test.*
-
-// Slow to start, so the whole suite shares one
-class TestDatabase extends AutoCloseable:
-  println("start database")
-  override def close(): Unit = println("stop database")
-
-// Cheap to open, so each test gets its own
-class Connection(db: TestDatabase) extends AutoCloseable:
-  println("  open connection")
-  def query(sql: String): Int = 1
-  override def close(): Unit = println("  close connection")
-
-class DatabaseTest extends UniTest:
-  addDesign(_.bindSingleton[TestDatabase])   // shared by the tests of this suite
-  addTestDesign(_.bindSingleton[Connection]) // new for each test
-
-  test("query") { (conn: Connection) =>
-    conn.query("select 1") shouldBe 1
-  }
-
-  test("async query") { (conn: Connection) =>
-    Rx.delay(50, TimeUnit.MILLISECONDS).map(_ => conn.query("select 1")).map { result =>
-      result shouldBe 1
-    }
-  }
-```
-
-`Connection` needs a `TestDatabase`, and UniTest passes it the shared one. The output
-shows when each resource is opened and closed:
-
-```text
-start database
-  open connection
-  close connection
-  open connection
-  close connection
-stop database
-```
-
-| Bind with | Created | Closed | Use for |
-|-----------|---------|--------|---------|
-| `addDesign` | Once, when a test first needs it | After the last test of the suite | Slow resources: servers, databases |
-| `addTestDesign` | For each test that needs it | After that test | Cheap or changeable state: connections, temp directories |
-
-- **Failing tests:** resources are closed when a test fails, too.
-- **Async tests:** a test's resources stay open until the returned `Rx` or `Future` ends.
-- **Order:** resources close in reverse order of creation, so a connection closes before its database.
-- **Only when needed:** a resource that no test asks for is never opened.
-
-For a class that is not `AutoCloseable`, say how to release it:
-
-```scala
-class EmbeddedServer:
-  def stop(): Unit = println("stop server")
-
-class ServerTest extends UniTest:
-  addDesign(_.bindSingleton[EmbeddedServer].onShutdown(_.stop()))
-
-  test("use the server") { (server: EmbeddedServer) =>
-    server shouldNotBe null
-  }
-```
-
-More: [Reusable Fixtures](./fixtures#reusable-fixtures), to share resources across suites
-
 ## 7. Property-based testing: check a rule
 
 The tests so far are *example-based*: you choose an input and write the answer you
@@ -379,12 +411,12 @@ write a rule that holds for every input, called a **property**, and UniTest make
 the inputs. Think of it as saying "whatever list you give me, ..." instead of
 "for this list, ...".
 
-Here is a function with both kinds of test. Can you see the bug?
+Here is a function with a bug, and both kinds of test:
 
 ```scala
 import wvlet.uni.test.*
 
-// Returns the largest number in a list
+// Returns the largest number in a list. BUG: wrong for negative numbers (fixed below)
 def largest(numbers: List[Int]): Int =
   var result = 0
   for n <- numbers do
@@ -454,6 +486,7 @@ import wvlet.uni.test.*
 import wvlet.uni.test.fuzz.FuzzConfig
 
 // "localhost:8080" -> Some(8080), and None for text without a port
+// BUG: throws when the text after the colon is not a number (fixed below)
 def parsePort(address: String): Option[Int] =
   val colon = address.indexOf(':')
   if colon < 0 then None

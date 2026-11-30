@@ -6,7 +6,7 @@ description: Wire UniTest suites with Design — test arguments, lifecycle hooks
 
 This page covers how tests get the objects they need, and how those are opened and
 closed. For a first example with `AutoCloseable` resources, see
-[Open and close resources](./#_6-open-and-close-resources) in the Quick Start.
+[Open and close resources](./#_5-open-and-close-resources) in the Quick Start.
 
 ## Design Integration
 
