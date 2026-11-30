@@ -1455,6 +1455,20 @@ class RxRunner extends LogSupport:
     def emitEnd(pending: Option[Any], end: OnEnd): RxResult =
       pending.map(x => effect(OnNext(x))).getOrElse(RxResult.Continue) && effect(end)
 
+    // Finish the timer's emission, and deliver the end held meanwhile. Returns true if the
+    // downstream stopped. One lock covers both, so no end gets in between them.
+    def endEmission(stopped: Boolean): Boolean =
+      val held = lock.synchronized {
+        emitting = false
+        if stopped then
+          finish()
+        val h = heldEnd.map(end => (takeLatest(), end))
+        heldEnd = None
+        h
+      }
+      held.foreach((pending, end) => emitEnd(pending, end))
+      stopped
+
     def onQuiet(scheduled: Long): Unit =
       val v = lock.synchronized {
         if finished || scheduled != generation then
@@ -1465,22 +1479,12 @@ class RxRunner extends LogSupport:
           v
       }
       v.foreach { x =>
-        val r =
-          try effect(OnNext(x))
-          finally lock.synchronized {
-              emitting = false
-            }
-        if r.toContinue then
-          val held = lock.synchronized {
-            val h = heldEnd.map(end => (takeLatest(), end))
-            heldEnd = None
-            h
-          }
-          held.foreach((pending, end) => emitEnd(pending, end))
-        else
-          // The downstream stopped: emit nothing more
-          finish()
-          input.cancel
+        var stopped = false
+        try stopped = !effect(OnNext(x)).toContinue
+        finally
+          // Also when effect throws, so the held end isn't lost
+          if endEmission(stopped) then
+            input.cancel
       }
 
     val subscription =

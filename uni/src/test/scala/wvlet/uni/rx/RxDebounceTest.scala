@@ -182,6 +182,32 @@ class RxDebounceTest extends UniTest:
     time.pendingTasks shouldBe 0
   }
 
+  test("deliver the end when the subscriber throws while it is held") {
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val v                          = Rx.variable(1)
+    val log                        = ArrayBuffer.empty[String]
+    val c                          =
+      RxRunner.runContinuously(v.debounce(100)) {
+        case OnNext(x) =>
+          log += x.toString
+          if x == 1 then
+            v := 2
+            v.stop()
+            throw IllegalStateException("boom")
+        case OnCompletion =>
+          log += "end"
+        case _ =>
+      }
+    try
+      time.advance(100)
+    catch
+      case e: IllegalStateException =>
+        log += e.getMessage
+    c.cancel
+    log.toSeq shouldBe Seq("1", "2", "end", "boom")
+    time.pendingTasks shouldBe 0
+  }
+
   test("with flatMap, cancel the work of an older value") {
     given time: ManualTimeProvider = RxTimeProvider.manual()
     val query                      = Rx.variable("a")
