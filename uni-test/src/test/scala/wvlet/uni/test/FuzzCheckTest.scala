@@ -341,7 +341,9 @@ class FuzzCheckTest extends UniTest:
         }
     }
     ex.getMessage shouldContain "seed=42"
-    ex.getMessage shouldContain "target/fuzz-test/suite-config"
+    // The path in the message uses the platform's separator
+    val dir = IOPath.parse("target/fuzz-test/suite-config")
+    ex.getMessage shouldContain s"saved to ${dir.path}"
   }
 
   test("options return a new target and leave the original unchanged") {
