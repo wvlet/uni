@@ -568,6 +568,10 @@ const agentHtml = [
           </li>
         </ul>
       </div>
+      <div class="uh-ctas uh-api-ctas">
+        <a class="uh-btn uh-btn-solid" :href="withBase('/http/rpc')">RPC docs →</a>
+        <a class="uh-btn uh-btn-ghost" :href="withBase('/mcp/')">MCP docs</a>
+      </div>
     </section>
 
     <section class="uh-ui">
@@ -1322,6 +1326,8 @@ const agentHtml = [
   gap: 88px;
   align-items: center;
 }
+
+.uh-api-ctas { margin-top: 40px; }
 
 .uh-api-results {
   display: grid;
