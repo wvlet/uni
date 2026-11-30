@@ -34,11 +34,16 @@ class GreetingApi(greeter: Greeter) extends LogSupport:
 
 const keywords = new Set([
   'import', 'case', 'class', 'trait', 'object', 'def', 'val', 'var', 'extends', 'with', 'derives',
-  'if', 'then', 'else', 'match', 'new', 'given', 'using', 'enum', 'for', 'yield', 'return'
+  'if', 'then', 'else', 'match', 'new', 'override', 'private', 'given', 'using', 'enum', 'for', 'yield', 'return'
 ])
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** A definition, a call with arguments or a block, or a UniTest assertion written as an operator. */
+function isFunction(name: string, before: string, after: string): boolean {
+  return /\bdef $/.test(before) || /^(\(|\[| \{)/.test(after) || /^should[A-Z]/.test(name)
 }
 
 /** A small Scala/sbt highlighter, run at build time, so the page needs no client-side highlighting. */
@@ -63,7 +68,9 @@ function highlight(code: string): string {
                 ? 'tk-keyword'
                 : ident && /^[A-Z]/.test(ident)
                   ? 'tk-type'
-                  : ''
+                  : ident && isFunction(ident, code.slice(0, m.index), code.slice(m.index! + text.length))
+                    ? 'tk-function'
+                    : ''
     out += cls ? `<span class="${cls}">${escapeHtml(text)}</span>` : escapeHtml(text)
     last = m.index! + text.length
   }
@@ -156,7 +163,7 @@ const areas: Area[] = [
     name: 'HTTP & RPC',
     link: '/http/',
     description:
-      '[Sync and async clients](/http/client) with [retry](/http/retry), a [built-in server](/http/server) on every platform, and [RPC services](/http/rpc) defined as Scala traits with type-safe clients.',
+      '[Sync and async clients](/http/client) with [retry](/http/retry), a [built-in server](/http/server) on every platform, and [RPC services](/http/rpc) defined as Scala traits, with [client generation](/http/rpc#generating-a-client) at build time.',
     tags: [
       { text: 'Client', link: '/http/client' },
       { text: 'Server', link: '/http/server' },
@@ -231,7 +238,7 @@ const areas: Area[] = [
     name: 'Build Tools',
     link: '/build/sbt-uni',
     description:
-      'sbt plugins for [RPC client generation](/build/sbt-uni), [browser tests](/build/sbt-uni-playwright), [cross-building](/build/sbt-uni-crossproject), and [small javadoc jars](/build/sbt-uni-javadoc).',
+      'sbt plugins for [restarting your app](/build/sbt-uni#background-fork-run) on every code change, [browser tests](/build/sbt-uni-playwright), [cross-building](/build/sbt-uni-crossproject), and [small javadoc jars](/build/sbt-uni-javadoc).',
     tags: [
       { text: 'sbt-uni', link: '/build/sbt-uni' },
       { text: 'Playwright', link: '/build/sbt-uni-playwright' },
@@ -328,25 +335,28 @@ class CodeTest extends UniTest:
     tab: 'Fixture',
     link: '/unitest/fixtures',
     body: 'Take what a test needs as arguments. UniTest builds them with object wiring and closes AutoCloseable resources, even when a test fails.',
-    html: highlight(`import wvlet.uni.test.*
+    html: highlight(`import wvlet.uni.log.LogSupport
+import wvlet.uni.test.*
 
-class LinkServiceTest extends UniTest:
-  addTestDesign(_.bindImpl[LinkStore, InMemoryLinkStore])
+// Cheap to open, so each test gets its own
+class Connection(db: TestDatabase) extends LogSupport with AutoCloseable:
+  info("open connection")
+  def query(sql: String): Int = 1
+  override def close(): Unit = info("close connection")
 
-  test("resolve a shortened link") { (service: LinkService) =>
-    val code = service.shorten("https://example.org")
-    service.resolve(code) shouldBe Some("https://example.org")
-  }
+class DatabaseTest extends UniTest:
+  addDesign(_.bindSingleton[TestDatabase])   // shared by the suite
+  addTestDesign(_.bindSingleton[Connection]) // new for each test
 
-  test("start with an empty store") { (service: LinkService) =>
-    service.resolve("1") shouldBe None
+  test("query") { (conn: Connection) =>
+    conn.query("select 1") shouldBe 1
   }`)
   },
   {
     title: 'Async tests',
     tab: 'Async',
     link: '/unitest/async',
-    body: 'Return an Rx or a Future, and UniTest waits for the result without blocking or sleep. This sample tests the HTTP client of the uni library, on the JVM and Scala Native.',
+    body: 'Return an Rx or a Future, and UniTest waits for the result without blocking or sleep. This sample tests an HTTP client on the JVM and Scala Native, and also needs uni in the Test scope.',
     html: highlight(`import wvlet.uni.http.{Http, HttpAsyncClient, Request}
 import wvlet.uni.test.*
 
@@ -1105,6 +1115,7 @@ const agentHtml = [
 
 .uh-code .tk-keyword { color: #5ccfe6; }
 .uh-code .tk-type { color: #ffcb6b; }
+.uh-code .tk-function { color: #82aaff; }
 .uh-code .tk-string { color: #c3e88d; }
 .uh-code .tk-annotation { color: #c792ea; }
 .uh-code .tk-number { color: #f78c6c; }

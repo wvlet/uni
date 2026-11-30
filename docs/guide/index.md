@@ -115,17 +115,18 @@ own. The groups match the cards on the [home page](/); [All Modules](/modules) l
 
 | Module | Description |
 |--------|-------------|
-| [Rx](/rx/) | Reactive streams and variables for async code and UI state |
+| [Rx](/rx/) | Reactive streams and variables for async code and UI state: [events](/rx/events), [operators](/rx/operators), and [concurrency](/rx/concurrency) |
 | [Control](/control/) | [Retry](/control/retry), [circuit breaker](/control/circuit-breaker), [rate limiter](/control/rate-limiter), [cache](/control/cache), [resources](/control/resource), [background tasks](/control/background-task), and [fibers](/control/fiber) |
 
 #### HTTP & RPC
 
 | Module | Description |
 |--------|-------------|
-| [HTTP Client](/http/client) | Sync and async clients with automatic retry and streaming |
-| [REST Server](/http/server) | A built-in server on every platform (or Netty on the JVM), with an annotation router |
-| [RPC](/http/rpc) | Scala traits as remote services, with type-safe clients |
+| [HTTP Client](/http/client) | Sync and async clients with automatic [retry](/http/retry) and streaming |
+| [REST Server](/http/server) | A built-in server on every platform (or Netty on the JVM), with an annotation [router](/http/router) |
+| [RPC](/http/rpc) | Scala traits as remote services, with [type-safe clients generated](/http/rpc#generating-a-client) at build time |
 | [OpenAPI](/http/openapi) | OpenAPI 3.0 documents from `@Endpoint` routes |
+| [Telemetry](/http/telemetry) | Traces and metrics for Datadog or any OpenTelemetry backend |
 | [Server-Sent Events](/http/sse) and [WebSocket](/http/websocket) | Server→client streaming and bidirectional connections |
 
 #### Cloud Data
@@ -135,6 +136,7 @@ own. The groups match the cards on the [home page](/); [All Modules](/modules) l
 | [Object Storage](/cloud/storage) | S3, R2, MinIO, Google Cloud Storage, and Azure Blob without the cloud SDKs |
 | [Parquet](/cloud/parquet) | Read and write Parquet files and partitioned datasets |
 | [Iceberg](/cloud/iceberg) and [Delta Lake](/cloud/delta) | Read, write, update, and compact Iceberg tables; read Delta Lake tables |
+| [MPC1](/cloud/plazma) | Read and write the column-oriented files of PlazmaDB |
 | [Arrow IPC](/cloud/arrow) | Send column batches to pyarrow, polars, and Arrow JS |
 
 #### AI
@@ -149,21 +151,21 @@ own. The groups match the cards on the [home page](/); [All Modules](/modules) l
 
 | Module | Description |
 |--------|-------------|
-| [Web UI](/dom/) | Reactive browser UIs (Scala.js): RxElement and the HTML DSL in `uni`, ready-made uni-ui components |
+| [Web UI](/dom/) | Reactive browser UIs (Scala.js): RxElement and the HTML DSL in `uni`, ready-made [uni-ui](/dom/ui) components, and [theming](/dom/theming) |
 | [Desktop Apps](/http/electron) | Electron apps with a Scala.js renderer and typed RPC to the main process |
-| [CLI](/cli/) | Terminal styling, progress bars, line editing, and command launching |
+| [CLI](/cli/) | [Terminal styling](/cli/tint), [progress bars](/cli/progress), [line editing](/cli/line-reader), and [command launching](/cli/launcher) |
 
 #### Testing
 
 | Module | Description |
 |--------|-------------|
-| [UniTest](/unitest/) | Cross-platform test framework (`uni-test`): assertions, fixtures, property-based testing, and fuzzing |
+| [UniTest](/unitest/) | Cross-platform test framework (`uni-test`): [assertions](/unitest/assertions), [organizing](/unitest/organizing), [fixtures](/unitest/fixtures), [async](/unitest/async), [error paths](/unitest/logs), [results](/unitest/results), [property-based testing](/unitest/property), [fuzzing](/unitest/fuzzing), [DOM testing](/dom/testing), and [running tests](/unitest/running) |
 
 #### Build Tools
 
 | Module | Description |
 |--------|-------------|
-| [sbt plugins](/build/sbt-uni) | RPC client generation, browser tests, cross-building, and small javadoc jars |
+| [sbt plugins](/build/sbt-uni) | App restart on code changes, [browser tests](/build/sbt-uni-playwright), [cross-building](/build/sbt-uni-crossproject), and [small javadoc jars](/build/sbt-uni-javadoc) |
 
 ## Next steps
 

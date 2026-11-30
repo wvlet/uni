@@ -125,7 +125,8 @@ on their own. [All Modules](/modules) lists every page.
   [cache](/control/cache), [resources](/control/resource), and
   [background tasks](/control/background-task)
 - **HTTP & RPC:** [client](/http/client) with [retry](/http/retry),
-  [server](/http/server), [router](/http/router), [RPC](/http/rpc),
+  [server](/http/server), [router](/http/router), [RPC](/http/rpc) with
+  [client generation](/http/rpc#generating-a-client),
   [OpenAPI](/http/openapi), [Server-Sent Events](/http/sse),
   [WebSocket](/http/websocket), and [telemetry](/http/telemetry)
 - **Cloud Data:** [object storage](/cloud/storage) (S3, GCS, Azure Blob),
@@ -144,7 +145,7 @@ on their own. [All Modules](/modules) lists every page.
   [results](/unitest/results), [property-based testing](/unitest/property),
   [fuzzing](/unitest/fuzzing), [DOM testing](/dom/testing), and
   [running tests](/unitest/running)
-- **Build Tools:** [sbt-uni](/build/sbt-uni), [sbt-uni-playwright](/build/sbt-uni-playwright),
+- **Build Tools:** [sbt-uni](/build/sbt-uni) (app restart on code changes), [sbt-uni-playwright](/build/sbt-uni-playwright),
   [sbt-uni-crossproject](/build/sbt-uni-crossproject), and
   [sbt-uni-javadoc](/build/sbt-uni-javadoc)
 

@@ -28,6 +28,7 @@ available unless a row says otherwise.
 | [MessagePack](./core/msgpack) | Compact binary serialization |
 | [YAML](./text/yaml) | YAML 1.2 parser with Weaver decoding and frontmatter |
 | [Markdown](./text/markdown) | CommonMark + GFM parser and safe HTML renderer |
+| [CSV and TSV](./text/csv) | CSV and TSV reader and writer, with Weaver decoding into case classes |
 | [Cron](./text/cron) | Cron expressions with next-run times and English descriptions |
 
 ## Files & Memory
@@ -48,6 +49,7 @@ available unless a row says otherwise.
 | [Iceberg Tables](./cloud/iceberg) | Read, write, update, delete, compact, and alter Apache Iceberg tables |
 | [Delta Lake Tables](./cloud/delta) | Read Delta Lake tables with time travel |
 | [Arrow IPC](./cloud/arrow) | Pure-Scala Apache Arrow IPC writer: stream and file formats from column batches, for pyarrow, polars, and Arrow JS clients |
+| [MPC1 Files](./cloud/plazma) | Read and write MPC1, the column-oriented MessagePack format of PlazmaDB partitions |
 
 ## Reactive Streams (Rx)
 
@@ -55,6 +57,7 @@ available unless a row says otherwise.
 |------|-------------|
 | [Overview](./rx/) | What `Rx` and `RxVar` are and when to use them |
 | [Rx Basics](./rx/basics) | Creating and subscribing to streams |
+| [Stream Events](./rx/events) | What a stream emits and in what order |
 | [Stream Operators](./rx/operators) | Transforming and combining streams |
 | [Rx Concurrency](./rx/concurrency) | `RxRef`, `RxDeferred`, fibers, and semaphores |
 
@@ -69,6 +72,7 @@ available unless a row says otherwise.
 | [Caching](./control/cache) | TTL and LRU caches |
 | [Resource Management](./control/resource) | Acquire and release resources safely |
 | [Background Task](./control/background-task) | Cancellable background work you can poll for progress |
+| [Fiber](./control/fiber) | Run blocking code concurrently and wait for the result |
 
 ## HTTP & RPC
 
@@ -83,6 +87,7 @@ available unless a row says otherwise.
 | [Server-Sent Events](./http/sse) | One-way server-to-client streaming |
 | [WebSocket Client](./http/websocket) | Cross-platform bidirectional WebSocket client |
 | [HTTP Retry Strategies](./http/retry) | Automatic retry for transient HTTP failures |
+| [Telemetry](./http/telemetry) | Traces and metrics for Datadog or any OpenTelemetry backend |
 | [MCP Server (stdio)](./mcp/) | A Scala trait as an MCP server that AI agents call as tools |
 
 ## AI
