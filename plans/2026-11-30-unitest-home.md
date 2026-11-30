@@ -33,5 +33,5 @@
 
 ## Preferences learned
 
-- Context: function names in the home page code samples. Chose: blue (#82aaff). User chose: white or light blue, as the blue did not fit the palette. Principle: highlight colors stay in the theme's cyan family.
+- Context: function names in the home page code samples. Chose: blue (#82aaff), then light blue (#b5e8f7). User found that neither fit the palette. Now: white on slightly dimmed code. Principle: do not add a hue close to one already used for another kind of token.
 - Context: "What's inside" cards. Chose: RPC client generation under Build Tools. User chose: HTTP & RPC. Principle: list a feature where its user looks for it, not by the artifact that implements it.

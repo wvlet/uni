@@ -1111,7 +1111,7 @@ const agentHtml = [
   /* Long code lines still scroll, but without a scrollbar under each window */
   scrollbar-width: none;
   background: transparent;
-  color: hsl(190 20% 88%);
+  color: hsl(190 14% 72%);
   font: 13px/1.65 var(--uh-mono);
   white-space: pre;
 }
@@ -1127,7 +1127,7 @@ const agentHtml = [
 
 .uh-code .tk-keyword { color: #5ccfe6; }
 .uh-code .tk-type { color: #ffcb6b; }
-.uh-code .tk-function { color: #b5e8f7; }
+.uh-code .tk-function { color: #fff; }
 .uh-code .tk-string { color: #c3e88d; }
 .uh-code .tk-annotation { color: #c792ea; }
 .uh-code .tk-number { color: #f78c6c; }
