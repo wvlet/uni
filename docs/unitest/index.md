@@ -480,7 +480,6 @@ This function reads the port of an address, and should return `None` when there 
 
 ```scala
 import wvlet.uni.test.*
-import wvlet.uni.test.fuzz.FuzzConfig
 
 // "localhost:8080" -> Some(8080), and None for text without a port
 // BUG: throws when the text after the colon is not a number (fixed below)
@@ -496,14 +495,14 @@ class ParsePortTest extends UniTest:
   }
 
   test("never throw on any text") {
-    fuzzString("parse-port", FuzzConfig().withSeeds("localhost:8080")) { text =>
+    fuzzString("parse-port").withSeeds("localhost:8080") { text =>
       parsePort(text)
     }
   }
 ```
 
-`"parse-port"` names the fuzz test, and a normal run tries 1,000 edited inputs. This
-one fails after a few:
+`"parse-port"` names the fuzz test, `withSeeds` gives it valid samples, and the block is
+the code to fuzz. A normal run tries 1,000 edited inputs. This one fails after a few:
 
 ```text
   - never throw on any text: Fuzz target parse-port failed on input 4
