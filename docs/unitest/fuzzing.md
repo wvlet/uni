@@ -4,6 +4,10 @@ description: Fuzz testing in UniTest with fuzz, fuzzString, and fuzzGen — corp
 
 # Fuzz Testing
 
+Fuzz testing runs your code on many strange inputs to find one that breaks it. You
+give valid samples, and UniTest edits them at random. New to the idea? Read the
+[introduction in the Quick Start](./#_7-fuzz-testing-look-for-crashes) first.
+
 `forAll` draws fresh, well-formed values from generators. Fuzzing starts from
 real inputs and edits them byte by byte, so a parser sees input that is almost
 valid: a truncated string, a length field near `Int.MaxValue`, a reserved

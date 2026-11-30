@@ -23,8 +23,8 @@ class HelloTest extends UniTest:
 - **Easy to try:** sbt runs several test frameworks in one project, so you can add UniTest suites
   next to the tests you already have.
 
-This page sets up UniTest, lists its assertions in a [cheat sheet](#assertion-cheat-sheet),
-and walks through testing one small program.
+This page sets up UniTest, lists [assertions](#assertion-cheat-sheet) and
+[sbt commands](#sbt-cheat-sheet) you can come back to, and walks through testing one small program.
 
 ## 1. Set up
 
@@ -73,6 +73,28 @@ For Scala.js and Scala Native on sbt 1.x, use `%%%` (see
 
 For comparisons, use `(x > 5) shouldBe true`. Examples: [Assertions](./assertions),
 [Test Control](./organizing#test-control)
+
+## sbt cheat sheet
+
+Run these from your shell, or start `sbt` once and type the part in quotes at its prompt:
+
+| Command | What it runs |
+|:--------|:-------------|
+| `sbt test` | All tests (on sbt 2, only those affected by changes) |
+| `sbt testFull` | All tests again, changed or not (sbt 2) |
+| `sbt "testOnly *CodeTest"` | Suites whose full name ends with `CodeTest` |
+| `sbt "testOnly com.example.*"` | All suites in a package |
+| `sbt "testOnly *CodeTest *LinkServiceTest"` | Several suites |
+| `sbt "testOnly * -- -t:encode"` | Tests whose name contains `encode` |
+| `sbt 'testOnly * -- "-t:encode an ID"'` | The same, for a name with spaces |
+| `sbt "testOnly *CodeTest -- -l debug"` | One suite, showing debug logs |
+| `sbt "testOnly * -- -l:com.example.*=trace"` | All suites, showing trace logs of one package |
+| `sbt "testOnly * -- --tags slow"` | Tests tagged `slow` |
+| `sbt "testOnly * -- --exclude-tags slow"` | All tests except those tagged `slow` |
+| `sbt "~testOnly *CodeTest"` | One suite, again after every source change |
+
+UniTest options go after `--` and can be combined, as in
+`testOnly *CodeTest -- -t:encode -l debug`. More: [Running Tests](./running)
 
 ## 2. The program to test
 
@@ -211,77 +233,142 @@ class AsyncLinkTest extends UniTest:
 
 More: [Async Tests](./async), which also covers `Rx` streams
 
-## 6. Check a property
+## 6. Property-based testing: check a rule
 
-An example checks one input. `forAll` checks a rule against 100 generated inputs,
-here that decoding undoes encoding:
+The tests so far are *example-based*: you choose an input and write the answer you
+expect. They only cover the inputs you thought of. In a *property-based* test, you
+write a rule that holds for every input, called a **property**, and UniTest makes up
+the inputs. Think of it as saying "whatever list you give me, ..." instead of
+"for this list, ...".
+
+Here is a function with both kinds of test. Can you see the bug?
 
 ```scala
 import wvlet.uni.test.*
-import wvlet.uni.test.check.Gen
 
-class CodePropertyTest extends UniTest:
-  test("decode undoes encode") {
-    forAll(Gen.posNum[Int]) { id =>
-      Code.decode(Code.encode(id)) shouldBe id
+// Returns the largest number in a list
+def largest(numbers: List[Int]): Int =
+  var result = 0
+  for n <- numbers do
+    if n > result then
+      result = n
+  result
+
+class LargestTest extends UniTest:
+  // You choose the input and write the expected answer
+  test("an example") {
+    largest(List(3, 9, 4)) shouldBe 9
+  }
+
+  // UniTest chooses the inputs, and you write a rule that always holds
+  test("the largest number is in the list") {
+    forAll { (numbers: List[Int]) =>
+      if numbers.nonEmpty then
+        numbers shouldContain largest(numbers)
     }
   }
 ```
 
-When a property fails, the report has the failing input and the seed that reproduces it.
+`forAll` runs its body with 100 random lists. The example passes, but the property
+fails:
+
+```text
+  + an example
+  - the largest number is in the list: Expected <List(-1760582716)> to contain <0> (property input: List(-1), seed=976925048672291)
+```
+
+Random inputs are hard to read, so UniTest then tries simpler and simpler versions
+of the failing input and reports the simplest one that still fails as
+`property input`. This is called **shrinking**. `List(-1)` points at the bug:
+`result` starts at 0, so a list of negative numbers returns 0. Start from the first
+number instead, and the test passes:
+
+```scala skip
+  var result = numbers.head
+```
+
+You don't need to know the answer to write a property. These rules fit a lot of code:
+
+| Rule | Example |
+|------|---------|
+| Undoing gives back the original | `decode(encode(x)) shouldBe x` |
+| The result is always valid | a sorted list is in order, a price is never negative |
+| Doing it twice changes nothing more | `normalize(normalize(s)) shouldBe normalize(s)` |
+| A simpler way agrees | `fastSum(xs) shouldBe xs.sum` |
 
 More: [Property-Based Testing](./property)
 
-## 7. Find a bug by fuzzing
+## 7. Fuzz testing: look for crashes
 
-Codes come from users, so `find` must not fail on any text. `fuzzString` starts
-from sample inputs and mutates them, looking for one that throws:
+Some code has to survive input that nobody planned for: text typed by a user, a file,
+a network message. **Fuzz testing** throws strange input at such code to see if it
+breaks. You give it a valid sample, called a **seed**, and UniTest keeps making random
+edits to it (deleting, inserting, and changing characters) and runs your code on each
+result. There is no expected answer to write. The test fails when the code throws an
+exception, or when an assertion you add fails.
+
+This function reads the port of an address, and should return `None` when there is none:
 
 ```scala
 import wvlet.uni.test.*
 import wvlet.uni.test.fuzz.FuzzConfig
 
-class LinkFuzzTest extends UniTest:
-  test("find accepts any text") {
-    fuzzString("find-link", FuzzConfig().withSeeds("1", "zz")) { code =>
-      InMemoryLinkStore().find(code)
+// "localhost:8080" -> Some(8080), and None for text without a port
+def parsePort(address: String): Option[Int] =
+  val colon = address.indexOf(':')
+  if colon < 0 then None
+  else Some(address.substring(colon + 1).toInt)
+
+class ParsePortTest extends UniTest:
+  test("read the port") {
+    parsePort("localhost:8080") shouldBe Some(8080)
+    parsePort("localhost") shouldBe None
+  }
+
+  test("never throw on any text") {
+    fuzzString("parse-port", FuzzConfig().withSeeds("localhost:8080")) { text =>
+      parsePort(text)
     }
   }
 ```
 
-This test fails, because `decode` throws on text that is not a code. UniTest
-reduces the failing input to the smallest one it can find, here the empty string:
+`"parse-port"` names the fuzz test, and a normal run tries 1,000 edited inputs. This
+one fails after a few:
 
 ```text
-  - find accepts any text: Fuzz target find-link failed on input 3 with java.lang.NumberFormatException: For input string: "" under radix 36
-  input (0 bytes, reduced from 2):
-  as text: ""
-  seed=975750247092041 (replay with UNI_FUZZ_SEED=975750247092041)
-  crash_id: java.lang.NumberFormatException@Code$.decode:13
-  saved to target/fuzz/find-link/crash-cbf29ce484222325
+  - never throw on any text: Fuzz target parse-port failed on input 4 with java.lang.NumberFormatException: For input string: ""
+  input (1 bytes, reduced from 21): 3a
+  as text: ":"
+  seed=976828127829125 (replay with UNI_FUZZ_SEED=976828127829125)
+  saved to target/fuzz/parse-port/crash-af63b74c8601adad
 ```
 
-The fix is in `InMemoryLinkStore`: an invalid code is not a link.
+| Line | Meaning |
+|------|---------|
+| `failed on input 4` | The fourth input made `parsePort` throw `NumberFormatException` |
+| `reduced from 21` | The failing input had 21 bytes; UniTest removed everything it could, and one byte was left (`3a`, in hex) |
+| `as text: ":"` | The input to look at: an address that ends right after the colon |
+| `seed=...` | Set this environment variable to try the same inputs again |
+| `saved to ...` | The failing input as a file, which you can keep as a regression test |
+
+The fix is to return `None` when the text after the colon is not a number:
 
 ```scala skip
-  def find(code: String): Option[String] =
-    scala.util.Try(Code.decode(code)).toOption.flatMap(id => urls.lift(id - 1))
+  else address.substring(colon + 1).toIntOption
 ```
 
-Run `sbt test` again, and every test passes.
+### Which kind of test to use
+
+| | You write | Best for |
+|---|-----------|----------|
+| Example-based | An input and the expected answer | Specific behavior, and bugs you already fixed |
+| Property-based | A rule about every input | Logic over typed values: lists, numbers, case classes |
+| Fuzz | A sample input | Parsers and anything that reads outside input |
+
+They work well together. Start with examples, then add a property or a fuzz test
+where a surprising input would hurt.
 
 More: [Fuzz Testing](./fuzzing)
-
-## 8. Run what you need
-
-```bash
-sbt test                              # all tests
-sbt "testOnly *CodeTest"              # one suite
-sbt "testOnly * -- -t:encode"         # tests whose name contains "encode"
-sbt "testOnly * -- --exclude-tags slow"
-```
-
-More: [Running Tests](./running), [Test Tags](./organizing#test-tags)
 
 ## Where to go next
 

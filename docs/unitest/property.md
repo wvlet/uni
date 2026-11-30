@@ -4,6 +4,11 @@ description: Property-based testing in UniTest with forAll — generators, deriv
 
 # Property-Based Testing
 
+An example-based test checks inputs you choose. A property-based test states a rule
+that holds for every input, such as "reversing a list twice gives it back", and UniTest
+generates the inputs to check it. New to the idea? Read the
+[introduction in the Quick Start](./#_6-property-based-testing-check-a-rule) first.
+
 UniTest ships a self-contained property-based testing toolkit — no external
 dependency — and it's part of the base `UniTest` trait. Any test class
 gets `forAll` automatically. Call it with a body that holds for every
@@ -144,7 +149,10 @@ forAll(Arbitrary.arbitrary[String]) { s =>
 
 When a property fails, the runner shrinks the counter-example to a minimal
 value. Default shrinkers ship for numeric primitives, `Char`, `String`,
-`Array[Byte]`, `List`, `Option`, and tuples up to arity 5.
+`Array[Byte]`, `List`, `Option`, and tuples up to arity 5. Only inputs from `Arbitrary`
+(`forAll { (x: A) => ... }`) are shrunk. With an explicit generator, as in
+`forAll(gen)`, the failing input is reported as generated, since a simpler value might
+not be one the generator can produce.
 
 ```scala test
 test("sum is never negative for non-negative inputs") {

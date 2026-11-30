@@ -345,8 +345,8 @@ sbt test
 sbt "testOnly *SignupServiceTest"
 sbt "testOnly *SignupServiceTest -- -t:sign"     # filter by test name
 sbt "testOnly * -- -l debug"                    # debug logging
-sbt "test -- --tags integration"                 # only tagged tests
-sbt "test -- --tags ui --tags slow"              # tagged both ui AND slow
-sbt "test -- --exclude-tags slow"                # everything except slow
-sbt "test -- --exclude-tags flaky"               # skip known-flaky tests
+sbt "testOnly * -- --tags integration"                 # only tagged tests
+sbt "testOnly * -- --tags ui --tags slow"              # tagged both ui AND slow
+sbt "testOnly * -- --exclude-tags slow"                # everything except slow
+sbt "testOnly * -- --exclude-tags flaky"               # skip known-flaky tests
 ```

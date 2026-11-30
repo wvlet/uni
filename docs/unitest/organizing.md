@@ -184,10 +184,10 @@ A bare string also works, as in `test("x", "legacy")`, with
 Pass `--tags` and `--exclude-tags` after `--`. Both refer to a tag's name:
 
 ```bash
-sbt "test -- --tags ui"                  # only tests tagged ui
-sbt "test -- --tags ui --tags slow"      # tests tagged both ui and slow
-sbt "test -- --exclude-tags slow"        # everything except slow tests
-sbt "test -- --exclude-tags flaky"       # skip known-flaky tests
+sbt "testOnly * -- --tags ui"                  # only tests tagged ui
+sbt "testOnly * -- --tags ui --tags slow"      # tests tagged both ui and slow
+sbt "testOnly * -- --exclude-tags slow"        # everything except slow tests
+sbt "testOnly * -- --exclude-tags flaky"       # skip known-flaky tests
 ```
 
 - Repeating `--tags` narrows the selection: a test must carry every listed tag
