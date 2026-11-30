@@ -92,6 +92,7 @@ nums.onCancel(println("cancelled"))        // runs only if a subscriber cancels 
 nums.cache                                 // RxCache: replays the last value
 nums.timeout(5, TimeUnit.SECONDS)          // fails with Rx.TimeoutException
 nums.throttleFirst(500)                    // also throttleLast / sample (milliseconds by default)
+nums.debounce(300)                         // the last value once no value came for 300 ms (e.g., typing stopped)
 nums.sampleFrame                           // last value per frame (requestAnimationFrame in a browser)
 
 Rx.exception[Int](IllegalStateException("x")).recover { case _: IllegalStateException => 0 }
@@ -115,7 +116,7 @@ val rows: Rx[Seq[(String, Rx[Message])]] = messages.split(_.id)
 ```
 
 Time operators (`interval`, `timer`, `throttleFirst`, `throttleLast`, `sample`,
-`timeout`) take a `given RxTimeProvider`; frame operators (`sampleFrame`,
+`debounce`, `timeout`) take a `given RxTimeProvider`; frame operators (`sampleFrame`,
 `Rx.everyFrame`, `Rx.nextFrame`) take a `given RxFrameProvider`. Tests drive time
 by hand instead of sleeping:
 

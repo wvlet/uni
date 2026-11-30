@@ -152,7 +152,20 @@ emitted even when it equals the previous one:
 val sampled = stream.sample(100, TimeUnit.MILLISECONDS)
 ```
 
-Click the button to see both on a timeline:
+### debounce
+
+Emit the last value once the stream has been quiet for the given time. Each new
+value restarts the wait, so a burst yields one value after it ends:
+
+```scala
+// Search after typing stops. flatMap cancels the search of an older query
+val results = query.debounce(300, TimeUnit.MILLISECONDS).flatMap(q => search(q))
+```
+
+Use `throttleLast` to also emit during a long burst. When the source ends, a
+value still waiting is emitted first; cancelling drops it.
+
+Click the button to see all three on a timeline:
 
 <UiGallery story="rx-time/throttle" embed height="460px" />
 
@@ -181,7 +194,7 @@ When the source ends, a value still waiting for its frame is emitted first.
 ## Testing Time
 
 The time operators (`Rx.interval`, `Rx.timer`, `throttleFirst`, `throttleLast`,
-`sample`, `timeout`) read the clock from a `given RxTimeProvider`, and the frame
+`sample`, `debounce`, `timeout`) read the clock from a `given RxTimeProvider`, and the frame
 operators from a `given RxFrameProvider`. Put a manual one in scope and move
 time by hand. Due tasks run on the calling thread, so the test needs no sleeps:
 
