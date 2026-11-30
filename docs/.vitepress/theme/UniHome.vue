@@ -1614,6 +1614,9 @@ const agentHtml = [
 /* ---------- Responsive & motion ---------- */
 
 @media (max-width: 1100px) {
+  /* Long code lines still scroll, but without a scrollbar under each window */
+  .uni-home .uh-code { scrollbar-width: none; }
+  .uni-home .uh-code::-webkit-scrollbar { display: none; }
   .uh-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
