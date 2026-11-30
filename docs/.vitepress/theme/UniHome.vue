@@ -285,22 +285,6 @@ const steps = [
   }
 ]
 
-// From the Hello World section of docs/dom/index.md, which docSnippetsJS compiles
-const uiHtml = highlight(`import wvlet.uni.dom.all.*
-import wvlet.uni.dom.all.given
-import wvlet.uni.rx.Rx
-import wvlet.uni.ui.*
-
-class Greeter extends RxElement:
-  private val name = Rx.variable("")
-  override def render: RxElement =
-    div(
-      Input(name).withLabel("Name").withPlaceholder("Your name"),
-      p(name.map(n => s"Hello, \${if n.isEmpty then "World" else n}!"))
-    )
-
-Greeter().renderTo("app")`)
-
 const uiPoints = [
   {
     title: 'uni-dom',
@@ -599,30 +583,7 @@ const agentHtml = [
       <div class="uh-ui-body uh-ui-row">
         <div class="uh-ui-text">
           <ol class="uh-steps">
-            <li v-for="u in uiPoints.slice(0, 1)" :key="u.title">
-              <b>→</b>
-              <div>
-                <h3><a :href="withBase(u.link)">{{ u.title }}</a></h3>
-                <p>{{ u.body }}</p>
-              </div>
-            </li>
-          </ol>
-        </div>
-        <div class="uh-ui-visual">
-          <div class="uh-window">
-            <div class="uh-bar">
-              <i /><i /><i />
-              <span class="uh-bar-title">Greeter.scala</span>
-              <span class="uh-badge">scala.js</span>
-            </div>
-            <pre class="uh-code"><code v-html="uiHtml" /></pre>
-          </div>
-        </div>
-      </div>
-      <div class="uh-ui-body uh-ui-row">
-        <div class="uh-ui-text">
-          <ol class="uh-steps">
-            <li v-for="u in uiPoints.slice(1)" :key="u.title">
+            <li v-for="u in uiPoints" :key="u.title">
               <b>→</b>
               <div>
                 <h3><a :href="withBase(u.link)">{{ u.title }}</a></h3>
