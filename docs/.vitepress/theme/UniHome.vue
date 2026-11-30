@@ -538,7 +538,7 @@ const agentHtml = [
         <h2>Your Scala trait <em class="uh-shimmer">is the API</em></h2>
         <p>
           Scala's types are the schema. From them, Uni derives HTTP endpoints, JSON codecs, a
-          type-checked client, and tools for AI agents, with no routes or schemas to write.
+          type-checked client, and tools for AI agents.
         </p>
       </div>
       <div class="uh-ui-body uh-api">
