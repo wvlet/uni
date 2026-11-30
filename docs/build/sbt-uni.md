@@ -8,7 +8,7 @@
    it on every code change with `~uniRestart`.
 3. **OpenAPI generation** — write `openapi.yaml` for your `@Endpoint` routers with
    `uniOpenAPI`.
-4. **uni-ui stylesheet** — copy `uni-ui.css` out of the [uni-ui](/dom/ui) jar
+4. **uni-ui stylesheet** — copy `uni-ui.css` of the [uni-ui](/dom/ui) components
    into your web assets with `uniUiCss`.
 
 ::: tip sbt 2.x

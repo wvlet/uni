@@ -172,10 +172,9 @@ const areas: Area[] = [
 ]
 
 const artifacts = [
-  { name: 'uni', detail: 'Everything above, except uni-ui', platforms: 'JVM · JS · Native' },
+  { name: 'uni', detail: 'Everything above', platforms: 'JVM · JS · Native' },
   { name: 'uni-test', detail: 'UniTest framework', platforms: 'JVM · JS · Native' },
-  { name: 'uni-netty', detail: 'Optional Netty server backend', platforms: 'JVM' },
-  { name: 'uni-ui', detail: 'UI components for uni-dom', platforms: 'Scala.js' }
+  { name: 'uni-netty', detail: 'Optional Netty server backend', platforms: 'JVM' }
 ]
 
 const steps = [
@@ -424,8 +423,7 @@ const agentHtml = [
         <p class="uh-kicker">What's inside</p>
         <h2>Everything an app needs, <em class="uh-shimmer">in one dependency</em></h2>
         <p>
-          Add <code>"org.wvlet.uni" %% "uni"</code> and every area below is available, except the
-          uni-ui components (<code>uni-ui</code>). Each card links to its main pages; <a :href="withBase('/modules')">All Modules</a> lists them all.
+          Add <code>"org.wvlet.uni" %% "uni"</code> and every area below is available. Each card links to its main pages; <a :href="withBase('/modules')">All Modules</a> lists them all.
         </p>
       </div>
       <div class="uh-grid">

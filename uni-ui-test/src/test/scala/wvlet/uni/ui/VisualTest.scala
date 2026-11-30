@@ -29,7 +29,7 @@ import scala.language.implicitConversions
   * Each gallery is compared with the golden `<group>-<theme>-chromium-<os>.png` in
   * `src/test/screenshots`. Text depends on the OS fonts, so goldens are kept per OS.
   *
-  * Update goldens with `UNI_PLAYWRIGHT_UPDATE_SNAPSHOTS=1 ./sbt ui/test`.
+  * Update goldens with `UNI_PLAYWRIGHT_UPDATE_SNAPSHOTS=1 ./sbt uiTest/test`.
   */
 class VisualTest extends UniTest:
 
