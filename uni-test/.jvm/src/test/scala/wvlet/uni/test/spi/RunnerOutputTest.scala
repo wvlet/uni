@@ -103,6 +103,22 @@ class RunnerOutputTest extends UniTest:
     passedTests("-t:outer") shouldBe Seq("outer / inner 1", "outer / inner 2")
   }
 
+  test("unknown options are reported once, when a runner receives suites") {
+    val runner = Framework().runner(Array("--unknown"), Array.empty, getClass.getClassLoader)
+    val defs   = Array(
+      TaskDef(classOf[NestedFixture].getName, UniTestFingerprint, false, Array(SuiteSelector()))
+    )
+    val err = java.io.ByteArrayOutputStream()
+    Console.withErr(err) {
+      runner.tasks(Array.empty)
+      err.toString shouldBe ""
+      runner.tasks(defs)
+      runner.tasks(defs)
+    }
+    runner.done()
+    err.toString.trim shouldBe "[uni-test] Ignored unknown or incomplete test options: --unknown"
+  }
+
   test("a suite cancelled in beforeAll is not counted as failed") {
     val lines = runFixture(classOf[CancelInBeforeAllFixture])
     debug(lines.mkString("\n"))
