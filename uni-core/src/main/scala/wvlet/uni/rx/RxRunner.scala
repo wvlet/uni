@@ -636,34 +636,33 @@ class RxRunner extends LogSupport:
             effect(other)
         }
       case ThrottleLastOp(in, interval, unit, time) =>
-        val intervalMillis          = TimeUnit.MILLISECONDS.convert(interval, unit).max(1)
-        var lastItem: Option[A]     = None
-        var lastReported: Option[A] = None
-        var canContinue: RxResult   = RxResult.Continue
-        var timer                   = Cancelable.empty
+        val intervalMillis = TimeUnit.MILLISECONDS.convert(interval, unit).max(1)
+        // The value waiting for its window. The timer and the source may run on different threads
+        val pending = AtomicReference[Option[A]](None)
+        @volatile
+        var canContinue: RxResult = RxResult.Continue
+        var timer                 = Cancelable.empty
         timer =
           time.schedulePeriodically(intervalMillis, intervalMillis) {
-            lastItem match
+            // Taking the value emits it once, even when the next value equals it
+            pending.getAndSet(None) match
               case Some(x) if canContinue.toContinue =>
-                if lastReported != lastItem then
-                  lastReported = lastItem
-                  canContinue = effect(OnNext(x))
-                  if !canContinue.toContinue then
-                    timer.cancel
+                canContinue = effect(OnNext(x))
+                if !canContinue.toContinue then
+                  timer.cancel
               case _ =>
               // Do nothing
           }
         val c =
           run(in) {
             case OnNext(v) =>
-              lastItem = Some(v.asInstanceOf[A])
+              pending.set(Some(v.asInstanceOf[A]))
               canContinue
             case end: OnEnd =>
               // Emit the value still waiting for its window, then end
               timer.cancel
-              lastItem match
-                case Some(x) if canContinue.toContinue && lastReported != lastItem =>
-                  lastReported = lastItem
+              pending.getAndSet(None) match
+                case Some(x) if canContinue.toContinue =>
                   canContinue = effect(OnNext(x))
                 case _ =>
               canContinue && effect(end)

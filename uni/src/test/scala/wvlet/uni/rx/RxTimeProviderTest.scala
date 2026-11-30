@@ -110,6 +110,45 @@ class RxTimeProviderTest extends UniTest:
     time.pendingTasks shouldBe 0
   }
 
+  test("throttleLast emits a new value that equals the last emitted one") {
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val v                          = Rx.variable(0)
+    val out                        = Seq.newBuilder[Int]
+    val c                          = v.throttleLast(100).subscribe(out += _)
+    v.forceSet(1)
+    time.advance(100)
+    v.forceSet(1)
+    time.advance(100)
+    // No new value in this window
+    time.advance(100)
+    v.forceSet(2)
+    time.advance(100)
+    c.cancel
+    out.result() shouldBe Seq(1, 1, 2)
+  }
+
+  test("throttleLast flushes a waiting value equal to the last emitted one at the end") {
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val v                          = Rx.variable(1)
+    val events                     = Seq.newBuilder[RxEvent]
+    RxRunner.run(v.throttleLast(100))(events += _)
+    time.advance(100)
+    v.forceSet(1)
+    v.stop()
+    events.result() shouldBe Seq(OnNext(1), OnNext(1), OnCompletion)
+    time.pendingTasks shouldBe 0
+  }
+
+  test("throttleLast does not flush a value it already emitted") {
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val v                          = Rx.variable(1)
+    val events                     = Seq.newBuilder[RxEvent]
+    RxRunner.run(v.throttleLast(100))(events += _)
+    time.advance(100)
+    v.stop()
+    events.result() shouldBe Seq(OnNext(1), OnCompletion)
+  }
+
   test("timeout fails when the first event is late") {
     given time: ManualTimeProvider = RxTimeProvider.manual()
     val v                          = Rx.variable(Option.empty[Int])
