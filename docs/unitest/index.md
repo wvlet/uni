@@ -216,13 +216,64 @@ More: [Fixtures & Lifecycle](./fixtures)
 ## 5. Test async code
 
 Some code finishes later than the call that starts it: an HTTP request, a database
-query, or work on another thread. In Scala, such code often returns a `Future`, a
-value that is not there yet. This makes testing tricky, because a test body can reach
+query, or work on another thread. Testing it is tricky, because a test body can reach
 its end before the result arrives, and an assertion that runs after that is too late
 to fail the test.
 
-The rule in UniTest is simple: **make the `Future` the last expression of the test**.
-UniTest waits for it and reports its result, so you don't need `Await` or `sleep`:
+Uni represents such work as an **`Rx`**: a description of a value, or a stream of
+values, that arrives later. Use `map` to say what to do with the value. Nothing runs
+until someone subscribes to the `Rx`, and in a test, that someone is UniTest. So the rule is
+simple: **make the `Rx` the last expression of the test**. UniTest runs it, waits for
+its first value, and reports the result, with no blocking or `sleep`:
+
+```scala
+import java.util.concurrent.TimeUnit
+import wvlet.uni.rx.Rx
+import wvlet.uni.test.*
+
+// Stands in for an HTTP request that takes 50 ms
+def fetchTitle(url: String): Rx[String] =
+  if url.isEmpty then
+    Rx.exception(IllegalArgumentException("empty URL"))
+  else
+    Rx.delay(50, TimeUnit.MILLISECONDS).map(_ => s"Title of ${url}")
+
+class FetchTitleTest extends UniTest:
+  test("fetch a title") {
+    fetchTitle("a.org").map { title =>
+      title shouldBe "Title of a.org"
+    }
+  }
+
+  test("fetch two titles, one after the other") {
+    for
+      a <- fetchTitle("a.org")
+      b <- fetchTitle("b.org")
+    yield Seq(a, b) shouldBe Seq("Title of a.org", "Title of b.org")
+  }
+
+  test("reject an empty URL") {
+    fetchTitle("")
+      .recover { case e: IllegalArgumentException => e.getMessage }
+      .map { message =>
+        message shouldBe "empty URL"
+      }
+  }
+```
+
+The test fails if an assertion fails or if the `Rx` itself fails, so use `recover` when
+you expect a failure. The mistake to avoid is not returning the `Rx`. It never runs, and
+the test passes even though its assertion is wrong:
+
+```scala skip
+  test("a mistake: the Rx is not returned") {
+    fetchTitle("a.org").map(title => title shouldBe "wrong")
+    ()
+  }
+```
+
+Code that uses Scala's `Future` works the same way: return the `Future`, and UniTest
+waits for it.
 
 ```scala
 import scala.concurrent.Future
@@ -238,18 +289,7 @@ class AsyncLinkTest extends UniTest:
   }
 ```
 
-Put the assertions inside `map`, which runs them once the value is there. The test fails
-if an assertion fails or if the `Future` itself fails. If you don't return the `Future`,
-the test passes without waiting, even when the assertion is wrong:
-
-```scala skip
-  test("a mistake: the Future is not returned") {
-    Future(1).map(n => n shouldBe 2)
-    ()
-  }
-```
-
-More: [Async Tests](./async), which also covers `Rx` streams
+More: [Async Tests](./async), and [Rx Basics](../rx/basics) if `Rx` is new to you
 
 ## 6. Open and close resources
 
@@ -263,8 +303,8 @@ Then bind it in the suite's **Design**, a description of how to build the object
 tests need, and take it as a test argument:
 
 ```scala
-import scala.concurrent.Future
-import scala.concurrent.ExecutionContext.Implicits.global
+import java.util.concurrent.TimeUnit
+import wvlet.uni.rx.Rx
 import wvlet.uni.test.*
 
 // Slow to start, so the whole suite shares one
@@ -287,7 +327,7 @@ class DatabaseTest extends UniTest:
   }
 
   test("async query") { (conn: Connection) =>
-    Future(conn.query("select 1")).map { result =>
+    Rx.delay(50, TimeUnit.MILLISECONDS).map(_ => conn.query("select 1")).map { result =>
       result shouldBe 1
     }
   }
@@ -311,7 +351,7 @@ stop database
 | `addTestDesign` | For each test that needs it | After that test | Cheap or changeable state: connections, temp directories |
 
 - **Failing tests:** resources are closed when a test fails, too.
-- **Async tests:** a test's resources stay open until its `Future` completes.
+- **Async tests:** a test's resources stay open until the returned `Rx` or `Future` ends.
 - **Order:** resources close in reverse order of creation, so a connection closes before its database.
 - **Only when needed:** a resource that no test asks for is never opened.
 
@@ -478,7 +518,7 @@ More: [Fuzz Testing](./fuzzing)
 | [Assertions](./assertions) | Examples of every check |
 | [Organizing Tests](./organizing) | Nested tests, skip/pending/flaky, platform detection, and tags |
 | [Fixtures & Lifecycle](./fixtures) | Test arguments from a Design, hooks, and reusable fixtures |
-| [Async Tests](./async) | `Future` and `Rx` test bodies, and subscription leaks |
+| [Async Tests](./async) | `Rx` and `Future` test bodies, and subscription leaks |
 | [Testing Error Paths](./logs) | `captureLogs`, `captureStdout`, and `captureStderr` |
 | [Comparing Results](./results) | Rows in any order, NULL equality, and float tolerance |
 | [Property-Based Testing](./property) | `forAll`, generators, and shrinking |

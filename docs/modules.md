@@ -111,7 +111,7 @@ available unless a row says otherwise.
 | [Assertions](./unitest/assertions) | `shouldBe`, `shouldContain`, `shouldMatch`, `intercept`, and the other checks |
 | [Organizing Tests](./unitest/organizing) | Nested tests, skip/pending/flaky, platform detection, and tags |
 | [Fixtures & Lifecycle](./unitest/fixtures) | Test arguments from a Design, hooks, and reusable fixtures |
-| [Async Tests](./unitest/async) | `Future` and `Rx` test bodies, and subscription leaks |
+| [Async Tests](./unitest/async) | `Rx` and `Future` test bodies, and subscription leaks |
 | [Testing Error Paths](./unitest/logs) | Capture expected logs and console output |
 | [Comparing Results](./unitest/results) | Rows in any order, NULL equality, and float tolerance |
 | [Property-Based Testing](./unitest/property) | `forAll`, generators, and shrinking |
