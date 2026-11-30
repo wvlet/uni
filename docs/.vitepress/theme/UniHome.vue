@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useData, withBase } from 'vitepress'
+import { isFunction } from '../codeColors'
 
 const { theme } = useData()
 
@@ -29,11 +30,6 @@ const keywords = new Set([
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-
-/** A definition, a call with arguments or a block, or a UniTest assertion written as an operator. */
-function isFunction(name: string, before: string, after: string): boolean {
-  return /\bdef $/.test(before) || /^(\(|\[| \{)/.test(after) || /^should[A-Z]/.test(name)
 }
 
 /** A small Scala/sbt highlighter, run at build time, so the page needs no client-side highlighting. */
@@ -757,7 +753,7 @@ const agentHtml = [
   --uh-shine-1: 192 92% 22%;
   --uh-shine-2: 186 100% 38%;
   --uh-shine-3: 198 70% 34%;
-  --uh-term: #0f1c20;
+  --uh-term: var(--uni-code-bg);
   --uh-radius: 18px;
   --uh-shadow: 0 30px 80px -30px hsl(196 60% 15% / 0.35), 0 8px 24px -12px hsl(196 60% 15% / 0.2);
   --uh-mono: var(--vp-font-family-mono);
@@ -777,7 +773,6 @@ const agentHtml = [
   --uh-shine-1: 186 100% 46%;
   --uh-shine-2: 186 100% 74%;
   --uh-shine-3: 186 92% 40%;
-  --uh-term: #071215;
   --uh-shadow: 0 30px 80px -30px #000000b3, 0 8px 24px -12px #00000080;
 }
 
@@ -1101,7 +1096,7 @@ const agentHtml = [
   /* Long code lines still scroll, but without a scrollbar under each window */
   scrollbar-width: none;
   background: transparent;
-  color: hsl(190 14% 72%);
+  color: var(--uni-code-fg);
   font: 13px/1.65 var(--uh-mono);
   white-space: pre;
 }
@@ -1115,14 +1110,14 @@ const agentHtml = [
   color: inherit;
 }
 
-.uh-code .tk-keyword { color: #5ccfe6; }
-.uh-code .tk-type { color: #ffcb6b; }
-.uh-code .tk-function { color: #fff; }
-.uh-code .tk-string { color: #c3e88d; }
-.uh-code .tk-annotation { color: #c792ea; }
-.uh-code .tk-number { color: #f78c6c; }
-.uh-code .tk-op { color: #89ddff; }
-.uh-code .tk-comment { color: #7c889b; }
+.uh-code .tk-keyword { color: var(--uni-code-keyword); }
+.uh-code .tk-type { color: var(--uni-code-type); }
+.uh-code .tk-function { color: var(--uni-code-function); }
+.uh-code .tk-string { color: var(--uni-code-string); }
+.uh-code .tk-annotation { color: var(--uni-code-annotation); }
+.uh-code .tk-number { color: var(--uni-code-number); }
+.uh-code .tk-op { color: var(--uni-code-op); }
+.uh-code .tk-comment { color: var(--uni-code-comment); }
 .uh-code .tk-prompt { color: #5ccfe6; }
 
 /* Tabs are CSS-only radio inputs, so the page needs no client state */

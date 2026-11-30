@@ -1,3 +1,4 @@
+import { scalaTokens, uniCodeTheme } from './codeColors'
 import { defineConfig, type DefaultTheme } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
 import llmstxt from 'vitepress-plugin-llms'
@@ -504,10 +505,8 @@ export default withMermaid(defineConfig<UniThemeConfig>({
   srcExclude: ['**/AGENTS.md', 'snippets/**'],
 
   markdown: {
-    theme: {
-      light: 'nord',
-      dark: 'nord'
-    },
+    theme: uniCodeTheme,
+    codeTransformers: [scalaTokens],
     config(md) {
       const replace = replaceVersionTokens
       for (const rule of ['fence', 'code_inline'] as const) {
