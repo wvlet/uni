@@ -617,14 +617,16 @@ trait Rx[+A] extends RxOps[A]:
   ): Rx[A] = ThrottleFirstOp[A](this, timeWindow, unit, time)
 
   /**
-    * Emit the most recent item of the source within periodic time intervals.
+    * Emit the most recent item of the source within periodic time intervals. An interval without a
+    * new item emits nothing. A new item is emitted even when it equals the previously emitted one.
     */
   def throttleLast(timeWindow: Long, unit: TimeUnit = TimeUnit.MILLISECONDS)(using
       time: RxTimeProvider
   ): Rx[A] = ThrottleLastOp[A](this, timeWindow, unit, time)
 
   /**
-    * Emit the most recent item of the source within periodic time intervals.
+    * Emit the most recent item of the source within periodic time intervals. An interval without a
+    * new item emits nothing. A new item is emitted even when it equals the previously emitted one.
     */
   def sample(timeWindow: Long, unit: TimeUnit = TimeUnit.MILLISECONDS)(using
       time: RxTimeProvider

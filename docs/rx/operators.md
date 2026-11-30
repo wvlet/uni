@@ -145,7 +145,8 @@ val throttled = clicks.throttleFirst(500, TimeUnit.MILLISECONDS)
 
 ### throttleLast / sample
 
-Emit last in time window:
+Emit the last value in each time window. A window without a new value emits nothing; a new value is
+emitted even when it equals the previous one:
 
 ```scala
 val sampled = stream.sample(100, TimeUnit.MILLISECONDS)
