@@ -18,8 +18,8 @@ Lane: Standard — new user-facing examples, not approved yet. The prototype car
   name on each count; `.changes` emits it only when it differs.
 - `rx-async/debounce`: search-as-you-type. Lanes show the query, the searches actually sent, and the results. Clearing
   the field cancels the running search.
-- `rx-time/frame`: five updates at once. `sampleFrame` emits the last within a frame, `throttleLast` on its tick.
-- The docs embed each one in its operator's section, at a height checked in Chromium.
+- `rx-time/frame`: three updates at once. `sampleFrame` emits the last within a frame, `throttleLast` on its tick.
+- The docs embed each one in its operator's section, at a height that fits its Preview and Code tabs in Chromium.
 
 ## Alternatives and Why Not?
 

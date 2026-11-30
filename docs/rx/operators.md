@@ -171,7 +171,7 @@ Click the button to see all three on a timeline:
 
 With `flatMap`, `debounce` gives search as you type:
 
-<UiGallery story="rx-async/debounce" embed height="400px" />
+<UiGallery story="rx-async/debounce" embed height="680px" />
 
 ### timeout
 
@@ -197,7 +197,7 @@ When the source ends, a value still waiting for its frame is emitted first.
 
 Send a burst of updates to compare it with `throttleLast`:
 
-<UiGallery story="rx-time/frame" embed height="400px" />
+<UiGallery story="rx-time/frame" embed height="540px" />
 
 ## Testing Time
 
@@ -360,7 +360,7 @@ A value is emitted again after a different one: `1, 1, 2, 1` becomes `1, 2, 1`.
 
 Press the buttons to compare a derived name with and without `changes`:
 
-<UiGallery story="rx-values/changes" embed height="460px" />
+<UiGallery story="rx-values/changes" embed height="600px" />
 
 ### split
 

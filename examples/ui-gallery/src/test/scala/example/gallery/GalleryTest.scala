@@ -756,17 +756,17 @@ class GalleryTest extends DomTestSupport:
         val input = m.get("input")
         fireEvent.input(input, "a")
         fireEvent.input(input, "ab")
-        waitMs(1300)
+        waitMs(2300)
       }
       .flatMap { _ =>
         marbles(m, "searches", "next") shouldBe Seq("ab")
         marbles(m, "results", "next") shouldBe Seq("hits for ab")
         fireEvent.input(m.get("input"), "abc")
-        waitMs(500)
+        waitMs(1000)
       }
       .flatMap { _ =>
         fireEvent.input(m.get("input"), "")
-        waitMs(1300)
+        waitMs(2300)
       }
       .map { _ =>
         marbles(m, "searches", "next") shouldBe Seq("ab", "abc")
@@ -778,7 +778,7 @@ class GalleryTest extends DomTestSupport:
     val m = mount(story("rx-values/changes").render())
     settle().map { _ =>
       press(m, "visits + 1")
-      press(m, "Switch name")
+      press(m, "Grace")
       press(m, "visits + 1")
       marbles(m, "state.map(_._1)", "next") shouldBe Seq("Ada", "Ada", "Grace", "Grace")
       marbles(m, "state.map(_._1).changes", "next") shouldBe Seq("Ada", "Grace")
@@ -792,12 +792,12 @@ class GalleryTest extends DomTestSupport:
         waitMs(100)
       }
       .flatMap { _ =>
-        press(m, "5 updates at once")
+        press(m, "3 updates at once")
         waitMs(200)
       }
       .map { _ =>
-        marbles(m, "n", "next") shouldBe Seq("0", "1", "2", "3", "4", "5")
-        marbles(m, "n.sampleFrame", "next") shouldBe Seq("0", "5")
+        marbles(m, "n", "next") shouldBe Seq("0", "1", "2", "3")
+        marbles(m, "n.sampleFrame", "next") shouldBe Seq("0", "3")
       }
   }
 

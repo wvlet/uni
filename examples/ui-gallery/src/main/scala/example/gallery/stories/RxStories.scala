@@ -97,16 +97,8 @@ object RxStories:
       div(
         cls -> "demo-row",
         Button("visits + 1").primary.onClick(() => state.update((n, visits) => (n, visits + 1))),
-        Button("Switch name").onClick(() =>
-          state.update { (n, visits) =>
-            val other =
-              if n == "Ada" then
-                "Grace"
-              else
-                "Ada"
-            (other, visits)
-          }
-        )
+        Button("Ada").onClick(() => state.update((_, visits) => ("Ada", visits))),
+        Button("Grace").onClick(() => state.update((_, visits) => ("Grace", visits)))
       ),
       Timeline(
         Lane("state", state),
@@ -147,7 +139,7 @@ object RxStories:
       cls -> "demo-stack",
       div(
         cls -> "demo-row",
-        Button("5 updates at once").primary.onClick(() => (1 to 5).foreach(_ => n.update(_ + 1))),
+        Button("3 updates at once").primary.onClick(() => (1 to 3).foreach(_ => n.update(_ + 1))),
         Button("1 update").onClick(() => n.update(_ + 1))
       ),
       Timeline(
@@ -237,12 +229,12 @@ object RxStories:
       .debounce(400)
       .flatMap { q =>
         if q.isEmpty then
-          // An empty query has no results, and cancels the search still running
+          // No search, and the one still running is cancelled
           Rx.empty[String]
         else
           searches.forceSet(q)
-          // A fake search that answers after 600 ms
-          Rx.delay(600, TimeUnit.MILLISECONDS).map(_ => s"hits for ${q}")
+          // A fake search that answers after 1.5 s
+          Rx.delay(1500, TimeUnit.MILLISECONDS).map(_ => s"hits for ${q}")
       }
 
     div(
@@ -644,7 +636,7 @@ object RxStories:
         Story(
           "rx-values/changes",
           "changes",
-          "Press visits + 1 a few times: the mapped name repeats, and changes emits it only after Switch name."
+          "Press visits + 1 a few times: the mapped name repeats, and changes emits it only when another name is picked."
         )(rxChanges)
       ),
       api = Nil,
@@ -663,7 +655,7 @@ object RxStories:
         Story(
           "rx-time/frame",
           "sampleFrame",
-          "Press 5 updates at once: sampleFrame emits only the last one, on the next frame. throttleLast emits it at its next tick."
+          "Press 3 updates at once, drawn side by side: sampleFrame emits only the last one, on the next frame. throttleLast emits it at its next tick."
         )(rxFrame),
         Story(
           "rx-time/interval",
