@@ -19,6 +19,7 @@
 | `web-ui` | uni-dom only | 1,224,551 / 188,267 | identical |
 | `ui-gallery` | components | 4,394,222 / 635,376 | identical |
 
+- Those builds recompiled incrementally. A clean build of the PR has the same raw sizes for the non-UI apps, and their files differ only in the order of two `WvletLogger` methods in uni-core.
 - The `uni` Scala.js jar, which is a build-time download, grows from 17.75 MB to 20.21 MB (+2.46 MB, 14%). JVM and Native sources are untouched.
 - `uniUiCss` in sbt-uni copies the stylesheet whenever it is on the classpath. After the merge that would be every `uni.js` app using `UniPlugin`.
 

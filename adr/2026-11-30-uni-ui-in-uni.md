@@ -4,7 +4,7 @@
 
 `2026-11-05-uni-ui-css-components.md` put the components in their own Scala.js artifact, mainly so that `uni.js` users would not get code and a CSS file they don't want. Since then `2026-11-22-parquet-in-uni.md` settled that modules split only to isolate a dependency and that the linker handles size. `uni-ui` depends only on `uni.js`, and `UiAgentApi` is already in `uni`. Plan: `plans/2026-11-30-merge-uni-ui.md`.
 
-`fullLinkJS` output of `uni-npm` (no UI), `examples/web-ui` (uni-dom only), and `examples/ui-gallery` kept its size (raw and gzip) before and after the move, and the non-UI files differed at most in method order, so apps pay nothing for components they don't use.
+`fullLinkJS` output of `uni-npm` (no UI) and `examples/web-ui` (uni-dom only) has the same raw size before and after the move. A clean build's files differ from the old ones at most in method order, so apps pay nothing for components they don't use.
 
 ## Decision
 
