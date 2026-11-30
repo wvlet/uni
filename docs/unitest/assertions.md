@@ -4,24 +4,9 @@ description: UniTest assertions for Scala 3 — shouldBe, shouldContain, shouldM
 
 # Assertions
 
-| Syntax | Meaning |
-|:-------|:--------|
-| `assert(x == y)` | Check x equals y |
-| `assertEquals(a, b, delta)` | Check Float/Double equality with tolerance |
-| `intercept[E] { ... }` | Catch an exception of type E |
-| `x shouldBe y` | Check x == y (supports deep equality for Array, Seq) |
-| `x shouldNotBe y` | Check x != y |
-| `x shouldBe null` | Check x is null |
-| `x shouldNotBe null` | Check x is not null |
-| `x shouldBe defined` | Check x.isDefined == true (Option, Seq, String) |
-| `x shouldBe empty` | Check x.isEmpty == true (Option, Seq, String) |
-| `x shouldBeTheSameInstanceAs y` | Check x eq y (reference equality) |
-| `x shouldNotBeTheSameInstanceAs y` | Check x ne y (reference inequality) |
-| `x shouldMatch { case .. => }` | Check x matches the pattern, then run the assertions in the case |
-| `x shouldContain y` | Check x contains y |
-| `x shouldNotContain y` | Check x does not contain y |
-
-`defined` and `empty` need `import wvlet.uni.test.*`. To fail, skip, or cancel a test, see [Organizing Tests](./organizing#test-control).
+Each kind of check, with examples. For all of them in one table, see the
+[Assertion Cheat Sheet](./#assertion-cheat-sheet). To skip or cancel a test, see
+[Organizing Tests](./organizing#test-control).
 
 ## Equality
 

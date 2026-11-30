@@ -44,14 +44,7 @@ Nested test names include their parent context: `"arithmetic operations / additi
 
 ## Test Control
 
-| Syntax | Meaning |
-|:-------|:--------|
-| `fail("reason")` | Fail the test |
-| `ignore("reason")` | Ignore the test |
-| `cancel("reason")` | Cancel the test (e.g., setup failure) |
-| `pending("reason")` | Mark test as pending |
-| `pendingUntil("reason")` | Pending until condition is fixed |
-| `skip("reason")` | Skip the test (e.g., platform-specific) |
+All of these are in the [Assertion Cheat Sheet](./#assertion-cheat-sheet).
 
 ### Skip Tests
 
@@ -87,15 +80,13 @@ test("network test", Flaky) {
   fetchFromNetwork() shouldBe "expected"
 }
 
-// Or wrap specific code
+// Or wrap only the code that may throw. A failed assertion in the block still fails the test.
 test("partially flaky") {
   val stableResult = computeLocally()
   stableResult shouldBe 42
 
-  flaky {
-    val unstableResult = fetchFromNetwork()
-    unstableResult shouldBe "expected"
-  }
+  val unstableResult = flaky(fetchFromNetwork())
+  unstableResult shouldBe "expected"
 }
 ```
 

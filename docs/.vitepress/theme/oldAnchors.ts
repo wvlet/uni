@@ -45,7 +45,7 @@ const OLD_ANCHORS: Record<string, Record<string, readonly [string, string]>> = {
   'core/unitest': {
     '': ['unitest/', ''],
     'quick-start': ['unitest/', ''],
-    'assertions-in-unitest': ['unitest/assertions', ''],
+    'assertions-in-unitest': ['unitest/', 'assertion-cheat-sheet'],
     'writing-tests': ['unitest/organizing', ''],
     'basic-test-structure': ['unitest/organizing', 'basic-test-structure'],
     'nested-tests': ['unitest/organizing', 'nested-tests'],

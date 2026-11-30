@@ -23,7 +23,8 @@ class HelloTest extends UniTest:
 - **Easy to try:** sbt runs several test frameworks in one project, so you can add UniTest suites
   next to the tests you already have.
 
-This page walks through UniTest by testing one small program.
+This page sets up UniTest, lists its assertions in a [cheat sheet](#assertion-cheat-sheet),
+and walks through testing one small program.
 
 ## 1. Set up
 
@@ -40,6 +41,38 @@ testFrameworks += new TestFramework("wvlet.uni.test.Framework")
 
 For Scala.js and Scala Native on sbt 1.x, use `%%%` (see
 [Installation](../guide/installation#cross-platform-projects)).
+
+## Assertion cheat sheet
+
+`import wvlet.uni.test.*` and extend `UniTest` to use all of these:
+
+| Syntax | Meaning |
+|:-------|:--------|
+| `assert(x == y)` | Check x equals y |
+| `assertEquals(a, b, delta)` | Check Float/Double equality with tolerance |
+| `intercept[E] { ... }` | Catch an exception of type E |
+| `x shouldBe y` | Check x == y (supports deep equality for Array, Seq) |
+| `x shouldNotBe y` | Check x != y |
+| `x shouldBe null` | Check x is null |
+| `x shouldNotBe null` | Check x is not null |
+| `x shouldBe defined` | Check x.isDefined == true (Option, Seq, String) |
+| `x shouldBe empty` | Check x.isEmpty == true (Option, Seq, String) |
+| `x shouldBeTheSameInstanceAs y` | Check x eq y (reference equality) |
+| `x shouldNotBeTheSameInstanceAs y` | Check x ne y (reference inequality) |
+| `x shouldMatch { case .. => }` | Check x matches the pattern, then run the assertions in the case |
+| `x shouldContain y` | Check x contains y |
+| `x shouldNotContain y` | Check x does not contain y |
+| `x shouldBeInAnyOrder y` | Check the same elements in any order ([Comparing Results](./results)) |
+| `fail("reason")` | Fail the test |
+| `ignore("reason")` | Ignore the test |
+| `cancel("reason")` | Cancel the test (e.g., setup failure) |
+| `pending("reason")` | Mark test as pending |
+| `pendingUntil("reason")` | Pending until condition is fixed |
+| `skip("reason")` | Skip the test (e.g., platform-specific) |
+| `flaky { ... }` | Report an exception thrown in the block as skipped; a failed assertion still fails |
+
+For comparisons, use `(x > 5) shouldBe true`. Examples: [Assertions](./assertions),
+[Test Control](./organizing#test-control)
 
 ## 2. The program to test
 
@@ -254,7 +287,7 @@ More: [Running Tests](./running), [Test Tags](./organizing#test-tags)
 
 | Page | What it covers |
 |------|----------------|
-| [Assertions](./assertions) | `shouldBe`, `shouldContain`, `shouldMatch`, `intercept`, and the other checks |
+| [Assertions](./assertions) | Examples of every check |
 | [Organizing Tests](./organizing) | Nested tests, skip/pending/flaky, platform detection, and tags |
 | [Fixtures & Lifecycle](./fixtures) | Test arguments from a Design, hooks, and reusable fixtures |
 | [Async Tests](./async) | `Future` and `Rx` test bodies, and subscription leaks |
