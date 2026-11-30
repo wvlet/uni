@@ -23,6 +23,12 @@ class GalleryTest extends DomTestSupport:
     dom.window.setTimeout(() => p.success(()), ms)
     Rx.future(p.future)(using ExecutionContext.parasitic)
 
+  // Frame callbacks run in the order they were requested, so those already waiting run first
+  private def waitFrame(): Rx[Unit] =
+    val p = Promise[Unit]()
+    dom.window.requestAnimationFrame(_ => p.success(()))
+    Rx.future(p.future)(using ExecutionContext.parasitic)
+
   test("every example has a // #region block for its code panel") {
     Pages.stories.filter(_.source.isEmpty).map(_.id) shouldBe Seq.empty
   }
@@ -788,12 +794,10 @@ class GalleryTest extends DomTestSupport:
   test("sampleFrame emits the last of a burst on the next frame") {
     val m = mount(story("rx-time/frame").render())
     settle()
-      .flatMap { _ =>
-        waitMs(100)
-      }
+      .flatMap(_ => waitFrame())
       .flatMap { _ =>
         press(m, "3 updates at once")
-        waitMs(200)
+        waitFrame()
       }
       .map { _ =>
         marbles(m, "n", "next") shouldBe Seq("0", "1", "2", "3")
