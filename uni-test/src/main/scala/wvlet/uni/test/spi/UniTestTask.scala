@@ -323,7 +323,7 @@ class UniTestTask(
                         // Only the tests this container registered, not the unselected ones
                         .drop(beforeCount)
                         .foreach { t =>
-                          if config.includesNested(t.fullName) then
+                          if config.includesNested(t.levels) then
                             testQueue.enqueue(t)
                         }
 

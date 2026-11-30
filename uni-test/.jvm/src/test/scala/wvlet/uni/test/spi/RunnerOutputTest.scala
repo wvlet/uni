@@ -83,13 +83,17 @@ class RunnerOutputTest extends UniTest:
     (log < failure) shouldBe true
   }
 
-  private def passedTests(args: String*): Seq[String] = runFixture(classOf[NestedFixture], args*)
+  private def passedTests(args: String*): Seq[String] = passedTests(classOf[NestedFixture], args*)
+
+  private def passedTests(cls: Class[?], args: String*): Seq[String] = runFixture(cls, args*)
     .filter(_.startsWith("  + "))
     .map(_.drop(4).replaceAll(" \\(.*", ""))
 
   test("a name pattern selects top-level tests with their nested tests") {
     passedTests("ou*er") shouldBe Seq("outer / inner 1", "outer / inner 2")
     passedTests("another") shouldBe Seq("another")
+    // A pattern without ` / ` selects top-level tests only
+    passedTests("outer / inner 1", "inner 2") shouldBe Seq("outer / inner 1")
     passedTests("another", "inner 2", "outer / inner 2") shouldBe Seq("another", "outer / inner 2")
   }
 
@@ -97,6 +101,14 @@ class RunnerOutputTest extends UniTest:
     passedTests("outer / *2") shouldBe Seq("outer / inner 2")
     val lines = runFixture(classOf[NestedFixture], "outer / typo")
     lines.exists(_.startsWith("No tests found in")) shouldBe true
+  }
+
+  test("patterns reach three levels of nested tests") {
+    def run(args: String*) = passedTests(classOf[DeepFixture], args*)
+    run() shouldBe Seq("inner", "outer / inner / leaf", "outer / inner / other")
+    run("outer") shouldBe Seq("outer / inner / leaf", "outer / inner / other")
+    run("outer / inner") shouldBe Seq("outer / inner / leaf", "outer / inner / other")
+    run("outer / inner / leaf") shouldBe Seq("outer / inner / leaf")
   }
 
   test("-t: selecting a parent leaves the other top-level tests out") {
@@ -173,5 +185,21 @@ class NestedFixture extends UniTest:
   }
 
   test("another") {
+    3 shouldBe 3
+  }
+
+class DeepFixture extends UniTest:
+  test("outer") {
+    test("inner") {
+      test("leaf") {
+        1 shouldBe 1
+      }
+      test("other") {
+        2 shouldBe 2
+      }
+    }
+  }
+
+  test("inner") {
     3 shouldBe 3
   }

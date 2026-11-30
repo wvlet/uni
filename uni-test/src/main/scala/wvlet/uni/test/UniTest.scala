@@ -34,11 +34,12 @@ case class TestDef(
   /**
     * Full test name including parent context
     */
-  def fullName: String =
-    if parent.isEmpty then
-      name
-    else
-      (parent.reverse :+ name).mkString(" / ")
+  def fullName: String = levels.mkString(" / ")
+
+  /**
+    * Names from the top-level test down to this test
+    */
+  private[test] def levels: List[String] = parent.reverse :+ name
 
 /**
   * Main trait for writing tests with UniTest.
@@ -275,11 +276,11 @@ trait UniTest
   private[test] def registeredTests: Seq[TestDef] = _tests.toSeq
 
   /**
-    * Run a test body with the given context. Used internally for nested test support.
+    * Run the body of a test. The tests it registers get this test and all its parents as context.
     */
-  private[test] def runWithContext(testName: String)(body: => Any): Any =
+  private[test] def runWithContext(testDef: TestDef)(body: => Any): Any =
     val previousContext = _context
-    _context = testName :: _context
+    _context = testDef.name :: testDef.parent
     try body
     finally _context = previousContext
 
@@ -306,7 +307,7 @@ trait UniTest
       // Body runs synchronously (registers nested tests as side effects).
       // Only the return value may be a Future or Rx.
       val (result, unrunFuzzTarget) = trackFuzzTargets {
-        runWithContext(testDef.name) {
+        runWithContext(testDef) {
           testDef.body()
         }
       }

@@ -36,14 +36,13 @@ private[test] object TestNamePattern:
       }
 
   /**
-    * Whether a test can be selected by the pattern. Levels missing from either side match, so that
-    * the parents of a matching test run, and so do all tests inside it.
+    * Whether a test can be selected by the pattern, given the names from the top-level test down to
+    * it. Levels missing from either side match, so that the parents of a matching test run, and so
+    * do all tests inside it.
     */
-  def matches(pattern: String, fullName: String): Boolean =
-    // The whole name is also compared, since a test name can contain ` / ` itself
-    contains(pattern, fullName) ||
-      levels(pattern).zip(levels(fullName)).forall((p, name) => contains(p, name))
-
-  private def levels(name: String): Array[String] = name.split(levelSeparator)
+  def matches(pattern: String, levels: List[String]): Boolean =
+    // A top-level name can contain ` / ` itself, so it is also compared with the whole pattern
+    levels.headOption.exists(contains(pattern, _)) ||
+      pattern.split(levelSeparator).zip(levels).forall((p, name) => contains(p, name))
 
 end TestNamePattern

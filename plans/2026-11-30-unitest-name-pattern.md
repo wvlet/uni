@@ -22,6 +22,7 @@ Lane: Standard — new command-line behavior. The user approved the feature in t
 - **Nested tests.** ` / ` in a pattern separates levels: `outer / inner` runs `outer`'s body, then only the children matching `inner`. A pattern without ` / ` selects top-level tests, and their children run with them, as today.
   - A selected top-level test without children also runs for `outer / inner`, because its children are unknown until its body runs. It is reported like any test.
 - **Combining.** Several patterns select a test matching any of them. `-t:`, tags, and patterns all have to hold; `-t:` and tags look at top-level tests only, as today. A repeated `-t:` keeps its current behavior (the last one wins).
+- **Ancestry fix.** A test nested three or more levels deep lost its outermost parents in its name, since it is registered after they finished. Tests now keep their full ancestry, so patterns can reach them.
 - **Queue fix.** After a container runs, only the tests it registered are queued. Pattern selection needs this. The JUnit engine queues the same way; that fix is left out.
 - **Warnings.** An unknown argument starting with `-` is reported on stderr, as is a known option missing its value.
   - A word directly after an unknown option is taken as its value and not used as a pattern. Otherwise `-u target/reports` meant for another framework would leave no test selected, and the run would pass.

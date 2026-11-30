@@ -18,9 +18,9 @@ import wvlet.uni.test.spi.TestNamePattern
 
 class TestNamePatternTest extends UniTest:
 
-  private def matches(pattern: String, name: String): Boolean = TestNamePattern.matches(
+  private def matches(pattern: String, levels: String*): Boolean = TestNamePattern.matches(
     pattern,
-    name
+    levels.toList
   )
 
   test("a pattern matches anywhere in the name") {
@@ -39,13 +39,15 @@ class TestNamePatternTest extends UniTest:
 
   test("' / ' separates nesting levels") {
     matches("outer / inner", "outer") shouldBe true
-    matches("outer / inner", "outer / inner 1") shouldBe true
-    matches("outer / inner", "outer / inner 1 / leaf") shouldBe true
-    matches("outer / inner", "outer / other") shouldBe false
+    matches("outer / inner", "outer", "inner 1") shouldBe true
+    matches("outer / inner", "outer", "inner 1", "leaf") shouldBe true
+    matches("outer / inner", "outer", "other") shouldBe false
     matches("outer / inner", "other") shouldBe false
-    matches("outer", "outer / inner") shouldBe true
-    matches("* / in*1", "outer / inner 1") shouldBe true
+    matches("outer", "outer", "inner") shouldBe true
+    matches("* / in*1", "outer", "inner 1") shouldBe true
     matches("read / write", "read / write files") shouldBe true
+    matches("write", "read / write", "leaf") shouldBe true
+    matches("inner", "outer", "inner") shouldBe false
   }
 
   test("plain arguments are patterns, and any of them selects a test") {

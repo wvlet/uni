@@ -48,15 +48,15 @@ case class TestConfig(
   /**
     * Whether a top-level test is selected by `-t:` and the name patterns
     */
-  def includesName(fullName: String): Boolean =
-    testFilter.forall(TestNamePattern.contains(_, fullName)) && includesNested(fullName)
+  def includesName(name: String): Boolean =
+    testFilter.forall(TestNamePattern.contains(_, name)) && includesNested(List(name))
 
   /**
     * Whether a test registered by a selected parent is selected. `-t:` and tags select top-level
     * tests only, so only the name patterns apply.
     */
-  def includesNested(fullName: String): Boolean =
-    namePatterns.isEmpty || namePatterns.exists(TestNamePattern.matches(_, fullName))
+  def includesNested(levels: List[String]): Boolean =
+    namePatterns.isEmpty || namePatterns.exists(TestNamePattern.matches(_, levels))
 
   /**
     * A warning about the options that were not understood, if any
