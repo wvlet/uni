@@ -33,6 +33,9 @@ Claude Code users can install the Uni skill, which teaches the agent idiomatic U
 /plugin install uni@uni
 ```
 
+On the JVM, Uni targets the latest LTS release of the JDK or above (currently JDK 25) to maximize
+the developer experience.
+
 ## Uni and Airframe
 
 Uni is the Scala 3 successor of [Airframe](https://github.com/wvlet/airframe). The two projects have different goals:

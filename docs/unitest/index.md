@@ -28,7 +28,8 @@ This page sets up UniTest, lists [assertions](#assertion-cheat-sheet) and
 
 ## 1. Set up
 
-Add UniTest to an sbt project that uses Scala 3:
+Add UniTest to an sbt project that uses Scala 3 and JDK 25 or later (Uni targets the
+[latest LTS release](../guide/principles#latest-lts-jdk)):
 
 ```scala sbt
 // build.sbt
@@ -304,7 +305,7 @@ simple: **make the `Rx` the last expression of the test**. UniTest runs it, wait
 its first value, and reports the result, with no blocking or `sleep`.
 
 Let's test a real HTTP client. Uni's HTTP client and server are in `uni`, so this step
-needs one more test dependency, and JDK 24 or later on the JVM for the built-in server:
+needs one more test dependency:
 
 ```scala sbt
 libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__" % Test

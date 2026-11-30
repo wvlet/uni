@@ -22,6 +22,19 @@ Every feature is designed to work across:
 
 Platform-specific code is isolated in `.jvm`, `.js`, and `.native` directories.
 
+## Latest LTS JDK
+
+On the JVM, Uni targets the latest LTS release of the JDK or above, currently **JDK 25**, to
+maximize the developer experience. Uni is tested on that release, so it can build on what a
+modern JDK offers instead of carrying extra dependencies for older ones:
+
+- **Virtual threads:** code that blocks stays simple and still scales. The built-in HTTP server
+  runs one virtual thread per connection, with no Netty needed.
+- **Foreign memory:** off-heap buffers larger than 2 GB come from the JDK's own API.
+
+When a new LTS release arrives, Uni moves to it. Scala.js and Scala Native need no JDK at
+run time.
+
 ## Compile-Time Safety
 
 Uni leverages Scala 3's type system for compile-time guarantees:

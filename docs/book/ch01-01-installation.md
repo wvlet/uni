@@ -14,11 +14,11 @@ You need three things:
 
 | Tool | Minimum version | Why |
 |------|-----------------|-----|
-| JDK | 17 | Scala 3 targets modern JVMs. 17 is the LTS floor most of the ecosystem is on. |
+| JDK | 25 | Uni targets the latest LTS release or above, to make the most of a modern JVM. |
 | sbt | 1.9 | The build tool. Anything older may not know about current Scala.js / Native plugins. |
 | Scala 3 | 3.9 or newer | Uni is compiled with Scala 3.9 (the current LTS), and an older compiler cannot read its TASTy. |
 
-A JDK 17+ and sbt 1.9+ will pull the right Scala 3 compiler on demand.
+A JDK 25+ and sbt 1.9+ will pull the right Scala 3 compiler on demand.
 
 ### Installing the JDK and sbt
 
@@ -28,12 +28,13 @@ The single easiest path on any OS is [Coursier](https://get-coursier.io/):
 cs setup
 ```
 
-That command installs a JDK, `sbt`, `scala`, and sets up your `PATH`. If
+That command installs a JDK, `sbt`, `scala`, and sets up your `PATH`. Choose
+JDK 25 with `cs setup --jvm 25` if the default is older. If
 you prefer native package managers:
 
-- **macOS:** `brew install sbt openjdk@21`
+- **macOS:** `brew install sbt openjdk@25`
 - **Linux (Debian/Ubuntu):** install `sbt` from the [official APT
-  repo](https://www.scala-sbt.org/download.html) and `openjdk-21-jdk`
+  repo](https://www.scala-sbt.org/download.html) and `openjdk-25-jdk`
   from your distribution.
 - **Windows:** use [Scoop](https://scoop.sh/) or the
   [sbt MSI installer](https://www.scala-sbt.org/download.html).
@@ -42,7 +43,7 @@ Confirm both tools:
 
 ```bash
 $ java --version
-openjdk 21.0.4 2024-07-16 LTS
+openjdk 25.0.3 LTS
 $ sbt --version
 sbt script version: 1.9.8
 ```
