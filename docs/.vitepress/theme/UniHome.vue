@@ -34,11 +34,16 @@ class GreetingApi(greeter: Greeter) extends LogSupport:
 
 const keywords = new Set([
   'import', 'case', 'class', 'trait', 'object', 'def', 'val', 'var', 'extends', 'with', 'derives',
-  'if', 'then', 'else', 'match', 'new', 'given', 'using', 'enum', 'for', 'yield', 'return'
+  'if', 'then', 'else', 'match', 'new', 'override', 'private', 'given', 'using', 'enum', 'for', 'yield', 'return'
 ])
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** A definition, a call with arguments or a block, or a UniTest assertion written as an operator. */
+function isFunction(name: string, before: string, after: string): boolean {
+  return /\bdef $/.test(before) || /^(\(|\[| \{)/.test(after) || /^should[A-Z]/.test(name)
 }
 
 /** A small Scala/sbt highlighter, run at build time, so the page needs no client-side highlighting. */
@@ -63,7 +68,9 @@ function highlight(code: string): string {
                 ? 'tk-keyword'
                 : ident && /^[A-Z]/.test(ident)
                   ? 'tk-type'
-                  : ''
+                  : ident && isFunction(ident, code.slice(0, m.index), code.slice(m.index! + text.length))
+                    ? 'tk-function'
+                    : ''
     out += cls ? `<span class="${cls}">${escapeHtml(text)}</span>` : escapeHtml(text)
     last = m.index! + text.length
   }
@@ -85,59 +92,108 @@ const platforms = ['JVM', 'Node.js', 'Browser', 'Scala Native']
 type Area = {
   name: string
   link: string
+  /** Plain text with Markdown links, rendered by `linked` */
   description: string
   tags: { text: string; link: string; self?: boolean }[]
 }
 
-// The six areas of the module index, each linking to its main pages. /modules lists every page.
+/** Renders `[text](/path)` as a link. */
+function linked(text: string): string {
+  return escapeHtml(text).replace(
+    /\[([^\]]+)\]\(([^)]+)\)/g,
+    (_, label, path) => `<a href="${withBase(path)}">${label}</a>`
+  )
+}
+
+// The groups of the module index (docs/modules.md), with neighbors merged into nine cards.
+// docs/index.md and docs/guide/index.md list the same groups. /modules lists every page.
 const areas: Area[] = [
   {
     name: 'Core',
-    link: '/core/design',
+    link: '/core/',
     description:
-      'Object wiring with lifecycles, logging with source locations, codecs from one derives Weaver, reactive streams, and retry, caching, and resource handling.',
+      '[Object wiring](/core/design) with lifecycles, [logging](/core/logging) with source locations, [typed errors](/core/result), and [settings](/core/settings) that survive restarts.',
     tags: [
       { text: 'Design', link: '/core/design' },
       { text: 'Logging', link: '/core/logging' },
-      { text: 'JSON & MessagePack', link: '/core/weaver' },
-      { text: 'YAML & Markdown', link: '/text/yaml' },
+      { text: 'Surface', link: '/core/surface' },
+      { text: 'Result', link: '/core/result' },
+      { text: 'SettingStore', link: '/core/settings' },
+      { text: 'Utilities', link: '/core/utilities' }
+    ]
+  },
+  {
+    name: 'Data & Files',
+    link: '/text/',
+    description:
+      'Codecs from one [derives Weaver](/core/weaver), parsers for common [text formats](/text/), and cross-platform [file access](/core/filesystem) and [subprocesses](/core/io#subprocess-execution).',
+    tags: [
+      { text: 'Weaver', link: '/core/weaver' },
+      { text: 'JSON', link: '/core/json' },
+      { text: 'MessagePack', link: '/core/msgpack' },
+      { text: 'YAML', link: '/text/yaml' },
+      { text: 'Markdown', link: '/text/markdown' },
+      { text: 'CSV', link: '/text/csv' },
+      { text: 'Cron', link: '/text/cron' },
+      { text: 'IO', link: '/core/io' },
+      { text: 'FileSystem', link: '/core/filesystem' },
+      { text: 'Canvas', link: '/core/canvas' }
+    ]
+  },
+  {
+    name: 'Rx & Control Flow',
+    link: '/rx/',
+    description:
+      '[Reactive streams](/rx/basics) for async code and UI state, and [control flow](/control/) that keeps a service running: [retries](/control/retry), [caching](/control/cache), and [resource handling](/control/resource).',
+    tags: [
       { text: 'Rx', link: '/rx/' },
-      { text: 'Control flow', link: '/control/' },
-      { text: 'Files & IO', link: '/core/io' }
+      { text: 'Operators', link: '/rx/operators' },
+      { text: 'Events', link: '/rx/events' },
+      { text: 'Concurrency', link: '/rx/concurrency' },
+      { text: 'Fiber', link: '/control/fiber' },
+      { text: 'Retry', link: '/control/retry' },
+      { text: 'Circuit breaker', link: '/control/circuit-breaker' },
+      { text: 'Rate limiter', link: '/control/rate-limiter' },
+      { text: 'Cache', link: '/control/cache' },
+      { text: 'Resource', link: '/control/resource' },
+      { text: 'Background task', link: '/control/background-task' }
     ]
   },
   {
     name: 'HTTP & RPC',
     link: '/http/',
     description:
-      'Sync and async clients with retry, a built-in server on every platform, and RPC services defined as Scala traits with type-safe clients.',
+      '[Sync and async clients](/http/client) with [retry](/http/retry), a [built-in server](/http/server) on every platform, and [RPC services](/http/rpc) defined as Scala traits, with [client generation](/http/rpc#generating-a-client) at build time.',
     tags: [
       { text: 'Client', link: '/http/client' },
       { text: 'Server', link: '/http/server' },
+      { text: 'Router', link: '/http/router' },
       { text: 'RPC', link: '/http/rpc' },
       { text: 'OpenAPI', link: '/http/openapi' },
       { text: 'SSE', link: '/http/sse' },
-      { text: 'WebSocket', link: '/http/websocket' }
+      { text: 'WebSocket', link: '/http/websocket' },
+      { text: 'Telemetry', link: '/http/telemetry' }
     ]
   },
   {
     name: 'Cloud Data',
     link: '/cloud/',
     description:
-      'Read and write Parquet files and Iceberg tables in S3, GCS, and Azure Blob, and read Delta Lake tables, in pure Scala with no Hadoop or cloud SDKs.',
+      'Read and write [Parquet](/cloud/parquet) files and [Iceberg](/cloud/iceberg) tables in [S3, GCS, and Azure Blob](/cloud/storage), and read [Delta Lake](/cloud/delta) tables, in pure Scala with no Hadoop or cloud SDKs.',
     tags: [
       { text: 'Object storage', link: '/cloud/storage' },
       { text: 'Parquet', link: '/cloud/parquet' },
       { text: 'Iceberg', link: '/cloud/iceberg' },
       { text: 'Delta Lake', link: '/cloud/delta' },
-      { text: 'Arrow IPC', link: '/cloud/arrow' }
+      { text: 'Arrow IPC', link: '/cloud/arrow' },
+      { text: 'MPC1', link: '/cloud/plazma' }
     ]
   },
   {
     name: 'AI',
     link: '/ai/',
     description:
-      'Typed Anthropic, OpenAI, and Gemini APIs with converters between vendors, MCP servers built from a Scala trait, and UIs that agents can operate.',
+      'Typed [Anthropic, OpenAI, and Gemini APIs](/ai/) with converters between vendors, [MCP servers](/mcp/) built from a Scala trait, and [UIs that agents can operate](/dom/agents).',
     tags: [
       { text: 'LLM APIs', link: '/ai/' },
       { text: 'MCP servers', link: '/mcp/' },
@@ -148,33 +204,54 @@ const areas: Area[] = [
     name: 'Web UI & CLI',
     link: '/dom/',
     description:
-      'Reactive web UIs and ready-made components on Scala.js, Electron desktop apps, and terminal tools with colors, progress bars, and line editing.',
+      '[Reactive web UIs](/dom/rxelement) and [ready-made components](/dom/ui) on Scala.js, [Electron desktop apps](/http/electron), and [terminal tools](/cli/) with [colors](/cli/tint), [progress bars](/cli/progress), and [line editing](/cli/line-reader).',
     tags: [
-      { text: 'uni-dom', link: '/dom/' },
+      { text: 'uni-dom', link: '/dom/rxelement' },
       { text: 'uni-ui', link: '/dom/ui' },
       { text: 'Gallery', link: '/gallery/index.html', self: true },
+      { text: 'Theming', link: '/dom/theming' },
       { text: 'Electron', link: '/http/electron' },
-      { text: 'CLI', link: '/cli/' }
+      { text: 'CLI', link: '/cli/' },
+      { text: 'Launcher', link: '/cli/launcher' }
     ]
   },
   {
-    name: 'Testing & Build',
+    name: 'Testing',
     link: '/unitest/',
     description:
-      'UniTest with shouldBe-style assertions on all three platforms, and sbt plugins for RPC client generation, browser tests, and cross-building.',
+      '[UniTest](/unitest/), a test framework for the JVM, Scala.js, and Scala Native, with [fixtures](/unitest/fixtures), [async tests](/unitest/async), [property-based testing](/unitest/property), and [fuzzing](/unitest/fuzzing). Add it with [uni-test](/unitest/#_1-set-up).',
     tags: [
-      { text: 'UniTest', link: '/unitest/' },
+      { text: 'Quick Start', link: '/unitest/' },
+      { text: 'Assertions', link: '/unitest/assertions' },
+      { text: 'Organizing', link: '/unitest/organizing' },
+      { text: 'Fixtures', link: '/unitest/fixtures' },
+      { text: 'Async', link: '/unitest/async' },
+      { text: 'Error paths', link: '/unitest/logs' },
+      { text: 'Results', link: '/unitest/results' },
+      { text: 'Property', link: '/unitest/property' },
+      { text: 'Fuzzing', link: '/unitest/fuzzing' },
+      { text: 'DOM', link: '/dom/testing' },
+      { text: 'Running', link: '/unitest/running' }
+    ]
+  },
+  {
+    name: 'Build Tools',
+    link: '/build/sbt-uni',
+    description:
+      'sbt plugins for [restarting your app](/build/sbt-uni#background-fork-run) on every code change, [browser tests](/build/sbt-uni-playwright), [cross-building](/build/sbt-uni-crossproject), and [small javadoc jars](/build/sbt-uni-javadoc).',
+    tags: [
       { text: 'sbt-uni', link: '/build/sbt-uni' },
       { text: 'Playwright', link: '/build/sbt-uni-playwright' },
-      { text: 'Cross-build', link: '/build/sbt-uni-crossproject' }
+      { text: 'Cross-build', link: '/build/sbt-uni-crossproject' },
+      { text: 'Javadoc', link: '/build/sbt-uni-javadoc' }
     ]
   }
 ]
 
 const artifacts = [
-  { name: 'uni', detail: 'Everything above', platforms: 'JVM · JS · Native' },
-  { name: 'uni-test', detail: 'UniTest framework', platforms: 'JVM · JS · Native' },
-  { name: 'uni-netty', detail: 'Optional Netty server backend', platforms: 'JVM' }
+  { name: 'uni', link: '/guide/installation', detail: 'Everything but tests and build tools', platforms: 'JVM · JS · Native' },
+  { name: 'uni-test', link: '/unitest/', detail: 'UniTest framework', platforms: 'JVM · JS · Native' },
+  { name: 'uni-netty', link: '/http/server#tuning-one-backend', detail: 'Optional Netty server backend', platforms: 'JVM' }
 ]
 
 const steps = [
@@ -229,6 +306,114 @@ const uiPoints = [
     body: 'The same code runs in an Electron app with typed RPC to the main process, and UiAgent lets an AI agent read and operate the screen.'
   }
 ]
+
+// Each code is from the Quick Start (docs/unitest/index.md), which docSnippets compiles; keep the two
+// in sync by hand.
+const testPoints = [
+  {
+    title: 'Assertions',
+    tab: 'Assert',
+    link: '/unitest/assertions',
+    body: 'Compare with shouldBe, match patterns with shouldMatch, and catch exceptions with intercept. A failure shows both values and the line.',
+    html: highlight(`import wvlet.uni.test.*
+
+class CodeTest extends UniTest:
+  test("encode an ID") {
+    Code.encode(35) shouldBe "z"
+    Code.encode(36) shouldBe "10"
+  }
+
+  test("reject an invalid code") {
+    val e = intercept[NumberFormatException] {
+      Code.decode("?")
+    }
+    e.getMessage shouldContain "?"
+  }`)
+  },
+  {
+    title: 'Fixtures',
+    tab: 'Fixture',
+    link: '/unitest/fixtures',
+    body: 'Take what a test needs as arguments. UniTest builds them with object wiring and closes AutoCloseable resources, even when a test fails.',
+    html: highlight(`import wvlet.uni.log.LogSupport
+import wvlet.uni.test.*
+
+// Cheap to open, so each test gets its own
+class Connection(db: TestDatabase) extends LogSupport with AutoCloseable:
+  info("open connection")
+  def query(sql: String): Int = 1
+  override def close(): Unit = info("close connection")
+
+class DatabaseTest extends UniTest:
+  addDesign(_.bindSingleton[TestDatabase])   // shared by the suite
+  addTestDesign(_.bindSingleton[Connection]) // new for each test
+
+  test("query") { (conn: Connection) =>
+    conn.query("select 1") shouldBe 1
+  }`)
+  },
+  {
+    title: 'Async tests',
+    tab: 'Async',
+    link: '/unitest/async',
+    body: 'Return an Rx or a Future, and UniTest waits for the result without blocking or sleep. This sample tests an HTTP client on the JVM and Scala Native, and also needs uni in the Test scope.',
+    html: highlight(`import wvlet.uni.http.{Http, HttpAsyncClient, Request}
+import wvlet.uni.test.*
+
+class HttpClientTest extends UniTest:
+  addDesign(
+    _.bindSingleton[TestServer]
+      .bindProvider[TestServer, HttpAsyncClient](server =>
+        Http.client.withBaseUri(server.uri).newAsyncClient
+      )
+  )
+
+  test("send a request") { (client: HttpAsyncClient) =>
+    client.send(Request.get("/hello/Ann")).map { response =>
+      response.contentAsString shouldBe Some("Hello, Ann!")
+    }
+  }`)
+  },
+  {
+    title: 'Property-based testing',
+    tab: 'Property',
+    link: '/unitest/property',
+    body: 'Write a rule that always holds. forAll makes up the inputs and shrinks a failing one to the simplest that still fails.',
+    html: highlight(`import wvlet.uni.test.*
+
+class LargestTest extends UniTest:
+  // UniTest chooses the inputs, and you write a rule that always holds
+  test("the largest number is in the list") {
+    forAll { (numbers: List[Int]) =>
+      if numbers.nonEmpty then
+        numbers shouldContain largest(numbers)
+    }
+  }`)
+  },
+  {
+    title: 'Fuzzing',
+    tab: 'Fuzz',
+    link: '/unitest/fuzzing',
+    body: 'Give a valid sample, and UniTest edits it at random to look for crashes, then cuts a failing input down to the part that matters.',
+    html: highlight(`import wvlet.uni.test.*
+
+class ParsePortTest extends UniTest:
+  test("read the port") {
+    parsePort("localhost:8080") shouldBe Some(8080)
+    parsePort("localhost") shouldBe None
+  }
+
+  test("never throw on any text") {
+    fuzzString("parse-port").withSeeds("localhost:8080") { text =>
+      parsePort(text)
+    }
+  }`)
+  }
+]
+
+const testSbtHtml = highlight(`resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
+libraryDependencies += "org.wvlet.uni" %% "uni-test" % "${theme.value.uniVersion}" % Test
+testFrameworks += new TestFramework("wvlet.uni.test.Framework")`)
 
 const agentDocs = [
   { name: 'llms.txt', detail: 'Page index', href: 'https://wvlet.org/uni/llms.txt' },
@@ -418,18 +603,71 @@ const agentHtml = [
       </div>
     </section>
 
+    <section class="uh-ui">
+      <div class="uh-ui-head">
+        <p class="uh-kicker">UniTest · Testing</p>
+        <h2>From the first assertion <em class="uh-shimmer">to fuzzing</em></h2>
+        <p>
+          One dependency in the Test scope covers assertions, fixtures, async tests,
+          property-based testing, and fuzzing. Your main code does not need Uni, and the same
+          tests run on the JVM, Scala.js, and Scala Native.
+        </p>
+      </div>
+      <div class="uh-ui-body">
+        <div class="uh-ui-text">
+          <ol class="uh-steps">
+            <li v-for="t in testPoints" :key="t.title">
+              <b>→</b>
+              <div>
+                <h3><a :href="withBase(t.link)">{{ t.title }}</a></h3>
+                <p>{{ t.body }}</p>
+              </div>
+            </li>
+          </ol>
+          <div class="uh-ctas">
+            <a class="uh-btn uh-btn-solid" :href="withBase('/unitest/')">UniTest Quick Start →</a>
+            <a class="uh-btn uh-btn-ghost" :href="withBase('/unitest/#assertion-cheat-sheet')">Cheat sheet</a>
+          </div>
+        </div>
+        <div class="uh-ui-visual">
+          <div class="uh-window uh-test-code">
+            <input v-for="(t, i) in testPoints" :id="`uh-test-${i}`" :key="t.tab" type="radio" name="uh-test" :aria-label="t.title" :checked="i === 0" />
+            <div class="uh-bar">
+              <i /><i /><i />
+              <div class="uh-tabs">
+                <label v-for="(t, i) in testPoints" :key="t.tab" :for="`uh-test-${i}`">{{ t.tab }}</label>
+              </div>
+            </div>
+            <div class="uh-test-panels">
+              <pre v-for="t in testPoints" :key="t.tab" class="uh-code"><code v-html="t.html" /></pre>
+            </div>
+          </div>
+          <div class="uh-window">
+            <div class="uh-bar">
+              <i /><i /><i />
+              <span class="uh-bar-title">build.sbt</span>
+              <span class="uh-badge">sbt</span>
+            </div>
+            <pre class="uh-code"><code v-html="testSbtHtml" /></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="uh-areas">
       <div class="uh-areas-head">
         <p class="uh-kicker">What's inside</p>
         <h2>Everything an app needs, <em class="uh-shimmer">in one dependency</em></h2>
         <p>
-          Add <code>"org.wvlet.uni" %% "uni"</code> and every area below is available. Each card links to its main pages; <a :href="withBase('/modules')">All Modules</a> lists them all.
+          Add <code>"org.wvlet.uni" %% "uni"</code> and the app modules below are available.
+          Testing and Build Tools are added on their own. Every name links to its page, and
+          <a :href="withBase('/modules')">All Modules</a> lists them in one place.
         </p>
       </div>
       <div class="uh-grid">
         <article v-for="a in areas" :key="a.name" class="uh-card">
           <h3><a :href="withBase(a.link)">{{ a.name }}</a></h3>
-          <p>{{ a.description }}</p>
+          <p v-html="linked(a.description)" />
           <ul class="uh-tags">
             <li v-for="t in a.tags" :key="t.text">
               <a :href="withBase(t.link)" :target="t.self ? '_self' : undefined">{{ t.text }}</a>
@@ -441,7 +679,7 @@ const agentHtml = [
         <span class="uh-kicker">Artifacts</span>
         <ul>
           <li v-for="a in artifacts" :key="a.name">
-            <code>{{ a.name }}</code>
+            <a :href="withBase(a.link)"><code>{{ a.name }}</code></a>
             <span>{{ a.detail }}</span>
             <small>{{ a.platforms }}</small>
           </li>
@@ -875,6 +1113,7 @@ const agentHtml = [
 
 .uh-code .tk-keyword { color: #5ccfe6; }
 .uh-code .tk-type { color: #ffcb6b; }
+.uh-code .tk-function { color: #b5e8f7; }
 .uh-code .tk-string { color: #c3e88d; }
 .uh-code .tk-annotation { color: #c792ea; }
 .uh-code .tk-number { color: #f78c6c; }
@@ -884,7 +1123,8 @@ const agentHtml = [
 .uh-code .tk-level { color: #5ccfe6; }
 
 /* Tabs are CSS-only radio inputs, so the page needs no client state */
-.uh-output > input {
+.uh-output > input,
+.uh-test-code > input {
   position: absolute;
   opacity: 0;
   pointer-events: none;
@@ -1114,6 +1354,42 @@ const agentHtml = [
 }
 
 .uh-ui-shot:hover { transform: translateY(-3px); }
+
+/* One input, tab, and panel per test kind, in the same order. The panels share one grid cell, so
+   the window keeps the height of the tallest one. */
+.uh-test-panels { display: grid; }
+
+.uh-test-panels > .uh-code {
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
+}
+
+.uh-test-code > input:nth-of-type(1):checked ~ .uh-test-panels > :nth-child(1),
+.uh-test-code > input:nth-of-type(2):checked ~ .uh-test-panels > :nth-child(2),
+.uh-test-code > input:nth-of-type(3):checked ~ .uh-test-panels > :nth-child(3),
+.uh-test-code > input:nth-of-type(4):checked ~ .uh-test-panels > :nth-child(4),
+.uh-test-code > input:nth-of-type(5):checked ~ .uh-test-panels > :nth-child(5) {
+  visibility: visible;
+}
+
+.uh-test-code > input:nth-of-type(1):checked ~ .uh-bar label:nth-child(1),
+.uh-test-code > input:nth-of-type(2):checked ~ .uh-bar label:nth-child(2),
+.uh-test-code > input:nth-of-type(3):checked ~ .uh-bar label:nth-child(3),
+.uh-test-code > input:nth-of-type(4):checked ~ .uh-bar label:nth-child(4),
+.uh-test-code > input:nth-of-type(5):checked ~ .uh-bar label:nth-child(5) {
+  background: hsl(0 0% 100% / 0.08);
+  color: hsl(190 25% 92%);
+}
+
+.uh-test-code > input:nth-of-type(1):focus-visible ~ .uh-bar label:nth-child(1),
+.uh-test-code > input:nth-of-type(2):focus-visible ~ .uh-bar label:nth-child(2),
+.uh-test-code > input:nth-of-type(3):focus-visible ~ .uh-bar label:nth-child(3),
+.uh-test-code > input:nth-of-type(4):focus-visible ~ .uh-bar label:nth-child(4),
+.uh-test-code > input:nth-of-type(5):focus-visible ~ .uh-bar label:nth-child(5) {
+  outline: 2px solid hsl(186 85% 60%);
+  outline-offset: 1px;
+}
 
 /* ---------- Module areas ---------- */
 
@@ -1348,6 +1624,10 @@ const agentHtml = [
   .uh-grid { grid-template-columns: minmax(0, 1fr); }
   .uni-home .uh-code { font-size: 12px; }
   .uh-strip li { font-size: 17px; }
+  .uh-ui-head h2 em { white-space: normal; }
+  .uh-test-code .uh-bar i { display: none; }
+  .uh-test-code .uh-tabs { flex-wrap: wrap; gap: 2px; margin-left: 0; }
+  .uh-test-code .uh-tabs label { padding: 3px 7px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
