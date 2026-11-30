@@ -1,5 +1,7 @@
 # uni-ui: DOM components in their own artifact, styled by a plain CSS file
 
+> Update (2026-11-30): the components are now part of `uni`'s Scala.js artifact, and `uniUiCss` needs `uniUiCssFile`. See [2026-11-30-uni-ui-in-uni.md](2026-11-30-uni-ui-in-uni.md). The CSS and layering decisions below still hold.
+
 ## Context
 
 Apps built on `uni-dom` keep rebuilding the same desktop UI pieces. `examples/uni-harness` grew its

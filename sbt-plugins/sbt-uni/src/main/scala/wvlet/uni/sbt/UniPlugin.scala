@@ -88,16 +88,16 @@ object UniPlugin extends AutoPlugin:
       "Generate an OpenAPI document from uniOpenAPIRouters (no-op when empty); runs on package"
     )
 
-    // --- uniUiCss: uni-ui's stylesheet, copied out of the uni-ui jar ---
+    // --- uniUiCss: uni-ui's stylesheet, copied out of the uni jar ---
 
     val uniUiCssFile = settingKey[File](
-      "Where uniUiCss copies uni-ui.css (default: <project>/target/uni-ui.css)"
+      "Where uniUiCss copies uni-ui.css (no default: nothing is copied until this is set)"
     )
 
     // Transient (uncached): the copy is a side effect, and must happen again if the file is deleted
     @transient
     val uniUiCss = taskKey[Seq[File]](
-      "Copy uni-ui.css from the uni-ui dependency to uniUiCssFile (no-op without uni-ui); runs on compile"
+      "Copy uni-ui.css from the uni dependency to uniUiCssFile (no-op when that is not set); runs on compile"
     )
 
     // --- uniRestart (background fork-run), ported from sbt-revolver's reStart ---
@@ -290,35 +290,44 @@ object UniPlugin extends AutoPlugin:
   )
 
   /**
-    * uniUiCss copies uni-ui.css out of the uni-ui jar (or, for a `dependsOn`, its resource
-    * directory) on the dependency classpath, so an app's stylesheet can `@import` a file that
-    * always matches the uni-ui version it links. It runs after every compile, which Vite's Scala.js
-    * plugin triggers on `vite dev` and `vite build`.
+    * uniUiCss copies uni-ui.css out of the uni jar (or, for a `dependsOn`, its resource directory)
+    * on the dependency classpath, so an app's stylesheet can `@import` a file that always matches
+    * the uni version it links. Every Scala.js app has the file on its classpath, so the copy
+    * happens only for an app that sets uniUiCssFile. It runs after every compile, which Vite's
+    * Scala.js plugin triggers on `vite dev` and `vite build`.
     */
   private def uniUiCssSettings: Seq[Setting[?]] = Seq(
-    uniUiCssFile := baseDirectory.value / "target" / "uni-ui.css",
-    uniUiCss     :=
+    uniUiCss :=
       Def
         .task {
           given FileConverter = fileConverter.value
           val log             = streams.value.log
-          val out             = uniUiCssFile.value
           val classpath       = (Compile / dependencyClasspath).value.files.map(_.toFile)
-          UniUiCss.find(classpath) match
+          // Where the file went when uniUiCssFile had a default
+          val oldDefault = baseDirectory.value / "target" / "uni-ui.css"
+          uniUiCssFile.?.value match
             case None =>
-              if out.exists() then
+              if oldDefault.exists() then
                 log.warn(
-                  s"${UniUiCss.resourcePath} is no longer on the classpath; ${out} is a stale copy"
+                  s"uniUiCssFile is not set, so ${oldDefault} is no longer updated. Set uniUiCssFile to keep copying uni-ui.css, or delete the file"
                 )
               else
-                log.debug(s"${UniUiCss.resourcePath} is not on the classpath, skipping uniUiCss")
+                log.debug("uniUiCssFile is not set, skipping uniUiCss")
               Seq.empty
-            case Some(css) =>
-              // Rewrite only on change, so Vite's file watcher does not reload the page needlessly
-              if !out.exists() || !java.util.Arrays.equals(IO.readBytes(out), css) then
-                IO.write(out, css)
-                log.info(s"Copied uni-ui.css to ${out}")
-              Seq(out)
+            case Some(out) =>
+              UniUiCss.find(classpath) match
+                case None =>
+                  log.warn(
+                    s"${UniUiCss
+                        .resourcePath} is not on the classpath, so uniUiCss cannot copy it to ${out}. Is uni a Scala.js dependency of this project?"
+                  )
+                  Seq.empty
+                case Some(css) =>
+                  // Rewrite only on change, so Vite's file watcher does not reload the page needlessly
+                  if !out.exists() || !java.util.Arrays.equals(IO.readBytes(out), css) then
+                    IO.write(out, css)
+                    log.info(s"Copied uni-ui.css to ${out}")
+                  Seq(out)
         }
         .triggeredBy(Compile / compile)
         .value

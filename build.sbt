@@ -170,7 +170,7 @@ lazy val jsProjects: Seq[ProjectReference] = Seq(
   core.js,
   uni.js,
   npm,
-  ui,
+  uiTest,
   domTest,
   docSnippetsJS,
   exampleRepl.js,
@@ -234,7 +234,7 @@ lazy val uni = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     buildSettings,
     name        := "uni",
     description :=
-      "Scala 3 utilities for JVM, Scala.js, and Scala Native: object wiring (Design), logging, JSON/MessagePack, object serialization (Weaver), Surface reflection, Rx, HTTP client and router, RPC, OpenAPI, MCP servers, typed LLM vendor APIs (Anthropic, OpenAI, Gemini, Bedrock), Parquet files and datasets (with Delta Lake and Iceberg tables), object storage (S3, GCS, Azure), retry and circuit breaker, CLI tools, and reactive DOM UI and Electron for Scala.js"
+      "Scala 3 utilities for JVM, Scala.js, and Scala Native: object wiring (Design), logging, JSON/MessagePack, object serialization (Weaver), Surface reflection, Rx, HTTP client and router, RPC, OpenAPI, MCP servers, typed LLM vendor APIs (Anthropic, OpenAI, Gemini, Bedrock), Parquet files and datasets (with Delta Lake and Iceberg tables), object storage (S3, GCS, Azure), retry and circuit breaker, CLI tools, and reactive DOM UI, UI components (uni-ui), and Electron for Scala.js"
   )
   .jvmSettings(
     jvmNativeSharedSources,
@@ -292,16 +292,16 @@ lazy val npm = project
   )
   .dependsOn(uni.js % "compile->compile;test->test", test.js % Test)
 
-// uni-ui - Styled components for uni-dom (Scala.js only), themed by a plain CSS file
-lazy val ui = project
-  .in(file("uni-ui"))
+// uni-ui-test - Tests for the uni-ui components (wvlet.uni.ui in uni.js) in headless Chromium
+lazy val uiTest = project
+  .in(file("uni-ui-test"))
   .enablePlugins(ScalaJSPlugin)
   .settings(
     buildSettings,
     jsBuildSettings,
-    name        := "uni-ui",
-    description :=
-      "UI components for uni-dom (Scala.js): buttons, inputs, tabs, foldable panes, splitters, popovers, menus, dialogs, selects, toasts, collections, and a dock, styled by uni-ui.css with light and dark themes",
+    noPublish,
+    name        := "uni-ui-test",
+    description := "Tests for the uni-ui components in a headless browser (Playwright)",
     // Component tests render into a real DOM in headless Chromium, like domTest. Screenshot
     // goldens (VisualTest) live in src/test/screenshots; paths are absolute so they don't depend
     // on the JVM's working directory.
@@ -323,7 +323,8 @@ lazy val ui = project
     Test / sourceGenerators +=
       Def
         .task {
-          val css = (Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css"
+          val css = (uni.js / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" /
+            "uni-ui.css"
           val out = (Test / sourceManaged).value / "wvlet" / "uni" / "ui" / "UniUiCss.scala"
           Def.uncached {
             val text = IO.read(css)
@@ -714,7 +715,7 @@ lazy val exampleHarnessRenderer = project
     Test / jsEnv :=
       Def.uncached(PlaywrightJSEnv(PlaywrightConfig(browserName = "chromium", headless = true)))
   )
-  .dependsOn(exampleHarnessApi, ui, exampleHarnessServer % Test, test.js % Test)
+  .dependsOn(exampleHarnessApi, exampleHarnessServer % Test, test.js % Test)
 
 lazy val gallerySite = taskKey[File]("Stage the ui-gallery page with fastLinkJS under target/site")
 lazy val galleryDocs = taskKey[File](
@@ -765,7 +766,7 @@ lazy val exampleUiGallery = project
         .task {
           Def.uncached(
             CssTokens.generate(
-              (ui / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css",
+              (uni.js / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css",
               (Test / sourceManaged).value,
               "example.gallery"
             )
@@ -807,7 +808,7 @@ lazy val exampleUiGallery = project
         stageGallery(
           (Compile / fastLinkJS / scalaJSLinkerOutputDirectory).value,
           baseDirectory.value / "web",
-          (ui / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css",
+          (uni.js / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css",
           baseDirectory.value / "target" / "site"
         )
       },
@@ -817,7 +818,7 @@ lazy val exampleUiGallery = project
         stageGallery(
           (Compile / fullLinkJS / scalaJSLinkerOutputDirectory).value,
           baseDirectory.value / "web",
-          (ui / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css",
+          (uni.js / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css",
           (ThisBuild / baseDirectory).value / "docs" / "public" / "gallery"
         )
       },
@@ -825,7 +826,7 @@ lazy val exampleUiGallery = project
     Test / jsEnv :=
       Def.uncached(PlaywrightJSEnv(PlaywrightConfig(browserName = "chromium", headless = true)))
   )
-  .dependsOn(ui, test.js % Test)
+  .dependsOn(uni.js, test.js % Test)
 
 // Compile-checks the `scala` code fences of Markdown files in place (see project/MarkdownSnippets.scala
 // for the fence modifiers). Free names in snippets resolve to hand-written stubs under
@@ -871,7 +872,7 @@ lazy val docSnippets = project
   .dependsOn(uni.jvm, netty, test.jvm % Test)
 
 // The Scala.js counterpart of docSnippets: compile-checks the snippets of the UI pages (uni-dom and
-// uni-ui) against uni.js and uni-ui. Stubs live in docs/snippets-js/src/test/scala. Snippets are
+// uni-ui) against uni.js. Stubs live in docs/snippets-js/src/test/scala. Snippets are
 // compiled, not run: a `scala test` fence here would need a browser.
 lazy val docSnippetsJS = project
   .in(file("docs/snippets-js"))
@@ -899,7 +900,7 @@ lazy val docSnippetsJS = project
         }
         .taskValue
   )
-  .dependsOn(uni.js, ui, test.js % Test)
+  .dependsOn(uni.js, test.js % Test)
 
 // uni-dom-test - Tests for uni-dom in a real headless browser (Chromium via Playwright)
 lazy val domTest = project

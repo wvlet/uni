@@ -90,8 +90,7 @@ how APIs map between them.
 
 ## What's inside
 
-Everything below comes with the one `uni` dependency, except the uni-ui
-components (`uni-ui`). The groups match the cards on the [home page](/);
+Everything below comes with the one `uni` dependency. The groups match the cards on the [home page](/);
 [All Modules](/modules) lists every page.
 
 #### Core
@@ -133,13 +132,13 @@ components (`uni-ui`). The groups match the cards on the [home page](/);
 |--------|-------------|
 | [LLM APIs](/ai/) | Typed Anthropic, OpenAI, and Gemini (also on Vertex AI and Bedrock) APIs, with converters between vendors |
 | [MCP Servers](/mcp/) | A Scala trait as an MCP server whose methods AI agents call as tools |
-| [UiAgent](/dom/agents) | Let an AI agent read and operate a uni-ui screen (`uni-ui`) |
+| [UiAgent](/dom/agents) | Let an AI agent read and operate a uni-ui screen |
 
 #### Web UI & CLI
 
 | Module | Description |
 |--------|-------------|
-| [Web UI](/dom/) | Reactive browser UIs (Scala.js): RxElement and the HTML DSL in `uni`, ready-made components in `uni-ui` |
+| [Web UI](/dom/) | Reactive browser UIs (Scala.js): RxElement and the HTML DSL in `uni`, ready-made uni-ui components |
 | [Desktop Apps](/http/electron) | Electron apps with a Scala.js renderer and typed RPC to the main process |
 | [CLI](/cli/) | Terminal styling, progress bars, line editing, and command launching |
 

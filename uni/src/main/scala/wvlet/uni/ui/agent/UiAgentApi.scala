@@ -25,8 +25,8 @@ import wvlet.uni.rx.Rx
   * the result through unchanged. Every method returns `Rx`, so a forwarder in another process (an
   * Electron main process calling its renderer) can implement the trait over an async transport.
   *
-  * It lives in uni, not uni-ui, so an Electron main process or a JVM client can use it without
-  * depending on uni-ui; the package is shared with uni-ui's `UiAgent`.
+  * It is in the sources shared by every platform, so a JVM client can use it too. Its
+  * implementation, uni-ui's `UiAgent` in the same package, is Scala.js only.
   */
 trait UiAgentApi:
 

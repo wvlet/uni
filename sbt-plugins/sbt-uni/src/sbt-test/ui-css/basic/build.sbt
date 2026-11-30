@@ -10,7 +10,7 @@ val scala3 = sys
 
 ThisBuild / scalaVersion := scala3
 
-// Stands in for the uni-ui artifact: a module holding the stylesheet at the same resource path
+// Stands in for the uni artifact: a module holding the stylesheet at the same resource path
 lazy val ui = project.in(file("ui"))
 
 // Takes uni-ui.css from a dependsOn, and writes it where its web assets live
@@ -20,10 +20,17 @@ lazy val app = project
   .settings(uniUiCssFile := baseDirectory.value / "web" / "uni-ui.css")
   .dependsOn(ui)
 
-// Uses sbt-uni without uni-ui: nothing is copied
+// Has the stylesheet on its classpath, but does not set uniUiCssFile: nothing is copied
 lazy val plain = project
   .in(file("plain"))
   .enablePlugins(UniPlugin)
+  .dependsOn(ui)
+
+// Sets uniUiCssFile without the stylesheet on its classpath: warns, and nothing is copied
+lazy val noCss = project
+  .in(file("no-css"))
+  .enablePlugins(UniPlugin)
+  .settings(uniUiCssFile := baseDirectory.value / "uni-ui.css")
 
 lazy val checkCss = taskKey[Unit]("Check the copied uni-ui.css")
 

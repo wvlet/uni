@@ -13,6 +13,10 @@ $ delete app/web/uni-ui.css
 > app/uniUiCss
 $ exists app/web/uni-ui.css
 
-# A project without uni-ui on its classpath copies nothing
+# A project that does not set uniUiCssFile copies nothing
 > plain/compile
 -$ exists plain/target/uni-ui.css
+
+# A project without the stylesheet on its classpath copies nothing
+> noCss/compile
+-$ exists no-css/uni-ui.css

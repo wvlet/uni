@@ -10,7 +10,7 @@ Uni builds browser UIs in Scala.js with two modules:
   plain Scala classes, the HTML/SVG DSL is type-checked, and any [`Rx`](../rx/) value embedded in
   the markup re-renders the affected DOM in place when it changes — no virtual DOM, no separate
   template language.
-- **uni-ui** (`wvlet.uni.ui`), in the `uni-ui` artifact: ready-made components built on uni-dom —
+- **uni-ui** (`wvlet.uni.ui`), also in the `uni` artifact: ready-made components built on uni-dom —
   buttons, text fields, tabs, foldable side panes, splitters, overlays, virtualized lists, trees,
   tables, and a dock. A plain CSS file, `uni-ui.css`, styles them with light and dark themes.
 
@@ -28,14 +28,19 @@ The gallery's [Get started](/gallery/index.html#/start){target="_self"} page has
 one page: the build files, the stylesheet, the imports, a first app shown live, and how to run it.
 :::
 
-Add the artifacts to a Scala.js project. `uni` brings uni-dom; add `uni-ui` for the components:
+Add `uni` to a Scala.js project. It brings uni-dom and the uni-ui components; the Scala.js linker
+drops the ones your app doesn't use:
 
 ```scala sbt
-libraryDependencies ++= Seq(
-  "org.wvlet.uni" %% "uni"    % "<version>",
-  "org.wvlet.uni" %% "uni-ui" % "<version>"
-)
+libraryDependencies += "org.wvlet.uni" %% "uni" % "<version>"
 ```
+
+::: warning Upgrading from the `uni-ui` artifact
+The components used to be in an artifact of their own. Remove `uni-ui` from `libraryDependencies`:
+an old `uni-ui` jar next to a newer `uni` puts two copies of the same classes on the classpath.
+Upgrade sbt-uni too, and set `uniUiCssFile` if your build relied on its old default,
+`target/uni-ui.css`. Imports, CSS class names, and `--uni-*` variables are unchanged.
+:::
 
 Every example in these pages assumes these imports. The `given` import enables embedding
 `String`, `Int`, `Rx`, `Seq`, and `Option` directly as children/attribute values;
@@ -54,7 +59,7 @@ import scala.language.implicitConversions
 
 Load `uni-ui.css` once. It ships in the jar at `wvlet/uni/ui/uni-ui.css`. The
 [sbt-uni plugin](../build/sbt-uni#uni-ui-stylesheet) copies it out of the jar on every compile, so
-the file always matches the uni-ui version your app links:
+the file always matches the Uni version your app links:
 
 ```scala sbt
 // project/plugins.sbt
