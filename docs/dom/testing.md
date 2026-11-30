@@ -2,7 +2,7 @@
 description: Test Scala.js UI components in a real browser with uni-test's DomTestSupport — mount, query, fireEvent, wait for onMount — and check widgets against WAI-ARIA patterns with checkPattern.
 ---
 
-# Testing
+# DOM Testing
 
 `uni-test` on Scala.js includes a component testing kit in
 `wvlet.uni.dom.testing`: render a component into a real DOM, fire user events,

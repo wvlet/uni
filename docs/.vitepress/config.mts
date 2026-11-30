@@ -120,7 +120,7 @@ const uiSidebar = [
       { text: 'Agents', link: '/dom/agents' },
       { text: 'UI Telemetry', link: '/dom/telemetry' },
       { text: 'Theming', link: '/dom/theming' },
-      { text: 'Testing', link: '/dom/testing' }
+      { text: 'DOM Testing', link: '/dom/testing' }
     ]
   },
   {
