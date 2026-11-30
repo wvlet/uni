@@ -80,13 +80,15 @@ test("network test", Flaky) {
   fetchFromNetwork() shouldBe "expected"
 }
 
-// Or wrap only the code that may throw. A failed assertion in the block still fails the test.
+// Or wrap specific code
 test("partially flaky") {
   val stableResult = computeLocally()
   stableResult shouldBe 42
 
-  val unstableResult = flaky(fetchFromNetwork())
-  unstableResult shouldBe "expected"
+  flaky {
+    val unstableResult = fetchFromNetwork()
+    unstableResult shouldBe "expected"
+  }
 }
 ```
 

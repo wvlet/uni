@@ -69,7 +69,7 @@ For Scala.js and Scala Native on sbt 1.x, use `%%%` (see
 | `pending("reason")` | Mark test as pending |
 | `pendingUntil("reason")` | Pending until condition is fixed |
 | `skip("reason")` | Skip the test (e.g., platform-specific) |
-| `flaky { ... }` | Report an exception thrown in the block as skipped; a failed assertion still fails |
+| `flaky { ... }` | Report a failure in the block as skipped |
 
 For comparisons, use `(x > 5) shouldBe true`. Examples: [Assertions](./assertions),
 [Test Control](./organizing#test-control)
