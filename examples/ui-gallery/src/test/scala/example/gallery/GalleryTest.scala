@@ -23,6 +23,12 @@ class GalleryTest extends DomTestSupport:
     dom.window.setTimeout(() => p.success(()), ms)
     Rx.future(p.future)(using ExecutionContext.parasitic)
 
+  // Frame callbacks run in the order they were requested, so those already waiting run first
+  private def waitFrame(): Rx[Unit] =
+    val p = Promise[Unit]()
+    dom.window.requestAnimationFrame(_ => p.success(()))
+    Rx.future(p.future)(using ExecutionContext.parasitic)
+
   test("every example has a // #region block for its code panel") {
     Pages.stories.filter(_.source.isEmpty).map(_.id) shouldBe Seq.empty
   }
@@ -746,6 +752,56 @@ class GalleryTest extends DomTestSupport:
       .map { _ =>
         marbles(m, "results", "next") shouldBe Seq("hits for ab")
         marbles(m, "cancelled", "next") shouldBe Seq("a")
+      }
+  }
+
+  test("debounce searches once typing stops, and a cleared query cancels the search") {
+    val m = mount(story("rx-async/debounce").render())
+    settle()
+      .flatMap { _ =>
+        val input = m.get("input")
+        fireEvent.input(input, "a")
+        fireEvent.input(input, "ab")
+        waitMs(2300)
+      }
+      .flatMap { _ =>
+        marbles(m, "searches", "next") shouldBe Seq("ab")
+        marbles(m, "results", "next") shouldBe Seq("hits for ab")
+        fireEvent.input(m.get("input"), "abc")
+        waitMs(1000)
+      }
+      .flatMap { _ =>
+        fireEvent.input(m.get("input"), "")
+        waitMs(2300)
+      }
+      .map { _ =>
+        marbles(m, "searches", "next") shouldBe Seq("ab", "abc")
+        marbles(m, "results", "next") shouldBe Seq("hits for ab")
+      }
+  }
+
+  test("changes emits a derived name only when it differs") {
+    val m = mount(story("rx-values/changes").render())
+    settle().map { _ =>
+      press(m, "visits + 1")
+      press(m, "Grace")
+      press(m, "visits + 1")
+      marbles(m, "state.map(_._1)", "next") shouldBe Seq("Ada", "Ada", "Grace", "Grace")
+      marbles(m, "state.map(_._1).changes", "next") shouldBe Seq("Ada", "Grace")
+    }
+  }
+
+  test("sampleFrame emits the last of a burst on the next frame") {
+    val m = mount(story("rx-time/frame").render())
+    settle()
+      .flatMap(_ => waitFrame())
+      .flatMap { _ =>
+        press(m, "3 updates at once")
+        waitFrame()
+      }
+      .map { _ =>
+        marbles(m, "n", "next") shouldBe Seq("0", "1", "2", "3")
+        marbles(m, "n.sampleFrame", "next") shouldBe Seq("0", "3")
       }
   }
 

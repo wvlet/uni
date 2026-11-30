@@ -86,6 +86,31 @@ object RxStories:
   end rxEqual
   // #endregion
 
+  // #region rx-values/changes
+  inline def rxChanges: RxElement =
+    // A name and a number of visits
+    val state = Rx.variable(("Ada", 0))
+    val name  = state.map(_._1)
+
+    div(
+      cls -> "demo-stack",
+      div(
+        cls -> "demo-row",
+        Button("visits + 1").primary.onClick(() => state.update((n, visits) => (n, visits + 1))),
+        Button("Ada").onClick(() => state.update((_, visits) => ("Ada", visits))),
+        Button("Grace").onClick(() => state.update((_, visits) => ("Grace", visits)))
+      ),
+      Timeline(
+        Lane("state", state),
+        // Emits on every change of the state, also when the name stays the same
+        Lane("state.map(_._1)", name),
+        // Skips a name equal to the one before it
+        Lane("state.map(_._1).changes", name.changes)
+      )
+    )
+  end rxChanges
+  // #endregion
+
   // #region rx-time/throttle
   inline def rxThrottle: RxElement =
     val clicks = Rx.variable(0)
@@ -104,6 +129,28 @@ object RxStories:
       )
     )
   end rxThrottle
+  // #endregion
+
+  // #region rx-time/frame
+  inline def rxFrame: RxElement =
+    val n = Rx.variable(0)
+
+    div(
+      cls -> "demo-stack",
+      div(
+        cls -> "demo-row",
+        Button("3 updates at once").primary.onClick(() => (1 to 3).foreach(_ => n.update(_ + 1))),
+        Button("1 update").onClick(() => n.update(_ + 1))
+      ),
+      Timeline(
+        Lane("n", n),
+        // The latest value on the next animation frame, about 16 ms away
+        Lane("n.sampleFrame", n.sampleFrame),
+        // The latest value at the end of each second
+        Lane("n.throttleLast(1000)", n.throttleLast(1000))
+      )
+    )
+  end rxFrame
   // #endregion
 
   // #region rx-time/interval
@@ -171,6 +218,35 @@ object RxStories:
       )
     )
   end rxSwitch
+  // #endregion
+
+  // #region rx-async/debounce
+  inline def rxDebounce: RxElement =
+    val query    = Rx.variable("")
+    val searches = Rx.variable("")
+    val results  = query
+      // Wait until typing stops
+      .debounce(400)
+      .flatMap { q =>
+        if q.isEmpty then
+          // No search, and the one still running is cancelled
+          Rx.empty[String]
+        else
+          searches.forceSet(q)
+          // A fake search that answers after 1.5 s
+          Rx.delay(1500, TimeUnit.MILLISECONDS).map(_ => s"hits for ${q}")
+      }
+
+    div(
+      cls -> "demo-stack",
+      div(cls -> "demo-narrow", Input(query).withLabel("Search").withPlaceholder("Type a word")),
+      Timeline(
+        Lane("query", query),
+        Lane("searches", searches.filter(_.nonEmpty)),
+        Lane("results", results)
+      )
+    )
+  end rxDebounce
   // #endregion
 
   // #region rx-async/future
@@ -556,7 +632,12 @@ object RxStories:
           "rx-values/equal",
           "Equal values don't emit",
           "Press name := name.get: nothing happens. forceSet emits the same value again."
-        )(rxEqual)
+        )(rxEqual),
+        Story(
+          "rx-values/changes",
+          "changes",
+          "Press visits + 1 a few times: the mapped name repeats, and changes emits it only when another name is picked."
+        )(rxChanges)
       ),
       api = Nil,
       topic = true
@@ -571,6 +652,11 @@ object RxStories:
           "throttleFirst, throttleLast, and debounce",
           "Click fast for a few seconds: throttleFirst keeps the first click of each second, throttleLast the latest, and debounce the last one after you stop."
         )(rxThrottle),
+        Story(
+          "rx-time/frame",
+          "sampleFrame",
+          "Press 3 updates at once, drawn side by side: sampleFrame emits only the last one, on the next frame. throttleLast emits it at its next tick."
+        )(rxFrame),
         Story(
           "rx-time/interval",
           "interval and take",
@@ -595,6 +681,11 @@ object RxStories:
           "Cancel the previous request",
           "Type a word quickly: every keystroke but the last is cancelled, and only the last query answers."
         )(rxSwitch),
+        Story(
+          "rx-async/debounce",
+          "Search as you type",
+          "Type a word quickly: one search starts after you stop. Type again before its result arrives, and flatMap cancels it."
+        )(rxDebounce),
         Story(
           "rx-async/future",
           "Rx.future and failures",
