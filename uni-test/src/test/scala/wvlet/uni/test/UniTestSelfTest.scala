@@ -246,6 +246,56 @@ class UniTestSelfTest extends UniTest:
     snippet.get shouldContain "^"
   }
 
+  test("flaky block") {
+    def run(body: => Any): Future[TestResult] = executeTest(TestDef("flaky-block", () => body, Nil))
+
+    test("returns the value of a passing block") {
+      flaky(1 + 1) shouldBe 2
+    }
+
+    test("converts a failed assertion to skipped") {
+      run(flaky(1 shouldBe 2)).map { r =>
+        r shouldMatch { case TestResult.Skipped(_, msg) =>
+          msg shouldContain "[flaky]"
+        }
+      }
+    }
+
+    test("converts fail() to skipped") {
+      run(flaky(fail("unstable"))).map { r =>
+        r shouldMatch { case TestResult.Skipped(_, msg) =>
+          msg shouldContain "[flaky] unstable"
+        }
+      }
+    }
+
+    test("converts other exceptions to skipped") {
+      run(flaky(throw RuntimeException("intentional"))).map { r =>
+        r shouldMatch { case TestResult.Skipped(_, msg) =>
+          msg shouldContain "[flaky] intentional"
+        }
+      }
+    }
+
+    test("keeps skipped, pending, cancelled, and ignored") {
+      for
+        skipped   <- run(flaky(skip("reason")))
+        pended    <- run(flaky(pending("reason")))
+        cancelled <- run(flaky(cancel("reason")))
+        ignored   <- run(flaky(ignore("reason")))
+      yield
+        skipped shouldMatch { case TestResult.Skipped(_, msg) =>
+          msg shouldNotContain "[flaky]"
+        }
+        pended shouldMatch { case TestResult.Pending(_, _) =>
+        }
+        cancelled shouldMatch { case TestResult.Cancelled(_, _) =>
+        }
+        ignored shouldMatch { case TestResult.Ignored(_, _) =>
+        }
+    }
+  }
+
   test("Rx over a pending Future runs its assertions") {
     // Rx.future used to emit an interim OnCompletion while the future was pending, so the test
     // resolved before the value arrived and a failing assertion passed vacuously
