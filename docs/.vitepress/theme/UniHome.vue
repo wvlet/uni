@@ -3,37 +3,27 @@ import { useData, withBase } from 'vitepress'
 
 const { theme } = useData()
 
-// The hero example. It is the same program as the "Example" fence in docs/index.md, which
-// docSnippets compiles; keep the two in sync by hand.
-const heroCode = `import wvlet.uni.design.Design
-import wvlet.uni.http.{Http, HttpMethod}
-import wvlet.uni.http.router.{Endpoint, Router, RouterHandler}
-import wvlet.uni.log.LogSupport
-import wvlet.uni.weaver.Weaver
+// Excerpts of the "Example" fences in docs/index.md, which docSnippets compiles, and the output of
+// running them; keep the two in sync by hand. The agent's wording is an example.
+const apiCode = `enum Status:
+  case Preparing, OutForDelivery, Delivered
 
-case class Greeting(name: String, message: String) derives Weaver
+case class Order(id: String, status: Status)
+  derives Weaver
 
-class Greeter:
-  def greet(name: String): Greeting =
-    Greeting(name, s"Hello, \${name}!")
+trait OrderService:
+  def track(id: String): Order`
 
-class GreetingApi(greeter: Greeter) extends LogSupport:
-  @Endpoint(HttpMethod.GET, "/hello/:name")
-  def hello(name: String): Greeting =
-    info(s"Greeting \${name}")
-    greeter.greet(name)
+const exposeCode = `val router = RPCRouter.of[OrderService](impl)
 
-@main def server =
-  Design.newDesign.build[GreetingApi] { api =>
-    val router = Router.of[GreetingApi]
-    Http.server
-      .withPort(8080)
-      .withRxHandler(RouterHandler.withControllers(router, api))
-      .start(_.awaitTermination())
-  }`
+// RPC over HTTP
+Http.server.withRPCHandler(router)
+
+// Tools for AI agents
+MCP.server.withRouter(router)`
 
 const keywords = new Set([
-  'import', 'case', 'class', 'trait', 'object', 'def', 'val', 'var', 'extends', 'with', 'derives',
+  'package', 'import', 'case', 'class', 'trait', 'object', 'def', 'val', 'var', 'extends', 'with', 'derives',
   'if', 'then', 'else', 'match', 'new', 'override', 'private', 'given', 'using', 'enum', 'for', 'yield', 'return'
 ])
 
@@ -77,12 +67,42 @@ function highlight(code: string): string {
   return out + escapeHtml(code.slice(last))
 }
 
-const heroHtml = highlight(heroCode)
+const apiHtml = highlight(apiCode)
+const exposeHtml = highlight(exposeCode)
+
+const tk = (cls: string, text: string) => `<span class="tk-${cls}">${escapeHtml(text)}</span>`
+
+const apiResults = [
+  {
+    title: 'From Scala',
+    badge: 'generated client',
+    link: '/http/rpc#generating-a-client',
+    html: highlight('orders.track("A-1024")\n// Order("A-1024", Status.OutForDelivery)')
+  },
+  {
+    title: 'Over HTTP',
+    badge: 'RPC',
+    link: '/http/rpc#serving-rpc',
+    html: [
+      tk('type', 'POST') + ' /shop.OrderService/track',
+      tk('string', '{"id":"A-1024","status":"OutForDelivery"}')
+    ].join('\n')
+  },
+  {
+    title: 'From an AI agent',
+    badge: 'MCP · example',
+    link: '/mcp/',
+    html: [
+      tk('prompt', '>') + ' Where is my order A-1024?',
+      tk('string', '●') + ' ' + tk('function', 'track') + '(id: ' + tk('string', '"A-1024"') + ')',
+      'It is out for delivery.'
+    ].join('\n')
+  }
+]
 
 const sbtHtml = highlight(`resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 
-libraryDependencies += "org.wvlet.uni" %% "uni" % "${theme.value.uniVersion}"
-libraryDependencies += "org.wvlet.uni" %% "uni-test" % "${theme.value.uniVersion}" % Test`)
+libraryDependencies += "org.wvlet.uni" %% "uni" % "${theme.value.uniVersion}"`)
 
 const cliHtml = highlight(`//> using repository https://repo.wvlet.org/maven2
 //> using dep org.wvlet.uni::uni:${theme.value.uniVersion}`)
@@ -266,28 +286,8 @@ const steps = [
   {
     title: 'One codebase on three platforms',
     body: 'The same code runs on the JVM, in Node.js or the browser, and as a Scala Native binary.'
-  },
-  {
-    title: 'One set of conventions',
-    body: 'A case class becomes JSON, an RPC payload, and MCP tool arguments through the same <code>Weaver</code> codecs.'
   }
 ]
-
-// From the Hello World section of docs/dom/index.md, which docSnippetsJS compiles
-const uiHtml = highlight(`import wvlet.uni.dom.all.*
-import wvlet.uni.dom.all.given
-import wvlet.uni.rx.Rx
-import wvlet.uni.ui.*
-
-class Greeter extends RxElement:
-  private val name = Rx.variable("")
-  override def render: RxElement =
-    div(
-      Input(name).withLabel("Name").withPlaceholder("Your name"),
-      p(name.map(n => s"Hello, \${if n.isEmpty then "World" else n}!"))
-    )
-
-Greeter().renderTo("app")`)
 
 const uiPoints = [
   {
@@ -314,7 +314,7 @@ const testPoints = [
     title: 'Assertions',
     tab: 'Assert',
     link: '/unitest/assertions',
-    body: 'Compare with shouldBe, match patterns with shouldMatch, and catch exceptions with intercept. A failure shows both values and the line.',
+    body: 'Compare values with shouldBe and shouldMatch.',
     html: highlight(`import wvlet.uni.test.*
 
 class CodeTest extends UniTest:
@@ -334,7 +334,7 @@ class CodeTest extends UniTest:
     title: 'Fixtures',
     tab: 'Fixture',
     link: '/unitest/fixtures',
-    body: 'Take what a test needs as arguments. UniTest builds them with object wiring and closes AutoCloseable resources, even when a test fails.',
+    body: 'Take resources as arguments, and UniTest closes them.',
     html: highlight(`import wvlet.uni.log.LogSupport
 import wvlet.uni.test.*
 
@@ -356,7 +356,7 @@ class DatabaseTest extends UniTest:
     title: 'Async tests',
     tab: 'Async',
     link: '/unitest/async',
-    body: 'Return an Rx or a Future, and UniTest waits for the result without blocking or sleep. This sample tests an HTTP client on the JVM and Scala Native, and also needs uni in the Test scope.',
+    body: 'Return an Rx or a Future. This sample needs uni, on JVM or Native.',
     html: highlight(`import wvlet.uni.http.{Http, HttpAsyncClient, Request}
 import wvlet.uni.test.*
 
@@ -378,7 +378,7 @@ class HttpClientTest extends UniTest:
     title: 'Property-based testing',
     tab: 'Property',
     link: '/unitest/property',
-    body: 'Write a rule that always holds. forAll makes up the inputs and shrinks a failing one to the simplest that still fails.',
+    body: 'Write a rule, and forAll makes up the inputs.',
     html: highlight(`import wvlet.uni.test.*
 
 class LargestTest extends UniTest:
@@ -394,7 +394,7 @@ class LargestTest extends UniTest:
     title: 'Fuzzing',
     tab: 'Fuzz',
     link: '/unitest/fuzzing',
-    body: 'Give a valid sample, and UniTest edits it at random to look for crashes, then cuts a failing input down to the part that matters.',
+    body: 'Give a sample, and UniTest looks for inputs that crash.',
     html: highlight(`import wvlet.uni.test.*
 
 class ParsePortTest extends UniTest:
@@ -466,33 +466,17 @@ const agentHtml = [
 
       <div class="uh-hero-visual">
         <div class="uh-glow" aria-hidden="true" />
-        <div class="uh-window">
-          <div class="uh-bar">
-            <i /><i /><i />
-            <span class="uh-bar-title">Main.scala</span>
-            <span class="uh-badge">scala 3</span>
-          </div>
-          <pre class="uh-code"><code v-html="heroHtml" /></pre>
-        </div>
-        <div class="uh-runs" aria-hidden="true"><span>↓</span> runs on JVM · Node.js · Native</div>
         <div class="uh-window uh-output">
-          <input id="uh-tab-out" type="radio" name="uh-tab" checked />
-          <input id="uh-tab-sbt" type="radio" name="uh-tab" />
-          <input id="uh-tab-cli" type="radio" name="uh-tab" />
+          <input id="uh-tab-sbt" type="radio" name="uh-tab" aria-label="build.sbt" checked />
+          <input id="uh-tab-cli" type="radio" name="uh-tab" aria-label="Scala CLI" />
           <div class="uh-bar">
             <i /><i /><i />
             <div class="uh-tabs">
-              <label for="uh-tab-out" class="uh-t-out">Output</label>
               <label for="uh-tab-sbt" class="uh-t-sbt">build.sbt</label>
               <label for="uh-tab-cli" class="uh-t-cli">Scala CLI</label>
             </div>
           </div>
           <div class="uh-panels">
-            <pre class="uh-code uh-p-out"><code><span class="tk-prompt">$</span> curl localhost:8080/hello/Uni
-<span class="tk-string">{"name":"Uni","message":"Hello, Uni!"}</span>
-
-<span class="tk-comment"># server log</span>
-<span class="tk-level">info</span> [GreetingApi] Greeting Uni  <span class="tk-comment">- (Main.scala:16)</span></code></pre>
             <pre class="uh-code uh-p-sbt"><code v-html="sbtHtml" /></pre>
             <pre class="uh-code uh-p-cli"><code v-html="cliHtml" /></pre>
           </div>
@@ -505,12 +489,6 @@ const agentHtml = [
         <span class="uh-kicker">Runs on</span>
         <ul>
           <li v-for="p in platforms" :key="p">{{ p }}</li>
-        </ul>
-      </div>
-      <div class="uh-strip-group uh-strip-deps">
-        <span class="uh-kicker">Depends on</span>
-        <ul>
-          <li>Scala 3 standard library <small>on the JVM</small></li>
         </ul>
       </div>
     </section>
@@ -559,6 +537,52 @@ const agentHtml = [
 
     <section class="uh-ui">
       <div class="uh-ui-head">
+        <p class="uh-kicker">RPC · MCP</p>
+        <h2>Your Scala trait <em class="uh-shimmer">is the API</em></h2>
+        <p>
+          Scala's types are the schema. From them, Uni derives HTTP endpoints, JSON codecs, a
+          type-checked client, and tools for AI agents.
+        </p>
+      </div>
+      <div class="uh-ui-body uh-api">
+        <div class="uh-ui-visual">
+          <div class="uh-window">
+            <div class="uh-bar">
+              <i /><i /><i />
+              <span class="uh-bar-title">OrderService.scala</span>
+              <span class="uh-badge">your API</span>
+            </div>
+            <pre class="uh-code"><code v-html="apiHtml" /></pre>
+          </div>
+          <div class="uh-window">
+            <div class="uh-bar">
+              <i /><i /><i />
+              <span class="uh-bar-title">Serve it</span>
+              <span class="uh-badge">RPC and MCP</span>
+            </div>
+            <pre class="uh-code"><code v-html="exposeHtml" /></pre>
+          </div>
+        </div>
+        <ul class="uh-api-results">
+          <li v-for="r in apiResults" :key="r.title">
+            <div class="uh-window">
+              <div class="uh-bar">
+                <a class="uh-bar-title" :href="withBase(r.link)">{{ r.title }}</a>
+                <span class="uh-badge">{{ r.badge }}</span>
+              </div>
+              <pre class="uh-code"><code v-html="r.html" /></pre>
+            </div>
+          </li>
+        </ul>
+      </div>
+      <div class="uh-ctas uh-api-ctas">
+        <a class="uh-btn uh-btn-solid" :href="withBase('/http/rpc')">RPC docs →</a>
+        <a class="uh-btn uh-btn-ghost" :href="withBase('/mcp/')">MCP docs</a>
+      </div>
+    </section>
+
+    <section class="uh-ui">
+      <div class="uh-ui-head">
         <p class="uh-kicker">Web UI · Scala.js</p>
         <h2>Reactive UIs in Scala, <em class="uh-shimmer">with the components ready</em></h2>
         <p>
@@ -567,7 +591,7 @@ const agentHtml = [
           a line.
         </p>
       </div>
-      <div class="uh-ui-body">
+      <div class="uh-ui-body uh-ui-row">
         <div class="uh-ui-text">
           <ol class="uh-steps">
             <li v-for="u in uiPoints" :key="u.title">
@@ -591,14 +615,6 @@ const agentHtml = [
               loading="lazy"
             />
           </a>
-          <div class="uh-window">
-            <div class="uh-bar">
-              <i /><i /><i />
-              <span class="uh-bar-title">Greeter.scala</span>
-              <span class="uh-badge">scala.js</span>
-            </div>
-            <pre class="uh-code"><code v-html="uiHtml" /></pre>
-          </div>
         </div>
       </div>
     </section>
@@ -608,9 +624,7 @@ const agentHtml = [
         <p class="uh-kicker">UniTest · Testing</p>
         <h2>From the first assertion <em class="uh-shimmer">to fuzzing</em></h2>
         <p>
-          One dependency in the Test scope covers assertions, fixtures, async tests,
-          property-based testing, and fuzzing. Your main code does not need Uni, and the same
-          tests run on the JVM, Scala.js, and Scala Native.
+          One test dependency, and the same tests run on the JVM, Scala.js, and Scala Native.
         </p>
       </div>
       <div class="uh-ui-body">
@@ -1034,20 +1048,6 @@ const agentHtml = [
   background: radial-gradient(closest-side, var(--uh-glow-1), transparent);
 }
 
-.uh-runs {
-  align-self: center;
-  display: inline-flex;
-  gap: 8px;
-  padding: 4px 12px;
-  border: 1px solid var(--uh-line);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--uh-card) 70%, transparent);
-  color: var(--uh-primary);
-  font: 500 12px var(--uh-mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 /* ---------- Window frame ---------- */
 
 .uh-window {
@@ -1098,11 +1098,15 @@ const agentHtml = [
   margin: 0;
   padding: 16px 18px;
   overflow-x: auto;
+  /* Long code lines still scroll, but without a scrollbar under each window */
+  scrollbar-width: none;
   background: transparent;
-  color: hsl(190 20% 88%);
+  color: hsl(190 14% 72%);
   font: 13px/1.65 var(--uh-mono);
   white-space: pre;
 }
+
+.uni-home .uh-code::-webkit-scrollbar { display: none; }
 
 .uni-home .uh-code code {
   padding: 0;
@@ -1113,14 +1117,13 @@ const agentHtml = [
 
 .uh-code .tk-keyword { color: #5ccfe6; }
 .uh-code .tk-type { color: #ffcb6b; }
-.uh-code .tk-function { color: #b5e8f7; }
+.uh-code .tk-function { color: #fff; }
 .uh-code .tk-string { color: #c3e88d; }
 .uh-code .tk-annotation { color: #c792ea; }
 .uh-code .tk-number { color: #f78c6c; }
 .uh-code .tk-op { color: #89ddff; }
 .uh-code .tk-comment { color: #7c889b; }
 .uh-code .tk-prompt { color: #5ccfe6; }
-.uh-code .tk-level { color: #5ccfe6; }
 
 /* Tabs are CSS-only radio inputs, so the page needs no client state */
 .uh-output > input,
@@ -1147,36 +1150,32 @@ const agentHtml = [
 
 .uh-tabs label:hover { color: hsl(190 20% 85%); }
 
-#uh-tab-out:checked ~ .uh-bar .uh-t-out,
 #uh-tab-sbt:checked ~ .uh-bar .uh-t-sbt,
 #uh-tab-cli:checked ~ .uh-bar .uh-t-cli {
   background: hsl(0 0% 100% / 0.08);
   color: hsl(190 25% 92%);
 }
 
-#uh-tab-out:focus-visible ~ .uh-bar .uh-t-out,
 #uh-tab-sbt:focus-visible ~ .uh-bar .uh-t-sbt,
 #uh-tab-cli:focus-visible ~ .uh-bar .uh-t-cli {
   outline: 2px solid hsl(186 85% 60%);
   outline-offset: 1px;
 }
 
-/* Same height for every tab, so switching does not shift the layout */
-.uh-panels { min-height: 150px; }
+/* The panels share one grid cell, so switching tabs does not shift the layout */
+.uh-panels { display: grid; }
+.uh-panels > .uh-code { grid-area: 1 / 1; min-width: 0; }
 
 /* Wrap long dependency lines instead of hiding their ends */
 .uni-home .uh-panels .uh-code { white-space: pre-wrap; }
 
-.uh-p-sbt,
 .uh-p-cli,
-#uh-tab-sbt:checked ~ .uh-panels .uh-p-out,
-#uh-tab-cli:checked ~ .uh-panels .uh-p-out {
-  display: none;
+#uh-tab-cli:checked ~ .uh-panels .uh-p-sbt {
+  visibility: hidden;
 }
 
-#uh-tab-sbt:checked ~ .uh-panels .uh-p-sbt,
 #uh-tab-cli:checked ~ .uh-panels .uh-p-cli {
-  display: block;
+  visibility: visible;
 }
 
 /* ---------- Platform strip ---------- */
@@ -1202,11 +1201,6 @@ const agentHtml = [
   gap: 12px 24px;
 }
 
-.uh-strip-deps {
-  padding-left: 36px;
-  border-left: 1px solid var(--uh-line);
-}
-
 .uh-strip .uh-kicker { margin: 0; }
 
 .uh-strip ul {
@@ -1224,12 +1218,6 @@ const agentHtml = [
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
-}
-
-.uh-strip small {
-  margin-left: 8px;
-  color: var(--uh-primary);
-  font: 500 12px var(--uh-mono);
 }
 
 /* ---------- Why ---------- */
@@ -1336,6 +1324,51 @@ const agentHtml = [
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   gap: 48px;
   margin-top: 40px;
+}
+
+.uh-ui-row,
+.uh-api {
+  align-items: center;
+}
+
+.uh-api {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 88px;
+}
+
+.uh-api-ctas { margin-top: 40px; }
+
+.uh-api-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.uh-api-results li { position: relative; }
+.uni-home .uh-api-results .uh-bar-title { margin: 0; color: hsl(190 25% 92%); }
+
+/* A line from the trait to each result; the three light up in turn */
+.uh-api-results li::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 10px);
+  width: 68px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to right, transparent, hsl(var(--uh-shine-2)));
+  animation: uh-api-pulse 4.5s ease-in-out infinite backwards;
+}
+
+.uh-api-results li:nth-child(2)::before { animation-delay: 1.5s; }
+.uh-api-results li:nth-child(3)::before { animation-delay: 3s; }
+
+@keyframes uh-api-pulse {
+  0%, 40%, 100% { opacity: 0.3; }
+  15% { opacity: 1; }
 }
 
 .uh-ui-text .uh-steps { margin-top: 0; }
@@ -1610,14 +1643,15 @@ const agentHtml = [
   .uh-hero,
   .uh-why,
   .uh-ui-body,
+  .uh-api,
   .uh-agents {
     grid-template-columns: minmax(0, 1fr);
     gap: 40px;
   }
   .uh-hero { padding-top: 40px; padding-bottom: 64px; }
   .uh-why { padding-top: 72px; }
+  .uh-api-results li::before { display: none; }
   .uh-agents { margin: 24px 16px 0; padding: 24px 16px; }
-  .uh-strip-deps { padding-left: 0; border-left: 0; }
 }
 
 @media (max-width: 640px) {
@@ -1632,7 +1666,8 @@ const agentHtml = [
 
 @media (prefers-reduced-motion: reduce) {
   .uh-aurora span,
-  .uh-shimmer {
+  .uh-shimmer,
+  .uh-api-results li::before {
     animation: none;
   }
 }

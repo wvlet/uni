@@ -49,46 +49,81 @@ libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"
 
 :::
 
-## Example: a JSON endpoint with Design, logging, and Weaver
+## Example: your Scala trait is the API
 
-`Design` builds `GreetingApi` and its `Greeter` through their constructors,
-`derives Weaver` gives `Greeting` its JSON codec, and `Http.server` serves the
-`@Endpoint` methods. The same code runs on the JVM (JDK 24+), Node.js, and
-Scala Native.
+Scala's types are the schema. From them, Uni derives HTTP endpoints, JSON codecs, a
+type-checked client, and tools for AI agents.
+
+Define a service as a Scala trait, in code shared by the server and its clients.
+`derives Weaver` gives `Order` its JSON codec:
 
 ```scala
-import wvlet.uni.design.Design
-import wvlet.uni.http.{Http, HttpMethod}
-import wvlet.uni.http.router.{Endpoint, Router, RouterHandler}
-import wvlet.uni.log.LogSupport
+package shop
+
 import wvlet.uni.weaver.Weaver
 
-case class Greeting(name: String, message: String) derives Weaver
+enum Status:
+  case Preparing, OutForDelivery, Delivered
 
-class Greeter:
-  def greet(name: String): Greeting =
-    Greeting(name, s"Hello, ${name}!")
+case class Order(id: String, status: Status) derives Weaver
 
-class GreetingApi(greeter: Greeter) extends LogSupport:
-  @Endpoint(HttpMethod.GET, "/hello/:name")
-  def hello(name: String): Greeting =
-    info(s"Greeting ${name}")
-    greeter.greet(name)
+trait OrderService:
+  def track(id: String): Order
+```
+
+`RPCRouter` serves every method of the trait, on the JVM, Node.js, and Scala Native:
+
+```scala
+import shop.*
+import wvlet.uni.http.Http
+import wvlet.uni.http.rpc.RPCRouter
+
+class OrderServiceImpl extends OrderService:
+  def track(id: String): Order = Order(id, Status.OutForDelivery)
 
 @main def server =
-  Design.newDesign.build[GreetingApi] { api =>
-    val router = Router.of[GreetingApi]
-    Http.server
-      .withPort(8080)
-      .withRxHandler(RouterHandler.withControllers(router, api))
-      .start(_.awaitTermination())
-  }
+  val router = RPCRouter.of[OrderService](OrderServiceImpl())
+  Http.server
+    .withPort(8080)
+    .withRPCHandler(router)
+    .start(_.awaitTermination())
 ```
 
 ```text
-$ curl localhost:8080/hello/Uni
-{"name":"Uni","message":"Hello, Uni!"}
+$ curl localhost:8080/shop.OrderService/track -d '{"request":{"id":"A-1024"}}'
+{"id":"A-1024","status":"OutForDelivery"}
 ```
+
+The [sbt-uni plugin](/build/sbt-uni) generates a type-safe client from the same trait, with
+`uniHttpClients := Seq("shop.OrderService:rpc")`:
+
+```scala
+import shop.client.OrderServiceClient
+import wvlet.uni.http.Http
+
+val http = Http.client
+  .withBaseUri("http://localhost:8080")
+  .newSyncClient
+val orders = OrderServiceClient.SyncClient(http)
+
+orders.track("A-1024") // Order("A-1024", Status.OutForDelivery)
+```
+
+The same trait is also an [MCP server](/mcp/), whose methods AI agents call as tools:
+
+```scala
+import wvlet.uni.ai.mcp.MCP
+
+@main def mcpServer(): Unit =
+  val router = RPCRouter.of[OrderService](OrderServiceImpl())
+  MCP.server
+    .withName("shop")
+    .withVersion("0.1.0")
+    .withRouter(router)
+    .serveStdio()
+```
+
+See [RPC](/http/rpc) for async clients, errors, and streaming.
 
 ## Why one library?
 
@@ -99,8 +134,6 @@ $ curl localhost:8080/hello/Uni
   released together, so they never disagree on transitive dependencies.
 - **One codebase on three platforms.** The same code runs on the JVM, in Node.js or
   the browser, and as a Scala Native binary.
-- **One set of conventions.** Case classes become JSON, RPC payloads, and MCP
-  tool arguments through the same `Weaver` codecs.
 
 Focused libraries and ecosystems such as sttp, circe, ZIO, and MacWire are good
 choices, and if they already serve you well there is no need to switch. Uni
