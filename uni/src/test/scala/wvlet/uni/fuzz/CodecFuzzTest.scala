@@ -17,7 +17,6 @@ import wvlet.uni.io.FileSystemInit
 import wvlet.uni.io.codec.*
 import wvlet.uni.test.UniTest
 import wvlet.uni.test.check.Gen
-import wvlet.uni.test.fuzz.FuzzConfig
 
 /**
   * Fuzz Uni's decompressors, which read Parquet pages, Avro blocks, and HTTP bodies from anywhere.
@@ -30,7 +29,8 @@ import wvlet.uni.test.fuzz.FuzzConfig
 class CodecFuzzTest extends UniTest:
   FileSystemInit.init()
 
-  override protected def fuzzConfig: FuzzConfig = FuzzConfig()
+  override protected def fuzzConfig = super
+    .fuzzConfig
     .withIterations(
       // The decoders are shared Scala code; Native runs them in a slow debug build
       if isScalaNative then
@@ -48,7 +48,7 @@ class CodecFuzzTest extends UniTest:
   private def decode(target: String, seeds: Seq[Array[Byte]])(
       f: (Array[Byte], Int, Int, Int) => Any
   ): Unit =
-    fuzz(target, fuzzConfig.withSeedBytes(seeds*)) { bytes =>
+    fuzz(target).withSeedBytes(seeds*) { bytes =>
       if bytes.length >= 2 then
         val size = ((bytes(0) & 0xff) << 8) | (bytes(1) & 0xff)
         f(bytes, 2, bytes.length - 2, size)

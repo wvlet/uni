@@ -14,7 +14,6 @@
 package wvlet.uni.http
 
 import wvlet.uni.test.UniTest
-import wvlet.uni.test.fuzz.FuzzConfig
 
 import java.nio.charset.StandardCharsets
 
@@ -25,7 +24,8 @@ import java.nio.charset.StandardCharsets
   */
 class HttpStreamFuzzTest extends UniTest:
 
-  override protected def fuzzConfig: FuzzConfig = FuzzConfig()
+  override protected def fuzzConfig = super
+    .fuzzConfig
     .withIterations(
       if isScalaNative then
         300
@@ -104,7 +104,7 @@ class HttpStreamFuzzTest extends UniTest:
       else
         "websocket-decode"
     test(s"WebSocket frames decode the same for every read size (masked: ${masked})") {
-      fuzz(target, fuzzConfig.withSeedBytes(wsSeeds(masked)*)) { bytes =>
+      fuzz(target).withSeedBytes(wsSeeds(masked)*) { bytes =>
         splitInvariant(bytes)(wsEvents(masked))
       }
     }
@@ -119,19 +119,17 @@ class HttpStreamFuzzTest extends UniTest:
         Left("too large")
 
   test("server-sent events parse the same for every read size") {
-    fuzz(
-      "sse-parse",
-      fuzzConfig
-        .withSeeds(
-          "data: hello\n\n",
-          "id: 1\nevent: update\nretry: 300\ndata: a\ndata: b\r\n\r\n",
-          ": comment\ndata:é😀\n\ndata\n\n",
-          "data: unterminated"
-        )
-        .withDictionary("data:", "id:", "event:", "retry:", ": ", "\n", "\r\n", "\n\n", "é")
-    ) { bytes =>
-      splitInvariant(bytes)(sseEvents)
-    }
+    fuzz("sse-parse")
+      .withSeeds(
+        "data: hello\n\n",
+        "id: 1\nevent: update\nretry: 300\ndata: a\ndata: b\r\n\r\n",
+        ": comment\ndata:é😀\n\ndata\n\n",
+        "data: unterminated"
+      )
+      .withDictionary("data:", "id:", "event:", "retry:", ": ", "\n", "\r\n", "\n\n", "é") {
+        bytes =>
+          splitInvariant(bytes)(sseEvents)
+      }
   }
 
 end HttpStreamFuzzTest

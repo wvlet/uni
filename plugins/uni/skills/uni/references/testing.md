@@ -231,17 +231,17 @@ with a reduced input, the seed, and a crash file under `target/fuzz/`.
 ```scala test
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSONParseException
-import wvlet.uni.test.fuzz.FuzzConfig
 
 test("JSON parser rejects invalid input cleanly") {
-  fuzzString(
-    "json-parse",
-    FuzzConfig()
-      .withSeeds("""{"a":[1,true]}""")
-      .withExpectedCases { case _: JSONParseException => }
-  ) { s => JSON.parseAny(s) }
+  fuzzString("json-parse")
+    .withSeeds("""{"a":[1,true]}""")
+    .withExpectedCases { case _: JSONParseException => } { s => JSON.parseAny(s) }
 }
 ```
+
+Options start from the suite's `fuzzConfig`; share settings with
+`override protected def fuzzConfig = super.fuzzConfig.withIterations(2000)`.
+A target without a code block runs nothing, and fails its test.
 
 For a writer or a round trip, `fuzzGen` fuzzes over the values of a `Gen`
 (the generators of `forAll`). The generator reads its random choices from the
@@ -267,8 +267,8 @@ expected-exception message counts, and a target can report states with
 For trees and ASTs, `Gen.recursive(leaf)(child => branch)` builds finite
 values (at most `size` branches, `maxDepth` deep), and failing trees reduce
 toward leaves under `fuzzGen`. Byte reduction cannot remove a failing
-subtree's ancestors, so pass `fuzzGen(..., shrink = Shrink.tree(children,
-withChildren, local))` to also report a `shrunk value:` (the crash file stays
+subtree's ancestors, so add `.withShrink(Shrink.tree(children,
+withChildren, local))` to `fuzzGen` to also report a `shrunk value:` (the crash file stays
 the reduced bytes). `fuzzString` reduces text by lines, then tokens, then
 bytes. The reducers (`Reduce.text`, `lines`, `tokens`, `bytes`, `shrink` in
 `wvlet.uni.test.fuzz`) are public for reducing a saved failing input.

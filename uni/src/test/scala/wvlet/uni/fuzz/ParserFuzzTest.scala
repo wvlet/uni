@@ -20,7 +20,6 @@ import wvlet.uni.msgpack.spi.JsonByteWriter
 import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.msgpack.spi.MsgPackJson
 import wvlet.uni.test.UniTest
-import wvlet.uni.test.fuzz.FuzzConfig
 
 /**
   * Fuzz Uni's parsers: invalid input must be rejected with the parser's own exception, never an
@@ -29,7 +28,8 @@ import wvlet.uni.test.fuzz.FuzzConfig
   */
 class ParserFuzzTest extends UniTest:
 
-  override protected def fuzzConfig: FuzzConfig = FuzzConfig()
+  override protected def fuzzConfig = super
+    .fuzzConfig
     .withIterations(2000)
     .withCorpusDir("uni/src/test/resources/fuzz")
 
@@ -51,62 +51,39 @@ class ParserFuzzTest extends UniTest:
     )
 
   test("MessagePack unpacker rejects invalid input with MessageException") {
-    fuzz(
-      "msgpack-unpack",
-      fuzzConfig
-        .withSeedBytes(msgpackSeeds*)
-        .withExpectedCases { case _: MessageException =>
-        }
-    ) { bytes =>
-      val u = MessagePack.newUnpacker(bytes)
-      while u.hasNext do
-        u.unpackValue
-    }
+    fuzz("msgpack-unpack")
+      .withSeedBytes(msgpackSeeds*)
+      .withExpectedCases { case _: MessageException =>
+      } { bytes =>
+        val u = MessagePack.newUnpacker(bytes)
+        while u.hasNext do
+          u.unpackValue
+      }
   }
 
   test("MessagePack to JSON conversion rejects invalid input with MessageException") {
-    fuzz(
-      "msgpack-to-json",
-      fuzzConfig
-        .withSeedBytes(msgpackSeeds*)
-        .withExpectedCases { case _: MessageException =>
-        }
-    ) { bytes =>
-      MsgPackJson.toJson(MessagePack.newUnpacker(bytes))
-      JsonByteWriter().toJsonBytes(MessagePack.newUnpacker(bytes))
-    }
+    fuzz("msgpack-to-json")
+      .withSeedBytes(msgpackSeeds*)
+      .withExpectedCases { case _: MessageException =>
+      } { bytes =>
+        MsgPackJson.toJson(MessagePack.newUnpacker(bytes))
+        JsonByteWriter().toJsonBytes(MessagePack.newUnpacker(bytes))
+      }
   }
 
   test("JSON parser rejects invalid input with JSONParseException") {
-    fuzzString(
-      "json-parse",
-      fuzzConfig
-        .withSeeds(
-          """{"a":1,"b":[true,false,null],"c":{"d":"eé\n"}}""",
-          """[1.5e10,-0.0,123456789012345678901234567890,"😀"]""",
-          "\"plain\"",
-          "  [ ]  "
-        )
-        .withDictionary(
-          "{",
-          "}",
-          "[",
-          "]",
-          ":",
-          ",",
-          "\"",
-          "\\u",
-          "true",
-          "false",
-          "null",
-          "1e",
-          "-"
-        )
-        .withExpectedCases { case _: JSONParseException =>
-        }
-    ) { s =>
-      JSON.parseAny(s)
-    }
+    fuzzString("json-parse")
+      .withSeeds(
+        """{"a":1,"b":[true,false,null],"c":{"d":"eé\n"}}""",
+        """[1.5e10,-0.0,123456789012345678901234567890,"😀"]""",
+        "\"plain\"",
+        "  [ ]  "
+      )
+      .withDictionary("{", "}", "[", "]", ":", ",", "\"", "\\u", "true", "false", "null", "1e", "-")
+      .withExpectedCases { case _: JSONParseException =>
+      } { s =>
+        JSON.parseAny(s)
+      }
   }
 
 end ParserFuzzTest

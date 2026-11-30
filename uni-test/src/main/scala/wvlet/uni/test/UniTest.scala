@@ -287,27 +287,35 @@ trait UniTest
     * Execute a test, returning Future[TestResult] to support async test bodies on all platforms.
     */
   private[test] def executeTest(testDef: TestDef)(using ExecutionContext): Future[TestResult] =
-    def toTestResult: Try[Any] => Try[TestResult] =
+    def success(unrunFuzzTarget: () => Option[AssertionFailure]): TestResult =
+      unrunFuzzTarget() match
+        case Some(e) =>
+          classifyException(testDef, e)
+        case None =>
+          TestResult.Success(testDef.fullName)
+
+    def toTestResult(unrunFuzzTarget: () => Option[AssertionFailure]): Try[Any] => Try[TestResult] =
       case Success(_) =>
-        Success(TestResult.Success(testDef.fullName))
+        Success(success(unrunFuzzTarget))
       case Failure(e) =>
         Success(classifyException(testDef, e))
 
     try
       // Body runs synchronously (registers nested tests as side effects).
       // Only the return value may be a Future or Rx.
-      val result =
+      val (result, unrunFuzzTarget) = trackFuzzTargets {
         runWithContext(testDef.name) {
           testDef.body()
         }
+      }
       result match
         case f: Future[?] =>
-          f.transform(toTestResult)
+          f.transform(toTestResult(unrunFuzzTarget))
         case rx: RxOps[?] =>
           // Subscribe as a task on the runner's execution context, after the body has returned
-          Future.delegate(RxTestRunner.firstValue(rx)).transform(toTestResult)
+          Future.delegate(RxTestRunner.firstValue(rx)).transform(toTestResult(unrunFuzzTarget))
         case _ =>
-          Future.successful(TestResult.Success(testDef.fullName))
+          Future.successful(success(unrunFuzzTarget))
     catch
       case e: Throwable =>
         Future.successful(classifyException(testDef, e))

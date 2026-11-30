@@ -985,22 +985,22 @@ exception, or a failed assertion in the body, is a bug.
 ```scala
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSONParseException
-import wvlet.uni.test.fuzz.FuzzConfig
 
 class JSONFuzzTest extends UniTest:
   test("JSON parser rejects invalid input cleanly") {
-    fuzzString(
-      "json-parse",
-      FuzzConfig()
-        .withSeeds("""{"a":[1,true,null]}""", "\"text\"")
-        .withDictionary("{", "}", "[", "]", "\"", "\\u", "true", "null")
-        .withCorpusDir("src/test/resources/fuzz")
-        .withExpectedCases { case _: JSONParseException => }
-    ) { s =>
-      JSON.parseAny(s)
-    }
+    fuzzString("json-parse")
+      .withSeeds("""{"a":[1,true,null]}""", "\"text\"")
+      .withDictionary("{", "}", "[", "]", "\"", "\\u", "true", "null")
+      .withCorpusDir("src/test/resources/fuzz")
+      .withExpectedCases { case _: JSONParseException => } { s =>
+        JSON.parseAny(s)
+      }
   }
 ```
+
+The name identifies the target's corpus and crash directories. Chain any
+options after it, and end with the code to fuzz. Nothing runs without that
+code block, so a test that leaves it out fails.
 
 A run has two phases:
 
@@ -1067,8 +1067,8 @@ For a type with an `Arbitrary`, pass `Arbitrary.arbitrary[A]`.
 ### Shrinking trees
 
 Byte reduction cannot remove the ancestors of a failing subtree: dropping
-bytes shifts every later draw, so the subtree changes too. Pass `fuzzGen` a
-`shrink` built with `Shrink.tree`, which tells how to read and replace a
+bytes shifts every later draw, so the subtree changes too. Add
+`.withShrink(...)` with a `Shrink.tree`, which tells how to read and replace a
 node's children, to shrink the reduced value further. For the `Expr` above:
 
 ```scala
@@ -1099,7 +1099,7 @@ def eval(e: Expr): Int =
 
 class ExprFuzzTest extends UniTest:
   test("negation flips the sign") {
-    fuzzGen("expr-eval", expr, shrink = shrinkExpr) { e =>
+    fuzzGen("expr-eval", expr).withShrink(shrinkExpr) { e =>
       eval(Expr.Neg(e)) shouldBe -eval(e)
     }
   }
@@ -1180,10 +1180,19 @@ UNI_FUZZ_SEED=733437378479625 ./sbt "uniJVM/testOnly *FuzzTest"  # replay a fail
 | RNG seed | `withSeed(s)` | `System.nanoTime()` |
 | Ignore `UNI_FUZZ_*` | `noEnvOverrides` | overrides on |
 | Generator size (`fuzzGen`) | `withGenSize(n)` | 32 |
+| Value shrinking (`fuzzGen`) | `withShrink(shrink)` / `noShrink` | none |
 | Slow-input limit | `withSlowInputMillis(ms)` / `noSlowInputMillis` | none |
 | Feature guidance | `withFeatureGuidance` / `noFeatureGuidance` | on |
 
-Override `fuzzConfig` on the test class to share settings across targets.
+Override `fuzzConfig` on the test class to share settings across targets. Each
+target starts from it and adds its own options:
+
+```scala
+class ParserFuzzTest extends UniTest:
+  override protected def fuzzConfig =
+    super.fuzzConfig.withIterations(2000).withCorpusDir("src/test/resources/fuzz")
+```
+
 There is no code-coverage feedback; features stand in for it.
 
 In the Uni repository, the [Fuzz workflow](https://github.com/wvlet/uni/actions/workflows/fuzz.yml)

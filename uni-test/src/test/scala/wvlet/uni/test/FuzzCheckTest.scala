@@ -15,56 +15,64 @@ package wvlet.uni.test
 
 import java.nio.charset.StandardCharsets
 import scala.collection.mutable.ArrayBuffer
+import scala.concurrent.ExecutionContext
+import scala.concurrent.Future
 import scala.util.Random
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.IOPath
 import wvlet.uni.test.check.Gen
 import wvlet.uni.test.fuzz.ByteMutator
+import wvlet.uni.test.fuzz.Fuzz
 import wvlet.uni.test.fuzz.FuzzConfig
 import wvlet.uni.test.fuzz.Reduce
 
 class FuzzCheckTest extends UniTest:
+  private given ExecutionContext = wvlet.uni.test.compat.executionContext
 
-  private val base = FuzzConfig().withSeed(42L).withCrashDir("target/fuzz-test").noEnvOverrides
+  override protected def fuzzConfig =
+    super.fuzzConfig.withSeed(42L).withCrashDir("target/fuzz-test").noEnvOverrides
 
   private def utf8(s: String): Array[Byte] = s.getBytes(StandardCharsets.UTF_8)
 
   test("replays every seed before mutating") {
     val seen = ArrayBuffer.empty[String]
-    fuzz("replay", base.withIterations(0).withSeeds("a", "bc")) { bytes =>
-      seen += String(bytes, StandardCharsets.UTF_8)
-    }
+    fuzz("replay")
+      .withIterations(0)
+      .withSeeds("a", "bc") { bytes =>
+        seen += String(bytes, StandardCharsets.UTF_8)
+      }
     seen.toSeq shouldBe Seq("a", "bc")
   }
 
   test("runs the configured number of mutated inputs") {
     var count = 0
-    fuzz("count", base.withIterations(200).withSeeds("seed")) { _ =>
-      count += 1
-    }
+    fuzz("count")
+      .withIterations(200)
+      .withSeeds("seed") { _ =>
+        count += 1
+      }
     count shouldBe 201
   }
 
   test("accepts expected exceptions as rejections") {
-    fuzz(
-      "expected",
-      base
-        .withIterations(300)
-        .withSeeds("{}")
-        .withExpectedCases { case _: IllegalArgumentException =>
-        }
-    ) { bytes =>
-      if bytes.length != 2 then
-        throw IllegalArgumentException("bad length")
-    }
+    fuzz("expected")
+      .withIterations(300)
+      .withSeeds("{}")
+      .withExpectedCases { case _: IllegalArgumentException =>
+      } { bytes =>
+        if bytes.length != 2 then
+          throw IllegalArgumentException("bad length")
+      }
   }
 
   test("finds a planted bug and reduces the input") {
     val ex = intercept[AssertionFailure] {
-      fuzz("planted", base.withIterations(5000).withSeeds("hello world")) { bytes =>
-        if bytes.contains(0xff.toByte) then
-          throw IllegalStateException("found 0xff")
-      }
+      fuzz("planted")
+        .withIterations(5000)
+        .withSeeds("hello world") { bytes =>
+          if bytes.contains(0xff.toByte) then
+            throw IllegalStateException("found 0xff")
+        }
     }
     val msg = ex.getMessage
     msg shouldContain "Fuzz target planted failed"
@@ -76,9 +84,11 @@ class FuzzCheckTest extends UniTest:
 
   test("reports an assertion failure in the body") {
     val ex = intercept[AssertionFailure] {
-      fuzz("assertion", base.withIterations(0).withSeeds("x")) { bytes =>
-        bytes.length shouldBe 2
-      }
+      fuzz("assertion")
+        .withIterations(0)
+        .withSeeds("x") { bytes =>
+          bytes.length shouldBe 2
+        }
     }
     ex.getMessage shouldContain "Fuzz target assertion failed on input 1"
   }
@@ -87,9 +97,11 @@ class FuzzCheckTest extends UniTest:
     if FileSystem.isBrowser then
       skip("no file system in browsers")
     val ex = intercept[AssertionFailure] {
-      fuzz("saved", base.withIterations(0).withSeeds("boom")) { _ =>
-        throw IllegalStateException("boom")
-      }
+      fuzz("saved")
+        .withIterations(0)
+        .withSeeds("boom") { _ =>
+          throw IllegalStateException("boom")
+        }
     }
     // Every input fails with the same exception, so the reducer drops all bytes.
     val file =
@@ -106,17 +118,21 @@ class FuzzCheckTest extends UniTest:
     FileSystem.createDirectoryIfNotExists(dir)
     FileSystem.writeBytes(dir / "case-1", utf8("from-file"))
     val seen = ArrayBuffer.empty[String]
-    fuzz("files", base.withIterations(0).withCorpusDir("target/fuzz-test-corpus")) { bytes =>
-      seen += String(bytes, StandardCharsets.UTF_8)
-    }
+    fuzz("files")
+      .withIterations(0)
+      .withCorpusDir("target/fuzz-test-corpus") { bytes =>
+        seen += String(bytes, StandardCharsets.UTF_8)
+      }
     seen.toSeq shouldBe Seq("from-file")
   }
 
   test("fuzzString decodes inputs as UTF-8") {
     val seen = ArrayBuffer.empty[String]
-    fuzzString("string", base.withIterations(0).withSeeds("こんにちは")) { s =>
-      seen += s
-    }
+    fuzzString("string")
+      .withIterations(0)
+      .withSeeds("こんにちは") { s =>
+        seen += s
+      }
     seen.toSeq shouldBe Seq("こんにちは")
   }
 
@@ -161,7 +177,7 @@ class FuzzCheckTest extends UniTest:
 
   test("fuzzGen finds a failing value and reports it") {
     val ex = intercept[AssertionFailure] {
-      fuzzGen("gen-sum", Gen.listOf(Gen.chooseNum(0, 1000)), base.withIterations(5000)) { xs =>
+      fuzzGen("gen-sum", Gen.listOf(Gen.chooseNum(0, 1000))).withIterations(5000) { xs =>
         if xs.sum > 1500 then
           throw IllegalStateException("sum too large")
       }
@@ -221,17 +237,19 @@ class FuzzCheckTest extends UniTest:
 
   test("fuzzString reduces by tokens and keeps the text readable") {
     val ex = intercept[AssertionFailure] {
-      fuzzString("text-reduce", base.withIterations(0).withSeeds("select error from t")) { s =>
-        if s.split("[^A-Za-z]+").contains("error") then
-          throw IllegalStateException("found error")
-      }
+      fuzzString("text-reduce")
+        .withIterations(0)
+        .withSeeds("select error from t") { s =>
+          if s.split("[^A-Za-z]+").contains("error") then
+            throw IllegalStateException("found error")
+        }
     }
     ex.getMessage shouldContain "as text: \"error\""
   }
 
   test("fuzzGen explores values without seeds") {
     val seen = scala.collection.mutable.Set.empty[Int]
-    fuzzGen("gen-explore", Gen.chooseNum(0, 1000000), base.withIterations(500)) { x =>
+    fuzzGen("gen-explore", Gen.chooseNum(0, 1000000)).withIterations(500) { x =>
       seen += x
     }
     (seen.size > 100) shouldBe true
@@ -239,7 +257,7 @@ class FuzzCheckTest extends UniTest:
 
   test("fuzzGen skips inputs the generator cannot decode") {
     var count = 0
-    fuzzGen("gen-filter", Gen.chooseNum(0, 10).filter(_ > 100), base.withIterations(5)) { _ =>
+    fuzzGen("gen-filter", Gen.chooseNum(0, 10).filter(_ > 100)).withIterations(5) { _ =>
       count += 1
     }
     count shouldBe 0
@@ -255,13 +273,16 @@ class FuzzCheckTest extends UniTest:
 
   test("fails on an input that is slow twice in a row") {
     val ex = intercept[AssertionFailure] {
-      fuzz("slow", base.withIterations(0).withSeeds("slow!").withSlowInputMillis(5)) { bytes =>
-        if bytes.length >= 4 then
-          val start = System.nanoTime()
-          while System.nanoTime() - start < 15000000L do
-            (
-          )
-      }
+      fuzz("slow")
+        .withIterations(0)
+        .withSeeds("slow!")
+        .withSlowInputMillis(5) { bytes =>
+          if bytes.length >= 4 then
+            val start = System.nanoTime()
+            while System.nanoTime() - start < 15000000L do
+              (
+            )
+        }
     }
     ex.getMessage shouldContain "SlowInput"
     ex.getMessage shouldContain "input (4 bytes, reduced from 5)"
@@ -276,18 +297,18 @@ class FuzzCheckTest extends UniTest:
       throw IllegalStateException("found FUZZ")
 
   test("fuzzFeature guides the search toward deeper states") {
-    val config = base.withSeed(3L).withIterations(50000).withSeeds("abcd")
-    val ex     = intercept[AssertionFailure] {
-      fuzz("guided", config)(magic(reportFeatures = true))
+    def target(name: String) = fuzz(name).withSeed(3L).withIterations(50000).withSeeds("abcd")
+    val ex                   = intercept[AssertionFailure] {
+      target("guided")(magic(reportFeatures = true))
     }
     ex.getMessage shouldContain "found FUZZ"
     ex.getMessage shouldContain "explored: "
     // Without features, the same budget does not find it
-    fuzz("unguided", config.noFeatureGuidance)(magic(reportFeatures = true))
+    target("unguided").noFeatureGuidance(magic(reportFeatures = true))
   }
 
   test("rejection messages guide the search without fuzzFeature calls") {
-    val config = base
+    val target = fuzz("rejections")
       .withSeed(3L)
       .withIterations(50000)
       .withSeeds("abcd")
@@ -295,7 +316,7 @@ class FuzzCheckTest extends UniTest:
       }
     val ex = intercept[AssertionFailure] {
       // A parser of the keyword CAFE whose error names the next expected letter
-      fuzz("rejections", config) { bytes =>
+      target { bytes =>
         val n = bytes.iterator.zip("CAFE".iterator).takeWhile((b, c) => b == c.toByte).size
         if n == 4 then
           throw IllegalStateException("found CAFE")
@@ -308,6 +329,80 @@ class FuzzCheckTest extends UniTest:
 
   test("fuzzFeature outside a fuzz target does nothing") {
     fuzzFeature("ignored")
+  }
+
+  test("options start from the suite's fuzzConfig") {
+    val ex = intercept[AssertionFailure] {
+      fuzz("suite-config")
+        .withIterations(0)
+        .withSeeds("x") { _ =>
+          throw IllegalStateException("x")
+        }
+    }
+    ex.getMessage shouldContain "seed=42"
+    ex.getMessage shouldContain "target/fuzz-test/suite-config"
+  }
+
+  test("options return a new target and leave the original unchanged") {
+    def replayed(target: Fuzz[String]): Seq[String] =
+      val seen = ArrayBuffer.empty[String]
+      target(seen += _)
+      seen.toSeq
+    val one = fuzzString("immutable").withIterations(0).withSeeds("a")
+    val two = one.withSeeds("b")
+    replayed(one) shouldBe Seq("a")
+    replayed(two) shouldBe Seq("a", "b")
+  }
+
+  private def execute(body: => Any): Future[TestResult] = executeTest(
+    TestDef("fuzz-target", () => body)
+  )
+
+  private def shouldReportUnrun(result: Future[TestResult]): Future[Any] = result.map {
+    case TestResult.Failure(_, msg, _) =>
+      msg shouldContain "Fuzz target forgotten never ran"
+    case other =>
+      fail(s"Expected a failure, but got ${other}")
+  }
+
+  test("a target without a code block fails the test") {
+    shouldReportUnrun(execute(fuzz("forgotten").withSeeds("x")))
+  }
+
+  test("a target without a code block fails the test before its last statement") {
+    shouldReportUnrun(
+      execute {
+        fuzzGen("forgotten", Gen.alphaStr).withIterations(1)
+        fuzz("ran").withIterations(0) { _ =>
+        }
+      }
+    )
+  }
+
+  test("a target without a code block fails a test that returns a Future") {
+    shouldReportUnrun(
+      execute {
+        fuzz("forgotten")
+        Future.successful(1)
+      }
+    )
+  }
+
+  test("a target that runs after its Future completes passes") {
+    execute {
+      val target = fuzz("later").withIterations(0)
+      Future(target(_ => ()))
+    }.map(_ shouldBe TestResult.Success("fuzz-target"))
+  }
+
+  test("skipping takes precedence over a target without a code block") {
+    execute {
+      fuzz("forgotten")
+      skip("not here")
+    }.map {
+      _ shouldMatch { case _: TestResult.Skipped =>
+      }
+    }
   }
 
 end FuzzCheckTest
