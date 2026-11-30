@@ -107,7 +107,7 @@ available unless a row says otherwise.
 
 | Page | Description |
 |------|-------------|
-| [Overview](./unitest/) | Cross-platform test framework: quick start and page index |
+| [Quick Start](./unitest/) | Learn UniTest in one page, from the first assertion to fuzzing |
 | [Assertions](./unitest/assertions) | `shouldBe`, `shouldContain`, `shouldMatch`, `intercept`, and the other checks |
 | [Organizing Tests](./unitest/organizing) | Nested tests, skip/pending/flaky, platform detection, and tags |
 | [Fixtures & Lifecycle](./unitest/fixtures) | Test arguments from a Design, hooks, and reusable fixtures |

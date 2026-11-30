@@ -204,3 +204,13 @@ sbt "test -- --exclude-tags flaky"       # skip known-flaky tests
 - `--exclude-tags` drops tests carrying any listed tag, and wins over `--tags`.
 - With no `--tags`, every test is included.
 - Tags apply to top-level tests. Nested tests run with their parent.
+
+## Best Practices
+
+1. **Avoid mocks** - Use real implementations or in-memory versions
+2. **Use Design for wiring** - Bind test objects with `addDesign` / `addTestDesign` and take them as test arguments; share setup through fixture traits that extend `UniTest`. See [Reusable Fixtures](./fixtures#reusable-fixtures)
+3. **Prefer `shouldMatch`** - Use pattern matching for type checks instead of `asInstanceOf`
+4. **One behavior per test** - Keep tests focused on a single behavior
+5. **Descriptive names** - Test names should describe the expected behavior
+6. **Use boolean expressions** - For comparisons: `(x > 5) shouldBe true`
+7. **Capture expected errors** - Wrap code that fails on purpose in `captureLogs` and assert on the warning, instead of lowering log levels. See [Testing Error Paths](./logs)

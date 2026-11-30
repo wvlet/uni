@@ -10,7 +10,7 @@ can't see that from the sidebar ("Testing & Build"), and agents must load the wh
 
 PR 1 — structure, with the existing text moved as is:
 
-- `/unitest/` (overview), `assertions`, `organizing`, `fixtures`, `results`, `logs`, `property`,
+- `/unitest/` (Quick Start), `assertions`, `organizing`, `fixtures`, `results`, `logs`, `property`,
   `fuzzing`, `async` (new text on Future and Rx tests), `running`
 - A UniTest nav item and sidebar, which also links to the browser testing pages. Gallery moves
   under the UI nav item. The Modules nav item is highlighted on `/cloud/` and `/ai/` too.
@@ -19,8 +19,11 @@ PR 1 — structure, with the existing text moved as is:
   (`oldAnchors.ts`); readers of the raw `.md` (installed plugin copies) follow the links.
 - `docSnippets` compiles `docs/unitest/` with stubs per page
 
-PR 2 — presentation, after #1223, which edits the same files: the featured landing page (one
-example per capability) and a UniTest block on the home page.
+- `/unitest/` is a one-page Quick Start to share with someone new to Uni: it tests one plain-Scala
+  program from the first assertion to a fuzz test that finds a bug, and needs only `uni-test`
+- Every sidebar has a pinned link to the top of the documentation
+
+PR 2 — a UniTest block on the home page.
 
 ## Verification
 

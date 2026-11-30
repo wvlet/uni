@@ -44,7 +44,7 @@ const OLD_ANCHORS: Record<string, Record<string, readonly [string, string]>> = {
   },
   'core/unitest': {
     '': ['unitest/', ''],
-    'quick-start': ['unitest/', 'quick-start'],
+    'quick-start': ['unitest/', ''],
     'assertions-in-unitest': ['unitest/assertions', ''],
     'writing-tests': ['unitest/organizing', ''],
     'basic-test-structure': ['unitest/organizing', 'basic-test-structure'],
@@ -93,9 +93,9 @@ const OLD_ANCHORS: Record<string, Record<string, readonly [string, string]>> = {
     'running-tests': ['unitest/running', ''],
     'sbt-commands': ['unitest/running', 'sbt-commands'],
     'test-output': ['unitest/running', 'test-output'],
-    'best-practices': ['unitest/', 'best-practices'],
+    'best-practices': ['unitest/organizing', 'best-practices'],
     'cross-platform-support': ['unitest/', 'cross-platform-support'],
-    package: ['unitest/', 'package']
+    package: ['unitest/', '']
   }
 }
 

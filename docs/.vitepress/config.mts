@@ -143,7 +143,7 @@ const unitestSidebar = [
   {
     text: 'UniTest',
     items: [
-      { text: 'Overview', link: '/unitest/' },
+      { text: 'Quick Start', link: '/unitest/' },
       { text: 'Assertions', link: '/unitest/assertions' },
       { text: 'Organizing Tests', link: '/unitest/organizing' },
       { text: 'Fixtures & Lifecycle', link: '/unitest/fixtures' },
