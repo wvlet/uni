@@ -749,6 +749,58 @@ class GalleryTest extends DomTestSupport:
       }
   }
 
+  test("debounce searches once typing stops, and a cleared query cancels the search") {
+    val m = mount(story("rx-async/debounce").render())
+    settle()
+      .flatMap { _ =>
+        val input = m.get("input")
+        fireEvent.input(input, "a")
+        fireEvent.input(input, "ab")
+        waitMs(1300)
+      }
+      .flatMap { _ =>
+        marbles(m, "searches", "next") shouldBe Seq("ab")
+        marbles(m, "results", "next") shouldBe Seq("hits for ab")
+        fireEvent.input(m.get("input"), "abc")
+        waitMs(500)
+      }
+      .flatMap { _ =>
+        fireEvent.input(m.get("input"), "")
+        waitMs(1300)
+      }
+      .map { _ =>
+        marbles(m, "searches", "next") shouldBe Seq("ab", "abc")
+        marbles(m, "results", "next") shouldBe Seq("hits for ab")
+      }
+  }
+
+  test("changes emits a derived name only when it differs") {
+    val m = mount(story("rx-values/changes").render())
+    settle().map { _ =>
+      press(m, "visits + 1")
+      press(m, "Switch name")
+      press(m, "visits + 1")
+      marbles(m, "state.map(_._1)", "next") shouldBe Seq("Ada", "Ada", "Grace", "Grace")
+      marbles(m, "state.map(_._1).changes", "next") shouldBe Seq("Ada", "Grace")
+    }
+  }
+
+  test("sampleFrame emits the last of a burst on the next frame") {
+    val m = mount(story("rx-time/frame").render())
+    settle()
+      .flatMap { _ =>
+        waitMs(100)
+      }
+      .flatMap { _ =>
+        press(m, "5 updates at once")
+        waitMs(200)
+      }
+      .map { _ =>
+        marbles(m, "n", "next") shouldBe Seq("0", "1", "2", "3", "4", "5")
+        marbles(m, "n.sampleFrame", "next") shouldBe Seq("0", "5")
+      }
+  }
+
   test("a failed Rx.future ends the plain flatMap; recover inside keeps the other going") {
     val m = mount(story("rx-async/future").render())
     settle()

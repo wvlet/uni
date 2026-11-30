@@ -169,6 +169,10 @@ Click the button to see all three on a timeline:
 
 <UiGallery story="rx-time/throttle" embed height="460px" />
 
+With `flatMap`, `debounce` gives search as you type:
+
+<UiGallery story="rx-async/debounce" embed height="400px" />
+
 ### timeout
 
 Fail if no value in time:
@@ -190,6 +194,10 @@ When the source ends, a value still waiting for its frame is emitted first.
 `Rx.everyFrame` emits the frame number (0, 1, 2, ...) on every frame, and
 `Rx.nextFrame` emits `()` once on the next frame. Outside a browser a frame is a
 16 ms timer.
+
+Send a burst of updates to compare it with `throttleLast`:
+
+<UiGallery story="rx-time/frame" embed height="400px" />
 
 ## Testing Time
 
@@ -349,6 +357,10 @@ state.changesBy(_.id)      // compares a key, emits the whole value
 ```
 
 A value is emitted again after a different one: `1, 1, 2, 1` becomes `1, 2, 1`.
+
+Press the buttons to compare a derived name with and without `changes`:
+
+<UiGallery story="rx-values/changes" embed height="460px" />
 
 ### split
 
