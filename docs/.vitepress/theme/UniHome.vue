@@ -83,18 +83,27 @@ function highlight(code: string): string {
   return out + escapeHtml(code.slice(last))
 }
 
-const examplePoints = [
-  { title: 'Define a trait', link: '/http/rpc#defining-an-rpc-service', body: 'It is the API, with no routes to write.' },
-  { title: 'Serve it', link: '/http/rpc#serving-rpc', body: 'Every method becomes an endpoint.' },
-  { title: 'Call it', link: '/http/rpc#generating-a-client', body: 'With a client generated from the same trait.' }
-]
+const mcpCode = `import greeting.*
+import wvlet.uni.ai.mcp.MCP
 
-const exampleWindows = [
-  { title: 'GreetingService.scala', badge: 'shared', html: highlight(serviceCode) },
-  { title: 'Server.scala', badge: 'server', html: highlight(serverCode) }
-]
+@main def mcpServer(): Unit =
+  MCP.server
+    .withName("greeting")
+    .withVersion("0.1.0")
+    .withTools[GreetingService](GreetingServiceImpl())
+    .serveStdio()`
 
-const clientHtml = highlight(clientCode)
+// The two columns of code windows
+const exampleColumns = [
+  [
+    { title: 'GreetingService.scala', badge: 'your API', html: highlight(serviceCode) },
+    { title: 'Server.scala', badge: 'RPC server', html: highlight(serverCode) }
+  ],
+  [
+    { title: 'Client.scala', badge: 'typed client', html: highlight(clientCode) },
+    { title: 'McpServer.scala', badge: 'AI tools', html: highlight(mcpCode) }
+  ]
+]
 
 const sbtHtml = highlight(`resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 
@@ -547,35 +556,27 @@ const agentHtml = [
       </figure>
     </section>
 
-    <section class="uh-example">
-      <div class="uh-ui-visual">
-        <div v-for="w in exampleWindows" :key="w.title" class="uh-window">
-          <div class="uh-bar">
-            <i /><i /><i />
-            <span class="uh-bar-title">{{ w.title }}</span>
-            <span class="uh-badge">{{ w.badge }}</span>
-          </div>
-          <pre class="uh-code"><code v-html="w.html" /></pre>
-        </div>
+    <section class="uh-ui">
+      <div class="uh-ui-head">
+        <p class="uh-kicker">RPC · MCP</p>
+        <h2>Write one Scala trait, <em class="uh-shimmer">connect everything</em></h2>
+        <p>
+          <a :href="withBase('/http/rpc#serving-rpc')">Serve it</a> over HTTP,
+          <a :href="withBase('/http/rpc#generating-a-client')">call it</a> with a generated,
+          type-checked client, and <a :href="withBase('/mcp/')">give it to AI agents</a> as tools.
+          No routes and no schemas to write.
+        </p>
       </div>
-      <div class="uh-example-text">
-        <h3>An RPC service from one trait</h3>
-        <ul class="uh-steps">
-          <li v-for="e in examplePoints" :key="e.title">
-            <b>→</b>
-            <div>
-              <h4><a :href="withBase(e.link)">{{ e.title }}</a></h4>
-              <p>{{ e.body }}</p>
+      <div class="uh-ui-body uh-example-body">
+        <div v-for="(column, i) in exampleColumns" :key="i" class="uh-ui-visual">
+          <div v-for="w in column" :key="w.title" class="uh-window">
+            <div class="uh-bar">
+              <i /><i /><i />
+              <span class="uh-bar-title">{{ w.title }}</span>
+              <span class="uh-badge">{{ w.badge }}</span>
             </div>
-          </li>
-        </ul>
-        <div class="uh-window">
-          <div class="uh-bar">
-            <i /><i /><i />
-            <span class="uh-bar-title">Client.scala</span>
-            <span class="uh-badge">client</span>
+            <pre class="uh-code"><code v-html="w.html" /></pre>
           </div>
-          <pre class="uh-code"><code v-html="clientHtml" /></pre>
         </div>
       </div>
     </section>
@@ -1303,26 +1304,6 @@ const agentHtml = [
   line-height: 1.6;
 }
 
-.uh-example {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-  align-items: center;
-  gap: 56px;
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: 0 clamp(16px, 5vw, 72px) 96px;
-}
-
-.uni-home .uh-example-text h3 { font-size: clamp(24px, 2.4vw, 32px); }
-.uh-example-text .uh-steps { margin: 24px 0; }
-.uni-home .uh-steps h4 {
-  margin: 0;
-  color: var(--uh-ink);
-  font-size: 17px;
-  font-weight: 600;
-}
-.uni-home .uh-steps h4 a { text-decoration: none; }
-
 /* ---------- Web UI ---------- */
 
 .uh-ui {
@@ -1348,6 +1329,8 @@ const agentHtml = [
   gap: 48px;
   margin-top: 40px;
 }
+
+.uh-example-body { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 
 .uh-ui-text .uh-steps { margin-top: 0; }
 .uni-home .uh-ui-text h3 a { text-decoration: none; }
@@ -1623,8 +1606,8 @@ const agentHtml = [
 @media (max-width: 960px) {
   .uh-hero,
   .uh-why,
-  .uh-example,
   .uh-ui-body,
+  .uh-example-body,
   .uh-agents {
     grid-template-columns: minmax(0, 1fr);
     gap: 40px;

@@ -49,7 +49,7 @@ libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"
 
 :::
 
-## Example: an RPC service
+## Example: one trait as a server, a client, and AI tools
 
 Define a service as a Scala trait, in code shared by the server and its clients.
 `derives Weaver` gives `Greeting` its JSON codec:
@@ -96,6 +96,20 @@ val http = Http.client
 val service = GreetingServiceClient.SyncClient(http)
 
 service.hello("Uni") // Greeting("Hello, Uni!")
+```
+
+The same trait is also an [MCP server](/mcp/), whose methods AI agents call as tools:
+
+```scala
+import greeting.*
+import wvlet.uni.ai.mcp.MCP
+
+@main def mcpServer(): Unit =
+  MCP.server
+    .withName("greeting")
+    .withVersion("0.1.0")
+    .withTools[GreetingService](GreetingServiceImpl())
+    .serveStdio()
 ```
 
 See [RPC](/http/rpc) for async clients, errors, and streaming.
