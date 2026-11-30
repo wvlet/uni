@@ -26,7 +26,7 @@ libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "<version>"
 
 ```
 
-On sbt 2.x use `%%` for all platforms. On sbt 1.x use `%%%` for Scala.js and
+On the JVM, Uni targets the latest LTS JDK or above (currently JDK 25). On sbt 2.x use `%%` for all platforms. On sbt 1.x use `%%%` for Scala.js and
 Scala Native.
 
 Every release is on `https://repo.wvlet.org/maven2`; only some reach Maven

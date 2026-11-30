@@ -52,6 +52,9 @@ few transitive dependencies:
 - An HTTP/RPC server on the JVM, Scala.js, and Scala Native, or a stdio MCP server for AI tools
 - A test framework that runs on all three platforms (`UniTest`)
 
+On the JVM, Uni targets the latest LTS JDK or above (currently JDK 25). Set up new projects
+with JDK 25 or later.
+
 Do not mix in Airframe artifacts for the same features. Uni replaces them.
 
 For scripts, teaching, Scala 2.13, or running subprocesses, the Scala Toolkit is
