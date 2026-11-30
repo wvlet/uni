@@ -3,42 +3,20 @@ import { useData, withBase } from 'vitepress'
 
 const { theme } = useData()
 
-// The example below "Why one library". It is the same program as the "Example" fences in
-// docs/index.md, which docSnippets compiles; keep the two in sync by hand.
-const serviceCode = `package greeting
+// Excerpts of the "Example" fences in docs/index.md, which docSnippets compiles, and the output of
+// running them; keep the two in sync by hand. The agent's wording is an example.
+const apiCode = `case class Order(id: String, status: String)
+  derives Weaver
 
-import wvlet.uni.weaver.Weaver
+trait OrderService:
+  def track(id: String): Order`
 
-case class Greeting(message: String) derives Weaver
+const exposeCode = `// RPC over HTTP
+Http.server
+  .withRPCHandler(RPCRouter.of[OrderService](impl))
 
-trait GreetingService:
-  def hello(name: String): Greeting`
-
-const serverCode = `import greeting.*
-import wvlet.uni.http.Http
-import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
-
-class GreetingServiceImpl extends GreetingService:
-  def hello(name: String): Greeting =
-    Greeting(s"Hello, \${name}!")
-
-@main def server =
-  val api    = GreetingServiceImpl()
-  val router = RPCRouter.of[GreetingService](api)
-  Http.server
-    .withPort(8080)
-    .withRxHandler(RPCHandler(router))
-    .start(_.awaitTermination())`
-
-const clientCode = `import greeting.client.GreetingServiceClient
-import wvlet.uni.http.Http
-
-val http = Http.client
-  .withBaseUri("http://localhost:8080")
-  .newSyncClient
-val service = GreetingServiceClient.SyncClient(http)
-
-service.hello("Uni") // Greeting("Hello, Uni!")`
+// Tools for AI agents
+MCP.server.withTools[OrderService](impl)`
 
 const keywords = new Set([
   'package', 'import', 'case', 'class', 'trait', 'object', 'def', 'val', 'var', 'extends', 'with', 'derives',
@@ -85,26 +63,37 @@ function highlight(code: string): string {
   return out + escapeHtml(code.slice(last))
 }
 
-const mcpCode = `import greeting.*
-import wvlet.uni.ai.mcp.MCP
+const apiHtml = highlight(apiCode)
+const exposeHtml = highlight(exposeCode)
 
-@main def mcpServer(): Unit =
-  MCP.server
-    .withName("greeting")
-    .withVersion("0.1.0")
-    .withTools[GreetingService](GreetingServiceImpl())
-    .serveStdio()`
+const tk = (cls: string, text: string) => `<span class="tk-${cls}">${escapeHtml(text)}</span>`
 
-// The two columns of code windows
-const exampleColumns = [
-  [
-    { title: 'GreetingService.scala', badge: 'your API', html: highlight(serviceCode) },
-    { title: 'Server.scala', badge: 'RPC server', html: highlight(serverCode) }
-  ],
-  [
-    { title: 'Client.scala', badge: 'typed client', html: highlight(clientCode) },
-    { title: 'McpServer.scala', badge: 'AI tools', html: highlight(mcpCode) }
-  ]
+const apiResults = [
+  {
+    title: 'From Scala',
+    badge: 'generated client',
+    link: '/http/rpc#generating-a-client',
+    html: highlight('orders.track("A-1024")\n// Order("A-1024", "Out for delivery")')
+  },
+  {
+    title: 'Over HTTP',
+    badge: 'RPC',
+    link: '/http/rpc#serving-rpc',
+    html: [
+      tk('type', 'POST') + ' /shop.OrderService/track',
+      tk('string', '{"id":"A-1024","status":"Out for delivery"}')
+    ].join('\n')
+  },
+  {
+    title: 'From an AI agent',
+    badge: 'MCP · example',
+    link: '/mcp/',
+    html: [
+      tk('prompt', '>') + ' Where is my order A-1024?',
+      tk('string', '●') + ' ' + tk('function', 'track') + '(id: ' + tk('string', '"A-1024"') + ')',
+      'It is out for delivery.'
+    ].join('\n')
+  }
 ]
 
 const sbtHtml = highlight(`resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
@@ -561,25 +550,39 @@ const agentHtml = [
     <section class="uh-ui">
       <div class="uh-ui-head">
         <p class="uh-kicker">RPC · MCP</p>
-        <h2>Write one Scala trait, <em class="uh-shimmer">connect everything</em></h2>
-        <p>
-          <a :href="withBase('/http/rpc#serving-rpc')">Serve it</a> over HTTP,
-          <a :href="withBase('/http/rpc#generating-a-client')">call it</a> with a generated,
-          type-checked client, and <a :href="withBase('/mcp/')">give it to AI agents</a> as tools.
-          No routes and no schemas to write.
-        </p>
+        <h2>Your Scala trait <em class="uh-shimmer">is the API</em></h2>
+        <p>Call it from Scala, over HTTP, or from an AI agent. No routes and no schemas to write.</p>
       </div>
-      <div class="uh-ui-body uh-example-body">
-        <div v-for="(column, i) in exampleColumns" :key="i" class="uh-ui-visual">
-          <div v-for="w in column" :key="w.title" class="uh-window">
+      <div class="uh-ui-body uh-api">
+        <div class="uh-ui-visual">
+          <div class="uh-window">
             <div class="uh-bar">
               <i /><i /><i />
-              <span class="uh-bar-title">{{ w.title }}</span>
-              <span class="uh-badge">{{ w.badge }}</span>
+              <span class="uh-bar-title">OrderService.scala</span>
+              <span class="uh-badge">your API</span>
             </div>
-            <pre class="uh-code"><code v-html="w.html" /></pre>
+            <pre class="uh-code"><code v-html="apiHtml" /></pre>
+          </div>
+          <div class="uh-window">
+            <div class="uh-bar">
+              <i /><i /><i />
+              <span class="uh-bar-title">Serve it</span>
+              <span class="uh-badge">RPC and MCP</span>
+            </div>
+            <pre class="uh-code"><code v-html="exposeHtml" /></pre>
           </div>
         </div>
+        <ul class="uh-api-results">
+          <li v-for="r in apiResults" :key="r.title">
+            <div class="uh-window">
+              <div class="uh-bar">
+                <a class="uh-bar-title" :href="withBase(r.link)">{{ r.title }}</a>
+                <span class="uh-badge">{{ r.badge }}</span>
+              </div>
+              <pre class="uh-code"><code v-html="r.html" /></pre>
+            </div>
+          </li>
+        </ul>
       </div>
     </section>
 
@@ -593,10 +596,33 @@ const agentHtml = [
           a line.
         </p>
       </div>
-      <div class="uh-ui-body">
+      <div class="uh-ui-body uh-ui-row">
         <div class="uh-ui-text">
           <ol class="uh-steps">
-            <li v-for="u in uiPoints" :key="u.title">
+            <li v-for="u in uiPoints.slice(0, 1)" :key="u.title">
+              <b>→</b>
+              <div>
+                <h3><a :href="withBase(u.link)">{{ u.title }}</a></h3>
+                <p>{{ u.body }}</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+        <div class="uh-ui-visual">
+          <div class="uh-window">
+            <div class="uh-bar">
+              <i /><i /><i />
+              <span class="uh-bar-title">Greeter.scala</span>
+              <span class="uh-badge">scala.js</span>
+            </div>
+            <pre class="uh-code"><code v-html="uiHtml" /></pre>
+          </div>
+        </div>
+      </div>
+      <div class="uh-ui-body uh-ui-row">
+        <div class="uh-ui-text">
+          <ol class="uh-steps">
+            <li v-for="u in uiPoints.slice(1)" :key="u.title">
               <b>→</b>
               <div>
                 <h3><a :href="withBase(u.link)">{{ u.title }}</a></h3>
@@ -617,14 +643,6 @@ const agentHtml = [
               loading="lazy"
             />
           </a>
-          <div class="uh-window">
-            <div class="uh-bar">
-              <i /><i /><i />
-              <span class="uh-bar-title">Greeter.scala</span>
-              <span class="uh-badge">scala.js</span>
-            </div>
-            <pre class="uh-code"><code v-html="uiHtml" /></pre>
-          </div>
         </div>
       </div>
     </section>
@@ -1336,7 +1354,46 @@ const agentHtml = [
   margin-top: 40px;
 }
 
-.uh-example-body { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.uh-ui-row { align-items: center; }
+
+.uh-api {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 88px;
+  align-items: center;
+}
+
+.uh-api-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.uh-api-results li { position: relative; }
+.uni-home .uh-api-results .uh-bar-title { margin: 0; color: hsl(190 25% 92%); }
+
+/* A line from the trait to each result; the three light up in turn */
+.uh-api-results li::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 10px);
+  width: 68px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to right, transparent, hsl(var(--uh-shine-2)));
+  animation: uh-api-pulse 4.5s ease-in-out infinite;
+}
+
+.uh-api-results li:nth-child(2)::before { animation-delay: 1.5s; }
+.uh-api-results li:nth-child(3)::before { animation-delay: 3s; }
+
+@keyframes uh-api-pulse {
+  0%, 40%, 100% { opacity: 0.3; }
+  15% { opacity: 1; }
+}
 
 .uh-ui-text .uh-steps { margin-top: 0; }
 .uni-home .uh-ui-text h3 a { text-decoration: none; }
@@ -1610,13 +1667,14 @@ const agentHtml = [
   .uh-hero,
   .uh-why,
   .uh-ui-body,
-  .uh-example-body,
+  .uh-api,
   .uh-agents {
     grid-template-columns: minmax(0, 1fr);
     gap: 40px;
   }
   .uh-hero { padding-top: 40px; padding-bottom: 64px; }
   .uh-why { padding-top: 72px; }
+  .uh-api-results li::before { display: none; }
   .uh-agents { margin: 24px 16px 0; padding: 24px 16px; }
 }
 
@@ -1632,7 +1690,8 @@ const agentHtml = [
 
 @media (prefers-reduced-motion: reduce) {
   .uh-aurora span,
-  .uh-shimmer {
+  .uh-shimmer,
+  .uh-api-results li::before {
     animation: none;
   }
 }

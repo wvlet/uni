@@ -49,68 +49,70 @@ libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"
 
 :::
 
-## Example: one trait as a server, a client, and AI tools
+## Example: your Scala trait is the API
 
 Define a service as a Scala trait, in code shared by the server and its clients.
-`derives Weaver` gives `Greeting` its JSON codec:
+`derives Weaver` gives `Order` its JSON codec:
 
 ```scala
-package greeting
+package shop
 
 import wvlet.uni.weaver.Weaver
 
-case class Greeting(message: String) derives Weaver
+case class Order(id: String, status: String) derives Weaver
 
-trait GreetingService:
-  def hello(name: String): Greeting
+trait OrderService:
+  def track(id: String): Order
 ```
 
 `RPCRouter` serves every method of the trait, on the JVM, Node.js, and Scala Native:
 
 ```scala
-import greeting.*
+import shop.*
 import wvlet.uni.http.Http
-import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
+import wvlet.uni.http.rpc.RPCRouter
 
-class GreetingServiceImpl extends GreetingService:
-  def hello(name: String): Greeting =
-    Greeting(s"Hello, ${name}!")
+class OrderServiceImpl extends OrderService:
+  def track(id: String): Order = Order(id, "Out for delivery")
 
 @main def server =
-  val api    = GreetingServiceImpl()
-  val router = RPCRouter.of[GreetingService](api)
+  val router = RPCRouter.of[OrderService](OrderServiceImpl())
   Http.server
     .withPort(8080)
-    .withRxHandler(RPCHandler(router))
+    .withRPCHandler(router)
     .start(_.awaitTermination())
 ```
 
+```text
+$ curl localhost:8080/shop.OrderService/track -d '{"request":{"id":"A-1024"}}'
+{"id":"A-1024","status":"Out for delivery"}
+```
+
 The [sbt-uni plugin](/build/sbt-uni) generates a type-safe client from the same trait, with
-`uniHttpClients := Seq("greeting.GreetingService:rpc")`:
+`uniHttpClients := Seq("shop.OrderService:rpc")`:
 
 ```scala
-import greeting.client.GreetingServiceClient
+import shop.client.OrderServiceClient
 import wvlet.uni.http.Http
 
 val http = Http.client
   .withBaseUri("http://localhost:8080")
   .newSyncClient
-val service = GreetingServiceClient.SyncClient(http)
+val orders = OrderServiceClient.SyncClient(http)
 
-service.hello("Uni") // Greeting("Hello, Uni!")
+orders.track("A-1024") // Order("A-1024", "Out for delivery")
 ```
 
 The same trait is also an [MCP server](/mcp/), whose methods AI agents call as tools:
 
 ```scala
-import greeting.*
 import wvlet.uni.ai.mcp.MCP
 
 @main def mcpServer(): Unit =
   MCP.server
-    .withName("greeting")
+    .withName("shop")
     .withVersion("0.1.0")
-    .withTools[GreetingService](GreetingServiceImpl())
+    .withTools[OrderService](OrderServiceImpl())
     .serveStdio()
 ```
 
