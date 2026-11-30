@@ -150,6 +150,21 @@ class RxEndOrderTest extends UniTest:
       mapped shouldBe 1
     }
 
+    test(s"${op.name}: cancel the input when the downstream stops at an error") {
+      val time    = RxTimeProvider.manual()
+      val v       = Rx.variable(1)
+      var mapped  = 0
+      val counted = v.map { x =>
+        mapped += 1
+        x
+      }
+      RxRunner().run(op.run(failAtTwo(counted), time))(_ => RxResult.Stop)
+      v := 2
+      mapped shouldBe 2
+      v := 3
+      mapped shouldBe 2
+    }
+
     test(s"${op.name}: pass an error and continue") {
       val time   = RxTimeProvider.manual()
       val v      = Rx.variable(1)

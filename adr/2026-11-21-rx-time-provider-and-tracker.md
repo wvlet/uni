@@ -28,6 +28,8 @@ which is left for a separate decision.
   runs one frame per `advanceFrame()`; a callback requested during a frame goes to the next frame,
   as in rAF.
 - `sampleFrame` flushes its held value before a terminal event, so a UI never loses the last state.
+- `sampleFrame`, `throttleLast`, and `debounce` share `HeldValueEmitter`, which queues events and
+  delivers them one at a time without holding a lock, so an end never overtakes a value (2026-11-30).
 - The system provider uses one shared scheduler thread on the JVM and Native
   (`scheduleWithFixedDelay`, matching the old `java.util.Timer` fixed-delay behavior), instead of a
   `java.util.Timer` thread per subscription. `Rx.interval`'s first tick now comes one interval after

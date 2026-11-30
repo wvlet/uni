@@ -1394,7 +1394,9 @@ class RxRunner extends LogSupport:
     private val lock                = Object()
     private var latest: Option[Any] = None
     private var timer               = Cancelable.empty
-    private var input               = Cancelable.empty
+    // A timer waits to emit the held value
+    private var armed = false
+    private var input = Cancelable.empty
     // Events waiting for delivery
     private var queue = Queue.empty[RxEvent]
     // A thread is delivering the queued events
@@ -1403,15 +1405,14 @@ class RxRunner extends LogSupport:
     private var finished = false
 
     /**
-      * Hold the value in place of the previous one. `arm` takes whether a value was already held.
+      * Hold the value in place of the previous one. `arm` takes whether a timer is already waiting.
       */
     def hold(v: Any)(arm: Boolean => Unit): RxResult = lock.synchronized {
       if finished then
         RxResult.Stop
       else
-        val replaced = latest.isDefined
         latest = Some(v)
-        arm(replaced)
+        arm(armed)
         RxResult.Continue
     }
 
@@ -1421,42 +1422,44 @@ class RxRunner extends LogSupport:
     def setTimer(newTimer: => Cancelable): Unit = lock.synchronized {
       timer.cancel
       timer = newTimer
+      // A timer that fires at once has already taken the value
+      armed = latest.isDefined
     }
 
     /**
       * Emit the held value, if `isCurrent` holds. Called from the timer.
       */
     def emitHeld(isCurrent: => Boolean = true): Unit =
-      val hasValue = lock.synchronized {
-        val toEmit = !finished && isCurrent && latest.isDefined
-        if toEmit then
+      val start = lock.synchronized {
+        if !finished && isCurrent && latest.isDefined then
           enqueueHeld()
-        toEmit
+          startDelivery()
+        else
+          false
       }
-      if hasValue then
-        try deliver()
-        finally
-          if lock.synchronized(finished && !emitting) then
-            input.cancel
+      if start then
+        deliverAll()
 
     /**
       * Emit the held value, then the event. `OnEnd` finishes this emitter. If a value is being
       * emitted, the events follow it.
       */
     def flush(ev: RxEvent): RxResult =
-      val accepted = lock.synchronized {
+      val (accepted, start) = lock.synchronized {
         if finished then
-          false
+          (false, false)
         else
           enqueueHeld()
           queue = queue.enqueue(ev)
           if ev.isInstanceOf[OnEnd] then
             finished = true
             timer.cancel
-          true
+          (true, startDelivery())
       }
-      if accepted then
-        deliver()
+      if start then
+        deliverAll()
+      else if accepted && !ev.isInstanceOf[OnEnd] then
+        RxResult.Continue
       else
         RxResult.Stop
 
@@ -1469,7 +1472,7 @@ class RxRunner extends LogSupport:
       else
         val r = effect(ev)
         if !r.toContinue then
-          finish()
+          cancel()
         r
 
     /**
@@ -1484,41 +1487,31 @@ class RxRunner extends LogSupport:
       }
       if stopped then
         subscription.cancel
-      Cancelable { () =>
-        finish()
-        subscription.cancel
-      }
+      Cancelable(() => cancel())
 
-    // Drop the value and the events still waiting
-    private def finish(): Unit = lock.synchronized {
-      finished = true
-      latest = None
-      queue = Queue.empty
-      timer.cancel
-    }
+    // Drop the value and the events still waiting, and unsubscribe from the input
+    private def cancel(): Unit =
+      val subscription = lock.synchronized {
+        finished = true
+        latest = None
+        queue = Queue.empty
+        timer.cancel
+        input
+      }
+      subscription.cancel
 
     private def enqueueHeld(): Unit =
       latest.foreach(x => queue = queue.enqueue(OnNext(x)))
       latest = None
       if !periodic then
         timer.cancel
+        armed = false
 
-    // Deliver the queued events unless another call is delivering them, which then takes them over
-    private def deliver(): RxResult =
-      val start = lock.synchronized {
-        val idle = !emitting
-        emitting = true
-        idle
-      }
-      if start then
-        deliverAll()
-      else
-        lock.synchronized {
-          if finished then
-            RxResult.Stop
-          else
-            RxResult.Continue
-        }
+    // True if the caller must deliver the queue. Otherwise the running delivery takes the events
+    private def startDelivery(): Boolean =
+      val idle = !emitting
+      emitting = true
+      idle
 
     private def deliverAll(): RxResult =
       var result: RxResult   = RxResult.Continue
@@ -1527,8 +1520,9 @@ class RxRunner extends LogSupport:
       while next.isDefined do
         try
           result = effect(next.get)
-          if !result.toContinue then
-            finish()
+          // After an end, there is nothing left to stop
+          if !result.toContinue && !next.get.isInstanceOf[OnEnd] then
+            cancel()
         catch
           case e: Throwable =>
             // Deliver the rest first, so that a queued end isn't lost
@@ -1612,8 +1606,8 @@ class RxRunner extends LogSupport:
     emitter.subscribe {
       run(in) {
         case OnNext(v) =>
-          emitter.hold(v) { requested =>
-            if !requested then
+          emitter.hold(v) { armed =>
+            if !armed then
               emitter.setTimer(frames.requestFrame(emitter.emitHeld()))
           }
         case other =>
