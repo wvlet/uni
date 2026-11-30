@@ -5,7 +5,10 @@ const { theme } = useData()
 
 // Excerpts of the "Example" fences in docs/index.md, which docSnippets compiles, and the output of
 // running them; keep the two in sync by hand. The agent's wording is an example.
-const apiCode = `case class Order(id: String, status: String)
+const apiCode = `enum Status:
+  case Preparing, OutForDelivery, Delivered
+
+case class Order(id: String, status: Status)
   derives Weaver
 
 trait OrderService:
@@ -74,7 +77,7 @@ const apiResults = [
     title: 'From Scala',
     badge: 'generated client',
     link: '/http/rpc#generating-a-client',
-    html: highlight('orders.track("A-1024")\n// Order("A-1024", "Out for delivery")')
+    html: highlight('orders.track("A-1024")\n// Order("A-1024", Status.OutForDelivery)')
   },
   {
     title: 'Over HTTP',
@@ -82,7 +85,7 @@ const apiResults = [
     link: '/http/rpc#serving-rpc',
     html: [
       tk('type', 'POST') + ' /shop.OrderService/track',
-      tk('string', '{"id":"A-1024","status":"Out for delivery"}')
+      tk('string', '{"id":"A-1024","status":"OutForDelivery"}')
     ].join('\n')
   },
   {

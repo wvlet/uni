@@ -62,7 +62,10 @@ package shop
 
 import wvlet.uni.weaver.Weaver
 
-case class Order(id: String, status: String) derives Weaver
+enum Status:
+  case Preparing, OutForDelivery, Delivered
+
+case class Order(id: String, status: Status) derives Weaver
 
 trait OrderService:
   def track(id: String): Order
@@ -76,7 +79,7 @@ import wvlet.uni.http.Http
 import wvlet.uni.http.rpc.RPCRouter
 
 class OrderServiceImpl extends OrderService:
-  def track(id: String): Order = Order(id, "Out for delivery")
+  def track(id: String): Order = Order(id, Status.OutForDelivery)
 
 @main def server =
   val router = RPCRouter.of[OrderService](OrderServiceImpl())
@@ -88,7 +91,7 @@ class OrderServiceImpl extends OrderService:
 
 ```text
 $ curl localhost:8080/shop.OrderService/track -d '{"request":{"id":"A-1024"}}'
-{"id":"A-1024","status":"Out for delivery"}
+{"id":"A-1024","status":"OutForDelivery"}
 ```
 
 The [sbt-uni plugin](/build/sbt-uni) generates a type-safe client from the same trait, with
@@ -103,7 +106,7 @@ val http = Http.client
   .newSyncClient
 val orders = OrderServiceClient.SyncClient(http)
 
-orders.track("A-1024") // Order("A-1024", "Out for delivery")
+orders.track("A-1024") // Order("A-1024", Status.OutForDelivery)
 ```
 
 The same trait is also an [MCP server](/mcp/), whose methods AI agents call as tools:
