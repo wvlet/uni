@@ -204,13 +204,7 @@ class UniTestTask(
       eventHandler: EventHandler,
       loggers: Array[sbt.testing.Logger]
   )(using ExecutionContext): Future[Unit] =
-    val allTests     = testInstance.registeredTests
-    val nameFiltered =
-      config.testFilter match
-        case Some(filter) =>
-          allTests.filter(_.fullName.contains(filter))
-        case None =>
-          allTests
+    val nameFiltered = testInstance.registeredTests.filter(t => config.includesName(t.fullName))
     // Tag filtering selects whole testing layers (e.g. -tag:ui, -xtag:slow). Applied to top-level
     // tests; nested tests run with their enclosing parent.
     val filteredTests = nameFiltered.filter(t => config.includesTags(t.tags))
@@ -326,8 +320,10 @@ class UniTestTask(
                     if !finalResult.isFailure && isContainer then
                       testInstance
                         .registeredTests
+                        // Only the tests this container registered, not the unselected ones
+                        .drop(beforeCount)
                         .foreach { t =>
-                          if !executedTests.contains(t.fullName) then
+                          if config.includesNested(t.fullName) then
                             testQueue.enqueue(t)
                         }
 
@@ -365,6 +361,9 @@ class UniTestTask(
           tryValue
         }
         .map { _ =>
+          if classPassed + classFailed + classSkipped + classPending == 0 then
+            // Containers ran, but no test inside them matched
+            loggers.foreach(_.info(s"No tests found in ${className}"))
           val classElapsed = System.nanoTime() - classStartTime
           stats.addTime(classElapsed)
           val classSummary = TestStats.formatSummary(

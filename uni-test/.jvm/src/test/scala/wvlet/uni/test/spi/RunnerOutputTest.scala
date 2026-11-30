@@ -30,9 +30,13 @@ class RunnerOutputTest extends UniTest:
     * Run a fixture suite through a fresh runner on its own thread, as sbt does, and return the
     * lines written to the task's logger, without ANSI colors
     */
-  private def runFixture(cls: Class[?]): Seq[String] =
-    val runner = Framework().runner(Array("--log-capture"), Array.empty, getClass.getClassLoader)
-    val task   =
+  private def runFixture(cls: Class[?], args: String*): Seq[String] =
+    val runner = Framework().runner(
+      Array("--log-capture") ++ args,
+      Array.empty,
+      getClass.getClassLoader
+    )
+    val task =
       runner
         .tasks(Array(TaskDef(cls.getName, UniTestFingerprint, false, Array(SuiteSelector()))))
         .head
@@ -79,6 +83,26 @@ class RunnerOutputTest extends UniTest:
     (log < failure) shouldBe true
   }
 
+  private def passedTests(args: String*): Seq[String] = runFixture(classOf[NestedFixture], args*)
+    .filter(_.startsWith("  + "))
+    .map(_.drop(4).replaceAll(" \\(.*", ""))
+
+  test("a name pattern selects top-level tests with their nested tests") {
+    passedTests("ou*er") shouldBe Seq("outer / inner 1", "outer / inner 2")
+    passedTests("another") shouldBe Seq("another")
+    passedTests("another", "inner 2", "outer / inner 2") shouldBe Seq("another", "outer / inner 2")
+  }
+
+  test("a nested pattern selects tests inside the parent") {
+    passedTests("outer / *2") shouldBe Seq("outer / inner 2")
+    val lines = runFixture(classOf[NestedFixture], "outer / typo")
+    lines.exists(_.startsWith("No tests found in")) shouldBe true
+  }
+
+  test("-t: selecting a parent leaves the other top-level tests out") {
+    passedTests("-t:outer") shouldBe Seq("outer / inner 1", "outer / inner 2")
+  }
+
   test("a suite cancelled in beforeAll is not counted as failed") {
     val lines = runFixture(classOf[CancelInBeforeAllFixture])
     debug(lines.mkString("\n"))
@@ -121,3 +145,17 @@ private[spi] class SkipInConstructorFixture extends UniTest:
   skip("not available")
 
   test("never runs") {}
+
+class NestedFixture extends UniTest:
+  test("outer") {
+    test("inner 1") {
+      1 shouldBe 1
+    }
+    test("inner 2") {
+      2 shouldBe 2
+    }
+  }
+
+  test("another") {
+    3 shouldBe 3
+  }

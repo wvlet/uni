@@ -17,6 +17,8 @@ import sbt.testing.Runner
 import sbt.testing.Task
 import sbt.testing.TaskDef
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
   * sbt test runner for UniTest
   */
@@ -42,9 +44,16 @@ class UniTestRunner(_args: Array[String], _remoteArgs: Array[String], testClassL
     else
       () => ()
 
-  override def tasks(taskDefs: Array[TaskDef]): Array[Task] = taskDefs.map { td =>
-    UniTestTask(td, testClassLoader, config, stats)
-  }
+  private val warned = AtomicBoolean(false)
+
+  override def tasks(taskDefs: Array[TaskDef]): Array[Task] =
+    // Warn only from the runner that receives suites. Worker runners, and runners of projects
+    // without UniTest suites, would repeat the same message.
+    if taskDefs.nonEmpty && warned.compareAndSet(false, true) then
+      config.warning.foreach(Console.err.println)
+    taskDefs.map { td =>
+      UniTestTask(td, testClassLoader, config, stats)
+    }
 
   override def done(): String =
     uninstallLogCapture()
