@@ -73,12 +73,20 @@ class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
     * Updates the variable and trigger the recalculation of the subscribers currentValue =>
     * newValue. This method will tigger the update only when the value changes. When the force flag
     * is true (default: false), it will always propagate the event to the downstream subscribers.
+    *
+    * Updates from several threads are applied one at a time: the updater and the subscribers run
+    * while holding the lock of this variable, so keep the updater short and don't wait for another
+    * thread in it.
     */
   override def update(updater: A => A, force: Boolean = false): Unit =
-    val newValue = updater(currentValue)
-    if force || currentValue != newValue then
-      currentValue = newValue
-      propagateEvent(OnNext(newValue))
+    // Read, write, and propagate in one locked step. Otherwise two threads can compute from the same
+    // value and lose one update, or deliver their values in the opposite order of the writes
+    synchronized {
+      val newValue = updater(currentValue)
+      if force || currentValue != newValue then
+        currentValue = newValue
+        propagateEvent(OnNext(newValue))
+    }
 
   /**
     * Stop updating this variable and send an `OnCompletion` event to the downstream subscribers.
