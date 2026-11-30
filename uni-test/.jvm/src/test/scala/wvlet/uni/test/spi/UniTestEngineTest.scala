@@ -34,6 +34,7 @@ class UniTestEngineTest extends UniTest:
       .forEngine(UniTestEngine().getId)
       .append("class", cls.getName)
       .append("test", testName)
+    UniTestEngineTest.bodies.clear()
     val finished = ListBuffer.empty[String]
     LauncherFactory
       .create()
@@ -46,6 +47,8 @@ class UniTestEngineTest extends UniTest:
           override def executionFinished(id: TestIdentifier, r: TestExecutionResult): Unit =
             if id.isTest then
               finished += id.getDisplayName
+          override def executionSkipped(id: TestIdentifier, reason: String): Unit =
+            finished += s"${id.getDisplayName}: skipped"
       )
     finished.toSeq
 
@@ -58,14 +61,39 @@ class UniTestEngineTest extends UniTest:
     runSelected(classOf[UniTestEngineTest.Nested], "another") shouldBe Seq("another")
   }
 
+  test("selecting a nested test runs only that test") {
+    val cls = classOf[UniTestEngineTest.Nested]
+    runSelected(cls, "outer / inner / leaf") shouldBe Seq("outer / inner / leaf")
+    UniTestEngineTest.bodies.toSeq shouldBe Seq("outer", "inner", "leaf")
+  }
+
+  test("selecting a nested container runs all tests inside it") {
+    runSelected(classOf[UniTestEngineTest.Nested], "outer / inner") shouldBe
+      Seq("outer / inner / leaf", "outer / inner / other")
+  }
+
+  test("selecting a top-level test whose name contains / leaves its prefix out") {
+    runSelected(classOf[UniTestEngineTest.Nested], "another / one") shouldBe Seq("another / one")
+  }
+
+  test("a nested test that no longer exists is reported as skipped") {
+    runSelected(classOf[UniTestEngineTest.Nested], "outer / gone") shouldBe
+      Seq("outer / gone: skipped")
+  }
+
 end UniTestEngineTest
 
 object UniTestEngineTest:
+  private val bodies = ListBuffer.empty[String]
+
   // Nested in an object, so sbt does not discover it
   class Nested extends UniTest:
     test("outer") {
+      bodies += "outer"
       test("inner") {
+        bodies += "inner"
         test("leaf") {
+          bodies += "leaf"
           1 shouldBe 1
         }
         test("other") {
@@ -76,4 +104,8 @@ object UniTestEngineTest:
 
     test("another") {
       3 shouldBe 3
+    }
+
+    test("another / one") {
+      4 shouldBe 4
     }

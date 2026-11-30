@@ -116,6 +116,11 @@ class UniTestEngine extends TestEngine:
 
     listener.executionFinished(root, TestExecutionResult.successful())
 
+  /**
+    * Whether the test is nested in the given parent
+    */
+  private def isInside(name: String, parent: String): Boolean = name.startsWith(s"${parent} / ")
+
   private def addTestClass(
       parent: TestDescriptor,
       testClass: Class[? <: UniTest],
@@ -127,22 +132,28 @@ class UniTestEngine extends TestEngine:
     // Instantiate to get registered tests (handles both classes and objects)
     try
       val instance = compat.getInstanceOf(testClass)
-      instance
-        .registeredTests
-        .filter { testDef =>
-          // Apply filter if specified (for running individual tests)
-          testFilter.forall(filter => testDef.fullName == filter)
-        }
-        .foreach { testDef =>
-          val testId         = classId.append("test", testDef.fullName)
-          val testDescriptor = UniTestMethodDescriptor(testId, testDef.fullName, testClass)
-          classDescriptor.addChild(testDescriptor)
-        }
+      val topLevel = instance.registeredTests.map(_.fullName)
+      // A nested test is registered only when its parent runs, so a selected one is taken by name
+      // when a top-level test can be its parent
+      val selected =
+        testFilter match
+          case None =>
+            topLevel
+          case Some(name) if topLevel.contains(name) || topLevel.exists(isInside(name, _)) =>
+            Seq(name)
+          case _ =>
+            Seq.empty
+      selected.foreach { name =>
+        val testId = classId.append("test", name)
+        classDescriptor.addChild(UniTestMethodDescriptor(testId, name, testClass))
+      }
       parent.addChild(classDescriptor)
     catch
       case e: Throwable =>
         // Failed to instantiate, add class without methods
         parent.addChild(classDescriptor)
+
+  end addTestClass
 
   private def executeClassDescriptor(
       descriptor: TestDescriptor,
@@ -165,19 +176,25 @@ class UniTestEngine extends TestEngine:
               }
               .toSet
 
+          // Selected tests that are registered only after their parents run
+          val selectedNested = discoveredTests -- instance.registeredTests.map(_.fullName)
+
+          // A test runs when it is selected or is a parent of a selected one
+          def isSelected(name: String): Boolean =
+            discoveredTests.isEmpty || discoveredTests.contains(name) ||
+              selectedNested.exists(isInside(_, name))
+
+          // A nested test also runs when one of its parents is selected
+          def isSelectedNested(name: String): Boolean =
+            isSelected(name) || discoveredTests.exists(isInside(name, _))
+
           // Use queue-based approach to handle dynamically registered nested tests
           // Filter to only discovered tests (enables single test selection in IDE)
           val testQueue = scala
             .collection
             .mutable
             .Queue
-            .from(
-              instance
-                .registeredTests
-                .filter { testDef =>
-                  discoveredTests.isEmpty || discoveredTests.contains(testDef.fullName)
-                }
-            )
+            .from(instance.registeredTests.filter(t => isSelected(t.fullName)))
           val executedTests = scala.collection.mutable.Set.empty[String]
 
           def runQueue(): Unit =
@@ -221,9 +238,21 @@ class UniTestEngine extends TestEngine:
                     .registeredTests
                     // Only the tests this container registered, not the unselected ones
                     .drop(beforeCount)
+                    .filter(t => isSelectedNested(t.fullName))
                     .foreach(testQueue.enqueue(_))
               end if
             end while
+
+            // Report the selected nested tests that their parents did not register, or failed before running
+            classDesc
+              .getChildren
+              .asScala
+              .collect {
+                case m: UniTestMethodDescriptor
+                    if selectedNested.contains(m.testName) && !executedTests.contains(m.testName) =>
+                  m
+              }
+              .foreach(m => listener.executionSkipped(m, "Its parent failed or does not define it"))
           end runQueue
 
           // Same lifecycle as the sbt runner: `afterAll` runs even when `beforeAll` fails, and a
