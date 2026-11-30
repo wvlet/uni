@@ -16,12 +16,11 @@ package wvlet.uni.test.spi
 /**
   * Test name patterns, given as `testOnly MyTest -- <pattern>`.
   *
-  * A pattern matches anywhere in a test name, and `*` stands for any text. ` / ` separates nesting
-  * levels: `outer / inner` selects the tests matching `inner` inside the tests matching `outer`.
+  * A pattern matches anywhere in a test name, and `*` stands for any text. `/` separates nesting
+  * levels, with or without spaces around it: `outer/inner` selects the tests matching `inner`
+  * inside the tests matching `outer`.
   */
 private[test] object TestNamePattern:
-  private val levelSeparator = " / "
-
   /**
     * Whether the text contains the pattern, where `*` stands for any text
     */
@@ -41,8 +40,8 @@ private[test] object TestNamePattern:
     * do all tests inside it.
     */
   def matches(pattern: String, levels: List[String]): Boolean =
-    // A top-level name can contain ` / ` itself, so it is also compared with the whole pattern
+    // A top-level name can contain `/` itself, so it is also compared with the whole pattern
     levels.headOption.exists(contains(pattern, _)) ||
-      pattern.split(levelSeparator).zip(levels).forall((p, name) => contains(p, name))
+      pattern.split('/').map(_.trim).zip(levels).forall((p, name) => contains(p, name))
 
 end TestNamePattern

@@ -18,7 +18,8 @@ sbt "testOnly * -- encode"              # tests whose name contains "encode"
 sbt "testOnly * -- enc*ID"              # * stands for any text
 sbt "testOnly * -- encode decode"       # tests matching either pattern
 sbt 'testOnly * -- "encode an ID"'      # a name with spaces
-sbt 'testOnly * -- "outer / inner"'     # nested tests
+sbt "testOnly * -- outer/inner"         # nested tests
+sbt "testOnly * -- */inner"             # nested tests of any parent
 sbt "testOnly * -- --tags integration"  # by tag
 sbt "testOnly * -- --exclude-tags slow"
 ```
@@ -26,9 +27,10 @@ sbt "testOnly * -- --exclude-tags slow"
 A pattern matches anywhere in a test name and is case-sensitive. Quote a pattern that
 contains spaces.
 
-To select nested tests, join the names with ` / `, as they appear in the test output.
-The bodies of the enclosing tests run too, since they define the nested tests. A pattern
-without ` / ` selects top-level tests, and all tests inside them run.
+To select nested tests, join the names with `/`. Spaces around it are optional.
+The bodies of the enclosing tests run too, since they define the nested tests, and a
+top-level test that matches the first part runs even when it has no nested tests. A pattern
+without `/` selects top-level tests, and all tests inside them run.
 
 A test has to match a pattern, `-t:`, and the tags when you combine them. `-t:` and tags
 look at top-level tests only. Suites without a match print `No tests found`. For tags, see

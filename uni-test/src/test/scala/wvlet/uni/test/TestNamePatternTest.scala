@@ -50,6 +50,25 @@ class TestNamePatternTest extends UniTest:
     matches("inner", "outer", "inner") shouldBe false
   }
 
+  test("spaces around / are optional") {
+    matches("outer/inner", "outer", "inner 1") shouldBe true
+    matches("outer/inner", "outer", "other") shouldBe false
+    matches("outer/inner/leaf", "outer", "inner", "leaf") shouldBe true
+    matches("*/leaf", "outer", "leaf") shouldBe true
+    matches("*/leaf", "outer", "other") shouldBe false
+    matches("*/*", "outer", "inner") shouldBe true
+    matches("/inner", "outer", "inner") shouldBe true
+    // A name that contains / itself
+    matches("read/write", "read/write files") shouldBe true
+    matches("read/write", "other") shouldBe false
+  }
+
+  test("an argument without spaces selects nested tests") {
+    val c = TestConfig.parse(Array("outer/in*1"))
+    c.includesNested(List("outer", "inner 1")) shouldBe true
+    c.includesNested(List("outer", "inner 2")) shouldBe false
+  }
+
   test("plain arguments are patterns, and any of them selects a test") {
     val c = TestConfig.parse(Array("enc*ID", "-l:a.b=info", "decode"))
     c.namePatterns shouldBe List("enc*ID", "decode")
