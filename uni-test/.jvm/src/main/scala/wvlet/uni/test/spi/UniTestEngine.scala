@@ -219,10 +219,9 @@ class UniTestEngine extends TestEngine:
                 if !result.isFailure && isContainer then
                   instance
                     .registeredTests
-                    .foreach { t =>
-                      if !executedTests.contains(t.fullName) then
-                        testQueue.enqueue(t)
-                    }
+                    // Only the tests this container registered, not the unselected ones
+                    .drop(beforeCount)
+                    .foreach(testQueue.enqueue(_))
               end if
             end while
           end runQueue
