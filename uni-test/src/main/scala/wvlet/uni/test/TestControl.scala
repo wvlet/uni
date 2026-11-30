@@ -27,13 +27,14 @@ trait TestControl:
   def isScala3: Boolean      = true // uni only supports Scala 3
 
   /**
-    * Run a block of code only for flaky tests. Failures are converted to skipped.
+    * Run a block of code only for flaky tests. Failures, including failed assertions, are converted
+    * to skipped. Skip, pending, cancel, and ignore keep their own status.
     */
   inline def flaky[A](body: => A)(using source: TestSource): A =
     try
       body
     catch
-      case e: TestException =>
+      case e: (TestSkipped | TestPending | TestCancelled | TestIgnored) =>
         throw e
       case e: Throwable =>
         throw TestSkipped(s"[flaky] ${e.getMessage}", source)
