@@ -90,8 +90,8 @@ how APIs map between them.
 
 ## What's inside
 
-Everything below comes with the one `uni` dependency. The groups match the cards on the [home page](/);
-[All Modules](/modules) lists every page.
+These come with the one `uni` dependency, except Testing and Build Tools, which are added on their
+own. The groups match the cards on the [home page](/); [All Modules](/modules) lists every page.
 
 #### Core
 
@@ -99,13 +99,24 @@ Everything below comes with the one `uni` dependency. The groups match the cards
 |--------|-------------|
 | [Design](/core/design) | Object wiring with lifecycle management |
 | [Logging](/core/logging) | Logging with source-location tracking |
+| [Surface](/core/surface), [Result](/core/result), [SettingStore](/core/settings), [Utilities](/core/utilities) | Type introspection, typed errors, persisted settings, IDs and encodings |
+
+#### Data & Files
+
+| Module | Description |
+|--------|-------------|
 | [Weaver](/core/weaver) | JSON, MessagePack, and `Map` codecs from one `derives Weaver` |
 | [JSON](/core/json) and [MessagePack](/core/msgpack) | Pure-Scala parsers, value trees, and a JSON query DSL |
-| [YAML](/text/yaml), [Markdown](/text/markdown), and [Cron](/text/cron) | Text formats, with Weaver decoding for YAML |
-| [Rx](/rx/) | Reactive streams and variables for async code and UI state |
-| [Control](/control/) | Retry, circuit breaker, rate limiter, cache, resources, background tasks, and [fibers](/control/fiber) |
+| [YAML](/text/yaml), [Markdown](/text/markdown), [CSV](/text/csv), and [Cron](/text/cron) | Text formats, with Weaver decoding for YAML and CSV |
 | [IO](/core/io) and [FileSystem](/core/filesystem) | Cross-platform file I/O with `IOPath`, and subprocesses |
-| [Surface](/core/surface), [Result](/core/result), [SettingStore](/core/settings), [Utilities](/core/utilities) | Type introspection, typed errors, persisted settings, IDs and encodings |
+| [Canvas](/core/canvas) | Off-heap memory buffers larger than 2 GB |
+
+#### Rx & Control Flow
+
+| Module | Description |
+|--------|-------------|
+| [Rx](/rx/) | Reactive streams and variables for async code and UI state |
+| [Control](/control/) | [Retry](/control/retry), [circuit breaker](/control/circuit-breaker), [rate limiter](/control/rate-limiter), [cache](/control/cache), [resources](/control/resource), [background tasks](/control/background-task), and [fibers](/control/fiber) |
 
 #### HTTP & RPC
 

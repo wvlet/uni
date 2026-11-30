@@ -109,25 +109,44 @@ Scala.js or Scala Native.
 
 ## What's inside
 
-All of these come with the one `uni` dependency. [All Modules](/modules) lists every page.
+These come with the one `uni` dependency, except Testing and Build Tools, which are added
+on their own. [All Modules](/modules) lists every page.
 
 - **Core:** [Design](/core/design) (object wiring), [logging](/core/logging),
-  [Weaver](/core/weaver) (JSON and MessagePack), [YAML](/text/yaml),
-  [Markdown](/text/markdown), [Rx](/rx/), [control flow](/control/) (retry,
-  circuit breaker, cache, resources), and [files and IO](/core/io)
-- **HTTP & RPC:** [client](/http/client), [server](/http/server),
-  [RPC](/http/rpc), [OpenAPI](/http/openapi), [Server-Sent Events](/http/sse),
-  and [WebSocket](/http/websocket)
+  [Surface](/core/surface), [Result](/core/result), [SettingStore](/core/settings),
+  and [utilities](/core/utilities)
+- **Data & Files:** [Weaver](/core/weaver) (JSON and MessagePack codecs),
+  [JSON](/core/json), [MessagePack](/core/msgpack), [YAML](/text/yaml),
+  [Markdown](/text/markdown), [CSV](/text/csv), [Cron](/text/cron), [IO](/core/io),
+  [FileSystem](/core/filesystem), and [Canvas](/core/canvas) (off-heap memory)
+- **Rx & Control Flow:** [Rx](/rx/) ([operators](/rx/operators), [events](/rx/events),
+  [concurrency](/rx/concurrency)), [fibers](/control/fiber), [retry](/control/retry),
+  [circuit breaker](/control/circuit-breaker), [rate limiter](/control/rate-limiter),
+  [cache](/control/cache), [resources](/control/resource), and
+  [background tasks](/control/background-task)
+- **HTTP & RPC:** [client](/http/client) with [retry](/http/retry),
+  [server](/http/server), [router](/http/router), [RPC](/http/rpc),
+  [OpenAPI](/http/openapi), [Server-Sent Events](/http/sse),
+  [WebSocket](/http/websocket), and [telemetry](/http/telemetry)
 - **Cloud Data:** [object storage](/cloud/storage) (S3, GCS, Azure Blob),
   [Parquet](/cloud/parquet), [Iceberg](/cloud/iceberg),
-  [Delta Lake](/cloud/delta), and [Arrow IPC](/cloud/arrow)
+  [Delta Lake](/cloud/delta), [Arrow IPC](/cloud/arrow), and [MPC1](/cloud/plazma)
 - **AI:** typed [LLM APIs](/ai/) (Anthropic, OpenAI, Gemini),
   [MCP servers](/mcp/), and [UiAgent](/dom/agents)
-- **Web UI & CLI:** [uni-dom and uni-ui](/dom/) (Scala.js), the
-  [UI gallery](https://wvlet.org/uni/gallery/), [Electron apps](/http/electron),
-  and [CLI tools](/cli/)
-- **Testing & Build:** [UniTest](/unitest/) and the
-  [sbt plugins](/build/sbt-uni)
+- **Web UI & CLI:** [uni-dom](/dom/rxelement) and [uni-ui](/dom/ui) (Scala.js), the
+  [UI gallery](https://wvlet.org/uni/gallery/), [theming](/dom/theming),
+  [Electron apps](/http/electron), and [CLI tools](/cli/): [colors](/cli/tint),
+  [progress bars](/cli/progress), [line editing](/cli/line-reader), and the
+  [command launcher](/cli/launcher)
+- **Testing:** [UniTest](/unitest/) (in `uni-test`):
+  [assertions](/unitest/assertions), [organizing](/unitest/organizing),
+  [fixtures](/unitest/fixtures), [async](/unitest/async), [error paths](/unitest/logs),
+  [results](/unitest/results), [property-based testing](/unitest/property),
+  [fuzzing](/unitest/fuzzing), [DOM testing](/dom/testing), and
+  [running tests](/unitest/running)
+- **Build Tools:** [sbt-uni](/build/sbt-uni), [sbt-uni-playwright](/build/sbt-uni-playwright),
+  [sbt-uni-crossproject](/build/sbt-uni-crossproject), and
+  [sbt-uni-javadoc](/build/sbt-uni-javadoc)
 
 ## Web UI
 
@@ -139,13 +158,23 @@ an [Electron](/http/electron) app, and [UiAgent](/dom/agents) lets an AI agent
 operate the screen. The [UI gallery](https://wvlet.org/uni/gallery/) runs every
 component live next to its code.
 
+## UniTest
+
+[UniTest](/unitest/) is a testing framework for Scala 3. One dependency in the `Test`
+scope covers [assertions](/unitest/assertions), [fixtures](/unitest/fixtures) that are
+built with object wiring and close `AutoCloseable` resources,
+[`Rx` and `Future` tests](/unitest/async), [property-based testing](/unitest/property),
+and [fuzzing](/unitest/fuzzing). Your main code does not need Uni, and the same tests
+run on the JVM, Scala.js, and Scala Native. The [Quick Start](/unitest/) covers it in
+one page.
+
 ## Artifacts
 
 | Artifact | Contents | Platforms |
 |----------|----------|-----------|
-| `uni` | Everything above; the [uni-ui components](/dom/ui) are in its Scala.js artifact | JVM, Scala.js, Scala Native |
-| `uni-test` | UniTest framework | JVM, Scala.js, Scala Native |
-| `uni-netty` | Optional Netty backend for `Http.server`, with Netty tuning options | JVM |
+| [`uni`](/guide/installation) | Everything above except testing and build tools; the [uni-ui components](/dom/ui) are in its Scala.js artifact | JVM, Scala.js, Scala Native |
+| [`uni-test`](/unitest/) | UniTest framework | JVM, Scala.js, Scala Native |
+| [`uni-netty`](/http/server#tuning-one-backend) | Optional Netty backend for `Http.server`, with Netty tuning options | JVM |
 
 ## Used by Wvlet
 
