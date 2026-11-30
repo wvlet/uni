@@ -653,43 +653,7 @@ class RxRunner extends LogSupport:
             effect(other)
         }
       case ThrottleLastOp(in, interval, unit, time) =>
-        val intervalMillis = TimeUnit.MILLISECONDS.convert(interval, unit).max(1)
-        // The value waiting for its window. The timer and the source may run on different threads
-        val pending = AtomicReference[Option[A]](None)
-        @volatile
-        var canContinue: RxResult = RxResult.Continue
-        var timer                 = Cancelable.empty
-        timer =
-          time.schedulePeriodically(intervalMillis, intervalMillis) {
-            // Taking the value emits it once, even when the next value equals it
-            pending.getAndSet(None) match
-              case Some(x) if canContinue.toContinue =>
-                canContinue = effect(OnNext(x))
-                if !canContinue.toContinue then
-                  timer.cancel
-              case _ =>
-              // Do nothing
-          }
-        val c =
-          run(in) {
-            case OnNext(v) =>
-              pending.set(Some(v.asInstanceOf[A]))
-              canContinue
-            case end: OnEnd =>
-              // Emit the value still waiting for its window, then end
-              timer.cancel
-              pending.getAndSet(None) match
-                case Some(x) if canContinue.toContinue =>
-                  canContinue = effect(OnNext(x))
-                case _ =>
-              canContinue && effect(end)
-            case other =>
-              canContinue && effect(other)
-          }
-        Cancelable { () =>
-          timer.cancel
-          c.cancel
-        }
+        throttleLast(in, TimeUnit.MILLISECONDS.convert(interval, unit).max(1), time)(effect)
       case DebounceOp(in, quietTime, unit, time) =>
         debounce(in, TimeUnit.MILLISECONDS.convert(quietTime, unit).max(1), time)(effect)
       case TimeoutOp(in, duration, unit, time) =>
@@ -1417,200 +1381,245 @@ class RxRunner extends LogSupport:
     )
 
   /**
+    * Holds the latest value of an input until a timer emits it. Values from the timer and events
+    * from the input may come on different threads, or while the subscriber is receiving a value:
+    * queued events are delivered one at a time in order, so an end never overtakes a value.
+    *
+    * @param periodic
+    *   true if one timer serves every value. Otherwise a timer is armed per value, and is cancelled
+    *   when the value is taken
+    */
+  private class HeldValueEmitter(effect: RxEvent => RxResult, periodic: Boolean = false):
+    // Guards the fields below. `effect` is called outside the lock
+    private val lock                = Object()
+    private var latest: Option[Any] = None
+    private var timer               = Cancelable.empty
+    private var input               = Cancelable.empty
+    // Events waiting for delivery
+    private var queue = Queue.empty[RxEvent]
+    // A thread is delivering the queued events
+    private var emitting = false
+    // The input ended, the downstream stopped, or the subscription was cancelled
+    private var finished = false
+
+    /**
+      * Hold the value in place of the previous one. `arm` takes whether a value was already held.
+      */
+    def hold(v: Any)(arm: Boolean => Unit): RxResult = lock.synchronized {
+      if finished then
+        RxResult.Stop
+      else
+        val replaced = latest.isDefined
+        latest = Some(v)
+        arm(replaced)
+        RxResult.Continue
+    }
+
+    /**
+      * Replace the timer
+      */
+    def setTimer(newTimer: => Cancelable): Unit = lock.synchronized {
+      timer.cancel
+      timer = newTimer
+    }
+
+    /**
+      * Emit the held value, if `isCurrent` holds. Called from the timer.
+      */
+    def emitHeld(isCurrent: => Boolean = true): Unit =
+      val hasValue = lock.synchronized {
+        val toEmit = !finished && isCurrent && latest.isDefined
+        if toEmit then
+          enqueueHeld()
+        toEmit
+      }
+      if hasValue then
+        try deliver()
+        finally
+          if lock.synchronized(finished && !emitting) then
+            input.cancel
+
+    /**
+      * Emit the held value, then the event. `OnEnd` finishes this emitter. If a value is being
+      * emitted, the events follow it.
+      */
+    def flush(ev: RxEvent): RxResult =
+      val accepted = lock.synchronized {
+        if finished then
+          false
+        else
+          enqueueHeld()
+          queue = queue.enqueue(ev)
+          if ev.isInstanceOf[OnEnd] then
+            finished = true
+            timer.cancel
+          true
+      }
+      if accepted then
+        deliver()
+      else
+        RxResult.Stop
+
+    /**
+      * Emit the event at once, leaving the held value
+      */
+    def pass(ev: RxEvent): RxResult =
+      if lock.synchronized(finished) then
+        RxResult.Stop
+      else
+        val r = effect(ev)
+        if !r.toContinue then
+          finish()
+        r
+
+    /**
+      * Run the input, and return the subscription to this emitter
+      */
+    def subscribe(runInput: => Cancelable): Cancelable =
+      val subscription = runInput
+      // The downstream may have stopped while the input was being subscribed
+      val stopped = lock.synchronized {
+        input = subscription
+        finished
+      }
+      if stopped then
+        subscription.cancel
+      Cancelable { () =>
+        finish()
+        subscription.cancel
+      }
+
+    // Drop the value and the events still waiting
+    private def finish(): Unit = lock.synchronized {
+      finished = true
+      latest = None
+      queue = Queue.empty
+      timer.cancel
+    }
+
+    private def enqueueHeld(): Unit =
+      latest.foreach(x => queue = queue.enqueue(OnNext(x)))
+      latest = None
+      if !periodic then
+        timer.cancel
+
+    // Deliver the queued events unless another call is delivering them, which then takes them over
+    private def deliver(): RxResult =
+      val start = lock.synchronized {
+        val idle = !emitting
+        emitting = true
+        idle
+      }
+      if start then
+        deliverAll()
+      else
+        lock.synchronized {
+          if finished then
+            RxResult.Stop
+          else
+            RxResult.Continue
+        }
+
+    private def deliverAll(): RxResult =
+      var result: RxResult   = RxResult.Continue
+      var failure: Throwable = null
+      var next               = dequeue()
+      while next.isDefined do
+        try
+          result = effect(next.get)
+          if !result.toContinue then
+            finish()
+        catch
+          case e: Throwable =>
+            // Deliver the rest first, so that a queued end isn't lost
+            if failure == null then
+              failure = e
+            else if failure ne e then
+              failure.addSuppressed(e)
+        next = dequeue()
+      if failure != null then
+        throw failure
+      result
+
+    // One lock covers the empty check and the end of the delivery, so no event gets in between
+    private def dequeue(): Option[RxEvent] = lock.synchronized {
+      if queue.isEmpty then
+        emitting = false
+        None
+      else
+        val (ev, rest) = queue.dequeue
+        queue = rest
+        Some(ev)
+    }
+
+  end HeldValueEmitter
+
+  /**
+    * Hold the latest input value and emit it at the end of each time window. The end of the input
+    * flushes the held value first.
+    */
+  private def throttleLast[A](in: RxOps[A], windowMillis: Long, time: RxTimeProvider)(
+      effect: RxEvent => RxResult
+  ): Cancelable =
+    val emitter = HeldValueEmitter(effect, periodic = true)
+    emitter.setTimer(time.schedulePeriodically(windowMillis, windowMillis)(emitter.emitHeld()))
+    emitter.subscribe {
+      run(in) {
+        case OnNext(v) =>
+          emitter.hold(v)(_ => ())
+        case end: OnEnd =>
+          emitter.flush(end)
+        case other =>
+          emitter.pass(other)
+      }
+    }
+
+  /**
     * Hold the latest input value and emit it once no value came for `quietMillis`. The end of the
-    * input flushes the held value first, and comes after a value the timer is still emitting.
+    * input flushes the held value first.
     */
   private def debounce[A](in: RxOps[A], quietMillis: Long, time: RxTimeProvider)(
       effect: RxEvent => RxResult
   ): Cancelable =
-    // Guards the fields below. `effect` is called outside the lock
-    val lock                = Object()
-    var latest: Option[Any] = None
-    var timer               = Cancelable.empty
+    val emitter = HeldValueEmitter(effect)
     // Tells the current timer from a replaced one that was already running when it was cancelled
     var generation = 0L
-    var finished   = false
-    // The timer is emitting a value
-    var emitting = false
-    // The end that arrived while the timer was emitting
-    var heldEnd: Option[OnEnd] = None
-    @volatile
-    var input = Cancelable.empty
-
-    def takeLatest(): Option[Any] =
-      val v = latest
-      latest = None
-      generation += 1
-      timer.cancel
-      timer = Cancelable.empty
-      v
-
-    def finish(): Unit = lock.synchronized {
-      finished = true
-      heldEnd = None
-      takeLatest()
-    }
-
-    // Emit the value still waiting, then the end
-    def emitEnd(pending: Option[Any], end: OnEnd): RxResult =
-      pending.map(x => effect(OnNext(x))).getOrElse(RxResult.Continue) && effect(end)
-
-    // Finish the timer's emission, and deliver the end held meanwhile. Returns true if the
-    // downstream stopped. One lock covers both, so no end gets in between them.
-    def endEmission(stopped: Boolean): Boolean =
-      val held = lock.synchronized {
-        emitting = false
-        if stopped then
-          finish()
-        val h = heldEnd.map(end => (takeLatest(), end))
-        heldEnd = None
-        h
-      }
-      held.foreach((pending, end) => emitEnd(pending, end))
-      stopped
-
-    def onQuiet(scheduled: Long): Unit =
-      val v = lock.synchronized {
-        if finished || scheduled != generation then
-          None
-        else
-          val v = takeLatest()
-          emitting = v.isDefined
-          v
-      }
-      v.foreach { x =>
-        var stopped = false
-        try stopped = !effect(OnNext(x)).toContinue
-        finally
-          // Also when effect throws, so the held end isn't lost
-          if endEmission(stopped) then
-            input.cancel
-      }
-
-    val subscription =
+    emitter.subscribe {
       run(in) {
         case OnNext(v) =>
-          lock.synchronized {
-            if finished then
-              RxResult.Stop
-            else
-              takeLatest()
-              latest = Some(v)
-              val scheduled = generation
-              timer = time.scheduleOnce(quietMillis)(onQuiet(scheduled))
-              RxResult.Continue
+          emitter.hold(v) { _ =>
+            generation += 1
+            val scheduled = generation
+            emitter.setTimer(
+              time.scheduleOnce(quietMillis)(emitter.emitHeld(scheduled == generation))
+            )
           }
         case end: OnEnd =>
-          val flush = lock.synchronized {
-            if finished then
-              None
-            else
-              finished = true
-              if emitting then
-                // onQuiet flushes the waiting value and this end
-                timer.cancel
-                heldEnd = Some(end)
-                None
-              else
-                Some(takeLatest())
-          }
-          flush.map(pending => emitEnd(pending, end)).getOrElse(RxResult.Stop)
+          emitter.flush(end)
         case other =>
-          if lock.synchronized(finished) then
-            RxResult.Stop
-          else
-            val r = effect(other)
-            if !r.toContinue then
-              finish()
-            r
+          emitter.pass(other)
       }
-    input = subscription
-    // The downstream may have stopped while the input was being subscribed
-    if lock.synchronized(finished) then
-      subscription.cancel
-    Cancelable { () =>
-      finish()
-      subscription.cancel
     }
-  end debounce
 
   /**
-    * Hold the latest input value and emit it on the next frame. A terminal event flushes the held
-    * value first. OnCompletion ends the operator.
+    * Hold the latest input value and emit it on the next frame. A terminal event or an error
+    * flushes the held value first. An end (OnCompletion or OnFailure) ends the operator.
     */
   private def sampleFrame[A](in: RxOps[A], frames: RxFrameProvider)(
       effect: RxEvent => RxResult
   ): Cancelable =
-    val lock                     = Object()
-    var latest: Option[Any]      = None
-    var frameRequest: Cancelable = null
-    var finished                 = false
-    var input                    = Cancelable.empty
-
-    def takeLatest(): Option[Any] =
-      val v = latest
-      latest = None
-      if frameRequest != null then
-        frameRequest.cancel
-        frameRequest = null
-      v
-
-    def onFrame(): Unit =
-      val v = lock.synchronized {
-        frameRequest = null
-        if finished then
-          None
-        else
-          takeLatest()
-      }
-      v.foreach { x =>
-        if !effect(OnNext(x)).toContinue then
-          // The downstream stopped: emit nothing more
-          lock.synchronized {
-            finished = true
-          }
-          input.cancel
-      }
-
-    input =
+    val emitter = HeldValueEmitter(effect)
+    emitter.subscribe {
       run(in) {
         case OnNext(v) =>
-          lock.synchronized {
-            if finished then
-              RxResult.Stop
-            else
-              latest = Some(v)
-              if frameRequest == null then
-                frameRequest = frames.requestFrame(onFrame())
-              RxResult.Continue
+          emitter.hold(v) { requested =>
+            if !requested then
+              emitter.setTimer(frames.requestFrame(emitter.emitHeld()))
           }
         case other =>
-          val pending = lock.synchronized {
-            if finished then
-              None
-            else
-              if other.isInstanceOf[OnEnd] then
-                finished = true
-              takeLatest()
-          }
-          val r = pending.map(x => effect(OnNext(x))).getOrElse(RxResult.Continue)
-          if r.toContinue then
-            effect(other)
-          else
-            lock.synchronized {
-              finished = true
-            }
-            r
+          emitter.flush(other)
       }
-    Cancelable { () =>
-      lock.synchronized {
-        finished = true
-        takeLatest()
-      }
-      input.cancel
     }
-
-  end sampleFrame
 
   private def zip[A](input: Rx[A])(effect: RxEvent => RxResult): Cancelable = new ZipStream(input)
     .run(effect)
