@@ -356,7 +356,7 @@ class DatabaseTest extends UniTest:
     title: 'Async tests',
     tab: 'Async',
     link: '/unitest/async',
-    body: 'Return an Rx or a Future. The HTTP client here is from uni.',
+    body: 'Return an Rx or a Future. This sample needs uni, on JVM or Native.',
     html: highlight(`import wvlet.uni.http.{Http, HttpAsyncClient, Request}
 import wvlet.uni.test.*
 
@@ -1124,7 +1124,6 @@ const agentHtml = [
 .uh-code .tk-op { color: #89ddff; }
 .uh-code .tk-comment { color: #7c889b; }
 .uh-code .tk-prompt { color: #5ccfe6; }
-.uh-code .tk-level { color: #5ccfe6; }
 
 /* Tabs are CSS-only radio inputs, so the page needs no client state */
 .uh-output > input,
@@ -1163,19 +1162,20 @@ const agentHtml = [
   outline-offset: 1px;
 }
 
-/* Same height for every tab, so switching does not shift the layout */
-.uh-panels { min-height: 84px; }
+/* The panels share one grid cell, so switching tabs does not shift the layout */
+.uh-panels { display: grid; }
+.uh-panels > .uh-code { grid-area: 1 / 1; min-width: 0; }
 
 /* Wrap long dependency lines instead of hiding their ends */
 .uni-home .uh-panels .uh-code { white-space: pre-wrap; }
 
 .uh-p-cli,
 #uh-tab-cli:checked ~ .uh-panels .uh-p-sbt {
-  display: none;
+  visibility: hidden;
 }
 
 #uh-tab-cli:checked ~ .uh-panels .uh-p-cli {
-  display: block;
+  visibility: visible;
 }
 
 /* ---------- Platform strip ---------- */
@@ -1326,12 +1326,14 @@ const agentHtml = [
   margin-top: 40px;
 }
 
-.uh-ui-row { align-items: center; }
+.uh-ui-row,
+.uh-api {
+  align-items: center;
+}
 
 .uh-api {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 88px;
-  align-items: center;
 }
 
 .uh-api-ctas { margin-top: 40px; }
@@ -1358,7 +1360,7 @@ const agentHtml = [
   height: 2px;
   border-radius: 2px;
   background: linear-gradient(to right, transparent, hsl(var(--uh-shine-2)));
-  animation: uh-api-pulse 4.5s ease-in-out infinite;
+  animation: uh-api-pulse 4.5s ease-in-out infinite backwards;
 }
 
 .uh-api-results li:nth-child(2)::before { animation-delay: 1.5s; }
