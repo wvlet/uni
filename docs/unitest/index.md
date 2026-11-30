@@ -270,11 +270,13 @@ class LargestTest extends UniTest:
 ```
 
 `forAll` runs its body with 100 random lists. The example passes, but the property
-fails:
+fails (lines wrapped here):
 
 ```text
   + an example
-  - the largest number is in the list: Expected <List(-1760582716)> to contain <0> (property input: List(-1), seed=976925048672291)
+  - the largest number is in the list:
+      Expected <List(-1760582716)> to contain <0>
+      (property input: List(-1), seed=976925048672291)
 ```
 
 Random inputs are hard to read, so UniTest then tries simpler and simpler versions
@@ -336,7 +338,8 @@ class ParsePortTest extends UniTest:
 one fails after a few:
 
 ```text
-  - never throw on any text: Fuzz target parse-port failed on input 4 with java.lang.NumberFormatException: For input string: ""
+  - never throw on any text: Fuzz target parse-port failed on input 4
+    with java.lang.NumberFormatException: For input string: ""
   input (1 bytes, reduced from 21): 3a
   as text: ":"
   seed=976828127829125 (replay with UNI_FUZZ_SEED=976828127829125)
