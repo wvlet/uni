@@ -3,9 +3,9 @@ import { useData, withBase } from 'vitepress'
 
 const { theme } = useData()
 
-// The hero example. It is the same program as the "Example" fence in docs/index.md, which
+// The example below "Why one library". It is the same program as the "Example" fence in docs/index.md, which
 // docSnippets compiles; keep the two in sync by hand.
-const heroCode = `import wvlet.uni.design.Design
+const exampleCode = `import wvlet.uni.design.Design
 import wvlet.uni.http.{Http, HttpMethod}
 import wvlet.uni.http.router.{Endpoint, Router, RouterHandler}
 import wvlet.uni.log.LogSupport
@@ -77,12 +77,29 @@ function highlight(code: string): string {
   return out + escapeHtml(code.slice(last))
 }
 
-const heroHtml = highlight(heroCode)
+const examplePoints = [
+  {
+    title: 'Design',
+    link: '/core/design',
+    body: 'Builds GreetingApi and its Greeter through their constructors.'
+  },
+  {
+    title: 'Weaver',
+    link: '/core/weaver',
+    body: 'Gives Greeting its JSON codec with derives Weaver.'
+  },
+  {
+    title: 'Http.server',
+    link: '/http/server',
+    body: 'Serves the @Endpoint methods on the JVM, Node.js, and Scala Native.'
+  }
+]
+
+const exampleHtml = highlight(exampleCode)
 
 const sbtHtml = highlight(`resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 
-libraryDependencies += "org.wvlet.uni" %% "uni" % "${theme.value.uniVersion}"
-libraryDependencies += "org.wvlet.uni" %% "uni-test" % "${theme.value.uniVersion}" % Test`)
+libraryDependencies += "org.wvlet.uni" %% "uni" % "${theme.value.uniVersion}"`)
 
 const cliHtml = highlight(`//> using repository https://repo.wvlet.org/maven2
 //> using dep org.wvlet.uni::uni:${theme.value.uniVersion}`)
@@ -466,33 +483,17 @@ const agentHtml = [
 
       <div class="uh-hero-visual">
         <div class="uh-glow" aria-hidden="true" />
-        <div class="uh-window">
-          <div class="uh-bar">
-            <i /><i /><i />
-            <span class="uh-bar-title">Main.scala</span>
-            <span class="uh-badge">scala 3</span>
-          </div>
-          <pre class="uh-code"><code v-html="heroHtml" /></pre>
-        </div>
-        <div class="uh-runs" aria-hidden="true"><span>↓</span> runs on JVM · Node.js · Native</div>
         <div class="uh-window uh-output">
-          <input id="uh-tab-out" type="radio" name="uh-tab" checked />
-          <input id="uh-tab-sbt" type="radio" name="uh-tab" />
-          <input id="uh-tab-cli" type="radio" name="uh-tab" />
+          <input id="uh-tab-sbt" type="radio" name="uh-tab" aria-label="build.sbt" checked />
+          <input id="uh-tab-cli" type="radio" name="uh-tab" aria-label="Scala CLI" />
           <div class="uh-bar">
             <i /><i /><i />
             <div class="uh-tabs">
-              <label for="uh-tab-out" class="uh-t-out">Output</label>
               <label for="uh-tab-sbt" class="uh-t-sbt">build.sbt</label>
               <label for="uh-tab-cli" class="uh-t-cli">Scala CLI</label>
             </div>
           </div>
           <div class="uh-panels">
-            <pre class="uh-code uh-p-out"><code><span class="tk-prompt">$</span> curl localhost:8080/hello/Uni
-<span class="tk-string">{"name":"Uni","message":"Hello, Uni!"}</span>
-
-<span class="tk-comment"># server log</span>
-<span class="tk-level">info</span> [GreetingApi] Greeting Uni  <span class="tk-comment">- (Main.scala:16)</span></code></pre>
             <pre class="uh-code uh-p-sbt"><code v-html="sbtHtml" /></pre>
             <pre class="uh-code uh-p-cli"><code v-html="cliHtml" /></pre>
           </div>
@@ -505,12 +506,6 @@ const agentHtml = [
         <span class="uh-kicker">Runs on</span>
         <ul>
           <li v-for="p in platforms" :key="p">{{ p }}</li>
-        </ul>
-      </div>
-      <div class="uh-strip-group uh-strip-deps">
-        <span class="uh-kicker">Depends on</span>
-        <ul>
-          <li>Scala 3 standard library <small>on the JVM</small></li>
         </ul>
       </div>
     </section>
@@ -555,6 +550,40 @@ const agentHtml = [
           <code>uni-netty</code>.
         </figcaption>
       </figure>
+    </section>
+
+    <section class="uh-example">
+      <div class="uh-window">
+        <div class="uh-bar">
+          <i /><i /><i />
+          <span class="uh-bar-title">Main.scala</span>
+          <span class="uh-badge">scala 3</span>
+        </div>
+        <pre class="uh-code"><code v-html="exampleHtml" /></pre>
+      </div>
+      <div class="uh-example-text">
+        <h3>A JSON service in one file</h3>
+        <ul class="uh-steps">
+          <li v-for="e in examplePoints" :key="e.title">
+            <b>→</b>
+            <div>
+              <h4><a :href="withBase(e.link)">{{ e.title }}</a></h4>
+              <p>{{ e.body }}</p>
+            </div>
+          </li>
+        </ul>
+        <div class="uh-window">
+          <div class="uh-bar">
+            <i /><i /><i />
+            <span class="uh-bar-title">Output</span>
+          </div>
+          <pre class="uh-code"><code><span class="tk-prompt">$</span> curl localhost:8080/hello/Uni
+<span class="tk-string">{"name":"Uni","message":"Hello, Uni!"}</span>
+
+<span class="tk-comment"># server log</span>
+<span class="tk-level">info</span> [GreetingApi] Greeting Uni  <span class="tk-comment">- (Main.scala:16)</span></code></pre>
+        </div>
+      </div>
     </section>
 
     <section class="uh-ui">
@@ -1034,20 +1063,6 @@ const agentHtml = [
   background: radial-gradient(closest-side, var(--uh-glow-1), transparent);
 }
 
-.uh-runs {
-  align-self: center;
-  display: inline-flex;
-  gap: 8px;
-  padding: 4px 12px;
-  border: 1px solid var(--uh-line);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--uh-card) 70%, transparent);
-  color: var(--uh-primary);
-  font: 500 12px var(--uh-mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 /* ---------- Window frame ---------- */
 
 .uh-window {
@@ -1147,14 +1162,12 @@ const agentHtml = [
 
 .uh-tabs label:hover { color: hsl(190 20% 85%); }
 
-#uh-tab-out:checked ~ .uh-bar .uh-t-out,
 #uh-tab-sbt:checked ~ .uh-bar .uh-t-sbt,
 #uh-tab-cli:checked ~ .uh-bar .uh-t-cli {
   background: hsl(0 0% 100% / 0.08);
   color: hsl(190 25% 92%);
 }
 
-#uh-tab-out:focus-visible ~ .uh-bar .uh-t-out,
 #uh-tab-sbt:focus-visible ~ .uh-bar .uh-t-sbt,
 #uh-tab-cli:focus-visible ~ .uh-bar .uh-t-cli {
   outline: 2px solid hsl(186 85% 60%);
@@ -1162,19 +1175,16 @@ const agentHtml = [
 }
 
 /* Same height for every tab, so switching does not shift the layout */
-.uh-panels { min-height: 150px; }
+.uh-panels { min-height: 84px; }
 
 /* Wrap long dependency lines instead of hiding their ends */
 .uni-home .uh-panels .uh-code { white-space: pre-wrap; }
 
-.uh-p-sbt,
 .uh-p-cli,
-#uh-tab-sbt:checked ~ .uh-panels .uh-p-out,
-#uh-tab-cli:checked ~ .uh-panels .uh-p-out {
+#uh-tab-cli:checked ~ .uh-panels .uh-p-sbt {
   display: none;
 }
 
-#uh-tab-sbt:checked ~ .uh-panels .uh-p-sbt,
 #uh-tab-cli:checked ~ .uh-panels .uh-p-cli {
   display: block;
 }
@@ -1202,11 +1212,6 @@ const agentHtml = [
   gap: 12px 24px;
 }
 
-.uh-strip-deps {
-  padding-left: 36px;
-  border-left: 1px solid var(--uh-line);
-}
-
 .uh-strip .uh-kicker { margin: 0; }
 
 .uh-strip ul {
@@ -1224,12 +1229,6 @@ const agentHtml = [
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
-}
-
-.uh-strip small {
-  margin-left: 8px;
-  color: var(--uh-primary);
-  font: 500 12px var(--uh-mono);
 }
 
 /* ---------- Why ---------- */
@@ -1311,6 +1310,26 @@ const agentHtml = [
   font-size: 15px;
   line-height: 1.6;
 }
+
+.uh-example {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: 56px;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0 clamp(16px, 5vw, 72px) 96px;
+}
+
+.uni-home .uh-example-text h3 { font-size: clamp(24px, 2.4vw, 32px); }
+.uh-example-text .uh-steps { margin: 24px 0; }
+.uni-home .uh-steps h4 {
+  margin: 0;
+  color: var(--uh-ink);
+  font-size: 17px;
+  font-weight: 600;
+}
+.uni-home .uh-steps h4 a { text-decoration: none; }
 
 /* ---------- Web UI ---------- */
 
@@ -1609,6 +1628,7 @@ const agentHtml = [
 @media (max-width: 960px) {
   .uh-hero,
   .uh-why,
+  .uh-example,
   .uh-ui-body,
   .uh-agents {
     grid-template-columns: minmax(0, 1fr);
@@ -1617,7 +1637,6 @@ const agentHtml = [
   .uh-hero { padding-top: 40px; padding-bottom: 64px; }
   .uh-why { padding-top: 72px; }
   .uh-agents { margin: 24px 16px 0; padding: 24px 16px; }
-  .uh-strip-deps { padding-left: 0; border-left: 0; }
 }
 
 @media (max-width: 640px) {
