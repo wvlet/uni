@@ -7,7 +7,7 @@ oracle here, never a dependency: no published artifact and no sbt project uses i
 
 | Model | Covers | Generated cases | Replayed by |
 | --- | --- | --- | --- |
-| `UniSpec/Rx.lean` | `map`, `filter`, `take` completion rules, and `distinctUntilChanged` | `uni/src/test/scala/wvlet/uni/rx/RxSpecCases.scala` | `RxSpecTest` (JVM, JS, Native) |
+| `UniSpec/Rx.lean` | `map`, `filter`, `take` completion rules, and `changes` | `uni/src/test/scala/wvlet/uni/rx/RxSpecCases.scala` | `RxSpecTest` (JVM, JS, Native) |
 | `UniSpec/RxNested.lean` | `concat`, `merge`, `flatMap` completion rules | `uni/src/test/scala/wvlet/uni/rx/RxNestedSpecCases.scala` | `RxNestedSpecTest` (JVM, JS, Native) |
 | `UniSpec/RxRecover.lean` | `recover` and the old default and continuous modes, kept as the baseline `RxR3.lean` compares against | none (the R3 cases replace them) | none |
 | `UniSpec/RxLive.lean`, `UniSpec/RxLiveFanIn.lean` | `flatMap`/`transformRx` switching, `recoverWith`, `split`, `zip`/`join`, `merge`, `parFlatMap` permits, `take`, and cancel over live `RxVar`s, under `RxRunner`'s single semantics | `uni/src/test/scala/wvlet/uni/rx/RxLiveSpecCases.scala` | `RxLiveSpecTest` (JVM, JS, Native) |

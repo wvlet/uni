@@ -584,21 +584,22 @@ trait Rx[+A] extends RxOps[A]:
   def scan[B](init: B)(f: (B, A) => B): Rx[B] = ScanOp(this, init, f)
 
   /**
-    * Skip a value that equals (`==`) the previous one. A value equal to an earlier one is emitted
-    * again after a different value. Each subscription keeps its own previous value.
+    * Emit the first value, then each value that differs (`!=`) from the previous one. A value equal
+    * to an earlier one is emitted again after a different value. Each subscription keeps its own
+    * previous value.
     *
     * An `RxVar` already skips an equal value, but an `Rx` derived from it doesn't:
     *
     * {{{
-    *   state.map(_.title).distinctUntilChanged // only when the title changes
+    *   state.map(_.title).changes // only when the title changes
     * }}}
     */
-  def distinctUntilChanged: Rx[A] = DistinctUntilChangedOp(this, identity[A])
+  def changes: Rx[A] = ChangesOp(this, identity[A])
 
   /**
     * Skip a value whose `key` equals (`==`) that of the previous value.
     */
-  def distinctUntilChangedBy[K](key: A => K): Rx[A] = DistinctUntilChangedOp(this, key)
+  def changesBy[K](key: A => K): Rx[A] = ChangesOp(this, key)
 
   def concat[A1 >: A](other: Rx[A1]): Rx[A1] = Rx.concat(this, other)
   def lastOption: RxOption[A]                = LastOp(this).toOption
@@ -1203,8 +1204,8 @@ object Rx extends LogSupport:
   case class ConcatOp[A](first: RxOps[A], next: RxOps[A]) extends Rx[A]:
     override def parents: Seq[RxOps[?]] = Seq(first, next)
 
-  case class ScanOp[A, B](input: RxOps[A], init: B, f: (B, A) => B)     extends UnaryRx[A, B]
-  case class DistinctUntilChangedOp[A, K](input: RxOps[A], key: A => K) extends UnaryRx[A, A]
+  case class ScanOp[A, B](input: RxOps[A], init: B, f: (B, A) => B) extends UnaryRx[A, B]
+  case class ChangesOp[A, K](input: RxOps[A], key: A => K)          extends UnaryRx[A, A]
 
   case class SplitOp[A, K](input: RxOps[Seq[A]], key: A => K)
       extends UnaryRx[Seq[A], Seq[(K, Rx[A])]]

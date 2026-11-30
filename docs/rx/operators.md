@@ -325,14 +325,14 @@ accumulator:
 Rx.fromSeq(Seq(1, 2, 3)).scan(0)(_ + _) // 1, 3, 6
 ```
 
-### distinctUntilChanged
+### changes
 
-Skip a value that equals the previous one. An `RxVar` already skips an equal value, but an `Rx`
+Emit the first value, then skip each value that equals the previous one. An `RxVar` already skips an equal value, but an `Rx`
 derived from it emits on every change of its source:
 
 ```scala
-state.map(_.title).distinctUntilChanged // only when the title changes
-state.distinctUntilChangedBy(_.id)      // compares a key, emits the whole value
+state.map(_.title).changes // only when the title changes
+state.changesBy(_.id)      // compares a key, emits the whole value
 ```
 
 A value is emitted again after a different one: `1, 1, 2, 1` becomes `1, 2, 1`.

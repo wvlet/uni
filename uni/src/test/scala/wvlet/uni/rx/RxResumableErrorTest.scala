@@ -65,7 +65,7 @@ class RxResumableErrorTest extends UniTest:
         else
           acc + x
       ),
-      _.distinctUntilChangedBy(x =>
+      _.changesBy(x =>
         if fail(x) then
           throw boom
         else

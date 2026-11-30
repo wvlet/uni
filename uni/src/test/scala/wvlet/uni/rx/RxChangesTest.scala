@@ -17,14 +17,14 @@ import wvlet.uni.test.UniTest
 
 import scala.collection.mutable.ArrayBuffer
 
-class RxDistinctUntilChangedTest extends UniTest:
+class RxChangesTest extends UniTest:
 
   case class State(id: Int, title: String)
 
   test("skip a derived value that did not change") {
     val state = Rx.variable(State(1, "a"))
     val out   = ArrayBuffer.empty[String]
-    val c     = state.map(_.title).distinctUntilChanged.subscribe(out += _)
+    val c     = state.map(_.title).changes.subscribe(out += _)
     state := State(2, "a")
     state := State(3, "b")
     state := State(4, "a")
@@ -35,7 +35,7 @@ class RxDistinctUntilChangedTest extends UniTest:
   test("compare a key and emit the whole value") {
     val state = Rx.variable(State(1, "a"))
     val out   = ArrayBuffer.empty[State]
-    val c     = state.distinctUntilChangedBy(_.id).subscribe(out += _)
+    val c     = state.changesBy(_.id).subscribe(out += _)
     state := State(1, "b")
     state := State(2, "b")
     c.cancel
@@ -44,7 +44,7 @@ class RxDistinctUntilChangedTest extends UniTest:
 
   test("keep the previous value per subscription") {
     val v      = Rx.variable(1)
-    val rx     = v.map(_ % 2).distinctUntilChanged
+    val rx     = v.map(_ % 2).changes
     val first  = ArrayBuffer.empty[Int]
     val second = ArrayBuffer.empty[Int]
     val c1     = rx.subscribe(first += _)
@@ -60,7 +60,7 @@ class RxDistinctUntilChangedTest extends UniTest:
   test("emit a first value of null") {
     val v   = Rx.variable[String](null)
     val out = ArrayBuffer.empty[String]
-    val c   = v.distinctUntilChanged.subscribe(out += _)
+    val c   = v.changes.subscribe(out += _)
     v.forceSet(null)
     v := "a"
     c.cancel
@@ -71,7 +71,7 @@ class RxDistinctUntilChangedTest extends UniTest:
     val v   = Rx.variable(1)
     val out = ArrayBuffer.empty[Int]
     val c   = v
-      .distinctUntilChanged
+      .changes
       .subscribe { x =>
         out += x
         if x == 2 then
@@ -89,7 +89,7 @@ class RxDistinctUntilChangedTest extends UniTest:
     val errors = ArrayBuffer.empty[Throwable]
     val c      =
       RxRunner.runContinuously(
-        v.distinctUntilChangedBy { x =>
+        v.changesBy { x =>
           if x == 2 then
             throw IllegalStateException("boom")
           x % 10
@@ -109,4 +109,4 @@ class RxDistinctUntilChangedTest extends UniTest:
     errors.size shouldBe 1
   }
 
-end RxDistinctUntilChangedTest
+end RxChangesTest

@@ -1,5 +1,5 @@
 /-!
-# A trace model of Rx `map`, `filter`, `take`, and `distinctUntilChanged`
+# A trace model of Rx `map`, `filter`, `take`, and `changes`
 
 A stream is modeled as the list of events a downstream observes. The downstream always continues,
 so the model leaves out `RxResult.Stop`, continuous mode, cancellation, and concurrency.
@@ -44,7 +44,7 @@ def take : Nat → List Event → List Event
   | n + 1, .next v :: s => .next v :: take n s
   | _ + 1, e :: _ => [e]
 
-/-- `rx.distinctUntilChanged`, after emitting `last` (if any): skips a value equal to it. -/
+/-- `rx.changes`, after emitting `last` (if any): skips a value equal to it. -/
 def distinct (last : Option Int) : List Event → List Event
   | [] => []
   | .next v :: s => if last = some v then distinct last s else .next v :: distinct (some v) s
@@ -180,7 +180,7 @@ theorem take_waits_for_quiet_upstream (n : Nat) (vs : List Int) (h : vs.length <
       simp [nexts, take] at ih ⊢
       exact ih n (by omega)
 
-/-! ## `distinctUntilChanged` -/
+/-! ## `changes` -/
 
 theorem distinct_wellFormed (last : Option Int) (s : List Event) :
     WellFormed (distinct last s) := by

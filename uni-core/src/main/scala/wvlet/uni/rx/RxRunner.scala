@@ -410,7 +410,7 @@ class RxRunner extends LogSupport:
           case other =>
             effect(other)
         }
-      case DistinctUntilChangedOp(in, key) =>
+      case ChangesOp(in, key) =>
         var lastKey: Option[Any] = None
         run(in) {
           case next @ OnNext(v) =>
