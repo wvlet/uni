@@ -51,6 +51,9 @@ libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"
 
 ## Example: your Scala trait is the API
 
+Scala's types are the schema. From them, Uni derives HTTP endpoints, JSON codecs, a
+type-checked client, and tools for AI agents, with no routes or schemas to write.
+
 Define a service as a Scala trait, in code shared by the server and its clients.
 `derives Weaver` gives `Order` its JSON codec:
 
