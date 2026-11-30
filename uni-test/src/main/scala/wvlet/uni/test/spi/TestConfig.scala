@@ -23,7 +23,10 @@ import wvlet.uni.log.LogLevel
   *   - `-l debug` or `-l trace` : Set default log level
   *   - `-l:pattern=level` : Set log level for classes matching pattern (e.g.,
   *     `-l:wvlet.uni.*=debug`)
-  *   - `-t:filter` : Run only tests whose full name contains `filter`
+  *   - `<pattern>` : Run only tests whose name matches the pattern (see [[TestNamePattern]]). With
+  *     several patterns, a test runs when it matches any of them
+  *   - `-t:filter` : Run only top-level tests whose full name contains `filter`, where `*` stands
+  *     for any text. Combines with patterns and tags by AND
   *   - `--tags <tag>` : Run only tests carrying `tag`; repeat to narrow further — each added tag is
   *     ANDed, like GitHub issue label filters, e.g. `--tags ui --tags slow` runs tests tagged both
   *     `ui` and `slow`
@@ -38,8 +41,34 @@ case class TestConfig(
     testFilter: Option[String] = None,
     includeTags: Set[String] = Set.empty,
     excludeTags: Set[String] = Set.empty,
-    logCapture: Option[Boolean] = None
+    logCapture: Option[Boolean] = None,
+    namePatterns: List[String] = Nil,
+    unknownOptions: List[String] = Nil
 ):
+  /**
+    * Whether a top-level test is selected by `-t:` and the name patterns
+    */
+  def includesName(name: String): Boolean =
+    testFilter.forall(TestNamePattern.contains(_, name)) && includesNested(List(name))
+
+  /**
+    * Whether a test registered by a selected parent is selected. `-t:` and tags select top-level
+    * tests only, so only the name patterns apply.
+    */
+  def includesNested(levels: List[String]): Boolean =
+    namePatterns.isEmpty || namePatterns.exists(TestNamePattern.matches(_, levels))
+
+  /**
+    * A warning about the options that were not understood, if any
+    */
+  def warning: Option[String] =
+    if unknownOptions.isEmpty then
+      None
+    else
+      Some(
+        s"[uni-test] Ignored unknown or incomplete test options: ${unknownOptions.mkString(", ")}"
+      )
+
   /**
     * Whether log messages of a suite go to sbt's test loggers (see TestLogCapture)
     */
@@ -53,6 +82,8 @@ case class TestConfig(
     */
   def includesTags(tags: Set[String]): Boolean =
     includeTags.subsetOf(tags) && !tags.exists(excludeTags.contains)
+
+end TestConfig
 
 object TestConfig:
 
@@ -129,8 +160,26 @@ object TestConfig:
           config = config.copy(testFilter = Some(s.substring(3)))
           i += 1
 
-        case _ =>
-          // Unknown argument, skip
+        case s if s.startsWith("-") =>
+          // Unknown option, or an option without its value. The next plain word may be its value
+          // (e.g. `-u target/reports` meant for another framework), so it is not used as a pattern
+          val hasValue = i + 1 < args.length && !args(i + 1).startsWith("-")
+          val option   =
+            if hasValue then
+              s"${s} ${args(i + 1)}"
+            else
+              s
+          config = config.copy(unknownOptions = config.unknownOptions :+ option)
+          i += (
+            if hasValue then
+              2
+            else
+              1
+          )
+
+        case pattern =>
+          if pattern.trim.nonEmpty then
+            config = config.copy(namePatterns = config.namePatterns :+ pattern.trim)
           i += 1
     end while
 

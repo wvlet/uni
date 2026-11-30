@@ -343,7 +343,9 @@ Full guide: https://wvlet.org/uni/dom/testing.md
 ```bash
 sbt test
 sbt "testOnly *SignupServiceTest"
-sbt "testOnly *SignupServiceTest -- -t:sign"     # filter by test name
+sbt "testOnly *SignupServiceTest -- sign"        # tests whose name contains "sign"
+sbt "testOnly *SignupServiceTest -- sign*user"   # * stands for any text
+sbt 'testOnly * -- "outer / inner"'              # nested tests; quote spaces
 sbt "testOnly * -- -l debug"                    # debug logging
 sbt "testOnly * -- --tags integration"                 # only tagged tests
 sbt "testOnly * -- --tags ui --tags slow"              # tagged both ui AND slow

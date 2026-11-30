@@ -86,8 +86,10 @@ Run these from your shell, or start `sbt` once and type the part in quotes at it
 | `sbt "testOnly *CodeTest"` | Suites whose full name ends with `CodeTest` |
 | `sbt "testOnly com.example.*"` | All suites in a package |
 | `sbt "testOnly *CodeTest *LinkServiceTest"` | Several suites |
-| `sbt "testOnly * -- -t:encode"` | Tests whose name contains `encode` |
-| `sbt 'testOnly * -- "-t:encode an ID"'` | The same, for a name with spaces |
+| `sbt "testOnly * -- encode"` | Tests whose name contains `encode` |
+| `sbt "testOnly *CodeTest -- enc*ID"` | Tests of one suite, where `*` stands for any text |
+| `sbt 'testOnly * -- "encode an ID"'` | Tests whose name contains the words, quoted for the spaces |
+| `sbt 'testOnly * -- "outer / inner"'` | Nested tests matching `inner`, inside tests matching `outer` |
 | `sbt "testOnly *CodeTest -- -l debug"` | One suite, showing debug logs |
 | `sbt "testOnly * -- -l:com.example.*=trace"` | All suites, showing trace logs of one package |
 | `sbt "testOnly * -- --tags slow"` | Tests tagged `slow` |
@@ -95,7 +97,7 @@ Run these from your shell, or start `sbt` once and type the part in quotes at it
 | `sbt "~testOnly *CodeTest"` | One suite, again after every source change |
 
 UniTest options go after `--` and can be combined, as in
-`testOnly *CodeTest -- -t:encode -l debug`. More: [Running Tests](./running)
+`testOnly *CodeTest -- encode -l debug`. More: [Running Tests](./running)
 
 ## 2. The program to test
 

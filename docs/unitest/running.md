@@ -14,19 +14,32 @@ Start with the [sbt Cheat Sheet](./#sbt-cheat-sheet) for the commands you need m
 sbt "testOnly *MyTest"                  # one suite
 sbt "my-project/testOnly *MyTest"       # one suite of a module
 sbt "testOnly com.example.*"            # a package
-sbt "testOnly * -- -t:encode"           # tests whose name contains "encode"
-sbt 'testOnly * -- "-t:encode an ID"'   # a name with spaces
+sbt "testOnly * -- encode"              # tests whose name contains "encode"
+sbt "testOnly * -- enc*ID"              # * stands for any text
+sbt "testOnly * -- encode decode"       # tests matching either pattern
+sbt 'testOnly * -- "encode an ID"'      # a name with spaces
+sbt 'testOnly * -- "outer / inner"'     # nested tests
 sbt "testOnly * -- --tags integration"  # by tag
 sbt "testOnly * -- --exclude-tags slow"
 ```
 
-`-t:` looks at top-level tests only. Nested tests run with their parent, so select
-them by the parent's name. Suites without a match print `No tests found`. For tags,
-see [Organizing Tests](./organizing#selecting-tests-by-tag).
+A pattern matches anywhere in a test name and is case-sensitive. Quote a pattern that
+contains spaces.
+
+To select nested tests, join the names with ` / `, as they appear in the test output.
+The bodies of the enclosing tests run too, since they define the nested tests. A pattern
+without ` / ` selects top-level tests, and all tests inside them run.
+
+A test has to match a pattern, `-t:`, and the tags when you combine them. `-t:` and tags
+look at top-level tests only. Suites without a match print `No tests found`. For tags, see
+[Organizing Tests](./organizing#selecting-tests-by-tag).
+
+UniTest prints a warning for options it does not know. To pass options to another test
+framework in the same build, scope them with `Tests.Argument(framework, ...)`.
 
 ::: warning Use testOnly with options on sbt 2
 On sbt 2, `test` skips suites that passed before and have not changed, even when you
-pass it a different `-t:` filter. `testOnly` always runs what it selects. Property and
+pass it a different name pattern. `testOnly` always runs what it selects. Property and
 fuzz tests also try no new inputs while they are skipped; use `testFull` or `testOnly`
 to run them again.
 :::
@@ -45,7 +58,7 @@ sbt "testOnly *MyTest -- -l:com.example.*=debug"  # only one package
 ### Combining options
 
 ```bash
-sbt "testOnly *MyTest -- -t:encode -l debug"
+sbt "testOnly *MyTest -- encode -l debug"
 sbt "testOnly * -- --tags slow -l:com.example.*=trace"
 ```
 
@@ -53,7 +66,8 @@ sbt "testOnly * -- --tags slow -l:com.example.*=trace"
 
 | Option (after `--`) | Meaning |
 |:--------------------|:--------|
-| `-t:<text>` | Run tests whose name contains the text |
+| `<pattern>` | Run tests whose name matches the pattern, where `*` stands for any text; repeat to add more tests |
+| `-t:<text>` | Run top-level tests whose name contains the text; `*` stands for any text |
 | `-l <level>` | Default log level: `error`, `warn`, `info`, `debug`, or `trace` |
 | `-l:<pattern>=<level>` | Log level of the classes that match a pattern; repeatable |
 | `--tags <tag>` | Run tests that have the tag; repeat to require all of them |

@@ -30,9 +30,13 @@ class RunnerOutputTest extends UniTest:
     * Run a fixture suite through a fresh runner on its own thread, as sbt does, and return the
     * lines written to the task's logger, without ANSI colors
     */
-  private def runFixture(cls: Class[?]): Seq[String] =
-    val runner = Framework().runner(Array("--log-capture"), Array.empty, getClass.getClassLoader)
-    val task   =
+  private def runFixture(cls: Class[?], args: String*): Seq[String] =
+    val runner = Framework().runner(
+      Array("--log-capture") ++ args,
+      Array.empty,
+      getClass.getClassLoader
+    )
+    val task =
       runner
         .tasks(Array(TaskDef(cls.getName, UniTestFingerprint, false, Array(SuiteSelector()))))
         .head
@@ -79,6 +83,54 @@ class RunnerOutputTest extends UniTest:
     (log < failure) shouldBe true
   }
 
+  private def passedTests(args: String*): Seq[String] = passedTests(classOf[NestedFixture], args*)
+
+  private def passedTests(cls: Class[?], args: String*): Seq[String] = runFixture(cls, args*)
+    .filter(_.startsWith("  + "))
+    .map(_.drop(4).replaceAll(" \\(.*", ""))
+
+  test("a name pattern selects top-level tests with their nested tests") {
+    passedTests("ou*er") shouldBe Seq("outer / inner 1", "outer / inner 2")
+    passedTests("another") shouldBe Seq("another")
+    // A pattern without ` / ` selects top-level tests only
+    passedTests("outer / inner 1", "inner 2") shouldBe Seq("outer / inner 1")
+    passedTests("another", "inner 2", "outer / inner 2") shouldBe Seq("another", "outer / inner 2")
+  }
+
+  test("a nested pattern selects tests inside the parent") {
+    passedTests("outer / *2") shouldBe Seq("outer / inner 2")
+    val lines = runFixture(classOf[NestedFixture], "outer / typo")
+    lines.exists(_.startsWith("No tests found in")) shouldBe true
+  }
+
+  test("patterns reach three levels of nested tests") {
+    def run(args: String*) = passedTests(classOf[DeepFixture], args*)
+    run() shouldBe Seq("inner", "outer / inner / leaf", "outer / inner / other")
+    run("outer") shouldBe Seq("outer / inner / leaf", "outer / inner / other")
+    run("outer / inner") shouldBe Seq("outer / inner / leaf", "outer / inner / other")
+    run("outer / inner / leaf") shouldBe Seq("outer / inner / leaf")
+  }
+
+  test("-t: selecting a parent leaves the other top-level tests out") {
+    passedTests("-t:outer") shouldBe Seq("outer / inner 1", "outer / inner 2")
+  }
+
+  test("unknown options are reported once, when a runner receives suites") {
+    val runner = Framework().runner(Array("--unknown"), Array.empty, getClass.getClassLoader)
+    val defs   = Array(
+      TaskDef(classOf[NestedFixture].getName, UniTestFingerprint, false, Array(SuiteSelector()))
+    )
+    val err = java.io.ByteArrayOutputStream()
+    Console.withErr(err) {
+      runner.tasks(Array.empty)
+      err.toString shouldBe ""
+      runner.tasks(defs)
+      runner.tasks(defs)
+    }
+    runner.done()
+    err.toString.trim shouldBe "[uni-test] Ignored unknown or incomplete test options: --unknown"
+  }
+
   test("a suite cancelled in beforeAll is not counted as failed") {
     val lines = runFixture(classOf[CancelInBeforeAllFixture])
     debug(lines.mkString("\n"))
@@ -121,3 +173,33 @@ private[spi] class SkipInConstructorFixture extends UniTest:
   skip("not available")
 
   test("never runs") {}
+
+class NestedFixture extends UniTest:
+  test("outer") {
+    test("inner 1") {
+      1 shouldBe 1
+    }
+    test("inner 2") {
+      2 shouldBe 2
+    }
+  }
+
+  test("another") {
+    3 shouldBe 3
+  }
+
+class DeepFixture extends UniTest:
+  test("outer") {
+    test("inner") {
+      test("leaf") {
+        1 shouldBe 1
+      }
+      test("other") {
+        2 shouldBe 2
+      }
+    }
+  }
+
+  test("inner") {
+    3 shouldBe 3
+  }
