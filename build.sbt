@@ -323,7 +323,8 @@ lazy val uiTest = project
     Test / sourceGenerators +=
       Def
         .task {
-          val css = (uni.js / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css"
+          val css = (uni.js / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" /
+            "uni-ui.css"
           val out = (Test / sourceManaged).value / "wvlet" / "uni" / "ui" / "UniUiCss.scala"
           Def.uncached {
             val text = IO.read(css)

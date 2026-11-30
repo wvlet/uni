@@ -66,16 +66,17 @@ object StorageCodec:
     // compiler's inline depth limit (32) on large enums
     val values = summonAll[Tuple.Map[m.MirroredElemTypes, ValueOf]].toList
     val labels = constValueTuple[m.MirroredElemLabels].toList
-    enumCodec[A](
-      labels
-        .zip(values)
-        .map { (l, v) =>
-          l.asInstanceOf[String] -> v.asInstanceOf[ValueOf[A]].value
-        }
-    )
+    enumCodec[A](labels, values)
 
-  // Not inline: the derived codec of each enum shares this code
-  private def enumCodec[A](cases: List[(String, A)]): StorageCodec[A] =
+  // Not inline: the derived codec of each enum shares this code. It also keeps the inlined body to
+  // plain values: scalac 3.9.0 crashes (erasure: "no owner from labels.zip") on a `derives` in the
+  // same compilation run, such as ColorScheme's, when the body itself zips and maps these lists
+  private def enumCodec[A](labels: List[Any], values: List[Any]): StorageCodec[A] =
+    val cases = labels
+      .zip(values)
+      .map { (l, v) =>
+        l.asInstanceOf[String] -> v.asInstanceOf[ValueOf[A]].value
+      }
     val byName  = cases.toMap
     val byValue = cases.map(_.swap).toMap
     new StorageCodec[A]:

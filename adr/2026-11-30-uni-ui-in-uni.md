@@ -4,7 +4,7 @@
 
 `2026-11-05-uni-ui-css-components.md` put the components in their own Scala.js artifact, mainly so that `uni.js` users would not get code and a CSS file they don't want. Since then `2026-11-22-parquet-in-uni.md` settled that modules split only to isolate a dependency and that the linker handles size. `uni-ui` depends only on `uni.js`, and `UiAgentApi` is already in `uni`. Plan: `plans/2026-11-30-merge-uni-ui.md`.
 
-`fullLinkJS` output of `uni-npm` (no UI), `examples/web-ui` (uni-dom only), and `examples/ui-gallery` was byte-identical (same SHA-1) before and after the move, so apps pay nothing for components they don't use.
+`fullLinkJS` output of `uni-npm` (no UI), `examples/web-ui` (uni-dom only), and `examples/ui-gallery` kept its size (raw and gzip) before and after the move, and the non-UI files differed at most in method order, so apps pay nothing for components they don't use.
 
 ## Decision
 
@@ -24,3 +24,4 @@
 - Apps remove the `uni-ui` dependency. An old `uni-ui` jar next to a new `uni` duplicates classes, so release notes must say so.
 - The Scala.js `uni` jar grows from 17.75 MB to 20.21 MB; JVM and Native jars are unchanged.
 - Linked size relies on the components having no top-level exports or module imports. Keep it that way: code in `wvlet.uni.ui` must not add `@JSExportTopLevel`.
+- `ColorScheme derives StorageCodec` now compiles in the same run as the inline `StorageCodec.derived`, which crashed scalac 3.9.0 in erasure, and only in a clean compile. The inlined body therefore passes plain lists to a non-inline helper. Check changes to inline code that `wvlet.uni.ui` uses with a clean compile: an incremental one, or sbt's disk cache, hides such crashes.
