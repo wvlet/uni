@@ -194,4 +194,5 @@ coverage guidance; this ADR records the first step that shipped.
   compiles without a warning, and would otherwise pass while testing nothing. All copies in a chain
   share one marker, and `UniTest.executeTest` checks the markers after the body (and its Future or
   Rx) succeeds, so skipped and failed tests keep their result. Targets created outside a test body
-  are not checked.
+  are not checked. In an Rx or Future callback only a target that is the final value is checked:
+  markers are collected per thread, so results never depend on callback timing.

@@ -1000,7 +1000,8 @@ class JSONFuzzTest extends UniTest:
 
 The name identifies the target's corpus and crash directories. Chain any
 options after it, and end with the code to fuzz. Nothing runs without that
-code block, so a test that leaves it out fails.
+code block, so a test that leaves it out fails. (Inside an Rx or Future
+callback, this is checked only for the target the callback returns.)
 
 A run has two phases:
 

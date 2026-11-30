@@ -29,6 +29,7 @@ import wvlet.uni.test.fuzz.Fuzz
 import wvlet.uni.test.fuzz.FuzzConfig
 import wvlet.uni.test.fuzz.FuzzGen
 import wvlet.uni.test.fuzz.FuzzMarker
+import wvlet.uni.test.fuzz.FuzzTarget
 import wvlet.uni.test.fuzz.Reduce
 import wvlet.uni.test.fuzz.SlowInput
 
@@ -67,38 +68,46 @@ trait FuzzCheck:
     */
   protected def fuzzConfig: FuzzConfig = FuzzConfig.default
 
-  // The targets created by the running test body, or null outside a test body
-  private var fuzzMarkers: ArrayBuffer[FuzzMarker] | Null = null
+  // The targets created by the test body running on this thread, or null outside a test body.
+  // Per thread, so a target created in an asynchronous callback never joins another test.
+  private val fuzzMarkers = ThreadLocal[ArrayBuffer[FuzzMarker] | Null]()
 
   private def newFuzzMarker(target: String, source: TestSource): FuzzMarker =
     val marker  = FuzzMarker(target, source)
-    val markers = fuzzMarkers
+    val markers = fuzzMarkers.get()
     if markers != null then
-      markers.synchronized(markers += marker)
+      markers += marker
     marker
 
   /**
     * Run a test body, and return its result with a check for a target that the body created but
-    * never ran. A chain of options without a code block compiles, but tests nothing.
+    * never ran. The check takes the final value of the test, since an Rx or a Future may end in
+    * such a target. A chain of options without a code block compiles, but tests nothing.
     */
-  private[test] def trackFuzzTargets[A](body: => A): (A, () => Option[AssertionFailure]) =
-    val previous = fuzzMarkers
+  private[test] def trackFuzzTargets[A](body: => A): (A, Any => Option[AssertionFailure]) =
+    val previous = fuzzMarkers.get()
     val markers  = ArrayBuffer.empty[FuzzMarker]
-    fuzzMarkers = markers
+    fuzzMarkers.set(markers)
     val result =
       try body
-      finally fuzzMarkers = previous
-    val check =
-      () =>
-        markers
-          .synchronized(markers.find(!_.hasRun))
-          .map { m =>
-            AssertionFailure(
-              s"Fuzz target ${m
-                  .target} never ran: end its options with a code block, { input => ... }",
-              m.source
-            )
-          }
+      finally fuzzMarkers.set(previous)
+
+    def check(value: Any): Option[AssertionFailure] =
+      val last =
+        value match
+          case t: FuzzTarget[?, ?] =>
+            Some(t.marker)
+          case _ =>
+            None
+      (markers ++ last)
+        .find(!_.hasRun)
+        .map { m =>
+          AssertionFailure(
+            s"Fuzz target ${m
+                .target} never ran: end its options with a code block, { input => ... }",
+            m.source
+          )
+        }
     (result, check)
 
   /**

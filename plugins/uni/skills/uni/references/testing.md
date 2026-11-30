@@ -241,7 +241,8 @@ test("JSON parser rejects invalid input cleanly") {
 
 Options start from the suite's `fuzzConfig`; share settings with
 `override protected def fuzzConfig = super.fuzzConfig.withIterations(2000)`.
-A target without a code block runs nothing, and fails its test.
+A target without a code block runs nothing, and fails its test (in an Rx or
+Future callback, only when it is the returned value).
 
 For a writer or a round trip, `fuzzGen` fuzzes over the values of a `Gen`
 (the generators of `forAll`). The generator reads its random choices from the

@@ -34,7 +34,7 @@ import wvlet.uni.test.check.Shrink
   * fails. Each option returns a new target, and all options mean what they mean in [[FuzzConfig]].
   */
 sealed abstract class FuzzTarget[A, Self <: FuzzTarget[A, Self]] private[fuzz] (
-    marker: FuzzMarker,
+    private[test] val marker: FuzzMarker,
     config: FuzzConfig
 ):
   protected def copyWith(config: FuzzConfig): Self

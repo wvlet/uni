@@ -20,6 +20,7 @@ import scala.concurrent.Future
 import scala.util.Random
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.IOPath
+import wvlet.uni.rx.Rx
 import wvlet.uni.test.check.Gen
 import wvlet.uni.test.fuzz.ByteMutator
 import wvlet.uni.test.fuzz.Fuzz
@@ -386,6 +387,14 @@ class FuzzCheckTest extends UniTest:
         Future.successful(1)
       }
     )
+  }
+
+  test("an Rx that ends in a target without a code block fails the test") {
+    shouldReportUnrun(execute(Rx.single(1).map(_ => fuzz("forgotten").withSeeds("x"))))
+  }
+
+  test("a Future that ends in a target without a code block fails the test") {
+    shouldReportUnrun(execute(Future(fuzz("forgotten").withSeeds("x"))))
   }
 
   test("a target that runs after its Future completes passes") {
