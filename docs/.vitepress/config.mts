@@ -186,6 +186,8 @@ const gettingStarted = {
     { text: 'Introduction', link: '/guide/' },
     { text: 'Installation', link: '/guide/installation' },
     { text: 'Design Principles', link: '/guide/principles' },
+    // Also in the Testing group; UniTest pages have their own sidebar, so only one link is ever active
+    { text: 'UniTest', link: '/unitest/' },
     { text: 'For AI Agents', link: '/guide/for-ai-agents' },
     { text: 'Uni and the Scala Toolkit', link: '/guide/uni-vs-scala-toolkit' },
     { text: 'All Modules', link: '/modules' }
