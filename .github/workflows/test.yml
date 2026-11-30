@@ -364,9 +364,23 @@ jobs:
         # The runner image preinstalls an LLVM that can lag behind its MSVC STL (image 20261116 paired
         # LLVM 20 with STL 14.52, which requires Clang 22+), and `choco install` skips a package that is
         # already installed. `upgrade` installs it when missing and moves it to the latest otherwise.
+        #
+        # When the Chocolatey feed is down, `choco` can report success and keep the old LLVM. So don't
+        # trust its result: compile a file against the STL, and retry until that works.
         run: |
-          choco upgrade llvm -y
-          clang --version
+          $probe = "$env:RUNNER_TEMP\stl-probe.cpp"
+          Set-Content $probe "#include <cstddef>"
+          $attempts = 3
+          for ($i = 1; $i -le $attempts; $i++) {
+            choco upgrade llvm -y
+            clang --version
+            clang++ -fsyntax-only $probe
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Host "::warning::Clang cannot compile against the MSVC STL (attempt $i of $attempts)"
+            if ($i -lt $attempts) { Start-Sleep -Seconds (30 * $i) }
+          }
+          Write-Host "::error::No usable LLVM after $attempts attempts to upgrade it with Chocolatey"
+          exit 1
         shell: pwsh
       - name: Cache vcpkg artifacts
         uses: actions/cache@v6
