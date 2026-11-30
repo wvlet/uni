@@ -444,9 +444,9 @@ const agentHtml = [
         </h1>
         <p class="uh-lede">
           Object wiring, logging, JSON and MessagePack, HTTP and RPC, Parquet and Iceberg on
-          object storage, LLM APIs, MCP servers, web UI, and testing, from one dependency with
-          minimal transitive ones. The same code runs on the JVM, in Node.js and the browser, and
-          as a Scala Native binary.
+          object storage, LLM APIs, MCP servers, and web UI, from one dependency with minimal
+          transitive ones, plus UniTest for your tests. The same code runs on the JVM, in Node.js
+          and the browser, and as a Scala Native binary.
         </p>
         <div class="uh-ctas">
           <a class="uh-btn uh-btn-solid" :href="withBase('/guide/')">Get started →</a>
@@ -1118,7 +1118,7 @@ const agentHtml = [
 .uh-code .tk-number { color: var(--uni-code-number); }
 .uh-code .tk-op { color: var(--uni-code-op); }
 .uh-code .tk-comment { color: var(--uni-code-comment); }
-.uh-code .tk-prompt { color: #5ccfe6; }
+.uh-code .tk-prompt { color: var(--uni-code-keyword); }
 
 /* Tabs are CSS-only radio inputs, so the page needs no client state */
 .uh-output > input,

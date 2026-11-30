@@ -14,49 +14,53 @@ Scala-3-first library.
 
 ::: tip Get going in 30 seconds
 Add one dependency ([Installation](./installation)) and you have all of it,
-with no modules to assemble.
+with no modules to assemble. For tests, add [`uni-test`](/unitest/).
 :::
 
 ## A quick taste
 
-A JSON endpoint in a handful of lines: `Design` builds `GreetingApi` and its
-`Greeter` through their constructors, `LogSupport` logs with the source
-location, `derives Weaver` gives `Greeting` its JSON codec, and `Http.server`
-serves the `@Endpoint` methods on the JVM (JDK 24+), Node.js, or Scala Native:
+A Scala trait is the API. `derives Weaver` gives `Order` its JSON codec, `LogSupport`
+logs with the source location, `Design` builds the service, and `RPCRouter` serves every
+method of the trait on the JVM (JDK 24+), Node.js, or Scala Native:
 
 ```scala
 import wvlet.uni.design.Design
-import wvlet.uni.http.{Http, HttpMethod}
-import wvlet.uni.http.router.{Endpoint, Router, RouterHandler}
+import wvlet.uni.http.Http
+import wvlet.uni.http.rpc.RPCRouter
 import wvlet.uni.log.LogSupport
 import wvlet.uni.weaver.Weaver
 
-case class Greeting(name: String, message: String) derives Weaver
+enum Status:
+  case Preparing, OutForDelivery, Delivered
 
-class Greeter:
-  def greet(name: String): Greeting =
-    Greeting(name, s"Hello, ${name}!")
+case class Order(id: String, status: Status) derives Weaver
 
-class GreetingApi(greeter: Greeter) extends LogSupport:
-  @Endpoint(HttpMethod.GET, "/hello/:name")
-  def hello(name: String): Greeting =
-    info(s"Greeting ${name}")      // logs with source file + line
-    greeter.greet(name)
+trait OrderService:
+  def track(id: String): Order
+
+class OrderServiceImpl extends OrderService with LogSupport:
+  def track(id: String): Order =
+    info(s"Tracking ${id}")        // logs with source file + line
+    Order(id, Status.OutForDelivery)
 
 @main def server =
-  Design.newDesign.build[GreetingApi] { api =>   // wired, started, and cleaned up
-    val router = Router.of[GreetingApi]
-    Http.server
-      .withPort(8080)
-      .withRxHandler(RouterHandler.withControllers(router, api))
-      .start(_.awaitTermination())
-  }
+  Design.newDesign
+    .bindImpl[OrderService, OrderServiceImpl]
+    .build[OrderService] { service =>   // wired, started, and cleaned up
+      Http.server
+        .withPort(8080)
+        .withRPCHandler(RPCRouter.of[OrderService](service))
+        .start(_.awaitTermination())
+    }
 ```
 
 ```text
-$ curl localhost:8080/hello/Uni
-{"name":"Uni","message":"Hello, Uni!"}
+$ curl localhost:8080/OrderService/track -d '{"request":{"id":"A-1024"}}'
+{"id":"A-1024","status":"OutForDelivery"}
 ```
+
+Next, [generate a type-safe client](/http/rpc#generating-a-client) from the trait, or serve it
+to AI agents as an [MCP server](/mcp/).
 
 ## Why Uni?
 
