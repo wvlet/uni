@@ -86,6 +86,7 @@ nums.concat(Rx.single(11))
 nums.startWith(0)
 nums.lastOption                            // RxOption[Int]
 nums.scan(0)(_ + _)                        // running sum: 1, 3, 6, ... (init isn't emitted)
+nums.distinctUntilChanged                  // skips a value equal to the previous one; also distinctUntilChangedBy(key)
 nums.tap(v => println(v))                  // also tapOn, tapOnFailure
 nums.onCancel(println("cancelled"))        // runs only if a subscriber cancels early
 nums.cache                                 // RxCache: replays the last value

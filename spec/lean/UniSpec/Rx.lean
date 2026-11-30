@@ -1,5 +1,5 @@
 /-!
-# A trace model of Rx `map`, `filter`, and `take`
+# A trace model of Rx `map`, `filter`, `take`, and `distinctUntilChanged`
 
 A stream is modeled as the list of events a downstream observes. The downstream always continues,
 so the model leaves out `RxResult.Stop`, continuous mode, cancellation, and concurrency.
@@ -43,6 +43,12 @@ def take : Nat → List Event → List Event
   | _ + 1, [] => []
   | n + 1, .next v :: s => .next v :: take n s
   | _ + 1, e :: _ => [e]
+
+/-- `rx.distinctUntilChanged`, after emitting `last` (if any): skips a value equal to it. -/
+def distinct (last : Option Int) : List Event → List Event
+  | [] => []
+  | .next v :: s => if last = some v then distinct last s else .next v :: distinct (some v) s
+  | e :: _ => [e]
 
 /-- No event follows a terminal event. -/
 def WellFormed : List Event → Prop
@@ -173,5 +179,53 @@ theorem take_waits_for_quiet_upstream (n : Nat) (vs : List Int) (h : vs.length <
       simp only [List.length_cons] at h
       simp [nexts, take] at ih ⊢
       exact ih n (by omega)
+
+/-! ## `distinctUntilChanged` -/
+
+theorem distinct_wellFormed (last : Option Int) (s : List Event) :
+    WellFormed (distinct last s) := by
+  induction s generalizing last with
+  | nil => trivial
+  | cons e s ih =>
+    cases e with
+    | next v => by_cases h : last = some v <;> simp [distinct, WellFormed, h, ih]
+    | _ => simp [distinct, WellFormed]
+
+/-- It ends exactly when its input ends: a skipped value completes nothing. -/
+theorem distinct_ending (last : Option Int) (s : List Event) :
+    ending (distinct last s) = ending s := by
+  induction s generalizing last with
+  | nil => rfl
+  | cons e s ih =>
+    cases e with
+    | next v => by_cases h : last = some v <;> simp [distinct, ending, h, ih]
+    | _ => rfl
+
+/-- No value equals the one before it, where `last` comes before the first. -/
+def NoRepeat (last : Option Int) : List Event → Prop
+  | [] => True
+  | .next v :: s => last ≠ some v ∧ NoRepeat (some v) s
+  | _ :: _ => True
+
+theorem distinct_noRepeat (last : Option Int) (s : List Event) :
+    NoRepeat last (distinct last s) := by
+  induction s generalizing last with
+  | nil => trivial
+  | cons e s ih =>
+    cases e with
+    | next v => by_cases h : last = some v <;> simp [distinct, NoRepeat, h, ih]
+    | _ => simp [distinct, NoRepeat]
+
+/-- A well-formed input without repeats passes unchanged, so nothing else is ever skipped. -/
+theorem distinct_id (last : Option Int) (s : List Event) (hw : WellFormed s)
+    (hn : NoRepeat last s) : distinct last s = s := by
+  induction s generalizing last with
+  | nil => rfl
+  | cons e s ih =>
+    cases e with
+    | next v =>
+      obtain ⟨hne, hn⟩ := hn
+      simp [distinct, hne, ih (some v) hw hn]
+    | _ => simp_all [distinct, WellFormed]
 
 end UniSpec.Rx
