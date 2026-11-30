@@ -631,9 +631,7 @@ const agentHtml = [
         </div>
         <div class="uh-ui-visual">
           <div class="uh-window uh-test-code">
-            <template v-for="(t, i) in testPoints" :key="t.tab">
-              <input :id="`uh-test-${i}`" type="radio" name="uh-test" :aria-label="t.title" :checked="i === 0" />
-            </template>
+            <input v-for="(t, i) in testPoints" :id="`uh-test-${i}`" :key="t.tab" type="radio" name="uh-test" :aria-label="t.title" :checked="i === 0" />
             <div class="uh-bar">
               <i /><i /><i />
               <div class="uh-tabs">
@@ -1115,7 +1113,7 @@ const agentHtml = [
 
 .uh-code .tk-keyword { color: #5ccfe6; }
 .uh-code .tk-type { color: #ffcb6b; }
-.uh-code .tk-function { color: #82aaff; }
+.uh-code .tk-function { color: #b5e8f7; }
 .uh-code .tk-string { color: #c3e88d; }
 .uh-code .tk-annotation { color: #c792ea; }
 .uh-code .tk-number { color: #f78c6c; }
@@ -1125,7 +1123,8 @@ const agentHtml = [
 .uh-code .tk-level { color: #5ccfe6; }
 
 /* Tabs are CSS-only radio inputs, so the page needs no client state */
-.uh-output > input {
+.uh-output > input,
+.uh-test-code > input {
   position: absolute;
   opacity: 0;
   pointer-events: none;
@@ -1358,12 +1357,6 @@ const agentHtml = [
 
 /* One input, tab, and panel per test kind, in the same order. The panels share one grid cell, so
    the window keeps the height of the tallest one. */
-.uh-test-code > input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .uh-test-panels { display: grid; }
 
 .uh-test-panels > .uh-code {

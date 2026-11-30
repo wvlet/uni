@@ -30,3 +30,8 @@
 - Twelve cards, one per sidebar group: matches the sidebar exactly, but is long on a phone.
 - Keep six cards and only add tags: Core would need more than 20 tags.
 - All samples in one suite: they test unrelated things, so the suite reads as made up.
+
+## Preferences learned
+
+- Context: function names in the home page code samples. Chose: blue (#82aaff). User chose: white or light blue, as the blue did not fit the palette. Principle: highlight colors stay in the theme's cyan family.
+- Context: "What's inside" cards. Chose: RPC client generation under Build Tools. User chose: HTTP & RPC. Principle: list a feature where its user looks for it, not by the artifact that implements it.
