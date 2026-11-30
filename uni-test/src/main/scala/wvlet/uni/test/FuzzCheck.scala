@@ -25,7 +25,11 @@ import wvlet.uni.test.check.Params
 import wvlet.uni.test.check.Shrink
 import wvlet.uni.test.fuzz.ByteMutator
 import wvlet.uni.test.fuzz.ByteRandom
+import wvlet.uni.test.fuzz.Fuzz
 import wvlet.uni.test.fuzz.FuzzConfig
+import wvlet.uni.test.fuzz.FuzzGen
+import wvlet.uni.test.fuzz.FuzzMarker
+import wvlet.uni.test.fuzz.FuzzTarget
 import wvlet.uni.test.fuzz.Reduce
 import wvlet.uni.test.fuzz.SlowInput
 
@@ -39,14 +43,11 @@ import wvlet.uni.test.fuzz.SlowInput
   * {{{
   *   class UnpackerFuzzTest extends UniTest:
   *     test("unpacker rejects bad input cleanly") {
-  *       fuzz(
-  *         "msgpack-unpack",
-  *         FuzzConfig().withSeedBytes(Array(0x93.toByte, 1, 2, 3)).withExpectedCases {
-  *           case _: MessageException =>
+  *       fuzz("msgpack-unpack")
+  *         .withSeedBytes(Array(0x93.toByte, 1, 2, 3))
+  *         .withExpectedCases { case _: MessageException => } { bytes =>
+  *           MessagePack.newUnpacker(bytes).unpackValue
   *         }
-  *       ) { bytes =>
-  *         MessagePack.newUnpacker(bytes).unpackValue
-  *       }
   *     }
   * }}}
   *
@@ -58,26 +59,77 @@ import wvlet.uni.test.fuzz.SlowInput
   */
 trait FuzzCheck:
 
-  /** Default settings for [[fuzz]] in this suite. */
+  /**
+    * The settings that [[fuzz]], [[fuzzString]], and [[fuzzGen]] start from in this suite. Override
+    * it to share settings across targets:
+    * {{{
+    *   override protected def fuzzConfig = super.fuzzConfig.withIterations(2000)
+    * }}}
+    */
   protected def fuzzConfig: FuzzConfig = FuzzConfig.default
 
-  /** Fuzz a target that reads bytes. */
-  def fuzz(target: String, config: FuzzConfig = fuzzConfig)(body: Array[Byte] => Any)(using
-      source: TestSource
-  ): Unit = FuzzCheck.run(target, config.applyEnv(FuzzCheck.env), Some(_), body, source)
+  // The targets created by the test body running on this thread, or null outside a test body.
+  // Per thread, so a target created in an asynchronous callback never joins another test.
+  private val fuzzMarkers = ThreadLocal[ArrayBuffer[FuzzMarker] | Null]()
+
+  private def newFuzzMarker(target: String, source: TestSource): FuzzMarker =
+    val marker  = FuzzMarker(target, source)
+    val markers = fuzzMarkers.get()
+    if markers != null then
+      markers += marker
+    marker
+
+  /**
+    * Run a test body, and return its result with a check for a target that the body created but
+    * never ran. The check takes the final value of the test, since an Rx or a Future may end in
+    * such a target. A chain of options without a code block compiles, but tests nothing.
+    */
+  private[test] def trackFuzzTargets[A](body: => A): (A, Any => Option[AssertionFailure]) =
+    val previous = fuzzMarkers.get()
+    val markers  = ArrayBuffer.empty[FuzzMarker]
+    fuzzMarkers.set(markers)
+    val result =
+      try body
+      finally fuzzMarkers.set(previous)
+
+    def check(value: Any): Option[AssertionFailure] =
+      val last =
+        value match
+          case t: FuzzTarget[?, ?] =>
+            Some(t.marker)
+          case _ =>
+            None
+      (markers ++ last)
+        .find(!_.hasRun)
+        .map { m =>
+          AssertionFailure(
+            s"Fuzz target ${m
+                .target} never ran: end its options with a code block, { input => ... }",
+            m.source
+          )
+        }
+    (result, check)
+
+  /**
+    * Fuzz a target that reads bytes. Chain options, then give the code to fuzz (see
+    * [[wvlet.uni.test.fuzz.FuzzTarget]]). The target name identifies the corpus and crash
+    * directories.
+    */
+  def fuzz(target: String)(using source: TestSource): Fuzz[Array[Byte]] = Fuzz(
+    newFuzzMarker(target, source),
+    fuzzConfig,
+    identity[Array[Byte]],
+    text = false
+  )
 
   /**
     * Fuzz a target that reads text. Inputs are mutated as bytes and decoded as UTF-8. A failing
     * input is reduced by lines, then tokens, then bytes (see [[wvlet.uni.test.fuzz.Reduce.text]]).
     */
-  def fuzzString(target: String, config: FuzzConfig = fuzzConfig)(
-      body: String => Any
-  )(using source: TestSource): Unit = FuzzCheck.run(
-    target,
-    config.applyEnv(FuzzCheck.env),
-    bytes => Some(String(bytes, StandardCharsets.UTF_8)),
-    body,
-    source,
+  def fuzzString(target: String)(using source: TestSource): Fuzz[String] = Fuzz(
+    newFuzzMarker(target, source),
+    fuzzConfig,
+    bytes => String(bytes, StandardCharsets.UTF_8),
     text = true
   )
 
@@ -97,26 +149,16 @@ trait FuzzCheck:
     * throws (for example, a `filter` that never matches) is skipped.
     *
     * Byte reduction cannot remove the ancestors of a failing subtree, since dropping bytes shifts
-    * every later draw. Pass a `shrink`, such as one built with
-    * [[wvlet.uni.test.check.Shrink.tree]], to shrink the reduced value further: the report then
-    * also shows the shrunk value, while the saved crash file stays the reduced bytes.
+    * every later draw. Add `.withShrink(...)`, such as with [[wvlet.uni.test.check.Shrink.tree]],
+    * to shrink the reduced value further: the report then also shows the shrunk value, while the
+    * saved crash file stays the reduced bytes.
     */
-  def fuzzGen[A](
-      target: String,
-      gen: Gen[A],
-      config: FuzzConfig = fuzzConfig,
-      shrink: Shrink[A] = Shrink.none[A]
-  )(body: A => Any)(using source: TestSource): Unit =
-    val c = config.applyEnv(FuzzCheck.env)
-    FuzzCheck.run(
-      target,
-      c,
-      bytes => FuzzCheck.generate(gen, bytes, c.genSize),
-      body,
-      source,
-      bytes => FuzzCheck.generate(gen, bytes, c.genSize).map(FuzzCheck.show),
-      shrink = Some(shrink)
-    )
+  def fuzzGen[A](target: String, gen: Gen[A])(using source: TestSource): FuzzGen[A] = FuzzGen(
+    newFuzzMarker(target, source),
+    fuzzConfig,
+    gen,
+    Shrink.none[A]
+  )
 
   /**
     * Report that the current fuzz input reached a state worth exploring further, such as a branch
@@ -141,7 +183,7 @@ end FuzzCheck
 
 object FuzzCheck:
 
-  private def env(name: String): Option[String] =
+  private[test] def env(name: String): Option[String] =
     try
       Option(System.getenv(name))
     catch

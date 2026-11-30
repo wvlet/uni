@@ -30,7 +30,6 @@ import wvlet.uni.io.FileSystemInit
 import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.test.UniTest
 import wvlet.uni.test.check.Gen
-import wvlet.uni.test.fuzz.FuzzConfig
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.WeaverContext
 import wvlet.uni.weaver.codec.AnyWeaver
@@ -362,7 +361,8 @@ class ParquetFuzzTest extends UniTest:
   import ParquetFuzzTest.*
   FileSystemInit.init()
 
-  override protected def fuzzConfig: FuzzConfig = FuzzConfig()
+  override protected def fuzzConfig = super
+    .fuzzConfig
     .withIterations(
       // The reader is shared Scala code; Native runs it in a slow debug build
       if isScalaNative then
@@ -452,10 +452,11 @@ class ParquetFuzzTest extends UniTest:
   }
 
   test("the reader rejects corrupt files with ParquetException") {
-    fuzz("parquet-read", fuzzConfig.withSeedBytes((written ++ fixtures)*).withDictionary("PAR1")) {
-      bytes =>
+    fuzz("parquet-read")
+      .withSeedBytes((written ++ fixtures)*)
+      .withDictionary("PAR1") { bytes =>
         readAll(bytes)
-    }
+      }
   }
 
   test("the reader rejects corrupt footers with ParquetException") {
@@ -465,7 +466,7 @@ class ParquetFuzzTest extends UniTest:
     val len    = Bytes.intLE(file, file.length - 8)
     val data   = file.take(file.length - 8 - len)
     val footer = file.slice(file.length - 8 - len, file.length - 8)
-    fuzz("parquet-footer", fuzzConfig.withSeedBytes(footer)) { bytes =>
+    fuzz("parquet-footer").withSeedBytes(footer) { bytes =>
       val n = Array[Byte](
         bytes.length.toByte,
         (bytes.length >>> 8).toByte,
@@ -480,26 +481,28 @@ class ParquetFuzzTest extends UniTest:
     val seeds = pageSeeds
       .filter(p => valueEncodings.contains(p.encoding) || p.encoding == Encoding.PLAIN_DICTIONARY)
       .map(p => valueInput(p, 255))
-    fuzz("parquet-values-decode", fuzzConfig.withMaxLength(32768).withSeedBytes(seeds*)) { bytes =>
-      if bytes.length >= 7 then
-        val enc        = valueEncodings(u8(bytes, 0) % valueEncodings.length)
-        val tpe        = PhysicalType.of(u8(bytes, 1) % 8)
-        val typeLength = u8(bytes, 2)
-        val n          = u16(bytes, 3)
-        val dictSize   = u8(bytes, 5)
-        val asLong     = (bytes(6) & 1) != 0
-        val dict       =
-          Option.when(enc == Encoding.RLE_DICTIONARY) {
-            // Zeros decode as a dictionary of zero values or empty strings
-            val d = ValueDecoder.newBuffer(tpe, dictSize, asLong)
-            val z = new Array[Byte](dictSize * math.max(12, typeLength))
-            ValueDecoder.decodePlain(tpe, typeLength, z, 0, z.length, dictSize, d)
-            d
-          }
-        val out = ValueDecoder.newBuffer(tpe, 16, asLong)
-        ValueDecoder.decode(enc, tpe, typeLength, bytes, 7, bytes.length, n, out, dict)
-        out.size shouldBe n
-    }
+    fuzz("parquet-values-decode")
+      .withMaxLength(32768)
+      .withSeedBytes(seeds*) { bytes =>
+        if bytes.length >= 7 then
+          val enc        = valueEncodings(u8(bytes, 0) % valueEncodings.length)
+          val tpe        = PhysicalType.of(u8(bytes, 1) % 8)
+          val typeLength = u8(bytes, 2)
+          val n          = u16(bytes, 3)
+          val dictSize   = u8(bytes, 5)
+          val asLong     = (bytes(6) & 1) != 0
+          val dict       =
+            Option.when(enc == Encoding.RLE_DICTIONARY) {
+              // Zeros decode as a dictionary of zero values or empty strings
+              val d = ValueDecoder.newBuffer(tpe, dictSize, asLong)
+              val z = new Array[Byte](dictSize * math.max(12, typeLength))
+              ValueDecoder.decodePlain(tpe, typeLength, z, 0, z.length, dictSize, d)
+              d
+            }
+          val out = ValueDecoder.newBuffer(tpe, 16, asLong)
+          ValueDecoder.decode(enc, tpe, typeLength, bytes, 7, bytes.length, n, out, dict)
+          out.size shouldBe n
+      }
   }
 
   test("RLE and bit-packed level decoders reject corrupt runs with ParquetException") {
@@ -511,7 +514,7 @@ class ParquetFuzzTest extends UniTest:
           Seq(0, 1, 2).map(mode => levelInput(w, p.maxDef, p.numValues, mode, lv))
         }
     )
-    fuzz("parquet-levels-decode", fuzzConfig.withSeedBytes(seeds*)) { bytes =>
+    fuzz("parquet-levels-decode").withSeedBytes(seeds*) { bytes =>
       if bytes.length >= 5 then
         val maxLevel = u8(bytes, 1) % 128
         val n        = u16(bytes, 2)
@@ -541,33 +544,34 @@ class ParquetFuzzTest extends UniTest:
 
   test("written files read back the same rows under every codec") {
     // Writing and reading valid rows must not fail at all
-    val config = fuzzConfig.withGenSize(16).withExpected(_ => false)
-    fuzzGen("parquet-round-trip", writtenFiles, config) { w =>
-      val out    = java.io.ByteArrayOutputStream()
-      val writer = Parquet.newRecordWriter(out, w.schema, w.options)
-      try writer.writeAll(w.rows)
-      finally writer.close()
-      val f = Parquet.open(out.toByteArray)
-      try
-        normalize(f.readRows().toSeq) shouldBe normalize(w.rows)
-        // Weaver reads vectors through VectorUnpacker, which must give the values RowPacker packs
-        val options = ParquetReadOptions.default
-        f.readBatches()
-          .foreach { batch =>
-            val direct = ParquetFile.rows(batch, AnyWeaver.default, options).toSeq
-            val packer = RowPacker(options.binaryAsString)
-            val packed = (0 until batch.numRows).map { i =>
-              val p = MessagePack.newPacker()
-              packer.packRow(p, batch, i)
-              val ctx = WeaverContext()
-              AnyWeaver.default.unpack(MessagePack.newUnpacker(p.toByteArray), ctx)
-              ctx.getLastValue
+    fuzzGen("parquet-round-trip", writtenFiles)
+      .withGenSize(16)
+      .withExpected(_ => false) { w =>
+        val out    = java.io.ByteArrayOutputStream()
+        val writer = Parquet.newRecordWriter(out, w.schema, w.options)
+        try writer.writeAll(w.rows)
+        finally writer.close()
+        val f = Parquet.open(out.toByteArray)
+        try
+          normalize(f.readRows().toSeq) shouldBe normalize(w.rows)
+          // Weaver reads vectors through VectorUnpacker, which must give the values RowPacker packs
+          val options = ParquetReadOptions.default
+          f.readBatches()
+            .foreach { batch =>
+              val direct = ParquetFile.rows(batch, AnyWeaver.default, options).toSeq
+              val packer = RowPacker(options.binaryAsString)
+              val packed = (0 until batch.numRows).map { i =>
+                val p = MessagePack.newPacker()
+                packer.packRow(p, batch, i)
+                val ctx = WeaverContext()
+                AnyWeaver.default.unpack(MessagePack.newUnpacker(p.toByteArray), ctx)
+                ctx.getLastValue
+              }
+              normalize(direct) shouldBe normalize(packed)
             }
-            normalize(direct) shouldBe normalize(packed)
-          }
-      finally
-        f.close()
-    }
+        finally
+          f.close()
+      }
   }
 
 end ParquetFuzzTest

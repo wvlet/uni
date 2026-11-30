@@ -15,7 +15,6 @@ package wvlet.uni.test.result
 
 import wvlet.uni.test.UniTest
 import wvlet.uni.test.check.Gen
-import wvlet.uni.test.fuzz.FuzzConfig
 
 case class Sale(id: Long, country: String, amount: Double)
 case class Point(x: Int, y: Int)
@@ -215,28 +214,25 @@ class ResultCompareTest extends UniTest:
         Gen.alphaStr.map(s => Seq(s, s.length.toLong))
       )
     )
-    fuzzGen(
-      "result-shuffle",
-      rows.zip(Gen.chooseNum(0L, Long.MaxValue)),
-      FuzzConfig().withIterations(300)
-    ) { (rs, seed) =>
-      val shuffled = scala
-        .util
-        .Random(seed)
-        .shuffle(rs)
-        .map(
-          _.map {
-            case i: Int =>
-              i.toLong
-            case d: Double =>
-              d + d * 1e-12
-            case other =>
-              other
-          }
-        )
-      shuffled shouldBeInAnyOrder rs
-      if rs.nonEmpty then
-        ResultCompare.same(shuffled.tail, rs) shouldBe false
+    fuzzGen("result-shuffle", rows.zip(Gen.chooseNum(0L, Long.MaxValue))).withIterations(300) {
+      (rs, seed) =>
+        val shuffled = scala
+          .util
+          .Random(seed)
+          .shuffle(rs)
+          .map(
+            _.map {
+              case i: Int =>
+                i.toLong
+              case d: Double =>
+                d + d * 1e-12
+              case other =>
+                other
+            }
+          )
+        shuffled shouldBeInAnyOrder rs
+        if rs.nonEmpty then
+          ResultCompare.same(shuffled.tail, rs) shouldBe false
     }
   }
 

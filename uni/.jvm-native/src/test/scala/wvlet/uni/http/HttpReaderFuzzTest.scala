@@ -14,7 +14,6 @@
 package wvlet.uni.http
 
 import wvlet.uni.test.UniTest
-import wvlet.uni.test.fuzz.FuzzConfig
 
 import java.nio.charset.StandardCharsets
 import scala.util.control.NonFatal
@@ -36,7 +35,8 @@ import scala.util.control.NonFatal
 class HttpReaderFuzzTest extends UniTest:
   import HttpReaderSpecTest.*
 
-  override protected def fuzzConfig: FuzzConfig = FuzzConfig()
+  override protected def fuzzConfig = super
+    .fuzzConfig
     .withIterations(
       if isScalaNative then
         300
@@ -114,40 +114,37 @@ class HttpReaderFuzzTest extends UniTest:
     val seeds = (HttpReaderSpecCases.cases ++ HttpReaderSpecCases.smugglingCases).map(c =>
       c.split("␞", 2)(0).getBytes(StandardCharsets.ISO_8859_1)
     )
-    fuzz(
-      "http-reader",
-      fuzzConfig
-        .withSeedBytes(seeds*)
-        .withDictionary(
-          "\r\n",
-          "\r\n\r\n",
-          "GET / HTTP/1.1\r\n",
-          "POST /a HTTP/1.1\r\n",
-          "HTTP/1.0",
-          "Host: a\r\n",
-          "Content-Length: ",
-          "Transfer-Encoding: chunked\r\n",
-          "0\r\n\r\n",
-          ";ext=1",
-          "Connection: close\r\n",
-          "Connection: keep-alive\r\n",
-          "Expect: 100-continue\r\n",
-          " ",
-          "\t",
-          ":"
-        )
-    ) { bytes =>
-      smuggling(bytes).foreach(fail(_))
-      requestRules(bytes).foreach(fail(_))
-      // Latin-1 bodies, as the Lean model reads them; every read size decodes them the same way
-      val whole = outcomes(bytes, 1 << 16, latin1Body = true)
-      readSizes.foreach { size =>
-        val split = outcomes(bytes, size, latin1Body = true)
-        if split != whole then
-          fail(s"reads of ${size} bytes give ${split}, but one read gives ${whole}")
+    fuzz("http-reader")
+      .withSeedBytes(seeds*)
+      .withDictionary(
+        "\r\n",
+        "\r\n\r\n",
+        "GET / HTTP/1.1\r\n",
+        "POST /a HTTP/1.1\r\n",
+        "HTTP/1.0",
+        "Host: a\r\n",
+        "Content-Length: ",
+        "Transfer-Encoding: chunked\r\n",
+        "0\r\n\r\n",
+        ";ext=1",
+        "Connection: close\r\n",
+        "Connection: keep-alive\r\n",
+        "Expect: 100-continue\r\n",
+        " ",
+        "\t",
+        ":"
+      ) { bytes =>
+        smuggling(bytes).foreach(fail(_))
+        requestRules(bytes).foreach(fail(_))
+        // Latin-1 bodies, as the Lean model reads them; every read size decodes them the same way
+        val whole = outcomes(bytes, 1 << 16, latin1Body = true)
+        readSizes.foreach { size =>
+          val split = outcomes(bytes, size, latin1Body = true)
+          if split != whole then
+            fail(s"reads of ${size} bytes give ${split}, but one read gives ${whole}")
+        }
+        modelMismatch(bytes, whole).foreach(fail(_))
       }
-      modelMismatch(bytes, whole).foreach(fail(_))
-    }
     modelError.foreach(e => fail(s"The Lean model (http-reader-oracle) failed: ${e}"))
   }
 

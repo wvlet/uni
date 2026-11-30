@@ -21,7 +21,6 @@ import wvlet.uni.cloud.CloudException
 import wvlet.uni.cloud.XmlReader
 import wvlet.uni.test.UniTest
 import wvlet.uni.test.check.Gen
-import wvlet.uni.test.fuzz.FuzzConfig
 
 import java.nio.charset.StandardCharsets
 
@@ -31,7 +30,8 @@ import java.nio.charset.StandardCharsets
   */
 class CliFuzzTest extends UniTest:
 
-  override protected def fuzzConfig: FuzzConfig = FuzzConfig()
+  override protected def fuzzConfig = super
+    .fuzzConfig
     .withIterations(2000)
     .withCorpusDir("uni/src/test/resources/fuzz")
 
@@ -71,51 +71,45 @@ class CliFuzzTest extends UniTest:
   }
 
   test("the command line tokenizer rejects unclosed quotes with IllegalArgumentException") {
-    fuzzString(
-      "command-line-parse",
-      fuzzConfig
-        .withSeeds("""a 'b c' "d \"e\" \\ \q" f\ g""", "--opt=\"x y\" -n 1")
-        .withDictionary("'", "\"", "\\", " ", "\\\"")
-        .withExpectedCases { case _: IllegalArgumentException =>
-        }
-    ) { s =>
-      CommandLineTokenizer.tokenize(s)
-    }
+    fuzzString("command-line-parse")
+      .withSeeds("""a 'b c' "d \"e\" \\ \q" f\ g""", "--opt=\"x y\" -n 1")
+      .withDictionary("'", "\"", "\\", " ", "\\\"")
+      .withExpectedCases { case _: IllegalArgumentException =>
+      } { s =>
+        CommandLineTokenizer.tokenize(s)
+      }
   }
 
   test("the XML reader rejects malformed responses with CloudException") {
-    fuzzString(
-      "xml-parse",
-      fuzzConfig
-        .withSeeds(
-          """<?xml version="1.0" encoding="UTF-8"?>
+    fuzzString("xml-parse")
+      .withSeeds(
+        """<?xml version="1.0" encoding="UTF-8"?>
             |<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
             |<Name>b</Name><Contents><Key>a&amp;b&#x41;&#66;</Key><Size>3</Size></Contents>
             |<!-- c --><IsTruncated>false</IsTruncated></ListBucketResult>""".stripMargin,
-          """<a k="v" q='x>y' e="&amp;&lt;"><b flag/><c n="1"/>text<![CDATA[<x>]]></a>""",
-          "<!DOCTYPE a><a:b xmlns:a=\"u\"><a:c/></a:b>"
-        )
-        .withDictionary(
-          "<",
-          "</",
-          ">",
-          "/>",
-          "=\"",
-          "&amp;",
-          "&#",
-          "&#x",
-          "<![CDATA[",
-          "]]>",
-          "<!--",
-          "-->",
-          "<?",
-          "?>"
-        )
-        .withExpectedCases { case _: CloudException =>
-        }
-    ) { s =>
-      XmlReader.parse(s)
-    }
+        """<a k="v" q='x>y' e="&amp;&lt;"><b flag/><c n="1"/>text<![CDATA[<x>]]></a>""",
+        "<!DOCTYPE a><a:b xmlns:a=\"u\"><a:c/></a:b>"
+      )
+      .withDictionary(
+        "<",
+        "</",
+        ">",
+        "/>",
+        "=\"",
+        "&amp;",
+        "&#",
+        "&#x",
+        "<![CDATA[",
+        "]]>",
+        "<!--",
+        "-->",
+        "<?",
+        "?>"
+      )
+      .withExpectedCases { case _: CloudException =>
+      } { s =>
+        XmlReader.parse(s)
+      }
   }
 
   // Records what the parser decoded, to compare two ways of feeding it
@@ -140,28 +134,26 @@ class CliFuzzTest extends UniTest:
       out.append(s"csi${prefix.toInt}[${ps.mkString(",")}][${intermediates}]${finalChar.toInt} ")
 
   test("the escape parser decodes UTF-8 bytes as it decodes the same text") {
-    fuzz(
-      "terminal-escape-parse",
-      fuzzConfig
-        .withSeeds(
-          "plain é 😀\r\n\u0007",
-          "\u001b[1;31mred\u001b[0m\u001b[?25l\u001b[38:2::255:0:0m",
-          "\u001b]0;title\u0007\u001b]8;;https://a\u001b\\link\u001b]8;;\u001b\\",
-          "\u001b(0q\u001b(B\u001b7\u001b8\u001bP1$r\u001b\\"
-        )
-        .withDictionary("\u001b[", "\u001b]", "\u001b\\", "\u001bP", ";", ":", "?", "\u0007", "m")
-    ) { bytes =>
-      val text = String(bytes, StandardCharsets.UTF_8)
-      // Only input that is valid UTF-8 has a text form to compare with
-      if java.util.Arrays.equals(text.getBytes(StandardCharsets.UTF_8), bytes) then
-        val fromBytes = Recorder()
-        EscapeParser(fromBytes).feed(bytes)
-        val fromText = Recorder()
-        EscapeParser(fromText).feed(text)
-        fromBytes.out.toString shouldBe fromText.out.toString
-      else
-        EscapeParser(Recorder()).feed(bytes)
-    }
+    fuzz("terminal-escape-parse")
+      .withSeeds(
+        "plain é 😀\r\n\u0007",
+        "\u001b[1;31mred\u001b[0m\u001b[?25l\u001b[38:2::255:0:0m",
+        "\u001b]0;title\u0007\u001b]8;;https://a\u001b\\link\u001b]8;;\u001b\\",
+        "\u001b(0q\u001b(B\u001b7\u001b8\u001bP1$r\u001b\\"
+      )
+      .withDictionary("\u001b[", "\u001b]", "\u001b\\", "\u001bP", ";", ":", "?", "\u0007", "m") {
+        bytes =>
+          val text = String(bytes, StandardCharsets.UTF_8)
+          // Only input that is valid UTF-8 has a text form to compare with
+          if java.util.Arrays.equals(text.getBytes(StandardCharsets.UTF_8), bytes) then
+            val fromBytes = Recorder()
+            EscapeParser(fromBytes).feed(bytes)
+            val fromText = Recorder()
+            EscapeParser(fromText).feed(text)
+            fromBytes.out.toString shouldBe fromText.out.toString
+          else
+            EscapeParser(Recorder()).feed(bytes)
+      }
   }
 
 end CliFuzzTest

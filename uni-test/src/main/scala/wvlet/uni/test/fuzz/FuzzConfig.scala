@@ -16,7 +16,8 @@ package wvlet.uni.test.fuzz
 import java.nio.charset.StandardCharsets
 
 /**
-  * Settings for one fuzz target run by [[wvlet.uni.test.FuzzCheck.fuzz]].
+  * Settings of a fuzz target. Set them on the target, as in `fuzz("name").withSeeds(...)`, or for a
+  * whole suite by overriding [[wvlet.uni.test.FuzzCheck.fuzzConfig]].
   *
   * A run first replays every seed and every file in the corpus directory, then mutates them for
   * `iterations` inputs (or until `timeBudgetMillis` passes, whichever comes first).
@@ -110,7 +111,7 @@ final case class FuzzConfig(
     * Accept exceptions matched by `pf` as rejections of invalid input, in addition to those already
     * accepted:
     * {{{
-    *   FuzzConfig().withExpectedCases { case _: MessageException => }
+    *   super.fuzzConfig.withExpectedCases { case _: MessageException => }
     * }}}
     */
   def withExpectedCases(pf: PartialFunction[Throwable, Any]): FuzzConfig =

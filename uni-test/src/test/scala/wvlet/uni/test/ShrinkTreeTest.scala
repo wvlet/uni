@@ -15,7 +15,6 @@ package wvlet.uni.test
 
 import wvlet.uni.test.check.Gen
 import wvlet.uni.test.check.Shrink
-import wvlet.uni.test.fuzz.FuzzConfig
 import wvlet.uni.test.fuzz.Reduce
 
 object ShrinkTreeTest:
@@ -96,12 +95,16 @@ class ShrinkTreeTest extends UniTest:
   test("fuzzGen reports the shrunk value next to the replayable one") {
     // The fixed wrapper comes from the generator, so byte reduction cannot remove it
     val wrapped = GenRecursiveTest.expr.map(e => Add(List(Num(1), Neg(Neg(e)))))
-    val config  = FuzzConfig().withSeed(42L).withCrashDir("target/fuzz-test").noEnvOverrides
     val ex      = intercept[AssertionFailure] {
-      fuzzGen("tree-shrink", wrapped, config.withIterations(5000), shrink = shrinkExpr) { e =>
-        if hasNegatedSum(e) then
-          throw IllegalStateException("negated sum")
-      }
+      fuzzGen("tree-shrink", wrapped)
+        .withSeed(42L)
+        .withCrashDir("target/fuzz-test")
+        .noEnvOverrides
+        .withIterations(5000)
+        .withShrink(shrinkExpr) { e =>
+          if hasNegatedSum(e) then
+            throw IllegalStateException("negated sum")
+        }
     }
     ex.getMessage shouldContain "value: Add(List(Num(1), Neg(Neg("
     ex.getMessage shouldContain "shrunk value: Neg(Add(List(Num(0))))"

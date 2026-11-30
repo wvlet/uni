@@ -14,7 +14,6 @@
 package wvlet.uni.test
 
 import wvlet.uni.test.check.Gen
-import wvlet.uni.test.fuzz.FuzzConfig
 
 object GenRecursiveTest:
   enum Expr:
@@ -91,15 +90,17 @@ class GenRecursiveTest extends UniTest:
 
   test("fuzzGen reduces a failing expression") {
     val ex = intercept[AssertionFailure] {
-      fuzzGen("expr-eval", expr, FuzzConfig().withSeed(7L).withIterations(5000).noEnvOverrides) {
-        e =>
+      fuzzGen("expr-eval", expr)
+        .withSeed(7L)
+        .withIterations(5000)
+        .noEnvOverrides { e =>
           // A planted bug: negating a sum is wrong
           e match
             case Expr.Neg(Expr.Add(args)) if args.nonEmpty =>
               throw IllegalStateException("negated sum")
             case _ =>
               e.eval
-      }
+        }
     }
     ex.getMessage shouldContain "value: Neg(Add(List("
   }

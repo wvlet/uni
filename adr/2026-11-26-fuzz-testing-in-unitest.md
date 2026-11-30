@@ -179,3 +179,20 @@ coverage guidance; this ADR records the first step that shipped.
   and `OptimizerOptions` are what those oracles drive. A testing utility joins uni-test when Uni's
   own tests use it: dataset tests (Parquet, Iceberg, Delta) read rows in file-listing order and
   sorted them by hand before `shouldBe`. `Reduce.ddmin` is already public for ablation.
+
+## Update: a fluent entry point
+
+- **`fuzz(target).withXXX(...) { input => ... }` replaces `fuzz(target, config)(body)`**, for
+  `fuzzString` and `fuzzGen` too. Options start from the suite's `fuzzConfig`, where a fresh
+  `FuzzConfig()` argument silently dropped the suite defaults. The config parameter is gone rather
+  than kept as a second way to write the same test.
+- **The target name comes first and stays explicit.** It names the corpus and crash directories; a
+  name derived from the test would detach the corpus when the test is renamed, and two targets in
+  one test would collide.
+- **`shrink = ...` becomes `.withShrink(...)`**, only on `fuzzGen` targets, and stays opt-in.
+- **A target that a test creates and never runs fails that test.** A chain without its code block
+  compiles without a warning, and would otherwise pass while testing nothing. All copies in a chain
+  share one marker, and `UniTest.executeTest` checks the markers after the body (and its Future or
+  Rx) succeeds, so skipped and failed tests keep their result. Targets created outside a test body
+  are not checked. In an Rx or Future callback only a target that is the final value is checked:
+  markers are collected per thread, so results never depend on callback timing.
