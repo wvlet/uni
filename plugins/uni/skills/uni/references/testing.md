@@ -345,7 +345,7 @@ sbt test
 sbt "testOnly *SignupServiceTest"
 sbt "testOnly *SignupServiceTest -- sign"        # tests whose name contains "sign"
 sbt "testOnly *SignupServiceTest -- sign*user"   # * stands for any text
-sbt 'testOnly * -- "outer / inner"'              # nested tests; quote spaces
+sbt "testOnly * -- outer/inner"                  # nested tests, also */inner
 sbt "testOnly * -- -l debug"                    # debug logging
 sbt "testOnly * -- --tags integration"                 # only tagged tests
 sbt "testOnly * -- --tags ui --tags slow"              # tagged both ui AND slow

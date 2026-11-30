@@ -89,7 +89,7 @@ Run these from your shell, or start `sbt` once and type the part in quotes at it
 | `sbt "testOnly * -- encode"` | Tests whose name contains `encode` |
 | `sbt "testOnly *CodeTest -- enc*ID"` | Tests of one suite, where `*` stands for any text |
 | `sbt 'testOnly * -- "encode an ID"'` | Tests whose name contains the words, quoted for the spaces |
-| `sbt 'testOnly * -- "outer / inner"'` | Nested tests matching `inner`, inside tests matching `outer` |
+| `sbt "testOnly * -- outer/inner"` | Nested tests matching `inner`, inside tests matching `outer` |
 | `sbt "testOnly *CodeTest -- -l debug"` | One suite, showing debug logs |
 | `sbt "testOnly * -- -l:com.example.*=trace"` | All suites, showing trace logs of one package |
 | `sbt "testOnly * -- --tags slow"` | Tests tagged `slow` |
