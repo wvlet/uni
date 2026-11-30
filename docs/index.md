@@ -73,10 +73,12 @@ import wvlet.uni.http.Http
 import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
 
 class GreetingServiceImpl extends GreetingService:
-  def hello(name: String): Greeting = Greeting(s"Hello, ${name}!")
+  def hello(name: String): Greeting =
+    Greeting(s"Hello, ${name}!")
 
 @main def server =
-  val router = RPCRouter.of[GreetingService](GreetingServiceImpl())
+  val api    = GreetingServiceImpl()
+  val router = RPCRouter.of[GreetingService](api)
   Http.server
     .withPort(8080)
     .withRxHandler(RPCHandler(router))

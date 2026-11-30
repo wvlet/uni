@@ -19,10 +19,12 @@ import wvlet.uni.http.Http
 import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
 
 class GreetingServiceImpl extends GreetingService:
-  def hello(name: String): Greeting = Greeting(s"Hello, \${name}!")
+  def hello(name: String): Greeting =
+    Greeting(s"Hello, \${name}!")
 
 @main def server =
-  val router = RPCRouter.of[GreetingService](GreetingServiceImpl())
+  val api    = GreetingServiceImpl()
+  val router = RPCRouter.of[GreetingService](api)
   Http.server
     .withPort(8080)
     .withRxHandler(RPCHandler(router))
@@ -1106,11 +1108,15 @@ const agentHtml = [
   margin: 0;
   padding: 16px 18px;
   overflow-x: auto;
+  /* Long code lines still scroll, but without a scrollbar under each window */
+  scrollbar-width: none;
   background: transparent;
   color: hsl(190 20% 88%);
   font: 13px/1.65 var(--uh-mono);
   white-space: pre;
 }
+
+.uni-home .uh-code::-webkit-scrollbar { display: none; }
 
 .uni-home .uh-code code {
   padding: 0;
@@ -1597,9 +1603,6 @@ const agentHtml = [
 /* ---------- Responsive & motion ---------- */
 
 @media (max-width: 1100px) {
-  /* Long code lines still scroll, but without a scrollbar under each window */
-  .uni-home .uh-code { scrollbar-width: none; }
-  .uni-home .uh-code::-webkit-scrollbar { display: none; }
   .uh-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
