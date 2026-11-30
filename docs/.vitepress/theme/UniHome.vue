@@ -159,11 +159,11 @@ const areas: Area[] = [
   },
   {
     name: 'Testing & Build',
-    link: '/core/unitest',
+    link: '/unitest/',
     description:
       'UniTest with shouldBe-style assertions on all three platforms, and sbt plugins for RPC client generation, browser tests, and cross-building.',
     tags: [
-      { text: 'UniTest', link: '/core/unitest' },
+      { text: 'UniTest', link: '/unitest/' },
       { text: 'sbt-uni', link: '/build/sbt-uni' },
       { text: 'Playwright', link: '/build/sbt-uni-playwright' },
       { text: 'Cross-build', link: '/build/sbt-uni-crossproject' }

@@ -142,11 +142,16 @@ Everything below comes with the one `uni` dependency. The groups match the cards
 | [Desktop Apps](/http/electron) | Electron apps with a Scala.js renderer and typed RPC to the main process |
 | [CLI](/cli/) | Terminal styling, progress bars, line editing, and command launching |
 
-#### Testing & Build
+#### Testing
 
 | Module | Description |
 |--------|-------------|
-| [UniTest](/core/unitest) | Lightweight, cross-platform test framework (`uni-test`) |
+| [UniTest](/unitest/) | Cross-platform test framework (`uni-test`): assertions, fixtures, property-based testing, and fuzzing |
+
+#### Build Tools
+
+| Module | Description |
+|--------|-------------|
 | [sbt plugins](/build/sbt-uni) | RPC client generation, browser tests, cross-building, and small javadoc jars |
 
 ## Next steps

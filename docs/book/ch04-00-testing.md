@@ -34,7 +34,7 @@ $ sbt test
 annotation, no separate runner to register. The assertion vocabulary is
 small and reads as English: `shouldBe`, `shouldNotBe`, `shouldContain`,
 and `shouldMatch { case … => }` for matching a shape rather than a value.
-The [UniTest reference](/core/unitest) has the full list.
+The [UniTest assertions page](/unitest/assertions) has the full list.
 
 ## Substitute, don't mock
 

@@ -1,5 +1,5 @@
 ---
-description: Every Uni module page in one place, grouped by task — core, data and serialization, files, cloud data, Rx, control flow, HTTP and RPC, AI, CLI, testing and build, and web UI.
+description: Every Uni module page in one place, grouped by task — core, data and serialization, files, cloud data, Rx, control flow, HTTP and RPC, AI, CLI, testing, build tools, and web UI.
 ---
 
 # All Modules
@@ -101,11 +101,27 @@ available unless a row says otherwise.
 | [Line Editing](./cli/line-reader) | Line editing, history, and completion for REPLs |
 | [Command Launcher](./cli/launcher) | Type-safe command-line argument parsing |
 
-## Testing & Build
+## Testing
+
+[UniTest](./unitest/) is the test framework in its own artifact, `uni-test`.
 
 | Page | Description |
 |------|-------------|
-| [UniTest](./core/unitest) | Lightweight cross-platform test framework (`uni-test`) |
+| [Overview](./unitest/) | Cross-platform test framework: quick start and page index |
+| [Assertions](./unitest/assertions) | `shouldBe`, `shouldContain`, `shouldMatch`, `intercept`, and the other checks |
+| [Organizing Tests](./unitest/organizing) | Nested tests, skip/pending/flaky, platform detection, and tags |
+| [Fixtures & Lifecycle](./unitest/fixtures) | Test arguments from a Design, hooks, and reusable fixtures |
+| [Async Tests](./unitest/async) | `Future` and `Rx` test bodies, and subscription leaks |
+| [Testing Error Paths](./unitest/logs) | Capture expected logs and console output |
+| [Comparing Results](./unitest/results) | Rows in any order, NULL equality, and float tolerance |
+| [Property-Based Testing](./unitest/property) | `forAll`, generators, and shrinking |
+| [Fuzz Testing](./unitest/fuzzing) | Corpus replay, mutation, and input reduction |
+| [Running Tests](./unitest/running) | sbt commands, test output, and log capture |
+
+## Build Tools
+
+| Page | Description |
+|------|-------------|
 | [sbt-uni Plugin](./build/sbt-uni) | RPC client generation and other build tasks |
 | [sbt-uni-playwright Plugin](./build/sbt-uni-playwright) | Run Scala.js tests in a real browser |
 | [sbt-uni-crossproject Plugin](./build/sbt-uni-crossproject) | Cross-build for JVM, Scala.js, and Scala Native |

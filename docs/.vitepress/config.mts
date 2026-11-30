@@ -137,6 +137,48 @@ const uiSidebar = [
 ]
 const uiPages = uiSidebar.filter((g) => g.text !== 'Other Modules').flatMap((g) => g.items)
 
+// Shown on the UniTest pages (`/unitest/`). The Testing group of the main sidebar (which feeds
+// llms.txt) is built from it, so a new UniTest page is added here only.
+const unitestSidebar = [
+  {
+    text: 'UniTest',
+    items: [
+      { text: 'Overview', link: '/unitest/' },
+      { text: 'Assertions', link: '/unitest/assertions' },
+      { text: 'Organizing Tests', link: '/unitest/organizing' },
+      { text: 'Fixtures & Lifecycle', link: '/unitest/fixtures' },
+      { text: 'Async Tests', link: '/unitest/async' },
+      { text: 'Testing Error Paths', link: '/unitest/logs' },
+      { text: 'Comparing Results', link: '/unitest/results' }
+    ]
+  },
+  {
+    text: 'Generated Inputs',
+    items: [
+      { text: 'Property-Based Testing', link: '/unitest/property' },
+      { text: 'Fuzz Testing', link: '/unitest/fuzzing' }
+    ]
+  },
+  {
+    text: 'Running',
+    items: [{ text: 'Running Tests', link: '/unitest/running' }]
+  },
+  {
+    text: 'Browser Testing',
+    items: [
+      { text: 'DOM Testing', link: '/dom/testing' },
+      { text: 'sbt-uni-playwright Plugin', link: '/build/sbt-uni-playwright' }
+    ]
+  },
+  {
+    text: 'Other Modules',
+    items: [{ text: 'All Modules', link: '/modules' }]
+  }
+]
+const unitestPages = unitestSidebar
+  .flatMap((g) => g.items)
+  .filter((i) => i.link.startsWith('/unitest/'))
+
 // Getting Started pages, at the top of the Guide and module sidebar
 const gettingStarted = {
   text: 'Getting Started',
@@ -262,10 +304,14 @@ const moduleGroups = [
     ]
   },
   {
-    text: 'Testing & Build',
+    text: 'Testing',
+    collapsed: true,
+    items: unitestPages
+  },
+  {
+    text: 'Build Tools',
     collapsed: true,
     items: [
-      { text: 'UniTest', link: '/core/unitest' },
       { text: 'sbt-uni Plugin', link: '/build/sbt-uni' },
       { text: 'sbt-uni-playwright Plugin', link: '/build/sbt-uni-playwright' },
       { text: 'sbt-uni-crossproject Plugin', link: '/build/sbt-uni-crossproject' },
@@ -511,12 +557,20 @@ export default withMermaid(defineConfig<UniThemeConfig>({
       {
         text: 'Modules',
         link: '/modules',
-        activeMatch: '^/(modules|core|text|rx|control|http(?!/electron)|mcp|cli|build)(/|$)'
+        activeMatch: '^/(modules|core|text|cloud|rx|control|http(?!/electron)|ai|mcp|cli|build)(/|$)'
       },
-      { text: 'UI', link: '/dom/', activeMatch: '^/(dom/|http/electron)' },
-      // The gallery is a static Scala.js app in docs/public/gallery, not a VitePress page, so the
-      // link loads the page instead of going through the router
-      { text: 'Gallery', link: '/gallery/index.html', target: '_self' },
+      {
+        text: 'UI',
+        activeMatch: '^/(dom/|http/electron)',
+        items: [
+          { text: 'Web UI', link: '/dom/' },
+          // The gallery is a static Scala.js app in docs/public/gallery, not a VitePress page, so
+          // the link loads the page instead of going through the router
+          { text: 'Gallery', link: '/gallery/index.html', target: '_self' },
+          { text: 'Desktop Apps (Electron)', link: '/http/electron' }
+        ]
+      },
+      { text: 'UniTest', link: '/unitest/', activeMatch: '^/unitest/' },
       { text: 'Book', link: '/book/', activeMatch: '^/book/' },
       { text: 'For AI Agents', link: '/guide/for-ai-agents' },
       { text: 'Blog', link: '/blog/', activeMatch: '^/blog/' },
@@ -610,6 +664,7 @@ export default withMermaid(defineConfig<UniThemeConfig>({
       // UI pages get their own sidebar so the UI entries sit at the top, not below every module group
       '/dom/': uiSidebar,
       '/http/electron': uiSidebar,
+      '/unitest/': unitestSidebar,
       '/blog/': [
         {
           text: 'Blog',

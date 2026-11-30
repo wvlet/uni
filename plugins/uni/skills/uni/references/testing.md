@@ -9,7 +9,7 @@ libraryDependencies += "org.wvlet.uni" %% "uni-test" % "<version>" % Test
 testFrameworks += new TestFramework("wvlet.uni.test.Framework")
 ```
 
-Full reference: https://wvlet.org/uni/core/unitest.md
+Full reference: https://wvlet.org/uni/unitest.md (page list: https://wvlet.org/uni/unitest/llms.txt)
 
 ## Test class
 
@@ -207,7 +207,7 @@ class GreetingApiTest extends HttpClientFixture:
 - Use `addTestDesign` instead of a `withX { ... }` loan helper, which closes too
   early when the body returns a `Future`.
 
-Full guide: https://wvlet.org/uni/core/unitest.md#reusable-fixtures
+Full guide: https://wvlet.org/uni/unitest/fixtures.md#reusable-fixtures
 
 ## Property-based tests
 
@@ -279,7 +279,7 @@ budget and seed for long runs and replays. `withSlowInputMillis(ms)` fails on
 inputs that run too long. A failure prints a `cp` command that keeps the
 reduced input in the corpus directory.
 
-Full guide: https://wvlet.org/uni/core/unitest.md#fuzz-testing
+Full guide: https://wvlet.org/uni/unitest/fuzzing.md
 
 ## Testing a uni-dom UI (Scala.js)
 

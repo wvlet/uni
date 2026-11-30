@@ -32,8 +32,9 @@ If any of the above is unverified, drop the claim.
   from the root `build.sbt`; use it for `scalaVersion` in samples.
 - **Sidebars are built from shared lists.** In `docs/.vitepress/config.mts`,
   a new module page goes in `moduleGroups` and in `docs/modules.md`, a guide page in
-  `gettingStarted`, and a UI page (`/dom/`, `/http/electron*`) in
-  `uiSidebar`. The main sidebar (`/`, shared by guide and module pages) is built from them, so a
+  `gettingStarted`, a UI page (`/dom/`, `/http/electron*`) in
+  `uiSidebar`, and a UniTest page (`/unitest/`) in `unitestSidebar` and in
+  `docs/modules.md`. The main sidebar (`/`, shared by guide and module pages) is built from them, so a
   page not in these lists is un-navigable.
 - **`srcExclude: ['**/AGENTS.md']`** keeps these files out of the
   rendered site, so it is safe to put contributor notes next to the
@@ -88,5 +89,5 @@ The site is read by AI agents as much as by people.
 ## Before merging
 
 - Every symbol appears in current source (verified, not recalled).
-- Page added to `moduleGroups`, `gettingStarted`, or `uiSidebar`.
+- Page added to `moduleGroups`, `gettingStarted`, `uiSidebar`, or `unitestSidebar`.
 - `pnpm docs:build` succeeds (catches dead links `dev` misses).

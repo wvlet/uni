@@ -16,7 +16,7 @@ section covers the building blocks most applications start with.
 
 The same module also has [Data & Serialization](../text/) (Weaver, JSON, MessagePack, YAML,
 Markdown, Cron), [Files & Memory](./io) (IO, FileSystem, Canvas), and the
-[UniTest](./unitest) test framework. See [All Modules](../modules) for the full list.
+[UniTest](../unitest/) test framework. See [All Modules](../modules) for the full list.
 
 ## Quick Start
 
