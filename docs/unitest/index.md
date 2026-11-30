@@ -304,13 +304,10 @@ simple: **make the `Rx` the last expression of the test**. UniTest runs it, wait
 its first value, and reports the result, with no blocking or `sleep`.
 
 Let's test a real HTTP client. Uni's HTTP client and server are in `uni`, so this step
-needs one more test dependency:
+needs one more test dependency, and JDK 24 or later on the JVM for the built-in server:
 
 ```scala sbt
 libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__" % Test
-
-// On JDK 23 or older, also add a server backend
-libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__" % Test
 ```
 
 The test starts its own server on a free port, so it needs no network and cannot fail
