@@ -15,6 +15,16 @@
 
   /* Code blocks */
   --vp-code-font-size: 86%;
+  --uni-code-bg: #0f1c20;
+  --uni-code-fg: hsl(190 14% 72%);
+  --uni-code-keyword: #5ccfe6;
+  --uni-code-type: #ffcb6b;
+  --uni-code-function: #fff;
+  --uni-code-string: #c3e88d;
+  --uni-code-annotation: #c792ea;
+  --uni-code-number: #f78c6c;
+  --uni-code-op: #89ddff;
+  --uni-code-comment: #7c889b;
 }
 
 .dark {
@@ -23,6 +33,7 @@
   --vp-c-brand-2: #2196ae;
   --vp-c-brand-3: #1a7587;
   --vp-c-brand-soft: rgba(37, 167, 193, 0.14);
+  --uni-code-bg: #071215;
 }
 
 /* Home page hero styling */
@@ -94,50 +105,19 @@
   }
 }
 
-/* Nord code blocks - consistent dark background for both light/dark modes */
+/* Code blocks are dark in both modes. The colors of tokens are set in ../codeColors.ts */
 .vp-doc div[class*='language-'],
 .vp-doc div[class*='language-'] > .shiki {
-  background-color: #2e3440 !important;
+  background-color: var(--uni-code-bg) !important;
 }
 
 .vp-doc div[class*='language-'] code {
-  color: #d8dee9;
+  color: var(--uni-code-fg);
 }
 
 /* Code block header styling */
 .vp-doc div[class*='language-'] > span.lang {
-  color: #616e88 !important;
-}
-
-/* Vivid Nord syntax highlighting */
-/* Keywords - teal green matching brand color */
-.vp-doc [class*='language-'] span[style*='#81A1C1'] {
-  color: #5ccfe6 !important;
-}
-
-/* Strings - bright green */
-.vp-doc [class*='language-'] span[style*='#A3BE8C'] {
-  color: #c3e88d !important;
-}
-
-/* Types/Classes - warm orange */
-.vp-doc [class*='language-'] span[style*='#8FBCBB'] {
-  color: #ffcb6b !important;
-}
-
-/* Functions/Methods - bright cyan */
-.vp-doc [class*='language-'] span[style*='#88C0D0'] {
-  color: #89ddff !important;
-}
-
-/* Numbers/Constants - bright orange */
-.vp-doc [class*='language-'] span[style*='#B48EAD'] {
-  color: #c792ea !important;
-}
-
-/* Comments - lighter gray */
-.vp-doc [class*='language-'] span[style*='#616E88'] {
-  color: #7c889b !important;
+  color: var(--uni-code-comment) !important;
 }
 
 /* Blog */
