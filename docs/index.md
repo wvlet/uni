@@ -126,7 +126,7 @@ All of these come with the one `uni` dependency. [All Modules](/modules) lists e
 - **Web UI & CLI:** [uni-dom and uni-ui](/dom/) (Scala.js), the
   [UI gallery](https://wvlet.org/uni/gallery/), [Electron apps](/http/electron),
   and [CLI tools](/cli/)
-- **Testing & Build:** [UniTest](/core/unitest) and the
+- **Testing & Build:** [UniTest](/unitest/) and the
   [sbt plugins](/build/sbt-uni)
 
 ## Web UI

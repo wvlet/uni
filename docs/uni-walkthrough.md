@@ -17,7 +17,7 @@ The map below points each old section to its new home.
 |-------|------------------|-----------|
 | Getting started | [Ch 1: Getting Started](/book/ch01-00-getting-started) · [Ch 2: A URL Fetcher](/book/ch02-00-cli-app) | [Installation](/guide/installation) |
 | Object wiring with Design | [Ch 3: Wiring with Design](/book/ch03-00-design) | [Design](/core/design) |
-| Testing | [Ch 4: Testing with UniTest](/book/ch04-00-testing) | [UniTest](/core/unitest) |
+| Testing | [Ch 4: Testing with UniTest](/book/ch04-00-testing) | [UniTest](/unitest/) |
 | Logging | [Ch 5: Logging That Finds You](/book/ch05-00-logging) | [Logging](/core/logging) |
 | JSON & MessagePack | [Ch 6: Data In, Data Out](/book/ch06-00-data) | [JSON](/core/json) · [MessagePack](/core/msgpack) · [Weaver](/core/weaver) |
 | FileSystem | [Ch 11: One Codebase, Three Runtimes](/book/ch11-00-cross-platform) | [FileSystem](/core/filesystem) |

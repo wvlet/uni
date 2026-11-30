@@ -130,7 +130,7 @@ Greeter().renderTo("app")
 | [Changes & Parts](./changes) | `onChange` on every component, `ChangeSource` and `ChangeCause`, and `data-slot` part names |
 | [Agents](./agents) | `UiAgent`: let an AI agent read and operate the screen, over MCP or WebMCP |
 | [Theming](./theming) | Light and dark schemes and the `--uni-*` CSS variables |
-| [Testing](./testing) | `DomTestSupport`, `fireEvent`, and WAI-ARIA pattern checks with `checkPattern` |
+| [DOM Testing](./testing) | `DomTestSupport`, `fireEvent`, and WAI-ARIA pattern checks with `checkPattern` |
 
 ## Desktop apps
 

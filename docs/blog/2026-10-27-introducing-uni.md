@@ -56,7 +56,7 @@ Uni takes the other path: **learn one library, build the whole app.**
 | CLI | [Command Launcher](/cli/launcher), terminal colors, progress bars |
 | Web UI (Scala.js) | [RxElement](/dom/): reactive HTML components driven by `Rx` |
 | Desktop apps | [Electron](/http/electron): typed RPC between the UI and the main process over IPC |
-| Testing | [UniTest](/core/unitest) (`uni-test`): `shouldBe`, `shouldMatch`, property checks |
+| Testing | [UniTest](/unitest/) (`uni-test`): `shouldBe`, `shouldMatch`, property checks |
 
 ## Quick start
 

@@ -37,7 +37,7 @@ See the [REST Server guide](../http/server.md) for usage.
 
 ### Testing Framework
 
-Add [UniTest](../core/unitest.md) as a test dependency and register its
+Add [UniTest](../unitest/index.md) as a test dependency and register its
 test framework:
 
 ```scala

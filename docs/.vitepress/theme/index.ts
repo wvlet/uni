@@ -3,6 +3,7 @@ import DefaultTheme from 'vitepress/theme'
 import type { Theme } from 'vitepress'
 import BlogPostMeta from './components/BlogPostMeta.vue'
 import ImageZoom from './components/ImageZoom.vue'
+import SidebarTopLink from './components/SidebarTopLink.vue'
 import UiGallery from './components/UiGallery.vue'
 import UniHome from './UniHome.vue'
 import { oldAnchorTarget } from './oldAnchors'
@@ -11,10 +12,12 @@ import './custom.css'
 
 export default {
   extends: DefaultTheme,
-  // Show the date and author of blog posts above their content, and let readers enlarge post images
+  // Show the date and author of blog posts above their content, let readers enlarge post images, and
+  // link every sidebar back to the top of the documentation
   Layout: () =>
     h(DefaultTheme.Layout, null, {
       'doc-before': () => h(BlogPostMeta),
+      'sidebar-nav-before': () => h(SidebarTopLink),
       'layout-bottom': () => h(ImageZoom)
     }),
   enhanceApp({ app, router, siteData }) {

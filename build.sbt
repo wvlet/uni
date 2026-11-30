@@ -851,7 +851,7 @@ lazy val docSnippets = project
                 base / "docs/index.md"                      -> "snippets.home",
                 base / "docs/guide/index.md"                -> "snippets.guide",
                 base / "docs/guide/uni-vs-scala-toolkit.md" -> "snippets.guide",
-                base / "docs/core/unitest.md"               -> "snippets.core",
+                base / "docs/unitest"                       -> "snippets.unitest",
                 base / "docs/core/settings.md"              -> "snippets.core",
                 base / "docs/core/canvas.md"                -> "snippets.core",
                 base / "docs/http/telemetry.md"             -> "snippets.http",

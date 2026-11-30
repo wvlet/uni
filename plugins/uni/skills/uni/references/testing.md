@@ -9,7 +9,7 @@ libraryDependencies += "org.wvlet.uni" %% "uni-test" % "<version>" % Test
 testFrameworks += new TestFramework("wvlet.uni.test.Framework")
 ```
 
-Full reference: https://wvlet.org/uni/core/unitest.md
+Full reference: https://wvlet.org/uni/unitest.md (page list: https://wvlet.org/uni/unitest/llms.txt)
 
 ## Test class
 
@@ -207,7 +207,7 @@ class GreetingApiTest extends HttpClientFixture:
 - Use `addTestDesign` instead of a `withX { ... }` loan helper, which closes too
   early when the body returns a `Future`.
 
-Full guide: https://wvlet.org/uni/core/unitest.md#reusable-fixtures
+Full guide: https://wvlet.org/uni/unitest/fixtures.md#reusable-fixtures
 
 ## Property-based tests
 
@@ -279,7 +279,7 @@ budget and seed for long runs and replays. `withSlowInputMillis(ms)` fails on
 inputs that run too long. A failure prints a `cp` command that keeps the
 reduced input in the corpus directory.
 
-Full guide: https://wvlet.org/uni/core/unitest.md#fuzz-testing
+Full guide: https://wvlet.org/uni/unitest/fuzzing.md
 
 ## Testing a uni-dom UI (Scala.js)
 
@@ -345,8 +345,8 @@ sbt test
 sbt "testOnly *SignupServiceTest"
 sbt "testOnly *SignupServiceTest -- -t:sign"     # filter by test name
 sbt "testOnly * -- -l debug"                    # debug logging
-sbt "test -- --tags integration"                 # only tagged tests
-sbt "test -- --tags ui --tags slow"              # tagged both ui AND slow
-sbt "test -- --exclude-tags slow"                # everything except slow
-sbt "test -- --exclude-tags flaky"               # skip known-flaky tests
+sbt "testOnly * -- --tags integration"                 # only tagged tests
+sbt "testOnly * -- --tags ui --tags slow"              # tagged both ui AND slow
+sbt "testOnly * -- --exclude-tags slow"                # everything except slow
+sbt "testOnly * -- --exclude-tags flaky"               # skip known-flaky tests
 ```

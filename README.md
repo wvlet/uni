@@ -150,7 +150,7 @@ class MyTest extends UniTest:
   }
 ```
 
-Run with `sbt test`. See the [UniTest guide](https://wvlet.org/uni/core/unitest)
+Run with `sbt test`. See the [UniTest guide](https://wvlet.org/uni/unitest/)
 for assertions, property-based testing, and more.
 
 ## sbt 2.x Plugins

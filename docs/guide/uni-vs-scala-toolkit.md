@@ -33,7 +33,7 @@ Maven Central. Uni facts are from the current source.
 | Reactive streams | Not included | [Rx](../rx/): `Rx.variable`, `Rx.single`, `map`/`flatMap` |
 | CLI | No argument parser; os-lib runs subprocesses | [Command Launcher](../cli/launcher) for arguments and sub-commands, plus terminal colors, progress bars, and spinners. No subprocess API |
 | File I/O | [os-lib](https://github.com/com-lihaoyi/os-lib): JVM and Native; **not in the Scala.js artifact** | [`IO`](../core/filesystem): JVM, Scala.js (Node.js; async APIs in browsers), Native |
-| Testing | [MUnit](https://scalameta.org/munit/) via `toolkit-test`: `assertEquals` | [UniTest](../core/unitest): `shouldBe`, `shouldMatch`, property checks |
+| Testing | [MUnit](https://scalameta.org/munit/) via `toolkit-test`: `assertEquals` | [UniTest](../unitest/): `shouldBe`, `shouldMatch`, property checks |
 | Scala versions | Scala 3 (built on 3.3 LTS) and Scala 2.13 | Scala 3.9 or later only |
 | Platforms | JVM, Scala.js, Scala Native 0.5 | JVM, Scala.js, Scala Native |
 | Install | `//> using toolkit latest`, or `"org.scala-lang" %% "toolkit" % "0.9.2"` plus `toolkit-test` | `"org.wvlet.uni" %% "uni" % "__UNI_VERSION__"` plus `uni-test` ([Installation](./installation)) |
