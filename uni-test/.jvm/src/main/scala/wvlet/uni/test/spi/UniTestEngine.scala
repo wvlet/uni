@@ -38,18 +38,30 @@ class UniTestEngine extends TestEngine:
   override def discover(request: EngineDiscoveryRequest, uniqueId: UniqueId): TestDescriptor =
     val rootDescriptor = EngineDescriptor(uniqueId, "UniTest")
 
-    // Track which classes have been added to avoid duplicates
-    val addedClasses = scala.collection.mutable.Set.empty[Class[?]]
+    // Selected test names of each class, where None selects the whole class. Several selectors can
+    // select tests of the same class, as when an IDE reruns failed tests.
+    val selections = scala
+      .collection
+      .mutable
+      .LinkedHashMap
+      .empty[Class[? <: UniTest], Option[List[String]]]
+
+    def select(clazz: Class[?], testName: Option[String]): Unit =
+      if classOf[UniTest].isAssignableFrom(clazz) && !clazz.isInterface then
+        val testClass = clazz.asInstanceOf[Class[? <: UniTest]]
+        val names     =
+          for
+            selected <- selections.getOrElse(testClass, Some(Nil))
+            name     <- testName
+          yield selected :+ name
+        selections(testClass) = names
 
     // Handle class selectors (run all tests in a class)
     request
       .getSelectorsByType(classOf[ClassSelector])
       .asScala
       .foreach { selector =>
-        val clazz = selector.getJavaClass
-        if classOf[UniTest].isAssignableFrom(clazz) && !clazz.isInterface then
-          addedClasses.add(clazz)
-          addTestClass(rootDescriptor, clazz.asInstanceOf[Class[? <: UniTest]], testFilter = None)
+        select(selector.getJavaClass, testName = None)
       }
 
     // Handle unique ID selectors (re-run specific tests by ID)
@@ -69,24 +81,22 @@ class UniTestEngine extends TestEngine:
           .foreach { segment =>
             try
               val clazz = classLoader.loadClass(segment.getValue)
-              if classOf[UniTest].isAssignableFrom(clazz) && !addedClasses.contains(clazz) then
-                addedClasses.add(clazz)
-                // Extract test name filter if present
-                val testFilter = selectedId
-                  .getSegments
-                  .asScala
-                  .find(_.getType == "test")
-                  .map(_.getValue)
-                addTestClass(
-                  rootDescriptor,
-                  clazz.asInstanceOf[Class[? <: UniTest]],
-                  testFilter = testFilter
-                )
+              // Extract the test name if present
+              val testName = selectedId
+                .getSegments
+                .asScala
+                .find(_.getType == "test")
+                .map(_.getValue)
+              select(clazz, testName)
             catch
               case _: ClassNotFoundException =>
               // Ignore if class not found
           }
       }
+
+    selections.foreach { (testClass, testNames) =>
+      addTestClass(rootDescriptor, testClass, testNames)
+    }
 
     // Handle package selectors
     request
@@ -124,7 +134,7 @@ class UniTestEngine extends TestEngine:
   private def addTestClass(
       parent: TestDescriptor,
       testClass: Class[? <: UniTest],
-      testFilter: Option[String]
+      testNames: Option[List[String]]
   ): Unit =
     val classId         = parent.getUniqueId.append("class", testClass.getName)
     val classDescriptor = UniTestClassDescriptor(classId, testClass)
@@ -133,16 +143,16 @@ class UniTestEngine extends TestEngine:
     try
       val instance = compat.getInstanceOf(testClass)
       val topLevel = instance.registeredTests.map(_.fullName)
-      // A nested test is registered only when its parent runs, so a selected one is taken by name
+      // A nested test is registered only when its parent runs, so selected ones are taken by name
       // when a top-level test can be its parent
       val selected =
-        testFilter match
+        testNames match
           case None =>
             topLevel
-          case Some(name) if topLevel.contains(name) || topLevel.exists(isInside(name, _)) =>
-            Seq(name)
-          case _ =>
-            Seq.empty
+          case Some(names) =>
+            names
+              .distinct
+              .filter(name => topLevel.contains(name) || topLevel.exists(isInside(name, _)))
       selected.foreach { name =>
         val testId = classId.append("test", name)
         classDescriptor.addChild(UniTestMethodDescriptor(testId, name, testClass))
