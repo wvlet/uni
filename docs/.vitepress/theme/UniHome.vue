@@ -3,37 +3,43 @@ import { useData, withBase } from 'vitepress'
 
 const { theme } = useData()
 
-// The example below "Why one library". It is the same program as the "Example" fence in docs/index.md, which
-// docSnippets compiles; keep the two in sync by hand.
-const exampleCode = `import wvlet.uni.design.Design
-import wvlet.uni.http.{Http, HttpMethod}
-import wvlet.uni.http.router.{Endpoint, Router, RouterHandler}
-import wvlet.uni.log.LogSupport
+// The example below "Why one library". It is the same program as the "Example" fences in
+// docs/index.md, which docSnippets compiles; keep the two in sync by hand.
+const serviceCode = `package greeting
+
 import wvlet.uni.weaver.Weaver
 
-case class Greeting(name: String, message: String) derives Weaver
+case class Greeting(message: String) derives Weaver
 
-class Greeter:
-  def greet(name: String): Greeting =
-    Greeting(name, s"Hello, \${name}!")
+trait GreetingService:
+  def hello(name: String): Greeting`
 
-class GreetingApi(greeter: Greeter) extends LogSupport:
-  @Endpoint(HttpMethod.GET, "/hello/:name")
-  def hello(name: String): Greeting =
-    info(s"Greeting \${name}")
-    greeter.greet(name)
+const serverCode = `import greeting.*
+import wvlet.uni.http.Http
+import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
+
+class GreetingServiceImpl extends GreetingService:
+  def hello(name: String): Greeting = Greeting(s"Hello, \${name}!")
 
 @main def server =
-  Design.newDesign.build[GreetingApi] { api =>
-    val router = Router.of[GreetingApi]
-    Http.server
-      .withPort(8080)
-      .withRxHandler(RouterHandler.withControllers(router, api))
-      .start(_.awaitTermination())
-  }`
+  val router = RPCRouter.of[GreetingService](GreetingServiceImpl())
+  Http.server
+    .withPort(8080)
+    .withRxHandler(RPCHandler(router))
+    .start(_.awaitTermination())`
+
+const clientCode = `import greeting.client.GreetingServiceClient
+import wvlet.uni.http.Http
+
+val http = Http.client
+  .withBaseUri("http://localhost:8080")
+  .newSyncClient
+val service = GreetingServiceClient.SyncClient(http)
+
+service.hello("Uni") // Greeting("Hello, Uni!")`
 
 const keywords = new Set([
-  'import', 'case', 'class', 'trait', 'object', 'def', 'val', 'var', 'extends', 'with', 'derives',
+  'package', 'import', 'case', 'class', 'trait', 'object', 'def', 'val', 'var', 'extends', 'with', 'derives',
   'if', 'then', 'else', 'match', 'new', 'override', 'private', 'given', 'using', 'enum', 'for', 'yield', 'return'
 ])
 
@@ -78,24 +84,17 @@ function highlight(code: string): string {
 }
 
 const examplePoints = [
-  {
-    title: 'Design',
-    link: '/core/design',
-    body: 'Builds GreetingApi and its Greeter through their constructors.'
-  },
-  {
-    title: 'Weaver',
-    link: '/core/weaver',
-    body: 'Gives Greeting its JSON codec with derives Weaver.'
-  },
-  {
-    title: 'Http.server',
-    link: '/http/server',
-    body: 'Serves the @Endpoint methods on the JVM, Node.js, and Scala Native.'
-  }
+  { title: 'Define a trait', link: '/http/rpc#defining-an-rpc-service', body: 'It is the API, with no routes to write.' },
+  { title: 'Serve it', link: '/http/rpc#serving-rpc', body: 'Every method becomes an endpoint.' },
+  { title: 'Call it', link: '/http/rpc#generating-a-client', body: 'With a client generated from the same trait.' }
 ]
 
-const exampleHtml = highlight(exampleCode)
+const exampleWindows = [
+  { title: 'GreetingService.scala', badge: 'shared', html: highlight(serviceCode) },
+  { title: 'Server.scala', badge: 'server', html: highlight(serverCode) }
+]
+
+const clientHtml = highlight(clientCode)
 
 const sbtHtml = highlight(`resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 
@@ -283,10 +282,6 @@ const steps = [
   {
     title: 'One codebase on three platforms',
     body: 'The same code runs on the JVM, in Node.js or the browser, and as a Scala Native binary.'
-  },
-  {
-    title: 'One set of conventions',
-    body: 'A case class becomes JSON, an RPC payload, and MCP tool arguments through the same <code>Weaver</code> codecs.'
   }
 ]
 
@@ -331,7 +326,7 @@ const testPoints = [
     title: 'Assertions',
     tab: 'Assert',
     link: '/unitest/assertions',
-    body: 'Compare with shouldBe, match patterns with shouldMatch, and catch exceptions with intercept. A failure shows both values and the line.',
+    body: 'Compare values with shouldBe and shouldMatch.',
     html: highlight(`import wvlet.uni.test.*
 
 class CodeTest extends UniTest:
@@ -351,7 +346,7 @@ class CodeTest extends UniTest:
     title: 'Fixtures',
     tab: 'Fixture',
     link: '/unitest/fixtures',
-    body: 'Take what a test needs as arguments. UniTest builds them with object wiring and closes AutoCloseable resources, even when a test fails.',
+    body: 'Take resources as arguments, and UniTest closes them.',
     html: highlight(`import wvlet.uni.log.LogSupport
 import wvlet.uni.test.*
 
@@ -373,7 +368,7 @@ class DatabaseTest extends UniTest:
     title: 'Async tests',
     tab: 'Async',
     link: '/unitest/async',
-    body: 'Return an Rx or a Future, and UniTest waits for the result without blocking or sleep. This sample tests an HTTP client on the JVM and Scala Native, and also needs uni in the Test scope.',
+    body: 'Return an Rx or a Future. The HTTP client here is from uni.',
     html: highlight(`import wvlet.uni.http.{Http, HttpAsyncClient, Request}
 import wvlet.uni.test.*
 
@@ -395,7 +390,7 @@ class HttpClientTest extends UniTest:
     title: 'Property-based testing',
     tab: 'Property',
     link: '/unitest/property',
-    body: 'Write a rule that always holds. forAll makes up the inputs and shrinks a failing one to the simplest that still fails.',
+    body: 'Write a rule, and forAll makes up the inputs.',
     html: highlight(`import wvlet.uni.test.*
 
 class LargestTest extends UniTest:
@@ -411,7 +406,7 @@ class LargestTest extends UniTest:
     title: 'Fuzzing',
     tab: 'Fuzz',
     link: '/unitest/fuzzing',
-    body: 'Give a valid sample, and UniTest edits it at random to look for crashes, then cuts a failing input down to the part that matters.',
+    body: 'Give a sample, and UniTest looks for inputs that crash.',
     html: highlight(`import wvlet.uni.test.*
 
 class ParsePortTest extends UniTest:
@@ -553,16 +548,18 @@ const agentHtml = [
     </section>
 
     <section class="uh-example">
-      <div class="uh-window">
-        <div class="uh-bar">
-          <i /><i /><i />
-          <span class="uh-bar-title">Main.scala</span>
-          <span class="uh-badge">scala 3</span>
+      <div class="uh-ui-visual">
+        <div v-for="w in exampleWindows" :key="w.title" class="uh-window">
+          <div class="uh-bar">
+            <i /><i /><i />
+            <span class="uh-bar-title">{{ w.title }}</span>
+            <span class="uh-badge">{{ w.badge }}</span>
+          </div>
+          <pre class="uh-code"><code v-html="w.html" /></pre>
         </div>
-        <pre class="uh-code"><code v-html="exampleHtml" /></pre>
       </div>
       <div class="uh-example-text">
-        <h3>A JSON service in one file</h3>
+        <h3>An RPC service from one trait</h3>
         <ul class="uh-steps">
           <li v-for="e in examplePoints" :key="e.title">
             <b>→</b>
@@ -575,13 +572,10 @@ const agentHtml = [
         <div class="uh-window">
           <div class="uh-bar">
             <i /><i /><i />
-            <span class="uh-bar-title">Output</span>
+            <span class="uh-bar-title">Client.scala</span>
+            <span class="uh-badge">client</span>
           </div>
-          <pre class="uh-code"><code><span class="tk-prompt">$</span> curl localhost:8080/hello/Uni
-<span class="tk-string">{"name":"Uni","message":"Hello, Uni!"}</span>
-
-<span class="tk-comment"># server log</span>
-<span class="tk-level">info</span> [GreetingApi] Greeting Uni  <span class="tk-comment">- (Main.scala:16)</span></code></pre>
+          <pre class="uh-code"><code v-html="clientHtml" /></pre>
         </div>
       </div>
     </section>
@@ -637,9 +631,7 @@ const agentHtml = [
         <p class="uh-kicker">UniTest · Testing</p>
         <h2>From the first assertion <em class="uh-shimmer">to fuzzing</em></h2>
         <p>
-          One dependency in the Test scope covers assertions, fixtures, async tests,
-          property-based testing, and fuzzing. Your main code does not need Uni, and the same
-          tests run on the JVM, Scala.js, and Scala Native.
+          One test dependency, and the same tests run on the JVM, Scala.js, and Scala Native.
         </p>
       </div>
       <div class="uh-ui-body">

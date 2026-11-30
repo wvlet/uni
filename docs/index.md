@@ -49,46 +49,56 @@ libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"
 
 :::
 
-## Example: a JSON endpoint with Design, logging, and Weaver
+## Example: an RPC service
 
-`Design` builds `GreetingApi` and its `Greeter` through their constructors,
-`derives Weaver` gives `Greeting` its JSON codec, and `Http.server` serves the
-`@Endpoint` methods. The same code runs on the JVM (JDK 24+), Node.js, and
-Scala Native.
+Define a service as a Scala trait, in code shared by the server and its clients.
+`derives Weaver` gives `Greeting` its JSON codec:
 
 ```scala
-import wvlet.uni.design.Design
-import wvlet.uni.http.{Http, HttpMethod}
-import wvlet.uni.http.router.{Endpoint, Router, RouterHandler}
-import wvlet.uni.log.LogSupport
+package greeting
+
 import wvlet.uni.weaver.Weaver
 
-case class Greeting(name: String, message: String) derives Weaver
+case class Greeting(message: String) derives Weaver
 
-class Greeter:
-  def greet(name: String): Greeting =
-    Greeting(name, s"Hello, ${name}!")
+trait GreetingService:
+  def hello(name: String): Greeting
+```
 
-class GreetingApi(greeter: Greeter) extends LogSupport:
-  @Endpoint(HttpMethod.GET, "/hello/:name")
-  def hello(name: String): Greeting =
-    info(s"Greeting ${name}")
-    greeter.greet(name)
+`RPCRouter` serves every method of the trait, on the JVM, Node.js, and Scala Native:
+
+```scala
+import greeting.*
+import wvlet.uni.http.Http
+import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
+
+class GreetingServiceImpl extends GreetingService:
+  def hello(name: String): Greeting = Greeting(s"Hello, ${name}!")
 
 @main def server =
-  Design.newDesign.build[GreetingApi] { api =>
-    val router = Router.of[GreetingApi]
-    Http.server
-      .withPort(8080)
-      .withRxHandler(RouterHandler.withControllers(router, api))
-      .start(_.awaitTermination())
-  }
+  val router = RPCRouter.of[GreetingService](GreetingServiceImpl())
+  Http.server
+    .withPort(8080)
+    .withRxHandler(RPCHandler(router))
+    .start(_.awaitTermination())
 ```
 
-```text
-$ curl localhost:8080/hello/Uni
-{"name":"Uni","message":"Hello, Uni!"}
+The [sbt-uni plugin](/build/sbt-uni) generates a type-safe client from the same trait, with
+`uniHttpClients := Seq("greeting.GreetingService:rpc")`:
+
+```scala
+import greeting.client.GreetingServiceClient
+import wvlet.uni.http.Http
+
+val http = Http.client
+  .withBaseUri("http://localhost:8080")
+  .newSyncClient
+val service = GreetingServiceClient.SyncClient(http)
+
+service.hello("Uni") // Greeting("Hello, Uni!")
 ```
+
+See [RPC](/http/rpc) for async clients, errors, and streaming.
 
 ## Why one library?
 
@@ -99,8 +109,6 @@ $ curl localhost:8080/hello/Uni
   released together, so they never disagree on transitive dependencies.
 - **One codebase on three platforms.** The same code runs on the JVM, in Node.js or
   the browser, and as a Scala Native binary.
-- **One set of conventions.** Case classes become JSON, RPC payloads, and MCP
-  tool arguments through the same `Weaver` codecs.
 
 Focused libraries and ecosystems such as sttp, circe, ZIO, and MacWire are good
 choices, and if they already serve you well there is no need to switch. Uni
