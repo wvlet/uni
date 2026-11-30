@@ -410,6 +410,23 @@ class RxRunner extends LogSupport:
           case other =>
             effect(other)
         }
+      case ChangesOp(in, key) =>
+        var lastKey: Option[Any] = None
+        run(in) {
+          case next @ OnNext(v) =>
+            Try(key.asInstanceOf[Any => Any](v)) match
+              case Success(k) =>
+                if lastKey.contains(k) then
+                  RxResult.Continue
+                else
+                  // Set before the effect, which may update the source again
+                  lastKey = Some(k)
+                  effect(next)
+              case Failure(e) =>
+                effect(ResumableError(e))
+          case other =>
+            effect(other)
+        }
       case SplitOp(in, key) =>
         val keyOf                      = key.asInstanceOf[Any => Any]
         var rows                       = Map.empty[Any, RxVar[Any]]

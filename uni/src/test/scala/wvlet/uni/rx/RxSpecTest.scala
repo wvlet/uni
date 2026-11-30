@@ -48,6 +48,8 @@ class RxSpecTest extends UniTest:
         rx.filter(_ % 2 == 0)
       case "inc" =>
         rx.map(_ + 1)
+      case "distinct" =>
+        rx.changes
       case s if s.startsWith("take:") =>
         rx.take(s.stripPrefix("take:").toLong)
       case other =>

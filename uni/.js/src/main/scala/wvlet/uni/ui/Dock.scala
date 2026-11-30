@@ -278,7 +278,7 @@ class Dock private (
     * The number of groups. Groups are numbered from 0 in reading order (depth first), then the
     * floating groups from the bottom one, so group `i` has the accessible name "group i+1".
     */
-  val groupCount: Rx[Int] = distinct(current.map(l => DockModel.groups(l).size))
+  val groupCount: Rx[Int] = current.map(l => DockModel.groups(l).size).changes
 
   /**
     * Move keyboard focus to the active tab of group `index` (from 0, in reading order), as an
@@ -355,15 +355,6 @@ class Dock private (
           Some(ps.flatten)
         case _ =>
           None
-
-  // Emits only when the value changes, so a resize doesn't rebuild what didn't change. Created per
-  // render: the comparison state lives in the subscription.
-  private def distinct[A](rx: Rx[A]): Rx[A] = rx
-    .scan[(Option[A], Boolean)]((None, false)) { (st, a) =>
-      (Some(a), !st._1.contains(a))
-    }
-    .filter(_._2)
-    .map(_._1.get)
 
   private val dockRef: DomRef[dom.HTMLElement] = DomRef[dom.HTMLElement]()
 
@@ -618,8 +609,8 @@ class Dock private (
     }
 
   private def floatGroup(i: Int, tabs: Seq[String], live: Rx[DockLayout], groupCount: Int) =
-    val path = DockModel.floatPath(i)
-    val box  = distinct(live.map(_.floating.lift(i).map(_.box).getOrElse(DockBox.default)))
+    val path           = DockModel.floatPath(i)
+    val box            = live.map(_.floating.lift(i).map(_.box).getOrElse(DockBox.default)).changes
     def pct(v: Double) = f"${v * 100}%.4f%%"
     var from: DockBox  = DockBox.default
     // One drag, one UiHistory entry
@@ -1079,24 +1070,25 @@ class Dock private (
       top: Boolean,
       grip: Option[RxElement] = None
   ): RxElement =
-    val active: Rx[Option[String]] = distinct(
-      live.map(r =>
-        DockModel.nodeAt(r, path) match
-          case Some(DockNode.Group(_, a)) =>
-            a
-          case _ =>
-            None
-      )
-    )
+    val active: Rx[Option[String]] =
+      live
+        .map(r =>
+          DockModel.nodeAt(r, path) match
+            case Some(DockNode.Group(_, a)) =>
+              a
+            case _ =>
+              None
+        )
+        .changes
     val name =
       if groupCount > 1 then
         s"${label}, group ${DockModel.groups(now).indexOf(path) + 1}"
       else
         label
     val floating = DockModel.floatIndex(path).isDefined
-    val maxed    = distinct(live.map(DockModel.maximizedGroup(_).contains(path)))
+    val maxed    = live.map(DockModel.maximizedGroup(_).contains(path)).changes
     // The dock-wide actions stay in reach: in the corner group, or in the group filling the dock
-    val showActions = distinct(actionsAt.map(_.contains(path)))
+    val showActions = actionsAt.map(_.contains(path)).changes
     div(
       cls               -> "uni-dock__group",
       data("slot")      -> "dock-group",
@@ -1157,14 +1149,18 @@ class Dock private (
         data("slot")   -> "dock-panel",
         ariaLabelledby -> active.map(_.map(tabId).getOrElse("")),
         // A panel in a window of its own leaves a note in its place
-        distinct(active.join(detachedIds).map((a, d) => (a, a.exists(d.contains)))).map {
-          case (Some(a), true) =>
-            detachedView(a)
-          case (Some(a), false) =>
-            contentOf(a)
-          case _ =>
-            DomNode.empty
-        }
+        active
+          .join(detachedIds)
+          .map((a, d) => (a, a.exists(d.contains)))
+          .changes
+          .map {
+            case (Some(a), true) =>
+              detachedView(a)
+            case (Some(a), false) =>
+              contentOf(a)
+            case _ =>
+              DomNode.empty
+          }
       )
     )
 
@@ -1317,7 +1313,7 @@ class Dock private (
       data("slot") -> "dock-separator",
       role         -> "separator",
       // No borders to move while one group fills the dock
-      wvlet.uni.dom.all.hidden -> distinct(live.map(_.maximized.isDefined)),
+      wvlet.uni.dom.all.hidden -> live.map(_.maximized.isDefined).changes,
       tabindex                 -> "0",
       ariaLabel                -> "Resize panels",
       titleAttr                -> "Drag to resize, Enter to share equally",
@@ -1329,7 +1325,7 @@ class Dock private (
       ),
       ariaValuemin     -> "0",
       ariaValuemax     -> "100",
-      ariaValuenow     -> distinct(share),
+      ariaValuenow     -> share.changes,
       data("dragging") -> drag.dragging.map(_.toString),
       EventListenerBinding("keydown", e => onKey(e.asInstanceOf[dom.KeyboardEvent])),
       drag.bind
@@ -1367,19 +1363,20 @@ class Dock private (
         group(tabs, path, live, groupCount, tops.contains(path))
       case DockNode.Split(dir, children, _) =>
         val splitRef  = DomRef[dom.HTMLElement]()
-        val maximized = distinct(live.map(DockModel.maximizedGroup))
+        val maximized = live.map(DockModel.maximizedGroup).changes
         val cells     = children
           .zipWithIndex
           .flatMap { (c, i) =>
-            val grow = distinct(
-              live.map(r =>
-                DockModel.nodeAt(r, path) match
-                  case Some(DockNode.Split(_, _, ss)) =>
-                    ss.lift(i).getOrElse(1.0)
-                  case _ =>
-                    1.0
-              )
-            )
+            val grow =
+              live
+                .map(r =>
+                  DockModel.nodeAt(r, path) match
+                    case Some(DockNode.Split(_, _, ss)) =>
+                      ss.lift(i).getOrElse(1.0)
+                    case _ =>
+                      1.0
+                )
+                .changes
             val cellPath = path :+ i
             val cell     = div(
               cls       -> "uni-dock__cell",
@@ -1428,23 +1425,31 @@ class Dock private (
       data("maximized") -> current.map(_.maximized.isDefined.toString),
       dockRef.binding,
       AgentRegistry.attach(agentBinding),
-      distinct(current.map(gridKey)).map { key =>
-        focusedGroup = None
-        val (root, n) = key
-        node(root, Nil, current.filter(gridKey(_) == key), n, DockModel.topGroups(root))
-      },
+      current
+        .map(gridKey)
+        .changes
+        .map { key =>
+          focusedGroup = None
+          val (root, n) = key
+          node(root, Nil, current.filter(gridKey(_) == key), n, DockModel.topGroups(root))
+        },
       div(
         cls          -> "uni-dock__floats",
         data("slot") -> "dock-floats",
         // The floats hide while a group fills the dock, and come back on restore
-        wvlet.uni.dom.all.hidden -> distinct(current.map(DockModel.maximizedGroup(_).isDefined)),
-        distinct(current.map(floatsKey)).map { key =>
-          focusedGroup = None
-          val (floats, gridGroups) = key
-          stack := floats.indices
-          val live = current.filter(floatsKey(_) == key)
-          floats.zipWithIndex.map((f, i) => floatGroup(i, f.panels, live, gridGroups + floats.size))
-        }
+        wvlet.uni.dom.all.hidden -> current.map(DockModel.maximizedGroup(_).isDefined).changes,
+        current
+          .map(floatsKey)
+          .changes
+          .map { key =>
+            focusedGroup = None
+            val (floats, gridGroups) = key
+            stack := floats.indices
+            val live = current.filter(floatsKey(_) == key)
+            floats
+              .zipWithIndex
+              .map((f, i) => floatGroup(i, f.panels, live, gridGroups + floats.size))
+          }
       ),
       drop.map {
         case Some(d) =>

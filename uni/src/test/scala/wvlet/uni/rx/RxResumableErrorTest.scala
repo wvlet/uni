@@ -65,6 +65,12 @@ class RxResumableErrorTest extends UniTest:
         else
           acc + x
       ),
+      _.changesBy(x =>
+        if fail(x) then
+          throw boom
+        else
+          x
+      ),
       _.flatMap(x =>
         if fail(x) then
           throw boom

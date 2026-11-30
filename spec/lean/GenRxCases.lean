@@ -13,16 +13,19 @@ inductive Op where
   | even
   | take (n : Nat)
   | inc
+  | distinct
 
 def Op.apply : Op → List Event → List Event
   | .even => UniSpec.Rx.filter (fun v => v % 2 == 0)
   | .take n => UniSpec.Rx.take n
   | .inc => UniSpec.Rx.map (· + 1)
+  | .distinct => UniSpec.Rx.distinct none
 
 def Op.render : Op → String
   | .even => "even"
   | .take n => s!"take:{n}"
   | .inc => "inc"
+  | .distinct => "distinct"
 
 def renderEvent : Event → String
   | .next v => toString v
@@ -33,13 +36,13 @@ def renderList {α} (f : α → String) : List α → String
   | [] => "-"
   | xs => " ".intercalate (xs.map f)
 
-def ops : List Op := [.even, .take 0, .take 1, .take 2, .inc]
+def ops : List Op := [.even, .take 0, .take 1, .take 2, .inc, .distinct]
 
 def pipelines : List (List Op) :=
   ops.map (fun o => [o]) ++ ops.flatMap (fun a => ops.map (fun b => [a, b]))
 
 def inputs : List (List Event) :=
-  let valueLists : List (List Int) := [[], [1], [1, 2, 3], [2, 4, 6]]
+  let valueLists : List (List Int) := [[], [1], [1, 2, 3], [2, 4, 6], [1, 1, 2, 2, 1]]
   -- Completion, error, silence, and an event after completion that the source must not deliver
   let endings : List (List Event) := [[.done], [.fail], [], [.done, .next 9]]
   valueLists.flatMap (fun vs => endings.map (fun e => nexts vs ++ e))
