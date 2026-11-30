@@ -11,12 +11,13 @@ const apiCode = `case class Order(id: String, status: String)
 trait OrderService:
   def track(id: String): Order`
 
-const exposeCode = `// RPC over HTTP
-Http.server
-  .withRPCHandler(RPCRouter.of[OrderService](impl))
+const exposeCode = `val router = RPCRouter.of[OrderService](impl)
+
+// RPC over HTTP
+Http.server.withRPCHandler(router)
 
 // Tools for AI agents
-MCP.server.withTools[OrderService](impl)`
+MCP.server.withRouter(router)`
 
 const keywords = new Set([
   'package', 'import', 'case', 'class', 'trait', 'object', 'def', 'val', 'var', 'extends', 'with', 'derives',

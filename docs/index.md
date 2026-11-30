@@ -109,10 +109,11 @@ The same trait is also an [MCP server](/mcp/), whose methods AI agents call as t
 import wvlet.uni.ai.mcp.MCP
 
 @main def mcpServer(): Unit =
+  val router = RPCRouter.of[OrderService](OrderServiceImpl())
   MCP.server
     .withName("shop")
     .withVersion("0.1.0")
-    .withTools[OrderService](OrderServiceImpl())
+    .withRouter(router)
     .serveStdio()
 ```
 
