@@ -1,25 +1,50 @@
 name: CI
 
+# Runs on pull requests (the jobs their changes need), and once a day on main with every job, when
+# main has changed since the last daily run that passed. A run per main commit took ~50 job-minutes
+# each. To test main before a release, dispatch this workflow; it runs every job too.
 on:
   pull_request:
-  push:
-    branches:
-      - main
+  schedule:
+    - cron: '23 8 * * *'
   workflow_dispatch:
+
+# A new push to a pull request replaces its running jobs. Other runs never cancel each other.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
       pull-requests: read
+    # Outside pull requests there is no change to filter by, so steps.full decides for every job
     outputs:
-      src: ${{ steps.filter.outputs.src }}
-      native: ${{ steps.filter.outputs.native }}
-      lean: ${{ steps.filter.outputs.lean }}
+      src: ${{ steps.full.outputs.run || steps.filter.outputs.src }}
+      native: ${{ steps.full.outputs.run || steps.filter.outputs.native }}
+      lean: ${{ steps.full.outputs.run || steps.filter.outputs.lean }}
     steps:
       - uses: actions/checkout@v7
+      - name: Run every job, unless the daily run already passed on this commit
+        id: full
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "${GITHUB_EVENT_NAME}" = schedule ]; then
+            passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/test.yml/runs?event=schedule&branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+            if [ "${passed}" = "${GITHUB_SHA}" ]; then
+              run=false
+            fi
+          fi
+          echo "run=${run}" >> "${GITHUB_OUTPUT}"
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.event_name == 'pull_request'
         with:
           filters: |
             # Building Scala Native on Windows costs ~15 minutes, mostly toolchain setup, so the
@@ -295,7 +320,7 @@ jobs:
       - name: Scala Native test
         env:
           # On pull requests, link the rpc-native example with releaseFast and no LTO (~2 minutes
-          # faster than releaseFull + full LTO); pushes to main keep the release build
+          # faster than releaseFull + full LTO); other runs keep the release build
           UNI_NATIVE_FAST_LINK: ${{ github.event_name == 'pull_request' }}
         run: JVM_OPTS=-Xmx4g ./sbt "projectNative/test" "exampleRpcNativeNative/nativeLink"
       - name: Run the rpc-native example binary
@@ -320,9 +345,9 @@ jobs:
     # shipped a POSIX-only `#include <dlfcn.h>` and broke those consumers rather than this repo's CI.
     name: Scala Native (Windows)
     needs: changes
-    # ~15 minutes, nearly all of it toolchain setup, so don't spend it on every PR: run it on every
-    # push to main, and on the pull requests that can actually break it — those touching native code.
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.native == 'true' }}
+    # ~15 minutes, nearly all of it toolchain setup, so don't spend it on every PR: run it in the
+    # daily run, and on the pull requests that can actually break it — those touching native code.
+    if: ${{ needs.changes.outputs.native == 'true' }}
     runs-on: windows-latest
     # A hung test binary otherwise holds the runner for the default 6 hours (one did on Windows)
     timeout-minutes: 45

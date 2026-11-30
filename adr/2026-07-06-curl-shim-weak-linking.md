@@ -74,8 +74,8 @@ different checks:
   `#include <dlfcn.h>`; Uni had no Windows Native build at all, because
   `NativeServer` could not link there — see
   [`2026-07-08-native-socket-shim.md`](2026-07-08-native-socket-shim.md), which
-  fixed that and made this job possible. ~15 minutes, so it runs on every push to
-  `main` and only on pull requests touching native code (the `native`
+  fixed that and made this job possible. ~15 minutes, so it runs once a day on
+  `main` (on every push until 2026-11-30) and only on pull requests touching native code (the `native`
   paths-filter): a `.c` file, anything under a `.native/` source tree, or the Scala
   Native version in `project/`.
 - **`.github/scripts/check-curl-shim.sh`**, a step in the Linux Native job, which
