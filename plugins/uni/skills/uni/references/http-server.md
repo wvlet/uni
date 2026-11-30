@@ -29,7 +29,7 @@ limits, and timeouts are set only on `Http.server`. The backends:
 
 `Http.server` takes `withPort`, `withHost` (default `127.0.0.1`), `withName`,
 `withHandler(Request => Response)`, `withRxHandler(Request => Rx[Response])`,
-`withFilter`, `withWebSocketRoute`, `start()`, and `start { server => ... }`.
+`withRPCHandler(RPCRouter)`, `withFilter`, `withWebSocketRoute`, `start()`, and `start { server => ... }`.
 The annotation router (`@Endpoint`, `Router`, `wvlet.uni.http.router.RouterHandler`)
 and `RPCHandler` work on every platform; import them from `wvlet.uni.http.router` and
 `wvlet.uni.http.rpc` (the `wvlet.uni.http.netty` names are deprecated aliases).

@@ -130,7 +130,7 @@ a server span, and a request with a `traceparent` header continues the caller's
 trace:
 
 ```scala
-import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
+import wvlet.uni.http.rpc.RPCRouter
 
 trait OrderApi:
   def getOrder(id: Int): String
@@ -142,7 +142,7 @@ val server = Http
   .server
   .withPort(8080)
   .withFilter(TelemetryFilter(telemetry))
-  .withRxHandler(RPCHandler(RPCRouter.of[OrderApi](OrderApiImpl())))
+  .withRPCHandler(RPCRouter.of[OrderApi](OrderApiImpl()))
 ```
 
 How a span is named:

@@ -13,7 +13,15 @@
  */
 package wvlet.uni.http
 
+import wvlet.uni.http.rpc.RPCRouter
 import wvlet.uni.test.UniTest
+
+object HttpServerConfigTest:
+  trait GreetApi:
+    def greet(name: String): String
+
+  class GreetApiImpl extends GreetApi:
+    override def greet(name: String): String = s"Hello, ${name}!"
 
 class HttpServerConfigTest extends UniTest:
 
@@ -22,6 +30,21 @@ class HttpServerConfigTest extends UniTest:
     config.maxContentLength shouldBe None
     config.withMaxContentLength(1024).maxContentLength shouldBe Some(1024)
     config.withWebSocketPingIntervalMillis(0).webSocketPingIntervalMillis shouldBe Some(0)
+  }
+
+  test("withRPCHandler serves the router's methods") {
+    import HttpServerConfigTest.*
+    val router = RPCRouter.of[GreetApi](GreetApiImpl())
+    val config = Http.server.withRPCHandler(router)
+    val path   = router.findRoute("greet").get.path
+    val call   = Request.post(path).withJsonContent("""{"request":{"name":"uni"}}""")
+    config
+      .effectiveHandler
+      .handle(call)
+      .map { response =>
+        response.status shouldBe HttpStatus.Ok_200
+        response.contentAsString shouldBe Some("\"Hello, uni!\"")
+      }
   }
 
 end HttpServerConfigTest

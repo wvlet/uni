@@ -88,6 +88,7 @@ Http
 .withName("my-server")
 .withHandler(f: Request => Response)        // sync handler
 .withRxHandler(f: Request => Rx[Response])  // async handler
+.withRPCHandler(router: RPCRouter)          // RPC methods of a service trait
 .withFilter(filter)                         // RxHttpFilter
 .start { server => ... }                    // block form, auto-stops
 .start()                                    // returns the HttpServer

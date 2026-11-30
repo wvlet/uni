@@ -45,7 +45,7 @@ Each README lists the dependencies. In a standalone sbt build, depend on the pub
 scalaVersion := "3.9.0"
 libraryDependencies ++= Seq(
   "org.wvlet.uni" %% "uni"       % "<version>",
-  "org.wvlet.uni" %% "uni-netty" % "<version>",        // only for the JVM HTTP server
+  "org.wvlet.uni" %% "uni-netty" % "<version>",        // optional: serve Http.server on Netty (JVM)
   "org.wvlet.uni" %% "uni-test"  % "<version>" % Test
 )
 testFrameworks += new TestFramework("wvlet.uni.test.Framework")

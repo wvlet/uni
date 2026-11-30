@@ -13,6 +13,7 @@
  */
 package wvlet.uni.http
 
+import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
 import wvlet.uni.rx.Rx
 
 /**
@@ -84,6 +85,13 @@ case class HttpServerConfig(
   def withRxHandler(handler: RxHttpHandler): HttpServerConfig = copy(handler = handler)
 
   def withRxHandler(f: Request => Rx[Response]): HttpServerConfig = copy(handler = RxHttpHandler(f))
+
+  /**
+    * Serve the RPC methods of the router. A shortcut for `withRxHandler(RPCHandler(router))`, so it
+    * replaces any handler set before. To configure the handler (e.g. `withDetailedErrors`), create
+    * an [[wvlet.uni.http.rpc.RPCHandler]] and pass it to [[withRxHandler]].
+    */
+  def withRPCHandler(router: RPCRouter): HttpServerConfig = withRxHandler(RPCHandler(router))
 
   def withFilter(filter: RxHttpFilter): HttpServerConfig = copy(filters = filters :+ filter)
 

@@ -68,22 +68,21 @@ later swaps just the seed; everything else stays real.
 
 ## Serving it over RPC
 
-Turn the implementation into routes with `RPCRouter.of`, wrap it in an
-`RPCHandler`, and serve it with `Http.server` ([Chapter 9](./ch09-00-http),
+Turn the implementation into routes with `RPCRouter.of`, and serve them with
+`Http.server.withRPCHandler` ([Chapter 9](./ch09-00-http),
 [Chapter 10](./ch10-00-rpc)). The server runs inside the Design session,
 so it is built and torn down with everything else:
 
 ```scala
 import wvlet.uni.http.rpc.RPCRouter
 import wvlet.uni.http.Http
-import wvlet.uni.http.rpc.RPCHandler
 
 appDesign.build[BookmarkServiceImpl] { service =>
   val router = RPCRouter.of[BookmarkService](service)
   Http
     .server
     .withPort(8080)
-    .withRxHandler(RPCHandler(router))
+    .withRPCHandler(router)
     .start { server =>
       println(s"Bookmarks service on ${server.localAddress}")
       server.awaitTermination()

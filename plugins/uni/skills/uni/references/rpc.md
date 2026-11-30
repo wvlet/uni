@@ -75,21 +75,22 @@ Every platform, with `uni` alone (on the JVM, the built-in server needs JDK 24+;
 
 ```scala
 import wvlet.uni.http.Http
-import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
+import wvlet.uni.http.rpc.RPCRouter
 
 @main def server(): Unit =
   val router = RPCRouter.of[UserService](UserServiceImpl())
   Http
     .server
     .withPort(8080)
-    .withRxHandler(RPCHandler(router))
+    .withRPCHandler(router)
     .start { server =>
       server.awaitTermination()
     }
 ```
 
-For a server that runs on the JVM, Scala.js, and Scala Native with the same
-code, pass the cross-platform dispatcher to `Http.server` instead of `RPCHandler`:
+`withRPCHandler(router)` is short for `withRxHandler(RPCHandler(router))`. Use
+`RPCHandler(router)` to set `.withDetailedErrors(true)` or to combine it with other
+handlers. The dispatcher it wraps also works as a handler function:
 
 ```scala
 import wvlet.uni.http.Http

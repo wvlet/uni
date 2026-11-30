@@ -55,5 +55,5 @@ testFrameworks += new TestFramework("wvlet.uni.test.Framework")
 
 To generate the RPC client instead of writing it, add the `sbt-uni` plugin and set
 `uniHttpClients := Seq("example.rest.TodoApi:rpc")` (see [RPC](https://wvlet.org/uni/http/rpc)).
-`Router`, `RouterHandler`, and `RPCHandler` live in `uni-netty` and are JVM-only. For Scala.js and
-Scala Native servers, see [Cross-Platform Servers](https://wvlet.org/uni/http/server#cross-platform-servers).
+A server with only RPC can use `Http.server.withRPCHandler(router)`. `Router`, `RouterHandler`, and
+`RPCHandler` are in `uni` and run on every platform. For Scala.js and Scala Native servers, see [Cross-Platform Servers](https://wvlet.org/uni/http/server#cross-platform-servers).
