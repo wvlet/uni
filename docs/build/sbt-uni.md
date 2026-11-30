@@ -173,24 +173,24 @@ lazy val server = project
 
 ## uni-ui Stylesheet
 
-`uniUiCss` copies `uni-ui.css` from the [uni-ui](/dom/ui) dependency into a file
+`uniUiCss` copies `uni-ui.css` of the [uni-ui](/dom/ui) components into a file
 your app's stylesheet can `@import`. Enable `UniPlugin` on the Scala.js project
-that depends on `uni-ui`:
+that depends on `uni`, and set `uniUiCssFile`:
 
 ```scala
 lazy val app = project
   .enablePlugins(ScalaJSPlugin, UniPlugin)
   .settings(
-    libraryDependencies += "org.wvlet.uni" %% "uni-ui" % "__UNI_VERSION__",
+    libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__",
     uniUiCssFile := baseDirectory.value / "web" / "uni-ui.css"
   )
 ```
 
 The task runs after every `compile`, and Vite's Scala.js plugin compiles on
-`vite dev` and `vite build`, so the copy always matches the uni-ui version the
+`vite dev` and `vite build`, so the copy always matches the Uni version the
 app links. It rewrites the file only when the content changes, and does nothing
-when `uni-ui` is not on the classpath.
+when `uniUiCssFile` is not set.
 
 | Setting | Default | Description |
 |---|---|---|
-| `uniUiCssFile` | `<project>/target/uni-ui.css` | Where the stylesheet is copied |
+| `uniUiCssFile` | not set (nothing is copied) | Where the stylesheet is copied |

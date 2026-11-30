@@ -109,8 +109,7 @@ Scala.js or Scala Native.
 
 ## What's inside
 
-All of these come with the one `uni` dependency, except the uni-ui components
-(`uni-ui`). [All Modules](/modules) lists every page.
+All of these come with the one `uni` dependency. [All Modules](/modules) lists every page.
 
 - **Core:** [Design](/core/design) (object wiring), [logging](/core/logging),
   [Weaver](/core/weaver) (JSON and MessagePack), [YAML](/text/yaml),
@@ -144,10 +143,9 @@ component live next to its code.
 
 | Artifact | Contents | Platforms |
 |----------|----------|-----------|
-| `uni` | Everything above, except the uni-ui components | JVM, Scala.js, Scala Native |
+| `uni` | Everything above; the [uni-ui components](/dom/ui) are in its Scala.js artifact | JVM, Scala.js, Scala Native |
 | `uni-test` | UniTest framework | JVM, Scala.js, Scala Native |
 | `uni-netty` | Optional Netty backend for `Http.server`, with Netty tuning options | JVM |
-| `uni-ui` | [UI components](/dom/ui) for uni-dom: controls, overlays, virtualized collections, a dock, and `UiAgent` for AI agents | Scala.js |
 
 ## Used by Wvlet
 

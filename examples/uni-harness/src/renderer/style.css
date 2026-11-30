@@ -5,7 +5,7 @@
 @layer theme, base, uni, components, utilities;
 @import 'tailwindcss';
 /* uni-ui.css from the repository; an app outside it gets the file from sbt-uni's uniUiCss task */
-@import '../../../../uni-ui/src/main/resources/wvlet/uni/ui/uni-ui.css';
+@import '../../../../uni/.js/src/main/resources/wvlet/uni/ui/uni-ui.css';
 
 /*
  * Tailwind v4 scans source files for class names. The UI is built in Scala.js, so point it at the

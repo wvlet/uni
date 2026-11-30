@@ -92,11 +92,11 @@ class StartView(page: GuidePage, app: Story) extends RxElement:
         " attributes, and the stylesheet draws them. Without it, components render as unstyled HTML."
       ),
       p(
-        "It ships inside the uni-ui jar at ",
+        "It ships inside the uni jar at ",
         code(UniUiCssResource),
         ". The ",
         code("uniUiCssFile"),
-        " setting above tells sbt-uni where to copy it. The copy runs on every compile, so the stylesheet always matches the uni-ui version you link. Load it once, before your own CSS:"
+        " setting above tells sbt-uni where to copy it. The copy runs on every compile, so the stylesheet always matches the Uni version you link. Load it once, before your own CSS:"
       ),
       CodeBlock("web/index.html", cssLink),
       p(
@@ -276,10 +276,7 @@ object StartView:
        |lazy val app = project
        |  .enablePlugins(ScalaJSPlugin, UniPlugin)
        |  .settings(
-       |    libraryDependencies ++= Seq(
-       |      "org.wvlet.uni" %% "uni"    % "${v}",
-       |      "org.wvlet.uni" %% "uni-ui" % "${v}"
-       |    ),
+       |    libraryDependencies += "org.wvlet.uni" %% "uni" % "${v}",
        |    scalaJSUseMainModuleInitializer := true,
        |    scalaJSLinkerConfig ~= { _.withModuleKind(ModuleKind.ESModule) },
        |    Compile / fastLinkJS / scalaJSLinkerOutputDirectory := (ThisBuild / baseDirectory).value / "web" / "js",
@@ -305,7 +302,7 @@ object StartView:
       |web/style.css                        # your own styles, after uni-ui.css
       |# sbt writes web/js/ and web/uni-ui.css""".stripMargin
 
-  /** Where the uni-ui jar keeps its stylesheet */
+  /** Where the uni jar keeps its stylesheet */
   val UniUiCssResource: String = "wvlet/uni/ui/uni-ui.css"
 
   val cssLink: String =

@@ -86,7 +86,7 @@ class GalleryTest extends DomTestSupport:
       files shouldContain "build.sbt"
       files shouldContain "web/index.html"
       val build = m.queryAll(".code-snippet").find(_.textContent.contains("uniUiCssFile")).get
-      build.textContent shouldContain s"\"uni-ui\" % \"${BuildInfo.uniVersion}\""
+      build.textContent shouldContain s"\"uni\" % \"${BuildInfo.uniVersion}\""
       // Each file has its own copy button
       m.queryAll(".code-snippet [aria-label='Copy the code']").size shouldBe
         m.queryAll(".code-snippet").size

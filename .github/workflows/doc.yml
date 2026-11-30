@@ -39,7 +39,8 @@ jobs:
               - '.github/workflows/doc.yml'
               - 'docs/**'
               - 'examples/ui-gallery/**'
-              - 'uni-ui/**'
+              - 'uni/.js/src/main/scala/wvlet/uni/ui/**'
+              - 'uni/.js/src/main/resources/wvlet/uni/ui/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
 

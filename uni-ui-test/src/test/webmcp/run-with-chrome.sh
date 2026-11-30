@@ -3,7 +3,7 @@
 # "installWebMcp round-trips through the browser's own document.modelContext" runs instead of
 # being skipped. CI's Playwright Chromium predates WebMCP; remove this script once it doesn't.
 #
-# Usage (from the repository root): uni-ui/src/test/webmcp/run-with-chrome.sh [path-to-chrome]
+# Usage (from the repository root): uni-ui-test/src/test/webmcp/run-with-chrome.sh [path-to-chrome]
 #
 # It points Playwright's browser cache at a temporary stand-in for the headless shell that
 # execs the given Chrome with --enable-features=WebMCP. Only Playwright's headless Chromium
@@ -38,5 +38,5 @@ touch "${browsers}/chromium_headless_shell-1148/"{DEPENDENCIES_VALIDATED,INSTALL
 # The sbt server must start with these variables, so stop a running one first
 ./sbt shutdown >/dev/null 2>&1 || true
 PLAYWRIGHT_BROWSERS_PATH="${browsers}" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-  ./sbt "ui/testOnly wvlet.uni.ui.agent.UiAgentTest"
+  ./sbt "uiTest/testOnly wvlet.uni.ui.agent.UiAgentTest"
 ./sbt shutdown >/dev/null 2>&1 || true

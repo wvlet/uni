@@ -114,4 +114,4 @@ available unless a row says otherwise.
 ## Web UI (Scala.js)
 
 Browser and desktop UIs have their own section: start at [Web UI](./dom/), which covers
-uni-dom, the uni-ui components (`uni-ui`), and [Electron desktop apps](./http/electron).
+uni-dom, the uni-ui components, and [Electron desktop apps](./http/electron).

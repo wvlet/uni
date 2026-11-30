@@ -1,15 +1,15 @@
 # Browser UI: uni-dom and uni-ui (Scala.js)
 
 `wvlet.uni.dom` (in `uni`) renders `RxElement` components into the DOM. It has no virtual DOM: an
-`Rx` value embedded in the markup updates its own part of the DOM in place. `wvlet.uni.ui` (the
-`uni-ui` artifact) adds ready-made components styled by `uni-ui.css`. Both are Scala.js only. They
+`Rx` value embedded in the markup updates its own part of the DOM in place. `wvlet.uni.ui` (uni-ui,
+also in `uni`) adds ready-made components styled by `uni-ui.css`. Both are Scala.js only. They
 work in a browser and in an Electron renderer (see [electron.md](electron.md)).
 
 ## Setup
 
 ```scala sbt
 // build.sbt (Scala.js project)
-libraryDependencies += "org.wvlet.uni" %% "uni-ui" % "<version>"  // pulls in uni
+libraryDependencies += "org.wvlet.uni" %% "uni" % "<version>"  // replaces the former uni-ui artifact
 
 // project/plugins.sbt: copies uni-ui.css out of the jar on every compile
 addSbtPlugin("org.wvlet.uni" % "sbt-uni" % "<version>")

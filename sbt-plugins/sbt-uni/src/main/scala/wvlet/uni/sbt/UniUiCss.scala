@@ -20,7 +20,7 @@ import scala.util.Using
 
 /** Locates uni-ui.css on a classpath for the `uniUiCss` task. */
 object UniUiCss:
-  /** Where the uni-ui artifact keeps its stylesheet */
+  /** Where the uni Scala.js artifact keeps its stylesheet */
   val resourcePath: String = "wvlet/uni/ui/uni-ui.css"
 
   /** The content of the first uni-ui.css found in the classpath entries (directories or jars) */

@@ -1,5 +1,7 @@
 # Publish full Scaladoc only with the JVM artifact
 
+> Update (2026-11-30): uni-ui is now in `uni`'s Scala.js artifact, so its full Scaladoc is no longer published. See [2026-11-30-uni-ui-in-uni.md](2026-11-30-uni-ui-in-uni.md).
+
 ## Context
 
 Maven Central caps how much each organization can publish per month (https://central.sonatype.org/publish/maven-central-publishing-limits/). The `wvlet` organization is shared by Uni and airframe, and Uni v2026.2.0 was blocked by the size limit. About 58% of a Uni release (~88 MB) was `-javadoc.jar`. The Scala.js and Scala Native jars of uni-core, Uni, and uni-test repeated nearly the same API as their JVM jars: about 25 MB per release.

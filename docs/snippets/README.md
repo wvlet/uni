@@ -11,7 +11,7 @@ Covered today: the `uni` skill (`plugins/uni/skills/uni/**/*.md`),
 more pages, add a root and its package prefix to `docSnippets` in `build.sbt`.
 
 Scala.js-only pages (the skill's `references/ui.md` and `docs/dom/*.md`) compile in
-`docSnippetsJS` (`docs/snippets-js/`) against `uni.js` and `uni-ui`, with stubs under
+`docSnippetsJS` (`docs/snippets-js/`) against `uni.js`, with stubs under
 `docs/snippets-js/src/test/scala/`. Its fences are compiled but not run, since a `test`
 fence there would need a browser. `docSnippets` passes `exclude` so it skips those pages.
 
