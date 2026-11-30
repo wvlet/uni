@@ -483,7 +483,7 @@ lazy val exampleRpcNative = crossProject(JVMPlatform, NativePlatform)
       // throughput with the least memory, at a smaller binary than releaseFull alone.
       // UNI_NATIVE_FAST_LINK=true (pull-request CI) builds with releaseFast and no LTO instead:
       // the full-LTO link takes ~2 minutes, and check-rpc-native.sh needs only a working server
-      // that links no libcurl. Pushes to main still build and check the releaseFull binary.
+      // that links no libcurl. Daily runs on main still build and check the releaseFull binary.
       val fastLink = sys.env.get("UNI_NATIVE_FAST_LINK").contains("true")
       val release  =
         if fastLink then
