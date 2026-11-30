@@ -214,6 +214,7 @@ lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     description :=
       "Core of Uni for Scala 3 (JVM, Scala.js, Scala Native): logging, Rx reactive streams, object wiring (Design), Surface type reflection, file I/O with gzip/zip and file watching, terminal colors, a text scanner, and reactive DOM rendering for Scala.js"
   )
+  .jvmSettings(jvmNativeSharedSources)
   .jsSettings(
     jsBuildSettings,
     minimizeJavadoc,
@@ -224,7 +225,7 @@ lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
         )
       )
   )
-  .nativeSettings(nativeBuildSettings, minimizeJavadoc)
+  .nativeSettings(nativeBuildSettings, jvmNativeSharedSources, minimizeJavadoc)
 
 // The 'uni' library for Scala JVM, Scala.js and Scala Native
 lazy val uni = crossProject(JVMPlatform, JSPlatform, NativePlatform)

@@ -13,12 +13,13 @@
  */
 package wvlet.uni.rx
 
+import wvlet.uni.util.SchedulerUtil
 import wvlet.uni.util.ThreadUtil
 
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ForkJoinPool
-import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -89,7 +90,7 @@ private[rx] object schedulerCompat:
       )
 
     // Separate scheduler for delayed tasks
-    private val delayScheduler: ScheduledExecutorService = Executors.newScheduledThreadPool(
+    val delayScheduler: ScheduledThreadPoolExecutor = SchedulerUtil.newScheduledThreadPool(
       1,
       ThreadUtil.newDaemonThreadFactory("rx-delay-scheduler")
     )
@@ -144,7 +145,7 @@ private[rx] object schedulerCompat:
     */
   private class BlockingScheduler(pool: ExecutorService) extends RxScheduler:
 
-    private val delayScheduler: ScheduledExecutorService = Executors.newScheduledThreadPool(
+    val delayScheduler: ScheduledThreadPoolExecutor = SchedulerUtil.newScheduledThreadPool(
       1,
       ThreadUtil.newDaemonThreadFactory("rx-blocking-delay")
     )
@@ -194,5 +195,17 @@ private[rx] object schedulerCompat:
       delayScheduler.shutdown()
 
   end BlockingScheduler
+
+  /**
+    * The number of tasks in the timer queue of a scheduler, for tests.
+    */
+  private[rx] def queuedTimers(scheduler: RxScheduler): Int =
+    scheduler match
+      case s: WorkStealingScheduler =>
+        s.delayScheduler.getQueue.size
+      case s: BlockingScheduler =>
+        s.delayScheduler.getQueue.size
+      case _ =>
+        0
 
 end schedulerCompat

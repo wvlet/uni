@@ -13,9 +13,9 @@
  */
 package wvlet.uni.rx
 
+import wvlet.uni.util.SchedulerUtil
 import wvlet.uni.util.ThreadUtil
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import scala.concurrent.duration.Duration
 import scala.concurrent.Await
@@ -27,7 +27,7 @@ object compat:
   def defaultExecutionContext: scala.concurrent.ExecutionContext =
     scala.concurrent.ExecutionContext.global
 
-  private lazy val scheduledThreadManager = Executors.newScheduledThreadPool(
+  private[rx] lazy val scheduledThreadManager = SchedulerUtil.newScheduledThreadPool(
     1,
     ThreadUtil.newDaemonThreadFactory("rx-timer")
   )

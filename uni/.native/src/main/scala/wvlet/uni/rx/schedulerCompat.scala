@@ -13,8 +13,10 @@
  */
 package wvlet.uni.rx
 
+import wvlet.uni.util.SchedulerUtil
+
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -27,12 +29,14 @@ private[rx] object schedulerCompat:
 
   lazy val defaultScheduler: RxScheduler = createScheduler(Runtime.getRuntime.availableProcessors())
 
-  lazy val blockingScheduler: RxScheduler = new NativeBlockingScheduler()
+  lazy val blockingScheduler: RxScheduler = platformThreadBlockingScheduler()
+
+  private[rx] def platformThreadBlockingScheduler(): RxScheduler = NativeBlockingScheduler()
 
   def createScheduler(parallelism: Int): RxScheduler = new NativeScheduler(parallelism)
 
   private class NativeScheduler(val parallelism: Int) extends RxScheduler:
-    private val pool: ScheduledExecutorService = Executors.newScheduledThreadPool(parallelism)
+    val pool: ScheduledThreadPoolExecutor = SchedulerUtil.newScheduledThreadPool(parallelism)
 
     override def execute(task: Runnable): Unit = pool.execute(task)
 
@@ -77,8 +81,7 @@ private[rx] object schedulerCompat:
 
   private class NativeBlockingScheduler extends RxScheduler:
     private val pool: java.util.concurrent.ExecutorService = Executors.newCachedThreadPool()
-    private val delayScheduler: ScheduledExecutorService   = Executors
-      .newSingleThreadScheduledExecutor()
+    val delayScheduler: ScheduledThreadPoolExecutor        = SchedulerUtil.newScheduledThreadPool(1)
 
     override val parallelism: Int = Int.MaxValue
 
@@ -124,5 +127,17 @@ private[rx] object schedulerCompat:
       delayScheduler.shutdown()
 
   end NativeBlockingScheduler
+
+  /**
+    * The number of tasks in the timer queue of a scheduler, for tests.
+    */
+  private[rx] def queuedTimers(scheduler: RxScheduler): Int =
+    scheduler match
+      case s: NativeScheduler =>
+        s.pool.getQueue.size
+      case s: NativeBlockingScheduler =>
+        s.delayScheduler.getQueue.size
+      case _ =>
+        0
 
 end schedulerCompat
