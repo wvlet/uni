@@ -98,7 +98,9 @@ object RxStories:
         // The first click of each second; the rest of that second is dropped
         Lane("clicks.throttleFirst(1000)", clicks.throttleFirst(1000)),
         // Once a second, the latest click if there was one
-        Lane("clicks.throttleLast(1000)", clicks.throttleLast(1000))
+        Lane("clicks.throttleLast(1000)", clicks.throttleLast(1000)),
+        // The latest click, once a second passed without one
+        Lane("clicks.debounce(1000)", clicks.debounce(1000))
       )
     )
   end rxThrottle
@@ -562,12 +564,12 @@ object RxStories:
     ComponentPage(
       "rx-time",
       "Time operators",
-      "Operators that wait, drop, or sample by time read the clock from a given RxTimeProvider, so tests can move time by hand. Uni has throttleFirst, throttleLast (sample), interval, timer (delay), and timeout.",
+      "Operators that wait, drop, or sample by time read the clock from a given RxTimeProvider, so tests can move time by hand. Uni has throttleFirst, throttleLast (sample), debounce, interval, timer (delay), and timeout.",
       Seq(
         Story(
           "rx-time/throttle",
-          "throttleFirst and throttleLast",
-          "Click fast for a few seconds: throttleFirst keeps the first click of each second, throttleLast the latest."
+          "throttleFirst, throttleLast, and debounce",
+          "Click fast for a few seconds: throttleFirst keeps the first click of each second, throttleLast the latest, and debounce the last one after you stop."
         )(rxThrottle),
         Story(
           "rx-time/interval",

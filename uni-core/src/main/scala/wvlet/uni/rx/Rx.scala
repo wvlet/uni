@@ -651,6 +651,22 @@ trait Rx[+A] extends RxOps[A]:
   ): Rx[A] = ThrottleLastOp[A](this, timeWindow, unit, time)
 
   /**
+    * Emit the most recent item once the source has been quiet for the given time. Each new item
+    * restarts the wait. For example, use this to search after typing stops; `flatMap` then cancels
+    * the search of an older query:
+    *
+    * {{{
+    *   query.debounce(300).flatMap(q => search(q))
+    * }}}
+    *
+    * When the source ends, an item still waiting is emitted before the `OnCompletion` or
+    * `OnFailure`. An `OnError` passes at once and leaves the waiting item. Cancelling drops it.
+    */
+  def debounce(quietTime: Long, unit: TimeUnit = TimeUnit.MILLISECONDS)(using
+      time: RxTimeProvider
+  ): Rx[A] = DebounceOp[A](this, quietTime, unit, time)
+
+  /**
     * Emit the most recent item of the source at most once per frame of the [[RxFrameProvider]], so
     * a burst of updates within one frame yields only its last value. In a browser a frame is a
     * `requestAnimationFrame` callback. When the source ends, a value still waiting for its frame is
@@ -1251,6 +1267,9 @@ object Rx extends LogSupport:
       unit: TimeUnit,
       time: RxTimeProvider
   ) extends UnaryRx[A, A]
+
+  case class DebounceOp[A](input: RxOps[A], quietTime: Long, unit: TimeUnit, time: RxTimeProvider)
+      extends UnaryRx[A, A]
 
   case class ThrottleLastOp[A](
       input: RxOps[A],
