@@ -129,7 +129,7 @@ Http
   }
 ```
 
-The annotation-based router (`RouterHandler`) and typed RPC (`RPCHandler`)
+The annotation-based router (`RouterHandler`) and typed RPC (`withRPCHandler`)
 are in `uni` too. On the JVM, add the optional `uni-netty` module to serve the
 same code on Netty, for Netty's tuning options or a JDK older than 24:
 

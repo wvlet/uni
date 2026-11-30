@@ -115,13 +115,13 @@ client. The block form stops the server afterwards.
 
 ```scala test
 import wvlet.uni.http.Http
-import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
+import wvlet.uni.http.rpc.RPCRouter
 
 test("RPC round trip") {
   Http
     .server
     .withPort(0)
-    .withRxHandler(RPCHandler(RPCRouter.of[UserService](UserServiceImpl())))
+    .withRPCHandler(RPCRouter.of[UserService](UserServiceImpl()))
     .start { server =>
       val http = Http.client.withBaseUri(s"http://localhost:${server.localPort}").newSyncClient
       val client = UserServiceClient.SyncClient(http) // generated, see rpc.md

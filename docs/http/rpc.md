@@ -105,22 +105,21 @@ Parameter names are matched flexibly — `userId`, `user_id`, and `user-id` all 
 
 ## Serving RPC
 
-`RPCHandler` (`wvlet.uni.http.rpc`) turns a router into a handler for [`Http.server`](./server), which needs only the `uni` module on the JVM (JDK 24+), Scala.js, and Scala Native:
+`withRPCHandler` serves a router with [`Http.server`](./server), which needs only the `uni` module on the JVM (JDK 24+), Scala.js, and Scala Native:
 
 ```scala
 import wvlet.uni.http.Http
-import wvlet.uni.http.rpc.RPCHandler
 
 Http
   .server
   .withPort(8080)
-  .withRxHandler(RPCHandler(router))
+  .withRPCHandler(router)
   .start { server =>
     println(s"RPC server on ${server.localAddress}")
   }
 ```
 
-With `uni-netty` on the classpath, the same code serves on Netty. `RPCHandler` wraps `RPCDispatcher`, the transport-neutral part that also serves [Electron IPC](./electron).
+With `uni-netty` on the classpath, the same code serves on Netty. `withRPCHandler(router)` is a shortcut for `withRxHandler(RPCHandler(router))`. Use `RPCHandler` (`wvlet.uni.http.rpc`) directly to configure it or to combine it with other handlers. `RPCHandler` wraps `RPCDispatcher`, the transport-neutral part that also serves [Electron IPC](./electron).
 
 ## Generating a Client
 
@@ -382,7 +381,7 @@ val appEx = ServiceStatus.USER_ERROR_U0
 
 Error responses carry no stack trace by default, on every platform and transport. Stack frames reveal internal class names, file names, and line numbers, so a client sees only the status, message, and `appErrorCode`. The server still logs unexpected exceptions with their stack traces.
 
-For development, create the handler or dispatcher with `withDetailedErrors(true)` (`RPCHandler(router).withDetailedErrors(true)`) to add the server-side stack trace as a `stackTrace` array of frames (`className`, `methodName`, `fileName`, `lineNumber`), the same shape as Airframe RPC:
+For development, create the handler or dispatcher with `withDetailedErrors(true)` (`withRxHandler(RPCHandler(router).withDetailedErrors(true))`) to add the server-side stack trace as a `stackTrace` array of frames (`className`, `methodName`, `fileName`, `lineNumber`), the same shape as Airframe RPC:
 
 ```scala
 val dispatcher = RPCDispatcher(router).withDetailedErrors(true) // development only

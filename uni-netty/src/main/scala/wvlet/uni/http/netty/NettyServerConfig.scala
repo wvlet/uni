@@ -23,6 +23,7 @@ import wvlet.uni.http.{
   WebSocketHandler,
   WebSocketRoute
 }
+import wvlet.uni.http.rpc.{RPCHandler, RPCRouter}
 import wvlet.uni.rx.Rx
 
 /**
@@ -141,6 +142,13 @@ case class NettyServerConfig(
   def withRxHandler(f: Request => Rx[Response]): NettyServerConfig = copy(handler =
     RxHttpHandler(f)
   )
+
+  /**
+    * Serve the RPC methods of the router. A shortcut for `withRxHandler(RPCHandler(router))`, so it
+    * replaces any handler set before. To configure the handler (e.g. `withDetailedErrors`), create
+    * an [[wvlet.uni.http.rpc.RPCHandler]] and pass it to [[withRxHandler]].
+    */
+  def withRPCHandler(router: RPCRouter): NettyServerConfig = withRxHandler(RPCHandler(router))
 
   def withFilter(filter: RxHttpFilter): NettyServerConfig = copy(filters = filters :+ filter)
 

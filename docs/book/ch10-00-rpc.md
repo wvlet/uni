@@ -36,20 +36,18 @@ describing the wire shape.
 ## Serve it
 
 `RPCRouter.of[UserService]` reads the trait at compile time and builds
-the routes; `RPCHandler` turns that router into something a server can
-run:
+the routes, and `withRPCHandler` serves that router over HTTP:
 
 ```scala
 import wvlet.uni.http.rpc.RPCRouter
 import wvlet.uni.http.Http
-import wvlet.uni.http.rpc.RPCHandler
 
 val router = RPCRouter.of[UserService](UserServiceImpl())
 
 Http
   .server
   .withPort(8080)
-  .withRxHandler(RPCHandler(router))
+  .withRPCHandler(router)
   .start { _ => /* serving */ }
 ```
 
@@ -126,7 +124,7 @@ You can now connect two services without hand-written glue:
 
 - **A trait is the contract** — implemented on the server, generated into
   a client, checked by the compiler on both sides.
-- **`RPCRouter.of[T](impl)` + `RPCHandler`** serves it;
+- **`RPCRouter.of[T](impl)` + `withRPCHandler`** serves it;
   **`sbt-uni`** generates the typed client.
 - Payloads ride **Weaver/MessagePack**; errors arrive as typed
   **`ServiceStatus`**.

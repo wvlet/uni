@@ -148,6 +148,19 @@ class NettyServerSecurityTest extends UniTest:
     logs.warnings shouldContain "Unexpected error in RPC handler: connection to db.internal failed"
   }
 
+  test("withRPCHandler hides unexpected RPC exception messages too") {
+    val logs = captureLogs {
+      val router = RPCRouter.of[SecurityTestApi](SecurityTestApiImpl())
+      val req    = Request
+        .post(router.routes.head.path)
+        .withJsonContent("""{"request":{"message":"x"}}""")
+      val response = Netty.server.withRPCHandler(router).effectiveHandler.handle(req).toSeq.head
+      response.status shouldBe HttpStatus.InternalServerError_500
+      response.contentAsString.get.contains("db.internal") shouldBe false
+    }
+    logs.warnings shouldContain "Unexpected error in RPC handler: connection to db.internal failed"
+  }
+
   test("reject a response header containing CR/LF") {
     val logs = captureLogs {
       NettyServerConfig()
