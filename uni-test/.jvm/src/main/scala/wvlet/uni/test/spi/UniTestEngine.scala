@@ -243,7 +243,7 @@ class UniTestEngine extends TestEngine:
               end if
             end while
 
-            // Report the selected nested tests that their parents did not register
+            // Report the selected nested tests that their parents did not register, or failed before running
             classDesc
               .getChildren
               .asScala
@@ -252,7 +252,7 @@ class UniTestEngine extends TestEngine:
                     if selectedNested.contains(m.testName) && !executedTests.contains(m.testName) =>
                   m
               }
-              .foreach(m => listener.executionSkipped(m, "The test was not registered"))
+              .foreach(m => listener.executionSkipped(m, "Its parent failed or does not define it"))
           end runQueue
 
           // Same lifecycle as the sbt runner: `afterAll` runs even when `beforeAll` fails, and a
