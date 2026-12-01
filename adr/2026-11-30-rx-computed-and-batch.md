@@ -57,3 +57,10 @@ Design note: `plans/2026-12-01-rxvar-notify-outside-lock.md`.
 - A subscription sends the current state on its own thread before it returns. What arrives meanwhile is sent afterwards, a missed value before an end.
 - The order within one thread is unchanged: nested deliveries run at once.
 - Costs: `cancel` no longer waits for a delivery in flight, an owner's call returns only once nothing waits, and downstream code and misuse errors of another thread's write may run on the owner's thread. A subscription may overlap a delivery to the variable's other subscribers, so a `join` of one variable subscribed during a write races, as a `join` of two variables already did. `SettingStore` still writes under its own monitor.
+
+## Update (2026-12-01): DataTable and Tree read the current state in their row functions
+
+- `DataTable` joins `rows` with its sort, and `Tree` joins `roots` with its open rows. When the app derives `rows` from the sort, the mixed emission cleared the active cell, rebuilt its row, and dropped the focus. Both now take the joined value only as a trigger and read `sort.get` or `expanded.get`. `computed` doesn't apply, as `rows` and `roots` may be any `Rx`.
+- This relies on `rows` being joined first: it is delivered before the sort's own emission, when the variable already holds the new value.
+- Rows that subscribe to the sort after the table does can still be ordered by the new sort first. If an earlier subscriber rewrites the sort during its delivery, mapped rows end stale, as before.
+- The other `join`s in `wvlet.uni.ui` stay: no mixed pair with a lasting effect was found.
