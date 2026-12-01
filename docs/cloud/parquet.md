@@ -304,6 +304,19 @@ val cached: Rx[Seq[Event]] = BlobSource
 A missing file fails with `NoSuchFileException`. If the file is rewritten or deleted while it is
 open, open it again: Chromium fails later reads with a `ParquetException`.
 
+In a dedicated worker, `BlobSource.ofOpfsSync` opens the file for synchronous reads, so `Parquet.open` and
+the synchronous readers work there. Until the Parquet file is closed, writing or deleting it fails:
+
+```scala skip
+val events: Rx[Seq[Event]] = BlobSource
+  .ofOpfsSync("cache/events.parquet")
+  .map { source =>
+    val file = Parquet.open(source)
+    try file.readAs[Event]().toList
+    finally file.close()
+  }
+```
+
 ## Reading and Writing in S3, GCS, and Azure Blob
 
 `Parquet.openS3` reads from AWS S3 and S3-compatible stores (Cloudflare R2, MinIO) the same way,

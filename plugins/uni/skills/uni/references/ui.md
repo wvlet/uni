@@ -412,6 +412,22 @@ val opened: Rx[ParquetFile]            =
   BlobSource.ofOpfs("cache/events.parquet").flatMap(source => Parquet.openAsync(source))
 ```
 
+In a dedicated worker, `Opfs.openSync` and `openSyncForRead` open a file for synchronous access in
+place. Other uses of the file fail until it is closed; `closeAsync` completes when they work again.
+`BlobSource.ofOpfsSync` feeds the synchronous Parquet readers.
+
+```scala
+val updated: Rx[Unit] = Opfs
+  .openSync("data/pages.bin")
+  .flatMap { file =>
+    file.write(0, Array[Byte](1, 2, 3))
+    file.append(Array[Byte](4))
+    file.closeAsync
+  }
+val parquet: Rx[ParquetFile] =
+  BlobSource.ofOpfsSync("cache/events.parquet").map(source => Parquet.open(source))
+```
+
 ## Mistakes to avoid
 
 - **A JVM project.** uni-dom and uni-ui are Scala.js only.

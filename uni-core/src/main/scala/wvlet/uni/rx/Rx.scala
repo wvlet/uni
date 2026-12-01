@@ -1043,7 +1043,7 @@ object Rx extends LogSupport:
     * delivered, so the caller can hand back what it acquired. `register` returns a Cancelable that
     * unregisters the waiting callback when the run is cancelled.
     */
-  private[rx] case class AsyncOp[A](register: (Try[A] => Boolean) => Cancelable, name: String)
+  private[uni] case class AsyncOp[A](register: (Try[A] => Boolean) => Cancelable, name: String)
       extends Rx[A]:
     override def parents: Seq[RxOps[?]] = Seq.empty
     override def toString: String       = name

@@ -3,23 +3,40 @@ package wvlet.uni.dom
 import wvlet.uni.cloud.parquet.*
 import wvlet.uni.io.*
 import wvlet.uni.rx.Rx
+import wvlet.uni.test.Assertions
 import wvlet.uni.test.UniTest
 
+import scala.collection.mutable.ListBuffer
 import scala.scalajs.js
 
-/** Runs against the real origin private file system of headless Chromium */
-class OpfsTest extends UniTest:
+/** A list of test cases, so the same cases can run on the page and in a worker */
+trait OpfsCaseList extends Assertions:
+  private val cases = ListBuffer.empty[(String, () => Any)]
   private var count = 0
 
+  def all: Seq[(String, () => Any)] = cases.toSeq
+
+  protected def test(name: String)(body: => Any): Unit = cases += ((name, () => body))
+
   /** A fresh folder for each test, deleted afterwards */
-  private def withDir[A](body: String => Rx[A]): Rx[A] =
+  protected def withDir[A](body: String => Rx[A]): Rx[A] =
     count += 1
     val dir = s"uni-opfs-test-${js.Date.now().toLong}-${count}"
     body(dir).transformRx { r =>
-      Opfs.deleteRecursively(dir).flatMap(_ => Rx.fromTry(r))
+      // Report the failure of the body, not that of the cleanup it may cause
+      Opfs
+        .deleteRecursively(dir)
+        .transformRx { cleanup =>
+          Rx.fromTry(r.flatMap(v => cleanup.map(_ => v)))
+        }
     }
 
-  private def failure[A](rx: Rx[A]): Rx[Option[Throwable]] = rx.transform(_.failed.toOption)
+  protected def failure[A](rx: Rx[A]): Rx[Option[Throwable]] = rx.transform(_.failed.toOption)
+
+end OpfsCaseList
+
+/** Cases for pages and workers */
+object OpfsCases extends OpfsCaseList:
 
   test("support OPFS in Chromium") {
     Opfs.isSupported shouldBe true
@@ -321,6 +338,29 @@ class OpfsTest extends UniTest:
         stale shouldMatch { case Some(_: ParquetException) =>
         }
     }
+  }
+
+end OpfsCases
+
+/** Runs against the real origin private file system of headless Chromium */
+class OpfsTest extends UniTest:
+  OpfsCases
+    .all
+    .foreach { (name, body) =>
+      test(name) {
+        body()
+      }
+    }
+
+  test("synchronous access needs a worker") {
+    Opfs.isSyncSupported shouldBe false
+    Opfs
+      .openSync("uni-opfs-page")
+      .transform(_.failed.toOption)
+      .map {
+        _ shouldMatch { case Some(_: UnsupportedOperationException) =>
+        }
+      }
   }
 
 end OpfsTest
