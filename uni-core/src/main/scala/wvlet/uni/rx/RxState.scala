@@ -16,11 +16,7 @@ package wvlet.uni.rx
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import scala.annotation.implicitNotFound
 import scala.annotation.tailrec
-import scala.collection.mutable
-import scala.concurrent.Future
-import scala.util.NotGiven
 import scala.util.control.NonFatal
 
 /**
@@ -37,23 +33,6 @@ trait RxState[+A] extends RxOps[A]:
   * subscriber was served, rather than sent to subscribers as an `OnError`.
   */
 class RxStateException(message: String) extends IllegalStateException(message)
-
-/**
-  * Evidence that the body of `Rx.batch` doesn't return asynchronous work, whose later writes would
-  * be outside the batch.
-  */
-@implicitNotFound(
-  "Rx.batch covers only writes made before its body returns, but this body returns ${A}. Start asynchronous work outside the batch, and batch the writes made when it finishes."
-)
-sealed trait RxBatchBody[A]
-
-object RxBatchBody:
-  private object instance extends RxBatchBody[Any]
-
-  given synchronous[A](using NotGiven[A <:< RxOps[?]], NotGiven[A <:< Future[?]]): RxBatchBody[A] =
-    instance.asInstanceOf[RxBatchBody[A]]
-
-  given nothing: RxBatchBody[Nothing] = instance.asInstanceOf[RxBatchBody[Nothing]]
 
 /**
   * State derived from other state, created with `Rx.computed(a, b)(f)`. `f` runs at most once per
@@ -296,16 +275,12 @@ private[rx] object RxState:
 
   end ComputedNode
 
-  /** The computed value and the batch that the current thread is running */
+  /** The computed value and the deliveries that the current thread is running */
   private class Context:
     var computing: ComputedNode = null
-    var inBatch: Boolean        = false
     // The depth of nested deliveries, and the first error to throw when the outermost one ends
     var deliveries: Int   = 0
     var failed: Throwable = null
-    // Variables written in the batch, and whether a write was forced
-    val written = mutable.LinkedHashMap.empty[RootNode, Boolean]
-    val ended   = mutable.ListBuffer.empty[(RootNode, RxEvent)]
 
   // Not ThreadLocal.withInitial, which Scala.js doesn't have
   private val context: ThreadLocal[Context] =
@@ -341,62 +316,14 @@ private[rx] object RxState:
         "The function of Rx.computed wrote state. It must only compute a value"
       )
 
-  /** Returns true when a batch took the write */
-  def deferWrite(n: RootNode, forced: Boolean): Boolean =
-    val ctx = context.get()
-    if ctx.inBatch then
-      ctx.written(n) = forced || ctx.written.getOrElse(n, false)
-    ctx.inBatch
-
-  /** Returns true when a batch took the end of the variable */
-  def deferEnd(n: RootNode, e: RxEvent): Boolean =
-    val ctx = context.get()
-    if ctx.inBatch then
-      ctx.ended += n -> e
-    ctx.inBatch
-
-  def batch[A](body: => A): A =
-    val ctx = context.get()
-    if ctx.inBatch then
-      body
-    else
-      ctx.inBatch = true
-      val result =
-        try
-          Right(body)
-        catch
-          case e: Throwable =>
-            Left(e)
-      ctx.inBatch = false
-      val written = ctx.written.toSeq
-      val ended   = ctx.ended.toList
-      ctx.written.clear()
-      ctx.ended.clear()
-      try
-        delivering {
-          flush(written)
-          ended.foreach((n, e) => n.propagateEnd(e))
-        }
-      catch
-        case e: Throwable if result.isLeft =>
-          result.left.foreach(_.addSuppressed(e))
-      result.fold(e => throw e, identity)
-
   /**
-    * Deliver the current values to every subscriber of the variables and of the computed values
-    * derived from them, in the order they subscribed. A subscriber that already has the current
-    * value is skipped.
+    * Deliver the current values to every subscriber of the variable and of the computed values
+    * derived from it, in the order they subscribed. A subscriber that already has the current value
+    * is skipped.
     */
-  def flush(written: Seq[(RootNode, Boolean)]): Unit =
-    val own =
-      for
-        (n, forced) <- written
-        s           <- n.ownSubscribers
-      yield s -> (() => n.deliver(s, forced))
-    val computed = written
-      .flatMap((n, _) => n.computedSubscribers)
-      .distinct
-      .map(s => s -> (() => s.deliver()))
+  def flush(n: RootNode, forced: Boolean): Unit =
+    val own      = n.ownSubscribers.map(s => s -> (() => n.deliver(s, forced)))
+    val computed = n.computedSubscribers.map(s => s -> (() => s.deliver()))
     (own ++ computed)
       .sortBy(_._1.id)
       .foreach { (s, deliver) =>

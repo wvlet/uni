@@ -101,22 +101,22 @@ caller of `get` or to the code that wrote the input.
 
 Equality (`==`) decides whether a value changed, so keep state immutable.
 
-### Changing several variables at once
+### State that changes together
 
-`Rx.batch` notifies subscribers once, when it ends:
+Keep it in one variable. An update is one value, so subscribers see the fields change together:
 
 ```scala
-Rx.batch {
-  price    := 20
-  quantity := 3
-}
-// total emits 60 once
+case class Order(price: Int = 10, quantity: Int = 1)
+
+val order = Rx.variable(Order())
+val total = Rx.computed(order)(o => o.price * o.quantity)
+
+order.update(_.copy(price = 20, quantity = 3)) // total emits 60 once
 ```
 
-Writes take effect at once, so `get` inside the batch reads the new values. Subscribers are called
-in the order they subscribed, so an outer DOM section updates before the sections inside it. An
-exception in the body keeps the writes made so far. Batch the writes made when asynchronous work
-finishes; a body that returns an `Rx` or a `Future` doesn't compile.
+Inputs are read together, so `Rx.computed` also combines values derived from the same variable.
+Subscribers are called in the order they subscribed, so an outer DOM section updates before the
+sections inside it.
 
 Use `computed` for state, which always has a current value, and `join` to combine event streams.
 

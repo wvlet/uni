@@ -31,3 +31,12 @@ Design note: `plans/2026-11-30-rx-computed-and-batch.md`.
 - The order rule needs sources that subscribe to all inputs before they emit. `merge` doesn't.
 - Consistency covers writes on one thread. With several writers, the last value is right.
 - Code that mirrors a variable by subscribing, such as `GatedVar.follow`, catches up when the batch ends.
+
+## Update (2026-12-01): `Rx.batch` removed before its first release
+
+- `batch` drew its boundary around code, as an `async` block does. In Rx the boundary is a value: one emission, such as an object or the tuple of `join` and `zip`. State that must change together is one variable holding a case class, and `computed` derives from it.
+- An asynchronous Rx run inside a batch compiled but wasn't batched. `RxBatchBody` saw only the body's result type, so it missed that, and rejected harmless results such as a new `RxVar`.
+- Removing it also removed deferred writes and ends. The delivery order stays for a write that reaches a subscribed computed. The batch bullets above no longer apply.
+- An operator that delivers each event in a batch (`rx.batched`) was considered. It has the same boundary problem at the next asynchronous step.
+- Separate variables notify one at a time, such as two-way bindings. A computed over them emits the intermediate state, which is real, never a stale mix.
+- `join` of two values mapped from one variable still emits mixed pairs. Use `computed`, or build the pair in one `map`.

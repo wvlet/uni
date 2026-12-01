@@ -1,7 +1,7 @@
 package example.renderer
 
 import example.api.{ChatApi, ChatEvent, ChatMessage, Conversation}
-import wvlet.uni.rx.{OnCompletion, OnFailure, OnError, OnNext, Rx, RxRunner}
+import wvlet.uni.rx.{OnCompletion, OnFailure, OnError, OnNext, Rx, RxComputed, RxRunner}
 
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.{Future, Promise}
@@ -16,30 +16,32 @@ import scala.scalajs.js
   *   turns a failed call into the message shown in the UI
   */
 class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore.describe):
-  val conversations = Rx.variable(Seq.empty[Conversation])
-  val selected      = Rx.variable(Option.empty[String])
-  val messages      = Rx.variable(Seq.empty[ChatMessage])
+  // What changes together is one value: each action makes one update, so the UI never sees half of it
+  private val state = Rx.variable(ChatState())
+
+  val conversations: RxComputed[Seq[Conversation]] = Rx.computed(state)(_.conversations)
+  val selected: RxComputed[Option[String]]         = Rx.computed(state)(_.selected)
+  val messages: RxComputed[Seq[ChatMessage]]       = Rx.computed(state)(_.messages)
 
   /** Conversations waiting for a reply. Each one sends one prompt at a time. */
-  val sending = Rx.variable(Set.empty[String])
-  val error   = Rx.variable(Option.empty[String])
+  val sending: RxComputed[Set[String]]  = Rx.computed(state)(_.sending)
+  val error: RxComputed[Option[String]] = Rx.computed(state)(_.error)
 
   /** Conversations whose reply hasn't sent its first part yet. */
-  val thinking = Rx.variable(Set.empty[String])
+  val thinking: RxComputed[Set[String]] = Rx.computed(state)(_.thinking)
 
   /** True while the selected conversation waits for a reply. */
-  val pending: Rx[Boolean] = Rx.computed(sending, selected)((s, sel) => sel.exists(s))
+  val pending: RxComputed[Boolean] = Rx.computed(state)(s => s.selected.exists(s.sending))
 
   /** True while the selected conversation waits for the first part of its reply. */
-  val waitingForFirstPart: Rx[Boolean] = Rx.computed(thinking, selected)((t, sel) => sel.exists(t))
+  val waitingForFirstPart: RxComputed[Boolean] =
+    Rx.computed(state)(s => s.selected.exists(s.thinking))
 
-  val selectedConversation: Rx[Option[Conversation]] =
-    Rx.computed(conversations, selected) { (cs, id) =>
-      cs.find(c => id.contains(c.id))
-    }
+  val selectedConversation: RxComputed[Option[Conversation]] =
+    Rx.computed(state)(s => s.conversations.find(c => s.selected.contains(c.id)))
 
   /** Messages stored on the server, without the draft shown while a send is in flight. */
-  val messageCount: Rx[Int] = Rx.computed(messages)(_.count(m => !ChatStore.isDraft(m)))
+  val messageCount: RxComputed[Int] = Rx.computed(messages)(_.count(m => !ChatStore.isDraft(m)))
 
   private var drafts = 0
 
@@ -56,25 +58,25 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
 
   /** Load the conversations and open the most recent one. */
   def load(): Future[Unit] = run("listConversations", api.listConversations()) { cs =>
-    conversations := cs
+    _.copy(conversations = cs)
   }.flatMap(_ => conversations.get.headOption.map(c => select(c.id)).getOrElse(Future.unit))
 
   def select(id: String): Future[Unit] =
     if !selected.get.contains(id) then
       draftKeys = Map.empty
-    selected := Some(id)
-    run("listMessages", api.listMessages(id)) { ms =>
+    state.update(_.copy(selected = Some(id)))
+    run("listMessages", api.listMessages(id)) { ms => s =>
       // Responses can arrive out of order; keep only the one for the current selection
-      if selected.get.contains(id) then
-        messages := ms ++ live.get(id)
+      if s.selected.contains(id) then
+        s.copy(messages = ms ++ live.get(id))
+      else
+        s
     }
 
   def newChat(): Future[Unit] =
     run("createConversation", api.createConversation()) { c =>
-      conversations.update(c +: _)
-      selected := Some(c.id)
       draftKeys = Map.empty
-      messages := Seq.empty
+      s => s.copy(conversations = c +: s.conversations, selected = Some(c.id), messages = Seq.empty)
     }
 
   /** Send a prompt in the selected conversation, or in a new one when none is selected. */
@@ -97,11 +99,13 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
       case Some(id) =>
         // Show the prompt right away as a draft; `Started` replaces it with the stored message
         val draft = newDraft("user", text)
-        Rx.batch {
-          messages.update(_ :+ draft)
-          sending.update(_ + id)
-          thinking.update(_ + id)
-        }
+        state.update(s =>
+          s.copy(
+            messages = s.messages :+ draft,
+            sending = s.sending + id,
+            thinking = s.thinking + id
+          )
+        )
         var started = false
 
         def shown: Boolean = selected.get.contains(id)
@@ -109,19 +113,18 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
         // Swap drafts for their stored messages in one update. A draft's key stays with the stored
         // message while the draft is shown, so its bubble isn't rebuilt; a thread reloaded
         // mid-stream already renders the stored message under its own id.
-        def confirm(stored: (String, ChatMessage)*): Unit =
-          val ms = messages.get
+        def confirm(s: ChatState, stored: (String, ChatMessage)*): ChatState =
+          val ms = s.messages
           stored.foreach { (draftId, m) =>
             if ms.exists(_.id == draftId) then
               draftKeys += m.id -> draftId
           }
           val replaced = stored.flatMap((draftId, m) => Seq(draftId, m.id)).toSet
-          messages := ms.filterNot(m => replaced(m.id)) ++ stored.map(_._2)
+          s.copy(messages = ms.filterNot(m => replaced(m.id)) ++ stored.map(_._2))
 
-        def settle(): Unit =
-          sending.update(_ - id)
-          thinking.update(_ - id)
+        def settle(s: ChatState): ChatState =
           live -= id
+          s.copy(sending = s.sending - id, thinking = s.thinking - id)
 
         stream(
           "streamMessage",
@@ -133,19 +136,21 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
               false
           },
           onFailure =
-            () =>
+            s =>
               // Before `Started` the prompt never reached the server; after it, the partial
               // reply stays in view next to the error
-              if !started then
-                messages.update(_.filterNot(_.id == draft.id))
-              settle()
+              val kept =
+                if started then
+                  s.messages
+                else
+                  s.messages.filterNot(_.id == draft.id)
+              settle(s.copy(messages = kept))
         ) {
           case ChatEvent.Started(user) =>
             started = true
             if shown then
-              confirm(draft.id -> user)
+              state.update(confirm(_, draft.id -> user))
           case ChatEvent.Delta(part) =>
-            thinking.update(_ - id)
             val reply =
               live.get(id) match
                 case Some(r) =>
@@ -153,24 +158,33 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
                 case None =>
                   newDraft("assistant", part)
             live += id -> reply
-            if shown then
-              messages.update { ms =>
-                if ms.exists(_.id == reply.id) then
-                  ms.map(m =>
-                    if m.id == reply.id then
-                      reply
-                    else
-                      m
-                  )
+            state.update { s =>
+              val ms =
+                if !s.selected.contains(id) then
+                  s.messages
+                else if s.messages.exists(_.id == reply.id) then
+                  s.messages
+                    .map(m =>
+                      if m.id == reply.id then
+                        reply
+                      else
+                        m
+                    )
                 else
-                  ms :+ reply
-              }
+                  s.messages :+ reply
+              s.copy(messages = ms, thinking = s.thinking - id)
+            }
           case ChatEvent.Done(reply) =>
             val growing = live.get(id).map(_.id)
-            settle()
-            if shown then
-              confirm(draft.id -> reply.user, growing.getOrElse("") -> reply.assistant)
-            conversations.update(cs => reply.conversation +: cs.filterNot(_.id == id))
+            state.update { s =>
+              val settled = settle(
+                s.copy(conversations = reply.conversation +: s.conversations.filterNot(_.id == id))
+              )
+              if shown then
+                confirm(settled, draft.id -> reply.user, growing.getOrElse("") -> reply.assistant)
+              else
+                settled
+            }
         }
 
   private def newDraft(role: String, text: String): ChatMessage =
@@ -183,24 +197,23 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
     * like an error, so the conversation doesn't wait forever. The Future completes when the stream
     * ends or fails.
     */
-  private def stream[A](method: String, rx: Rx[A], isLast: A => Boolean, onFailure: () => Unit)(
-      onEvent: A => Unit
-  ): Future[Unit] =
+  private def stream[A](
+      method: String,
+      rx: Rx[A],
+      isLast: A => Boolean,
+      onFailure: ChatState => ChatState
+  )(onEvent: A => Unit): Future[Unit] =
     val done                     = Promise[Unit]()
     var finished                 = false
     def fail(e: Throwable): Unit =
-      Rx.batch {
-        onFailure()
-        error := Some(explain(method, e))
-      }
+      state.update(s => onFailure(s).copy(error = Some(explain(method, e))))
       done.trySuccess(())
-    error := None
+    state.update(_.copy(error = None))
     RxRunner.run(rx) {
       case OnNext(a) =>
         val event = a.asInstanceOf[A]
         finished = finished || isLast(event)
-        // One event writes several variables; the UI sees them change together
-        Rx.batch(onEvent(event))
+        onEvent(event)
       case OnFailure(e) =>
         fail(e)
       case OnCompletion =>
@@ -211,22 +224,18 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
     }
     done.future
 
-  private def run[A](method: String, rx: Rx[A], onFailure: () => Unit = () => ())(
-      onSuccess: A => Unit
+  /** Run a call. `onSuccess` turns its result into the change of the state. */
+  private def run[A](method: String, rx: Rx[A])(
+      onSuccess: A => ChatState => ChatState
   ): Future[Unit] =
     val done = Promise[Unit]()
     rx.map { a =>
-        Rx.batch {
-          error := None
-          onSuccess(a)
-        }
+        val change = onSuccess(a)
+        state.update(s => change(s.copy(error = None)))
         done.trySuccess(())
       }
       .recover { case e: Throwable =>
-        Rx.batch {
-          onFailure()
-          error := Some(explain(method, e))
-        }
+        state.update(_.copy(error = Some(explain(method, e))))
         done.trySuccess(())
       }
       .run()
@@ -240,3 +249,13 @@ object ChatStore:
 
   def describe(method: String, e: Throwable): String =
     s"${method} failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
+
+/** Everything the UI shows of the chat, as one value */
+private case class ChatState(
+    conversations: Seq[Conversation] = Seq.empty,
+    selected: Option[String] = None,
+    messages: Seq[ChatMessage] = Seq.empty,
+    sending: Set[String] = Set.empty,
+    error: Option[String] = None,
+    thinking: Set[String] = Set.empty
+)

@@ -248,9 +248,8 @@ class ChatList(store: ChatStore, onSearch: () => Unit, onNewChat: () => Unit) ex
   override def beforeUnmount: Unit = dom.window.clearInterval(timer)
 
   // Each conversation with whether it is selected, split into Today and Earlier
-  private val rows: Rx[(Seq[(Conversation, Boolean)], Seq[(Conversation, Boolean)])] = Rx
-    .join(store.conversations, store.selected)
-    .map { (cs, sel) =>
+  private val rows: Rx[(Seq[(Conversation, Boolean)], Seq[(Conversation, Boolean)])] =
+    Rx.computed(store.conversations, store.selected) { (cs, sel) =>
       // `new`: JS constructors need it (`js.Date()` alone returns a string)
       val now        = new js.Date()
       val startOfDay =

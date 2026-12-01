@@ -14,7 +14,6 @@
 package wvlet.uni.rx
 
 import wvlet.uni.test.UniTest
-import scala.concurrent.Future
 import scala.util.Random
 
 class RxComputedTest extends UniTest:
@@ -74,45 +73,24 @@ class RxComputedTest extends UniTest:
     c.get shouldBe 6
   }
 
-  test("batch notifies once, and reads inside it are current") {
-    val p   = Rx.variable("p1")
-    val q   = Rx.variable("q1")
-    val c   = Rx.computed(p, q)(_ + _)
-    val out = record(c)
-    val ps  = record(p)
-    Rx.batch {
-      p := "p2"
-      Rx.batch(p := "p3")
-      q := "q2"
-      c.get shouldBe "p3q2"
-      out.size shouldBe 1
-    }
-    out.toList shouldBe List("p1q1", "p3q2")
-    ps.toList shouldBe List("p1", "p3")
+  test("fields of one variable change together") {
+    case class Order(price: Int, quantity: Int, note: String = "")
+    val order    = Rx.variable(Order(10, 1))
+    val price    = Rx.computed(order)(_.price)
+    val quantity = Rx.computed(order)(_.quantity)
+    val out      = record(Rx.computed(price, quantity)(_ -> _))
+    order.update(_.copy(price = 20, quantity = 3))
+    order.update(_.copy(note = "unrelated"))
+    out.toList shouldBe List((10, 1), (20, 3))
   }
 
-  test("a subscriber that joins inside a batch isn't left stale") {
-    val a = Rx.variable(1)
-    val o = Rx.batch {
-      a := 2
-      val o = record(a)
-      a := 1
-      o.toList shouldBe List(2)
-      o
-    }
-    o.toList shouldBe List(2, 1)
-  }
-
-  test("a batch that restores a value notifies only when forced") {
+  test("a forced write reaches the variable's own subscribers") {
     val a   = Rx.variable(1)
-    val out = record(a)
-    Rx.batch {
-      a := 2
-      a := 1
-    }
+    val own = record(a)
+    val out = record(Rx.computed(a)(identity))
+    a.forceSet(1)
+    own.toList shouldBe List(1, 1)
     out.toList shouldBe List(1)
-    Rx.batch(a.forceSet(1))
-    out.toList shouldBe List(1, 1)
   }
 
   test("recover after an error, even to the same value") {
@@ -175,35 +153,25 @@ class RxComputedTest extends UniTest:
   }
 
   test("misuse doesn't keep the ends of other state from arriving") {
-    for batched <- Seq(true, false) do
-      val a   = Rx.variable(1)
-      val b   = Rx.variable(1)
-      val z   = Rx.variable(1)
-      val bad = record(
-        Rx.computed(a)(x =>
-          if x == 2 then
-            b.get
-          else
-            x
-        )
+    val a   = Rx.variable(1)
+    val b   = Rx.variable(1)
+    val z   = Rx.variable(1)
+    val bad = record(
+      Rx.computed(a)(x =>
+        if x == 2 then
+          b.get
+        else
+          x
       )
-      val o2 = record(Rx.computed(a)(_ * 10))
-      val o3 = record(z)
-      if batched then
-        intercept[RxStateException] {
-          Rx.batch {
-            a := 2
-            a.stop()
-            z.stop()
-          }
-        }
-      else
-        intercept[RxStateException](a := 2)
-        intercept[RxStateException](a.stop())
-        z.stop()
-      bad.toList shouldBe List(1, "done")
-      o2.toList shouldBe List(10, 20, "done")
-      o3.toList shouldBe List(1, "done")
+    )
+    val o2 = record(Rx.computed(a)(_ * 10))
+    val o3 = record(z)
+    intercept[RxStateException](a := 2)
+    intercept[RxStateException](a.stop())
+    z.stop()
+    bad.toList shouldBe List(1, "done")
+    o2.toList shouldBe List(10, 20, "done")
+    o3.toList shouldBe List(1, "done")
   }
 
   test("an input's lasting error is emitted once") {
@@ -217,32 +185,10 @@ class RxComputedTest extends UniTest:
     out.last shouldBe 3
   }
 
-  test("an exception in a batch keeps the writes") {
-    val a   = Rx.variable(1)
-    val out = record(a)
-    intercept[IllegalArgumentException] {
-      Rx.batch[Unit] {
-        a := 2
-        throw IllegalArgumentException("x")
-      }
-    }
-    out.toList shouldBe List(1, 2)
-    a := 3
-    out.last shouldBe 3
-  }
-
-  test("a batch doesn't accept asynchronous work") {
-    scala.compiletime.testing.typeChecks("Rx.batch(Rx.single(1))") shouldBe false
-    scala.compiletime.testing.typeChecks("Rx.batch(Future.successful(1))") shouldBe false
-    scala.compiletime.testing.typeChecks("val u: Unit = Rx.batch(Rx.single(1))") shouldBe false
-    scala.compiletime.testing.typeChecks("Rx.batch(Rx.variable(1) := 2)") shouldBe true
-  }
-
   test("an outer subscriber cancels an inner one on either kind of state") {
     for
       outerComputed <- Seq(true, false)
       innerComputed <- Seq(true, false)
-      batched       <- Seq(true, false)
     do
       val sel                          = Rx.variable(Option("a"))
       val outer: RxOps[Option[String]] =
@@ -262,10 +208,7 @@ class RxComputedTest extends UniTest:
         if v.nonEmpty then
           c = inner.runContinuously(seen += _)
       }
-      if batched then
-        Rx.batch(sel := None)
-      else
-        sel := None
+      sel := None
       seen.toList shouldBe List(Some("a"))
   }
 
@@ -281,24 +224,9 @@ class RxComputedTest extends UniTest:
     a := 1
     out.last shouldBe 2
     own.last shouldBe 2
-    Rx.batch(a := 1)
+    a := 1
     out.last shouldBe 2
     own.last shouldBe 2
-  }
-
-  test("a subscriber that writes another variable during a batch's delivery") {
-    val u = Rx.variable(0)
-    val v = Rx.variable(0)
-    u.runContinuously(x =>
-      if x == 1 then
-        v := 3
-    )
-    val out = record(v)
-    Rx.batch {
-      u := 1
-      v := 2
-    }
-    out.toList shouldBe List(0, 3)
   }
 
   test("completion, failure, and cancel") {
@@ -308,10 +236,8 @@ class RxComputedTest extends UniTest:
     val o1 = record(c)
     a.stop()
     o1.toList shouldBe List(2)
-    Rx.batch {
-      b.stop()
-      b := 2
-    }
+    b := 2
+    b.stop()
     o1.toList shouldBe List(2, 3, "done")
     c.get shouldBe 3
 
@@ -350,10 +276,7 @@ class RxComputedTest extends UniTest:
       for _ <- 0 until 30 do
         val before = outs.map(_.size)
         val prev   = outs.map(_.last)
-        Rx.batch {
-          for _ <- 0 until 1 + rnd.nextInt(3) do
-            vars(rnd.nextInt(vars.size)) := rnd.nextInt(4)
-        }
+        vars(rnd.nextInt(vars.size)) := rnd.nextInt(4)
         graph
           .zipWithIndex
           .foreach { case ((s, naive), i) =>
