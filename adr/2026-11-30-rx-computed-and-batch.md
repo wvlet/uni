@@ -13,7 +13,7 @@ Design note: `plans/2026-11-30-rx-computed-and-batch.md`.
 - **A cell's identity is the version.** Each write stores a new cell, and a computed is current while its inputs still have the cells it was computed from. A counter could repeat when two threads write at once. A global epoch limits the check to once per node and write.
 - **Subscribers register on the root variables.** A computed has no subscription to its inputs, so there is no activation, reference count, or dispose. The roots are fixed when it is created.
 - **One delivery order.** A batch, and an unbatched write that reaches a subscribed computed, call the subscribers of all affected state in the order they subscribed. Each receives the current value if it differs from what it last received. Other unbatched writes are delivered as before.
-- **No computed lock.** A result is stored only if its inputs didn't change meanwhile. A delivery counter per subscriber keeps its calls from overlapping: a thread that finds one running leaves the newest value to it. A variable's own subscribers are still called under its lock, one variable at a time.
+- **No computed lock.** A result is stored only if its inputs didn't change meanwhile. A delivery counter per subscriber keeps its calls from overlapping: a thread that finds one running leaves the newest value to it. A variable's own subscribers are still called under its lock, one variable at a time (changed 2026-12-01, see below).
 - **No rollback** in `batch`, and a body that returns an `Rx` or `Future` doesn't compile (`RxBatchBody`).
 - A subscriber completes when all roots completed while it was subscribed, as with `join`, since an `RxVar` doesn't replay its end.
 
@@ -46,3 +46,14 @@ Design note: `plans/2026-11-30-rx-computed-and-batch.md`.
 - Every `RxVar` write incremented the global epoch, so threads that write unrelated variables contended: 8 threads took 164 ns per write on the JVM, against 7 ns before `computed`, and 243 ns against 24 ns on Scala Native. Now a variable advances it only once a computed derives from it: 16 and 54 ns. Writes to such inputs still contend.
 - The mark is set when the computed is created, before it reads its inputs. A writer stores its cell before checking the mark, so either the epoch advances or the computed reads the new cell.
 - Skipping the thread-local misuse check while no computed runs saves 2-3 ns per read, but needs a shared counter of running computeds, which made contended writes to inputs 1.5x (JVM) to 1.7x (Native) slower. The check stays.
+
+## Update (2026-12-01): subscribers of a variable are called outside its lock
+
+Design note: `plans/2026-12-01-rxvar-notify-outside-lock.md`.
+
+- `RxVar` and `FutureVar` called their own subscribers under their monitors, so two threads whose subscribers subscribed to, wrote, stopped, or cancelled each other's variable deadlocked: all 32 combinations tested. Now the lock guards state only, and it isn't the variable's own monitor, which subclasses lock.
+- The first thread to deliver owns the variable's deliveries. Another thread's delivery waits in a queue for the owner, and its call returns. Deliveries of one variable still don't overlap, as `v.join(v.map(f))` needs. Ownership per subscriber would lose that.
+- Waiting writes are merged, as an `RxVar` need not propagate every change. Each cell carries its write number and that of the last forced write, so a merged forced write is still sent.
+- A subscription sends the current state on its own thread before it returns. What arrives meanwhile is sent afterwards, a missed value before an end.
+- The order within one thread is unchanged: nested deliveries run at once.
+- Costs: `cancel` no longer waits for a delivery in flight, an owner's call returns only once nothing waits, and downstream code and misuse errors of another thread's write may run on the owner's thread. A subscription may overlap a delivery to the variable's other subscribers, so a `join` of one variable subscribed during a write races, as a `join` of two variables already did. `SettingStore` still writes under its own monitor.

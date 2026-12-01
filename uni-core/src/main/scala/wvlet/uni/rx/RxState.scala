@@ -91,7 +91,37 @@ private[rx] object RxState:
     * One written or computed outcome. Its identity is the version of the state: a write always
     * stores a new cell, so a reader can tell whether the state was written since.
     */
-  final class Cell(val value: Any, val error: Throwable = null):
+  final class Cell(
+      val value: Any,
+      val error: Throwable = null,
+      // For a variable: the number of this write, and of the last forced one up to it
+      val seq: Long = 0,
+      val forcedSeq: Long = 0
+  ):
+    /** The next write of the same variable. Call under its lock, so a number never repeats */
+    def next(value: Any, forced: Boolean): Cell = Cell(
+      value,
+      seq = seq + 1,
+      forcedSeq =
+        if forced then
+          seq + 1
+        else
+          forcedSeq
+    )
+
+    /** True if a subscriber that last received `last`, an earlier write, needs this one */
+    def isNewsAfter(last: Cell): Boolean =
+      (this ne last) && (
+        forcedSeq > last.seq || (
+          try
+            !sameOutcome(last)
+          catch
+            // A throwing `equals` must not keep the other subscribers from receiving the value
+            case NonFatal(_) =>
+              true
+        )
+      )
+
     def sameOutcome(other: Cell): Boolean =
       // A computed passes on the error of its input as the same instance
       (error eq other.error) && value == other.value
@@ -101,6 +131,8 @@ private[rx] object RxState:
         OnNext(value)
       else
         ResumableError(error)
+
+  end Cell
 
   trait Node:
     def current: Cell
@@ -123,8 +155,9 @@ private[rx] object RxState:
         isInput = true
 
     /**
-      * Call after storing a new cell. Only an input advances the epoch, as a counter shared by
-      * every write would make threads that write unrelated variables wait for each other.
+      * Call after storing a new cell, before any thread can deliver it. Only an input advances the
+      * epoch, as a counter shared by every write would make threads that write unrelated variables
+      * wait for each other.
       */
     def written(): Unit =
       if isInput then
@@ -133,14 +166,9 @@ private[rx] object RxState:
     /** The end replayed to a late subscriber, or null */
     def terminal: RxEvent
 
-    /** Subscribers of this variable alone, each with the delivery to make */
-    def ownSubscribers: Seq[Subscriber]
-    def deliver(s: Subscriber, forced: Boolean): Unit
-    def propagateEnd(e: RxEvent): Unit
-
-    def addComputed(s: ComputedSubscriber): Unit     = computed.updateAndGet(_ :+ s)
-    def removeComputed(s: ComputedSubscriber): Unit  = computed.updateAndGet(_.filterNot(_ eq s))
-    def computedSubscribers: Seq[ComputedSubscriber] = computed.get()
+    def addComputed(s: ComputedSubscriber): Unit        = computed.updateAndGet(_ :+ s)
+    def removeComputed(s: ComputedSubscriber): Unit     = computed.updateAndGet(_.filterNot(_ eq s))
+    def computedSubscribers: Vector[ComputedSubscriber] = computed.get()
 
   end RootNode
 
@@ -159,6 +187,17 @@ private[rx] object RxState:
     /** The outcome last sent to this subscriber */
     @volatile
     var lastCell: Cell = null
+
+    /** The thread that is sending a variable's current state to this new subscriber, or null */
+    @volatile
+    var starting: Thread = null
+
+    /** A value arrived from another thread meanwhile, and hasn't been sent yet */
+    @volatile
+    var behind: Boolean = false
+
+    /** An end that arrived from another thread meanwhile. Guarded by the variable's lock */
+    var missedEnd: RxEvent = null
 
     /** Send an event. An exception of the handler is reported to the subscriber itself. */
     def send(e: RxEvent): Unit =
@@ -338,18 +377,40 @@ private[rx] object RxState:
       )
 
   /**
-    * Deliver the current values to every subscriber of the variable and of the computed values
-    * derived from it, in the order they subscribed. A subscriber that already has the current value
-    * is skipped.
+    * Call `deliver` for the given subscribers of a variable, and deliver to those of the computed
+    * values derived from it, in the order they subscribed.
     */
-  def flush(n: RootNode, forced: Boolean): Unit =
-    val own      = n.ownSubscribers.map(s => s -> (() => n.deliver(s, forced)))
-    val computed = n.computedSubscribers.map(s => s -> (() => s.deliver()))
-    (own ++ computed)
+  def flush(n: RootNode, own: Seq[Subscriber])(deliver: Subscriber => Unit): Unit =
+    val all =
+      own.map(s => s -> (() => deliver(s))) ++
+        n.computedSubscribers.map(s => s -> (() => s.deliver()))
+    all
       .sortBy(_._1.id)
-      .foreach { (s, deliver) =>
+      .foreach { (s, run) =>
         if !s.cancelled then
-          deliver()
+          run()
       }
+
+  /**
+    * An event of a variable for `targets`: a new value, an end, or a value followed by an end.
+    *
+    * @param cell
+    *   the new value, or null
+    * @param end
+    *   the end, or null
+    * @param catchUp
+    *   true if this only completes the start of one subscription
+    */
+  final class Delivery(
+      val cell: Cell,
+      val end: RxEvent,
+      val targets: Vector[Subscriber],
+      // Subscribers of computed values, which receive the end
+      val computed: Vector[ComputedSubscriber] = Vector.empty,
+      val catchUp: Boolean = false
+  ):
+    /** True if this write makes an earlier one that still waits needless */
+    def replaces(d: Delivery): Boolean =
+      cell != null && !catchUp && d.cell != null && d.end == null && !d.catchUp
 
 end RxState

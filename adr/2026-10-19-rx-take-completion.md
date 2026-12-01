@@ -9,7 +9,7 @@
 - `take(n)` emits `OnCompletion` right after delivering the nth value, unless the downstream already returned `Stop`. It then cancels the upstream itself and drops any later event behind an `AtomicBoolean`. Because a synchronous source delivers values before `run(in)` returns its `Cancelable`, the cancel is repeated after `run` returns.
 - An upstream `OnError` or `OnCompletion` before n values also ends `take` and cancels the upstream. Errors stay terminal, even in continuous mode.
 - `take(n <= 0)` completes immediately and never subscribes.
-- `RxVar.propagateEvent` iterates over a snapshot of its subscribers, still under its lock. Cancelling a subscription from inside an update otherwise mutates the `ArrayBuffer` during `foreach`, which throws `ConcurrentModificationException`.
+- `RxVar.propagateEvent` iterates over a snapshot of its subscribers, still under its lock (outside it since 2026-12-01). Cancelling a subscription from inside an update otherwise mutates the `ArrayBuffer` during `foreach`, which throws `ConcurrentModificationException`.
 
 ## Consequences
 
