@@ -1,6 +1,8 @@
 package wvlet.uni.cloud.parquet
 
 import org.scalajs.dom
+import wvlet.uni.io.IOPath
+import wvlet.uni.io.Opfs
 import wvlet.uni.rx.Rx
 
 import scala.concurrent.ExecutionContext
@@ -15,6 +17,17 @@ import scala.scalajs.js.typedarray.Int8Array
 object BlobSource:
   def apply(blob: dom.Blob, name: String = "blob"): AsyncByteSource = BlobByteSource(blob, name)
 
+  /**
+    * Opens a file in the browser's origin private file system. Fails with
+    * [[wvlet.uni.io.NoSuchFileException]] if it doesn't exist. The source keeps the file it opened:
+    * if that file is rewritten or deleted later, open it again.
+    */
+  def ofOpfs(path: IOPath): Rx[AsyncByteSource] = Opfs
+    .file(path)
+    .map(file => BlobSource(file, s"opfs:${path}"))
+
+  def ofOpfs(path: String): Rx[AsyncByteSource] = ofOpfs(IOPath.parse(path))
+
 private[parquet] final class BlobByteSource(blob: dom.Blob, val name: String)
     extends AsyncByteSource:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
@@ -23,7 +36,14 @@ private[parquet] final class BlobByteSource(blob: dom.Blob, val name: String)
 
   private def slice(start: Long, end: Long): Rx[Array[Byte]] =
     val buf = blob.slice(start.toDouble, end.toDouble).arrayBuffer()
-    Rx.future(buf.toFuture.map(b => toBytes(b)))
+    Rx.future(
+      buf
+        .toFuture
+        .transform(
+          b => toBytes(b),
+          e => ParquetException(s"Failed to read ${name}: ${e.getMessage}", e)
+        )
+    )
 
   private def toBytes(b: ArrayBuffer): Array[Byte] = js.typedarray.int8Array2ByteArray(Int8Array(b))
 
@@ -39,3 +59,5 @@ private[parquet] final class BlobByteSource(blob: dom.Blob, val name: String)
     val total = size
     val n     = math.min(total, length.toLong)
     slice(total - n, total).map(b => (b, total))
+
+end BlobByteSource

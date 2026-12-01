@@ -277,6 +277,33 @@ Range requests with `206 Partial Content` and allow them through CORS; a server 
 file instead gets a clear error. Uni's own server does this with
 [StaticFiles](../http/server#static-files).
 
+## Reading Browser Files
+
+In browsers, `BlobSource` reads a `Blob` or a `File`, such as one the user selected, slice by slice,
+so opening a large file reads only its footer:
+
+```scala skip
+import wvlet.uni.cloud.parquet.{BlobSource, Parquet}
+
+val rows: Rx[Seq[Event]] = Parquet
+  .openAsync(BlobSource(file, file.name))
+  .flatMap(_.readAllAsync[Event]())
+```
+
+`BlobSource.ofOpfs` opens a file in the
+[origin private file system](../core/filesystem#origin-private-file-system), where a page can keep
+downloaded Parquet files across reloads:
+
+```scala skip
+val cached: Rx[Seq[Event]] = BlobSource
+  .ofOpfs("cache/events.parquet")
+  .flatMap(source => Parquet.openAsync(source))
+  .flatMap(_.readAllAsync[Event]())
+```
+
+A missing file fails with `NoSuchFileException`. If the file is rewritten or deleted while it is
+open, open it again: Chromium fails later reads with a `ParquetException`.
+
 ## Reading and Writing in S3, GCS, and Azure Blob
 
 `Parquet.openS3` reads from AWS S3 and S3-compatible stores (Cloudflare R2, MinIO) the same way,
