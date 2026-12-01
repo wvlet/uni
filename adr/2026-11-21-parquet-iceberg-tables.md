@@ -30,7 +30,7 @@ DuckDB (`iceberg_scan`) read the metadata instead. The Delta ADR set up the tabl
   manifests don't grow the stack). Every platform shares the parser.
 - **A minimal Avro reader** (`Avro`) decodes object container files with the writer schema into a
   generic tree. Codecs: null, deflate (raw `Inflate`), snappy (with the CRC32 check), and
-  zstandard (`Zstd.decompressUnknownSize`, since Avro blocks don't record their decoded size).
+  zstandard (`codec.Zstd.decompressUnknownSize`, since Avro blocks don't record their decoded size).
 - **Columns from the table schema.** The dataset gains a table-schema projection: an Iceberg
   dataset lists the snapshot schema's top-level columns in table order, with types from the
   footer union, so dropped columns are hidden. Delta and plain datasets keep the plain union

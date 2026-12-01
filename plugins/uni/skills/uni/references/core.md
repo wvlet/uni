@@ -131,6 +131,15 @@ val local = cron.next(after, UtcOffset.ofHours(9)) // 09:30 in +09:00
 val text  = cron.describe                          // At 09:30, Monday through Friday
 ```
 
+## Zstandard compression
+
+```scala
+import wvlet.uni.io.Zstd
+
+val packed   = Zstd.compress("hello".getBytes("UTF-8"), level = 9) // 1 to 22; 3 by default
+val unpacked = Zstd.decompress(packed, maxSize = 64 * 1024 * 1024) // ZstdSizeLimitException above it
+```
+
 ## CSV and TSV
 
 `CSV.read[A]` maps columns to fields by header name, and Weaver converts each text value to the
