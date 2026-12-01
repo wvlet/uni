@@ -1,6 +1,6 @@
 # Reads the Parquet samples that WriteSampleFiles writes with pyarrow. Checks every value against
 # the values handed to the writer (the .json file of each set), and the statistics of every row
-# group and column against bounds computed here from those values:
+# group and column against bounds computed here from those values, and the page CRCs:
 #   ./sbt "uniJVM/Test/runMain wvlet.uni.cloud.parquet.WriteSampleFiles target/parquet-samples"
 #   uv run --no-project --with pyarrow python uni/scripts/check-writer-with-pyarrow.py target/parquet-samples
 import decimal
@@ -174,9 +174,32 @@ def check_statistics(where, path, column, meta, values):
         fail(f"{where}: min/max {actual}, expected {expected}")
 
 
+def check_crcs(name, path, meta):
+    """pyarrow accepts pages without a CRC, so flip the last byte of column chunks: it must notice"""
+    with open(path, "rb") as f:
+        original = f.read()
+    # Two row groups are enough, and a sample has up to 65
+    for g in range(min(meta.num_row_groups, 2)):
+        for k in range(meta.num_columns):
+            column = meta.row_group(g).column(k)
+            start = column.data_page_offset
+            if column.has_dictionary_page:
+                start = min(start, column.dictionary_page_offset)
+            damaged = bytearray(original)
+            damaged[start + column.total_compressed_size - 1] ^= 1
+            f = pq.ParquetFile(pa.BufferReader(bytes(damaged)), page_checksum_verification=True)
+            try:
+                f.read_row_group(g, columns=[column.path_in_schema])
+                fail(f"{name} group {g} {column.path_in_schema}: no page CRC")
+            except Exception as e:
+                if "CRC" not in str(e):
+                    fail(f"{name} group {g} {column.path_in_schema}: no CRC check: {e}")
+
+
 def check_file(path, values):
     name = os.path.basename(path)
-    f = pq.ParquetFile(path)
+    # Reading fails on a page whose CRC doesn't match its bytes
+    f = pq.ParquetFile(path, page_checksum_verification=True)
     meta = f.metadata
     table = f.read()
     n = len(next(iter(values.values())))
@@ -211,6 +234,7 @@ def check_file(path, values):
             else:
                 omitted += 1
         row += group.num_rows
+    check_crcs(name, path, meta)
     print(f"{name}: {n} rows, {meta.num_row_groups} row groups, {bounds} bounds, {omitted} omitted")
     return meta.num_row_groups
 

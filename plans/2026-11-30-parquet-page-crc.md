@@ -25,7 +25,7 @@ Lane: Standard (adds a public option and may change what every written file cont
 - `wvlet.uni.io.CRC32` keeps its API and gets a faster implementation, rather than adding a second CRC32.
 - The corrupt and matching files of apache/parquet-testing are vendored.
 - Tests cover the corrupt and matching files, every page type and decode path, and files Uni writes. pyarrow with `page_checksum_verification=True` is checked by hand.
-- Read-back CI: if the other session's job merges first, add the CRC check to it; otherwise a follow-up.
+- Read-back CI: the job that #1255 added reads with CRC verification, and checks that damage to each column chunk is detected.
 
 ## Alternatives and Why Not?
 
