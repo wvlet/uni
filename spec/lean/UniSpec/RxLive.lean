@@ -264,8 +264,10 @@ throws. `f` recovers the var's own failure with var 2.
 
 A recovered operator error keeps the input subscribed: its next value cancels the recovery stream,
 and the recovery stream's completion does not end the stream, because the input continues past the
-error (the R3 model, `RxR3Ops.recoverWith`). The var's own failure ends the input, and the operator
-ends with the recovery stream. A new recovery always cancels the previous one. -/
+error (the R3 model, `RxR3Ops.recoverWith`). The input's completion does not end the stream either
+while a recovery stream is open: the operator completes when both have ended. The var's own failure
+ends the input, and the operator ends with the recovery stream. A recovery stream's failure ends the
+operator, and cancels the input. A new recovery always cancels the previous one. -/
 
 /-- What `g` and `f` do with an input value. -/
 inductive Mapped where
@@ -286,9 +288,9 @@ structure RecoverWith where
   vars : Vars
   /-- Not cancelled -/
   live : Bool := true
-  /-- The input subscription is not cancelled -/
+  /-- The input has not ended, and its subscription is not cancelled -/
   input : Bool := true
-  /-- The var of the current recovery stream -/
+  /-- The var of the current recovery stream, until it ends -/
   recovery : Option Nat := none
 
 /-- Recover with var `i`: cancel the previous recovery stream and subscribe to var `i`, which
@@ -306,7 +308,8 @@ def RecoverWith.onInput (s : RecoverWith) : VarEvent → RecoverWith × List Out
       -- A new input value replaces the recovery stream
       let s := { s with recovery := none }
       (s, [.next v])
-  | .done => (s, [.done])
+  -- The completion waits for an open recovery stream
+  | .done => ({ s with input := false }, if s.recovery.isNone then [.done] else [])
   -- The var's failure ends the input
   | .fail =>
     let r := s.recover 2
@@ -318,8 +321,9 @@ def RecoverWith.onVar (s : RecoverWith) (i : Nat) (e : VarEvent) : RecoverWith �
     match e with
     | .next v => (s, [.next v])
     -- While the input continues, the recovery stream's completion does not end the stream
-    | .done => (s, if s.input then [] else [.done])
-    | .fail => (s, [.fail])
+    | .done => ({ s with recovery := none }, if s.input then [] else [.done])
+    -- Its failure ends the operator
+    | .fail => ({ s with input := false, recovery := none }, [.fail])
   else (s, [])
 
 def RecoverWith.step (s : RecoverWith) (a : Action) : RecoverWith × List Out :=
@@ -348,11 +352,13 @@ theorem recoverWith_cancel (s : RecoverWith) (as : List Action) :
   runFrom_silent _ (fun s => s.live = false) (fun s a h => RecoverWith.step_cancelled s a h) _ _
     (by simp [RecoverWith.step, Vars.apply])
 
-/-- Once the input has ended, the sink gets exactly the recovery var's events: the input reaches
-the sink with nothing, and the recovery stream is never replaced. -/
+/-- Once the input has ended, it reaches the sink with nothing and never starts or replaces a
+recovery stream: the current one stays until it ends. -/
 theorem recoverWith_after_input (s : RecoverWith) (a : Action) (h : s.input = false) :
-    (s.step a).1.input = false ∧ (s.step a).1.recovery = s.recovery ∧
-    ((s.vars.apply a).1.map (·.1) = some 0 → (s.step a).2 = []) := by
+    (s.step a).1.input = false ∧
+    ((s.step a).1.recovery = s.recovery ∨ (s.step a).1.recovery = none) ∧
+    ((s.vars.apply a).1.map (·.1) = some 0 →
+      (s.step a).2 = [] ∧ (s.step a).1.recovery = s.recovery) := by
   unfold RecoverWith.step
   rcases hap : s.vars.apply a with ⟨_ | ⟨i, e⟩, vs⟩
   · by_cases hc : a = .cancel <;> simp [hc, h]
@@ -365,12 +371,49 @@ theorem recoverWith_after_input (s : RecoverWith) (a : Action) (h : s.input = fa
         · simp [h, hi]
     · simp [hl, h]
 
+/-- The operator completes only at a step after which the input and the current recovery stream have
+both ended, whichever ended first. -/
+theorem recoverWith_done (s : RecoverWith) (a : Action) (h : Out.done ∈ (s.step a).2) :
+    (s.step a).1.input = false ∧ (s.step a).1.recovery = none := by
+  unfold RecoverWith.step at h ⊢
+  rcases hap : s.vars.apply a with ⟨_ | ⟨i, e⟩, vs⟩ <;> simp only [hap] at h ⊢
+  · by_cases hc : a = .cancel <;> simp [hc] at h
+  · by_cases hl : s.live = true
+    · simp only [hl, ite_true, RecoverWith.onVar] at h ⊢
+      by_cases hi : i = 0
+      · by_cases hin : s.input = true
+        · simp only [hi, hin, ite_true] at h ⊢
+          cases e with
+          | next x =>
+            simp only [RecoverWith.onInput] at h
+            cases hm : mapped x <;> simp [hm, RecoverWith.recover] at h
+          | done =>
+            simp only [RecoverWith.onInput] at h ⊢
+            by_cases hr : s.recovery = none <;> simp_all
+          | fail => simp [RecoverWith.onInput, RecoverWith.recover] at h
+        · simp [hi, hin] at h
+      · simp only [hi, ite_false] at h ⊢
+        by_cases hr : s.recovery = some i
+        · cases e <;> by_cases hin : s.input = true <;> simp_all
+        · simp [hr] at h
+    · simp [hl] at h
+
 /-- The next input value switches back from the recovery stream, so the recovery var's change is
 dropped until the next recovery subscribes to it again. -/
 example : runRecoverWith [.set 0 0, .set 0 2, .set 1 11, .set 0 0] =
     [.next 1, .next 10, .next 2, .next 11] := by decide
 /-- An error `f` rejects reaches the sink, and the input stays subscribed. -/
 example : runRecoverWith [.set 0 3, .set 0 2] = [.next 1, .fail, .next 2] := by decide
+/-- Completion waits for the recovery stream of an operator error, in either order. -/
+example : runRecoverWith [.set 0 0, .stop 0, .set 1 11, .stop 1] =
+    [.next 1, .next 10, .next 11, .done] := by decide
+example : runRecoverWith [.set 0 0, .stop 1, .stop 0] = [.next 1, .next 10, .done] := by decide
+/-- A replaced recovery stream does not delay the completion. -/
+example : runRecoverWith [.set 0 0, .set 0 2, .stop 0] = [.next 1, .next 10, .next 2, .done] := by
+  decide
+/-- A failed recovery stream ends the operator: no input event follows. -/
+example : runRecoverWith [.set 0 0, .fail 1, .set 0 2, .stop 0] = [.next 1, .next 10, .fail] := by
+  decide
 /-- The var's own failure ends the input: the operator ends with the recovery var. -/
 example : runRecoverWith [.fail 0, .set 0 5, .stop 2] = [.next 1, .next 20, .done] := by decide
 

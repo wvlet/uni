@@ -101,7 +101,15 @@ def recoverWithCases : List String :=
     [.set 0 0, .stop 1, .set 0 2, .stop 0],
     [.set 0 0, .set 0 2, .set 1 11, .stop 1, .stop 0],
     [.set 0 0, .set 0 4, .set 1 11, .stop 1],
-    [.set 0 0, .set 0 3, .set 1 11, .stop 1]]
+    [.set 0 0, .set 0 3, .set 1 11, .stop 1],
+    -- The input ends while a recovery is open, and a recovery fails
+    [.set 0 0, .stop 0, .set 1 11, .stop 1],
+    [.set 0 0, .stop 0, .set 1 11, .fail 1],
+    [.set 0 0, .stop 0, .cancel, .set 1 11, .stop 1],
+    [.set 0 0, .stop 1, .stop 0],
+    [.set 0 0, .set 0 2, .stop 0],
+    [.set 0 0, .set 0 4, .stop 0],
+    [.set 0 0, .fail 1, .set 0 2, .stop 0]]
   let ss := ((scripts alphabet 2).filter valid) ++ longer
   ss.map fun as =>
     line "recoverWith" (renderScript renderAction as) (renderOuts (runRecoverWith as))

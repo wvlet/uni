@@ -48,3 +48,9 @@ To get there one operator at a time, step 2 adds an internal marker and changes 
   proves default mode is that conversion.
 - `recoverWith` is the one known behavior change (`RxR3Ops.lean`, `old_default_inconsistent`).
   RPC server streaming needs a terminal conversion before its `recoverWith`.
+- Amended 2026-12-01: `NestedStreamTracker` now acts on the mark: a `ResumableError` does not end a
+  nested stream, and a plain `OnError` does. An operator must therefore raise a `ResumableError`
+  whenever its stream goes on. `parFlatMap` does so when its function throws, and `recover`,
+  `recoverWith`, and `transformRx` do so when their function throws on a `ResumableError`. Known
+  limit: an input whose last event is a plain `OnError` (`timeout`, a `transformRx` function that
+  throws on an `OnFailure`) never ends `recoverWith`, as no end follows it.

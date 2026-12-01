@@ -107,7 +107,9 @@ val withFallback = primary.recoverWith {
 
 `recover` and `recoverWith` handle both an `OnError` (the stream goes on) and a
 failed end (`recover` emits its value, then completes; `recoverWith` continues
-as the recovery stream). Inside `flatMap`, a failed inner stream ends the
+as the recovery stream). After an `OnError`, `recoverWith` completes once both the
+stream and its current fallback have ended, so an asynchronous fallback delivers its
+value or failure. The stream's next value replaces a running fallback. Inside `flatMap`, a failed inner stream ends the
 `flatMap`; put `recover` on the inner stream to keep going.
 
 <UiGallery story="rx-errors/terminal" embed height="500px" />
