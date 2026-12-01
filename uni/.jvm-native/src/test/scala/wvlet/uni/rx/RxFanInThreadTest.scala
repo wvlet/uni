@@ -260,7 +260,13 @@ class RxFanInThreadTest extends UniTest:
       t.join(20000)
       p.b.put(3)
       p.a.put(4)
-      p.seen shouldBe Seq("1", "2", "error thrown", "3", "4")
+      // The error ends the failed slot of parFlatMap, as without contention
+      val fromFailed =
+        if name == "merge" then
+          Seq("3")
+        else
+          Nil
+      p.seen shouldBe Seq("1", "2", "error thrown") ++ fromFailed ++ Seq("4")
     }
 
     test(s"${name} keeps the delivering source when another's error makes the downstream throw") {
@@ -324,6 +330,34 @@ class RxFanInThreadTest extends UniTest:
       (emitted.get < 100) shouldBe true
     }
 
+    test(s"${name} reports an exception on a queued value before a queued failure") {
+      val entered = CountDownLatch(1)
+      val release = CountDownLatch(1)
+      val p       = Probe(
+        join,
+        {
+          case OnNext(1) =>
+            entered.countDown()
+            await(release)
+            RxResult.Continue
+          case OnNext(2) =>
+            throw IllegalStateException("thrown")
+          case ev =>
+            answer(ev)
+        }
+      )
+      val t = daemon(p.a.put(1))
+      await(entered) shouldBe true
+      val sender = daemon {
+        p.b.put(2)
+        p.b.add(OnFailure(IllegalStateException("bad")))
+      }
+      sender.join(10000)
+      release.countDown()
+      t.join(20000)
+      p.seen shouldBe Seq("1", "2", "error thrown", "failure bad")
+    }
+
     test(s"${name} never overlaps deliveries from several threads") {
       val n       = 2000
       val p       = Probe(join, answer)
@@ -378,6 +412,75 @@ class RxFanInThreadTest extends UniTest:
     release.countDown()
     t.join(20000)
     started.asScala.toSeq shouldBe Seq(1, 2)
+  }
+
+  test("a re-entrant event keeps its answer when a nested delivery drains it") {
+    val Seq(a, b, c, d) = Seq.fill(4)(RxQueue[Int]())
+    val entered         = CountDownLatch(1)
+    val release         = CountDownLatch(1)
+    val seen            = ConcurrentLinkedQueue[String]()
+    RxRunner().run(RxParallel.merge(Seq(a, b, c, d))) { ev =>
+      ev match
+        case OnNext(v) =>
+          seen.add(v.toString)
+        case _ =>
+          seen.add("end")
+      ev match
+        case OnNext(1) =>
+          entered.countDown()
+          await(release)
+          // Drains 4 of the other thread first, whose delivery sends 3 and drains 2
+          b.put(2)
+        case OnNext(4) =>
+          c.put(3)
+        case _ =>
+      answer(ev)
+    }
+    val t = daemon(a.put(1))
+    await(entered) shouldBe true
+    daemon(d.put(4)).join(10000)
+    release.countDown()
+    t.join(20000)
+    t.isAlive shouldBe false
+    Seq(b, c, d, a).zipWithIndex.foreach((q, i) => q.put(10 + i))
+    Seq(a, b, c, d).foreach(_.stop())
+    seen.asScala.toSeq shouldBe Seq("1", "4", "2", "3", "10", "11", "12", "13", "end")
+  }
+
+  test("parFlatMap drops every later event of a slot whose error is queued") {
+    val nested  = Map(1 -> RxQueue[Int](), 2 -> RxQueue[Int]())
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val seen    = ConcurrentLinkedQueue[String]()
+    RxRunner().run(Rx.fromSeq(Seq(1, 2)).parFlatMap(2)(nested)) { ev =>
+      seen.add(
+        ev match
+          case OnNext(v) =>
+            v.toString
+          case OnError(e) =>
+            e.getMessage
+          case _: OnEnd =>
+            "end"
+      )
+      if ev == OnNext(1) then
+        entered.countDown()
+        await(release)
+      answer(ev)
+    }
+    val t = daemon(nested(1).put(1))
+    await(entered) shouldBe true
+    val sender = daemon {
+      nested(2).add(OnError(IllegalStateException("first")))
+      nested(2).add(OnError(IllegalStateException("second")))
+      nested(2).add(OnFailure(IllegalStateException("third")))
+    }
+    sender.join(10000)
+    sender.isAlive shouldBe false
+    release.countDown()
+    t.join(20000)
+    nested(1).put(2)
+    nested(1).stop()
+    seen.asScala.toSeq shouldBe Seq("1", "first", "2", "end")
   }
 
   test("parFlatMap hands on the permit after a queued error") {
