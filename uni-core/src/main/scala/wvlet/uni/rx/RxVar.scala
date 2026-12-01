@@ -13,9 +13,8 @@
  */
 package wvlet.uni.rx
 
-import scala.collection.mutable.ArrayBuffer
+import scala.collection.mutable
 import scala.language.higherKinds
-import scala.util.control.NonFatal
 import scala.util.{Failure, Success, Try}
 
 /**
@@ -28,9 +27,22 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
 
   private def currentValue: A = cell.value.asInstanceOf[A]
 
-  override def toString: String                            = s"RxVar(${currentValue})"
-  override def parents: Seq[Rx[?]]                         = Seq.empty
-  private val subscribers: ArrayBuffer[RxState.Subscriber] = ArrayBuffer.empty
+  override def toString: String    = s"RxVar(${currentValue})"
+  override def parents: Seq[Rx[?]] = Seq.empty
+
+  // The lock guards the fields below and writes of `cell`. Subscribers are called outside it, as
+  // they may reach into other variables. Not `this`, which a subclass may lock while it writes
+  private def lock: AnyRef = node
+
+  private var subscribers = Vector.empty[RxState.Subscriber]
+  // The event that ended this variable, if it is replayed to a later subscriber
+  @volatile
+  private var replayedEnd: RxEvent = null
+
+  // The thread that is delivering to the subscribers, or null
+  private var owner: Thread = null
+  // Deliveries that other threads left to the owner. Null until the first one
+  private var waiting: mutable.Queue[RxState.Delivery] = null
 
   override def toOption[X, A1 >: A](implicit ev: A1 <:< Option[X]): RxOptionVar[X] =
     new RxOptionVar(this.asInstanceOf[RxVar[Option[X]]])
@@ -52,35 +64,54 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
           case _ =>
     foreachEvent(s)
 
-  /**
-    * The event that ended this variable, replayed to a subscriber that attaches afterwards, or
-    * null. Read under the lock, so a subclass sets it in the same locked step that propagates it.
-    */
-  protected def terminalEvent: RxEvent = null
-
   override def foreachEvent[U](effect: RxEvent => U): Cancelable =
-    // Register the subscriber and send it the current state in one locked step, as propagateEvent
-    // sends under the same lock: an update in between would otherwise reach it twice
     RxState.checkRead(node)
     val subscriber = RxState.Subscriber(effect)
-    synchronized {
-      subscribers += subscriber
-      val c = cell
-      subscriber.lastCell = c
+    subscriber.starting = Thread.currentThread()
+    // Register and read the state in one locked step, so an update or an end is either part of
+    // that state or sent afterwards
+    var end: RxEvent    = null
+    val c: RxState.Cell = lock.synchronized {
+      subscribers = subscribers :+ subscriber
+      subscriber.lastCell = cell
+      end = replayedEnd
+      cell
+    }
+    // Send the state on this thread, even if another one owns the deliveries: callers expect it
+    // when this returns
+    try
       effect(c.event)
-      val t = terminalEvent
-      if t != null then
-        effect(t)
+      if end != null then
+        effect(end)
+    finally
+      started(subscriber)
+    Cancelable(() => unsubscribe(subscriber))
+
+  private def unsubscribe(s: RxState.Subscriber): Unit =
+    // Mark it first, so a delivery in progress skips it
+    s.cancelled = true
+    lock.synchronized {
+      subscribers = subscribers.filterNot(_ eq s)
     }
-    Cancelable { () =>
-      // Mark it first, so a delivery in progress skips it
-      subscriber.cancelled = true
-      // #3109 Avoid concurrent modification of the subscriber list
-      synchronized {
-        // Unsubscribe if cancelled
-        subscribers -= subscriber
-      }
+
+  // Let other threads deliver to the subscriber, and send what they skipped
+  private def started(s: RxState.Subscriber): Unit =
+    var d: RxState.Delivery = null
+    var run                 = Run.Left
+    lock.synchronized {
+      s.starting = null
+      if (s.lastCell ne cell) || s.missedEnd != null then
+        d = RxState.Delivery(cell, s.missedEnd, Vector(s), catchUp = true)
+        run = claim(d)
     }
+    if d != null then
+      try
+        RxState.delivering(perform(d, run))
+      catch
+        case e: Throwable =>
+          // The caller gets no Cancelable to unsubscribe with
+          unsubscribe(s)
+          throw e
 
   /**
     * Updates the variable and trigger the recalculation of the subscribers currentValue =>
@@ -91,15 +122,7 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
     RxState.checkWrite()
     val newValue = updater(currentValue)
     if force || currentValue != newValue then
-      val c = RxState.Cell(newValue)
-      cell = c
-      node.written()
-      RxState.delivering {
-        if node.computedSubscribers.isEmpty then
-          propagateEvent(c.event, c)
-        else
-          RxState.flush(node, force)
-      }
+      publish(hasValue = true, newValue, force = force)
 
   /**
     * Stop updating this variable and send an `OnCompletion` event to the downstream subscribers.
@@ -113,23 +136,164 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
 
   private def end(e: RxEvent): Unit =
     RxState.checkWrite()
-    RxState.delivering(node.propagateEnd(e))
+    publish(end = e)
 
-  private def propagateEvent(e: RxEvent, c: RxState.Cell): Unit =
-    // Wrap with a synchrnoized block to avoid concurrent modification of subscribers
-    synchronized {
-      // Iterate over a snapshot as a subscriber may unsubscribe while handling the event,
-      // e.g., take(n) cancels its subscription right after the nth value. A subscriber that an
-      // earlier one cancelled is skipped: flatMap over the same variable cancels its nested stream
-      // before this delivery reaches it
-      val currentSubscribers = subscribers.toList
-      currentSubscribers.foreach { s =>
-        if !s.cancelled then
-          if c != null then
-            s.lastCell = c
-          s.send(e)
-      }
+  /**
+    * Store a value, an end, or both in one locked step, and deliver them outside the lock
+    *
+    * @param replayEnd
+    *   send the end also to subscribers that attach afterwards
+    */
+  private[rx] def publish(
+      hasValue: Boolean = false,
+      value: A = null.asInstanceOf[A],
+      end: RxEvent = null,
+      force: Boolean = false,
+      replayEnd: Boolean = false
+  ): Unit =
+    var d: RxState.Delivery = null
+    var run                 = Run.Left
+    lock.synchronized {
+      var c: RxState.Cell = null
+      if hasValue then
+        c = cell.next(value, force)
+        cell = c
+        // In the same step, so the epoch has advanced before this write can be delivered
+        node.written()
+      if replayEnd then
+        replayedEnd = end
+      val computed = node.computedSubscribers
+      if subscribers.nonEmpty || computed.nonEmpty then
+        d = RxState.Delivery(c, end, subscribers, computed)
+        run = claim(d)
     }
+    if d != null then
+      RxState.delivering(perform(d, run))
+
+  /** Who runs a delivery. Call under the lock */
+  private def claim(d: RxState.Delivery): Run =
+    val me = Thread.currentThread()
+    if owner eq me then
+      Run.Nested
+    else if d.targets.isEmpty then
+      // Only computed values are affected. They serialize their own deliveries
+      Run.Nested
+    else if owner == null then
+      owner = me
+      Run.Outermost
+    else
+      if waiting == null then
+        waiting = mutable.Queue.empty
+      // Only the latest of the waiting writes is sent, so a slow subscriber doesn't pile them up
+      if waiting.nonEmpty && d.replaces(waiting.last) then
+        val last = waiting.size - 1
+        waiting(last) = d
+      else
+        waiting.enqueue(d)
+      Run.Left
+
+  // Call outside the lock
+  private def perform(d: RxState.Delivery, run: Run): Unit =
+    run match
+      case Run.Left   =>
+      case Run.Nested =>
+        send(d, late = d.catchUp)
+      case Run.Outermost =>
+        try send(d, late = d.catchUp)
+        finally drainAndRelease()
+
+  // One lock covers the empty check and the release, so no delivery gets in between
+  private def nextOrRelease(): RxState.Delivery = lock.synchronized {
+    if waiting == null || waiting.isEmpty then
+      owner = null
+      null
+    else
+      waiting.dequeue()
+  }
+
+  private def drainAndRelease(): Unit =
+    var fatal: Throwable = null
+    var next             = nextOrRelease()
+    while next != null do
+      try
+        send(next, late = true)
+      catch
+        case e: Throwable =>
+          // Release the ownership first, so that other threads can still deliver
+          if fatal == null then
+            fatal = e
+          else if fatal ne e then
+            fatal.addSuppressed(e)
+      next = nextOrRelease()
+    if fatal != null then
+      throw fatal
+
+  /**
+    * @param late
+    *   the value may have been replaced, or the subscribers may have received it, since it was
+    *   written: send the current value to those that don't have it
+    */
+  private def send(d: RxState.Delivery, late: Boolean): Unit =
+    if d.cell != null then
+      if d.catchUp || node.computedSubscribers.isEmpty then
+        val e = d.cell.event
+        d.targets
+          .foreach { s =>
+            if late then
+              sendCurrent(s)
+            else if canReceive(s, null) then
+              s.lastCell = d.cell
+              s.send(e)
+          }
+      else
+        RxState.flush(node, d.targets)(sendCurrent)
+    if d.end != null then
+      // The targets are a snapshot, as a subscriber may unsubscribe while handling the event, e.g.,
+      // take(n) cancels its subscription right after the nth value. A subscriber that an earlier
+      // one cancelled is skipped: flatMap over the same variable cancels its nested stream before
+      // this delivery reaches it
+      d.targets
+        .foreach { s =>
+          if canReceive(s, d.end) then
+            // The subscription started after this delivery skipped it for the value. The end must
+            // not overtake the value
+            if s.behind then
+              sendCurrent(s)
+            // The value may have made it cancel its subscription
+            if !s.cancelled then
+              s.send(d.end)
+        }
+      d.computed.foreach(_.end(node, d.end))
+
+  end send
+
+  private def sendCurrent(s: RxState.Subscriber): Unit =
+    if canReceive(s, null) then
+      val c    = cell
+      val last = s.lastCell
+      s.behind = false
+      s.lastCell = c
+      if c.isNewsAfter(last) then
+        s.send(c.event)
+
+  /**
+    * False if the subscriber is cancelled, or another thread is still sending it the state. That
+    * thread then sends the rest, including `end`.
+    */
+  private def canReceive(s: RxState.Subscriber, end: RxEvent): Boolean =
+    def ready(t: Thread): Boolean = t == null || (t eq Thread.currentThread())
+    !s.cancelled && (
+      ready(s.starting) ||
+        lock.synchronized {
+          val r = s.starting == null
+          if !r then
+            if end == null then
+              s.behind = true
+            else
+              s.missedEnd = end
+          r
+        }
+    )
 
   /**
     * End this variable with a failure: subscribers receive `OnFailure(e)`.
@@ -139,24 +303,7 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
   private[rx] override val node: RxState.RootNode =
     new RxState.RootNode:
       override def current: RxState.Cell = cell
-      override def terminal: RxEvent     = terminalEvent
-
-      override def ownSubscribers: Seq[RxState.Subscriber] = RxVar.this.synchronized {
-        subscribers.toList
-      }
-
-      override def deliver(s: RxState.Subscriber, forced: Boolean): Unit = RxVar.this.synchronized {
-        val c    = cell
-        val last = s.lastCell
-        if !s.cancelled && (c ne last) then
-          s.lastCell = c
-          if forced || !c.sameOutcome(last) then
-            s.send(c.event)
-      }
-
-      override def propagateEnd(e: RxEvent): Unit =
-        propagateEvent(e, null)
-        computedSubscribers.foreach(_.end(this, e))
+      override def terminal: RxEvent     = replayedEnd
 
 end RxVar
 
@@ -166,21 +313,22 @@ end RxVar
   * still receives that terminal event, so a future that fails before anyone subscribes is not lost.
   */
 private[rx] class FutureVar[A] extends RxVar[Option[A]](None):
-  // Guarded by this
-  private var terminal: RxEvent = null
-
-  override protected def terminalEvent: RxEvent = terminal
-
-  def complete(result: Try[A]): Unit = synchronized {
+  def complete(result: Try[A]): Unit =
+    RxState.checkWrite()
     result match
       case Success(x) =>
-        set(Some(x))
-        terminal = OnCompletion
-        stop()
+        publish(hasValue = true, Some(x), end = OnCompletion, replayEnd = true)
       case Failure(e) =>
-        terminal = OnFailure(e)
-        setException(e)
-  }
+        publish(end = OnFailure(e), replayEnd = true)
+
+/** Who runs a delivery of a variable */
+private enum Run:
+  // The thread that is delivering, after its current delivery
+  case Left
+  // This thread, in a delivery it already runs or one that needs no owner
+  case Nested
+  // This thread, which became the owner
+  case Outermost
 
 trait RxVarOps[A]:
   def get: A
