@@ -709,6 +709,66 @@ class RxJoinThreadTest extends UniTest:
       p.seen shouldBe Seq("failure bad")
     }
 
+    test(s"${name} reports a nested exception that a waiting failure overtook") {
+      val probe   = AtomicReference[RawProbe](null)
+      val entered = CountDownLatch(1)
+      val release = CountDownLatch(1)
+      val nested  = AtomicReference[Option[RxResult]](None)
+      val p       = RawProbe(
+        op,
+        {
+          case OnNext((1, 10)) =>
+            // Another re-entrant event, whose handler throws while a failure waits
+            nested.set(Some(probe.get().b(OnError(bad))))
+            RxResult.Continue
+          case _: OnError =>
+            entered.countDown()
+            await(release)
+            throw IllegalStateException("thrown")
+          case ev =>
+            answer(ev)
+        }
+      )
+      probe.set(p)
+      p.gate.release()
+      p.b(OnNext(10))
+      val t = daemon(p.a(OnNext(1)): Unit)
+      await(entered) shouldBe true
+      aside(p.b(OnFailure(bad)): Unit)
+      release.countDown()
+      joined(t)
+      nested.get() shouldBe Some(RxResult.Stop)
+      p.seen shouldBe Seq("(1,10)", "failure bad")
+    }
+
+    test(s"${name} reports an exception after a nested event drained an end") {
+      val probe = AtomicReference[RawProbe](null)
+      val p     = RawProbe(
+        op,
+        {
+          case OnNext((1, 10)) =>
+            probe.get().a(OnNext(2))
+            throw IllegalStateException("thrown")
+          case ev =>
+            answer(ev)
+        }
+      )
+      probe.set(p)
+      val end =
+        if name == "zip" then
+          OnCompletion
+        else
+          OnFailure(bad)
+      p.whileDelivering(p.b(end): Unit)
+      Option(p.thrown.get()) shouldBe None
+      p.seen shouldBe (
+        if name == "zip" then
+          Seq("completion")
+        else
+          Seq("failure bad")
+      )
+    }
+
     test(s"${name} rethrows an owner's exception after releasing the ownership") {
       val p = RawProbe(
         op,

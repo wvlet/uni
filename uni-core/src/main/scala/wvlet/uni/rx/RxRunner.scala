@@ -1301,9 +1301,9 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
   /**
     * A base implementation for merging streams and generating tuples. The inputs may emit from
     * different threads: one thread at a time owns the delivery, and events of other threads wait in
-    * a queue that the owner drains. The owner takes an event and chooses what to send in one locked
-    * step, and sends it outside the lock before it takes the next one, so a newer combination never
-    * overtakes an older one. Unlike `FanIn`, a downstream `Stop` does not close this operator.
+    * a queue that the owner drains. The owner chooses what to send for an event under the lock, and
+    * sends it outside the lock before it takes the next one, so a newer combination never overtakes
+    * an older one. Unlike `FanIn`, a downstream `Stop` does not close this operator.
     *
     * @param input
     * @tparam A
@@ -1327,6 +1327,9 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     private var cancelled = false
     // A cancel dropped an event. Sending later ones would leave a gap, so they are dropped, too
     private var closed = false
+    // An event of another thread ended or closed this operator, or a failure of one waits. A source
+    // can't report an exception of the downstream from then on
+    private var overtaken = false
 
     // Called under the lock
     protected def nextValue: Option[Seq[Any]]
@@ -1348,7 +1351,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
         val subscriptions = synchronized {
           cancelled = true
           if queue.nonEmpty then
-            closed = true
+            close()
             queue.clear()
           c.toList
         }
@@ -1374,7 +1377,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
           val mine = outermost || (owner eq me)
           if cancelled && !mine then
             // Nothing may wait after a cancel
-            closed = true
+            close()
           else
             accepted = true
             if index >= 0 then
@@ -1388,6 +1391,8 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
               queued.reentrant = mine
               queue.enqueue(queued)
               failing = ev.isInstanceOf[OnFailure]
+              if failing && !mine then
+                overtaken = true
       }
       val r =
         if !accepted then
@@ -1395,9 +1400,9 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
         else if outermost then
           sendAndRelease(chosen)
         else if chosen != null then
-          send(chosen)
+          unlessOvertaken(send(chosen))
         else if queued.reentrant then
-          drainUpTo(queued)
+          unlessOvertaken(drainUpTo(queued))
         else if ev.isInstanceOf[OnFailure] then
           RxResult.Stop
         else
@@ -1462,7 +1467,19 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
         completed = true
       done
 
-    private def isRefusing: Boolean = synchronized(completed || closed)
+    // Called under the lock
+    private def close(): Unit =
+      closed = true
+      overtaken = true
+
+    // Report an exception of the downstream here, if the source can't do it any more
+    private def unlessOvertaken(body: => RxResult): RxResult =
+      try
+        body
+      catch
+        case NonFatal(e) if synchronized(overtaken) =>
+          RxRunner.reportUnhandled(e)
+          RxResult.Stop
 
     // Send what the owner chose, outside the lock
     private def sendChosen(chosen: JoinOutput): RxResult =
@@ -1497,7 +1514,6 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     private def sendAndRelease(chosen: JoinOutput): RxResult =
       var r: RxResult       = RxResult.Stop
       var thrown: Throwable = null
-      var refusing          = false
       var released          = false
       try
         r = sendChosen(chosen)
@@ -1514,24 +1530,27 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
       catch
         case e: Throwable =>
           thrown = e
-          refusing = isRefusing
       if !released then
-        drainAndRelease()
-      thrown match
-        case null =>
-          r
-        case NonFatal(e) if !refusing && isRefusing =>
-          // An event of another thread ended this operator, so the source can't report it any more
-          RxRunner.reportUnhandled(e)
-          RxResult.Stop
-        case e =>
-          throw e
+        try
+          drainAndRelease()
+        catch
+          case e: Throwable =>
+            if thrown != null && (thrown ne e) then
+              e.addSuppressed(thrown)
+            throw e
+      if thrown == null then
+        r
+      else
+        unlessOvertaken(throw thrown)
 
     end sendAndRelease
 
     // Process an event that the owner took from the queue
     override protected def sendOwn(q: JoinQueued): RxResult =
       val chosen = synchronized {
+        // A cancel may have come after the event was taken
+        if cancelled && !q.reentrant then
+          close()
         if completed || closed then
           null
         else
@@ -1560,10 +1579,12 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
             if r.toContinue && synchronized(complete()) then
               r = effect(OnCompletion)
       }
-      if !r.toContinue && q.index >= 0 && !q.ev.isInstanceOf[OnEnd] then
-        synchronized {
+      synchronized {
+        if completed then
+          overtaken = true
+        else if !r.toContinue && q.index >= 0 && !q.ev.isInstanceOf[OnEnd] then
           stopOwed(q.index) = true
-        }
+      }
 
     // This code is a bit ad-hoc because there is no way to produce tuples from Seq[X]
     private def toTuple(values: Seq[Any]): A =

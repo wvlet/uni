@@ -21,7 +21,7 @@
 Lane: Standard. Concurrent behavior changes, and the direction has not been approved.
 
 - **One owner delivers.** The first thread to arrive owns the operator. Other threads leave their input event in a queue and return; the owner drains it before its own call returns. Waiting values are never merged, so `join` still sends every combination.
-- **The queue holds input events, not combinations.** The owner takes the next event, updates the values and buffers, and chooses the output in one locked step, then delivers it outside the lock before it takes the next one. Only the owner chooses, so the choice order is the delivery order.
+- **The queue holds input events, not combinations.** The owner takes the next event, updates the values and buffers and chooses the output under the lock, then delivers it outside the lock before it takes the next one. Only the owner chooses, so the choice order is the delivery order.
   - This differs from the launch prompt's "choose the combination and queue it in one locked step". Choosing on arrival would decide a completion, and whether an error hides a pair, before the downstream answered the events still queued. The rule's purpose holds: a combination is never chosen outside the lock, and never delivered after a newer one.
   - A failure closes the operator when it is accepted, so inputs stop queueing behind it. It is delivered after the events queued before it.
   - The check that runs after all inputs are subscribed goes through the same queue, as an event of no input.
