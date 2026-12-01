@@ -18,7 +18,12 @@ package wvlet.uni.rx
   */
 sealed trait RxEvent
 
-case class OnNext(v: Any)        extends RxEvent
+case class OnNext(v: Any) extends RxEvent
+
+/**
+  * An error that the stream continues past, such as a throwing `map` function. It never ends a
+  * stream: an [[OnEnd]] does.
+  */
 case class OnError(e: Throwable) extends RxEvent
 
 /**
@@ -49,63 +54,3 @@ case class OnFailure(e: Throwable) extends OnEnd
   * the stream's end, `OnFailure(e)`, so a handler never sees an [[OnError]].
   */
 type RxRunEvent = OnNext | OnEnd
-
-/**
-  * An error raised by an operator's function (a throwing `map`, `filter`, or `flatMap` function)
-  * while its source keeps running. A source that ends with an error (`RxVar.setException`, a failed
-  * `Rx.future`, `Rx.exception`) reports a plain [[OnError]] instead.
-  *
-  * Internal: it is an [[OnError]], so `case OnError(e)` matches it and it equals `OnError(e)`, and
-  * every operator treats it as one. The public entry points of [[RxRunner]] deliver it as a plain
-  * `OnError`. It lets operators move one at a time to R3-style events, where `OnError` never ends a
-  * stream and a stream ends only with `OnCompletion` or `OnFailure` (see
-  * `adr/2026-11-21-rx-resumable-error.md`).
-  */
-private[rx] final class ResumableError(e: Throwable) extends OnError(e):
-  override def toString: String = s"ResumableError(${e})"
-
-private[rx] object ResumableError:
-  def apply(e: Throwable): ResumableError = new ResumableError(e)
-
-  def unapply(ev: RxEvent): Option[Throwable] =
-    ev match
-      case r: ResumableError =>
-        Some(r.e)
-      case _ =>
-        None
-
-  /**
-    * The same kind of error as `cause`, for `e`: an error raised while handling a resumable error
-    * is resumable too.
-    */
-  def like(cause: RxEvent, e: Throwable): OnError =
-    cause match
-      case _: ResumableError =>
-        ResumableError(e)
-      case _ =>
-        OnError(e)
-
-  /**
-    * The event as the public sinks see it: a resumable error is a plain [[OnError]].
-    */
-  def toPublic(ev: RxEvent): RxEvent =
-    ev match
-      case r: ResumableError =>
-        OnError(r.e)
-      case other =>
-        other
-
-  /**
-    * The event as `RxRunner.run` and `runOnce` deliver it: they stop at the first error, so it is
-    * the stream's end, `OnFailure(e)` (R3's `OnErrorResumeAsFailure`).
-    */
-  def toTerminal(ev: RxEvent): RxRunEvent =
-    ev match
-      case n: OnNext =>
-        n
-      case end: OnEnd =>
-        end
-      case OnError(e) =>
-        OnFailure(e)
-
-end ResumableError

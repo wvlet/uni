@@ -4,21 +4,21 @@ import wvlet.uni.test.UniTest
 import wvlet.uni.test.empty
 import wvlet.uni.test.defined
 
+import java.time.Instant
 import java.util.UUID // For serialization test
 
 class UUIDv7Test extends UniTest:
 
   test("UUIDv7.newUUIDv7() should generate valid UUIDv7") {
-    val uuid = UUIDv7.newUUIDv7()
+    // The clock that the generator reads
+    val before = Instant.now().toEpochMilli
+    val uuid   = UUIDv7.newUUIDv7()
+    val after  = Instant.now().toEpochMilli
     uuid.version shouldBe 7
     uuid.variant shouldBe 2 // RFC 4122 variant
 
-    val now      = System.currentTimeMillis()
-    val uuidTime = uuid.timestamp
-
-    // Allow for a small clock skew between generation and check
-    assert((now - uuidTime) < 50L, "Timestamp should be recent (within 50ms)")
-    assert(uuidTime > 0L, "Timestamp should be positive")
+    (uuid.timestamp >= before) shouldBe true
+    (uuid.timestamp <= after) shouldBe true
   }
 
   test("UUIDv7.newUUIDv7(timestamp) should generate UUIDv7 with specific timestamp") {

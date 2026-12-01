@@ -85,6 +85,10 @@ To get there one operator at a time, step 2 adds an internal marker and changes 
   child runner that knows the sources subscribed before the first event. `Rx.fromSeq` stops its
   loop the same way. `RxBlockingQueue` wakes the
   cancelled reader without adding an event to the queue, which another reader could take.
+- Amended 2026-12-01 (`plans/2026-12-01-rx-resumable-error-removal.md`): `ResumableError` is
+  removed, as no `OnError` ends a stream and nothing read the mark. Operators raise a plain
+  `OnError`. `run` and `runOnce` still turn an `OnError` into `OnFailure`. The parts of this ADR
+  about the mark are history.
 - `RxSource.cancelNext` of other sources adds an `OnError` only to wake a blocked reader, after the
   subscription was cancelled, and once per subscription. Remaining limits:
   - If a handler blocks, a failure from another thread waits until it returns, as in `merge`. Sending
