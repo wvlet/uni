@@ -163,19 +163,24 @@ theorem take_passes_resume :
 
 /-! ## recoverWith -/
 
-/-- `rx.recoverWith { case _ => g }`. A `resume` runs the recovery stream, then the input
-continues (its next value replaces the recovery); a `failed` ended the input, so the stream
-becomes the recovery stream. A failing recovery ends the stream. -/
-def recoverWith (g : List REvent) : List REvent → List REvent
-  | [] => []
-  | .next v :: s => .next v :: recoverWith g s
-  | .resume :: s =>
+/-- `rx.recoverWith { case _ => g }`. `o` says whether the current recovery stream is still running.
+A `resume` runs the recovery stream, then the input continues (its next value replaces the
+recovery); the stream completes when the input and the current recovery stream have both completed.
+A `failed` ended the input, so the stream becomes the recovery stream. A failing recovery ends the
+stream. -/
+def recoverWithGo (g : List REvent) : Bool → List REvent → List REvent
+  | _, [] => []
+  | _, .next v :: s => .next v :: recoverWithGo g false s
+  | _, .resume :: s =>
     values g ++
       match ending g with
       | some .failed => [.failed]
-      | _ => recoverWith g s
-  | .done :: _ => [.done]
-  | .failed :: _ => observe g
+      | some .done => recoverWithGo g false s
+      | _ => recoverWithGo g true s
+  | o, .done :: _ => if o then [] else [.done]
+  | _, .failed :: _ => observe g
+
+def recoverWith (g : List REvent) (s : List REvent) : List REvent := recoverWithGo g false s
 
 /-- Today's default-mode `recoverWith` (`2026-10-14-rx-completion-semantics.md`, amended
 2026-11-20): any recovered error ends the input, and the stream ends with the recovery stream. -/
@@ -188,9 +193,14 @@ def oldRecoverWith (g : List Rx.Event) : List Rx.Event → List Rx.Event
 /-- A recovered terminal failure: the stream becomes the recovery stream, as today. -/
 theorem recoverWith_failed (g : List REvent) (vs : List Int) (rest : List REvent) :
     recoverWith g (nexts vs ++ .failed :: rest) = nexts vs ++ observe g := by
+  unfold recoverWith
   induction vs with
   | nil => rfl
-  | cons v vs ih => simp_all [nexts, recoverWith]
+  | cons v vs ih => simp_all [nexts, recoverWithGo]
+
+/-- The input's completion waits for a live recovery stream, so its later values are not cut off. -/
+theorem recoverWith_waits_for_recovery :
+    recoverWith [.next 0] [.next 1, .resume, .done] = [.next 1, .next 0] := rfl
 
 /-- A recovered operator error: the recovery runs and the input continues to its own end. -/
 theorem recoverWith_resume :

@@ -350,13 +350,13 @@ class RxRunner extends LogSupport:
                 case Failure(e) =>
                   tracker.dropNested()
                   effect(ResumableError(e))
-            case OnError(e) =>
+            case ev @ OnError(e) =>
               Try(tryFunc(Failure(e))) match
                 case Success(rxb) =>
                   // The input continues past an error, so it does not complete here
                   evalRx(rxb)
-                case Failure(e) =>
-                  effect(OnError(e))
+                case Failure(e2) =>
+                  effect(ResumableError.like(ev, e2))
             case OnFailure(e) =>
               Try(tryFunc(Failure(e))) match
                 case Success(rxb) =>
@@ -783,8 +783,8 @@ class RxRunner extends LogSupport:
                     // Recovery succeeded: pass on the downstream's answer, which is Stop when an
                     // operator after recover failed on the recovered value
                     result
-                  case Failure(e) =>
-                    effect(OnError(e))
+                  case Failure(e2) =>
+                    effect(ResumableError.like(ev, e2))
               case OnFailure(e) if f.isDefinedAt(e) =>
                 // The stream ended with a failure: emit the recovered value, then complete unless
                 // the downstream stopped
@@ -821,15 +821,84 @@ class RxRunner extends LogSupport:
               effect(OnCompletion)
         }
       case RecoverWithOp(in, f) =>
-        var toContinue: RxResult = RxResult.Continue
-        var c1                   = Cancelable.empty
-        // Assigned after subscribing, and read by a recovery that may run on another thread
+        // Both are read by a recovery stream, which may run on another thread. c2 is assigned after
+        // subscribing
         @volatile
-        var c2 = Cancelable.empty
-        // Set when an OnFailure ended the input: the operator ends with the recovery
-        // stream. A recovered OnError keeps the input running, and its next value replaces the
-        // recovery stream.
+        var c1 = Cancelable.empty
+        @volatile
+        var c2      = Cancelable.empty
+        val tracker = NestedStreamTracker()
+        // Set when the input has ended, or when a failed recovery stream ended the operator: later
+        // input events are not followed
         val inputEnded = AtomicBoolean(false)
+        // Set when the operator has ended: no event follows its end
+        val ended = AtomicBoolean(false)
+
+        def emit(ev: RxEvent): RxResult =
+          ev match
+            case _ if ended.get() =>
+              RxResult.Stop
+            case end: OnEnd =>
+              if ended.compareAndSet(false, true) then
+                effect(end)
+              else
+                RxResult.Stop
+            case other =>
+              effect(other)
+
+        def dropRecovery(): Unit =
+          // Drop it before cancelling: a cancel may make the recovery stream fail or complete, which
+          // must not end the operator
+          tracker.dropNested()
+          c1.cancel
+          c1 = Cancelable.empty
+
+        def endInput(): Unit =
+          inputEnded.set(true)
+          c2.cancel
+
+        // Recover from an OnError. The input continues past it, so the operator completes once both
+        // the input and this recovery stream have ended, and the next input value replaces the
+        // recovery stream.
+        def recoverError(recoverySource: RxOps[?]): RxResult =
+          var toContinue: RxResult = RxResult.Continue
+          val current              = tracker.startNested()
+          c1 =
+            run(recoverySource) {
+              case ev @ OnNext(_) =>
+                toContinue = emit(ev)
+                toContinue
+              case OnCompletion =>
+                if tracker.endNested(current) then
+                  toContinue = emit(OnCompletion)
+                toContinue
+              case ev @ OnError(_) =>
+                toContinue = tracker.nestedError(current, ev, emit)
+                toContinue
+              case ev @ OnFailure(_) =>
+                // A failed recovery stream ends the operator, unless it was replaced
+                if tracker.isCurrent(current) then
+                  endInput()
+                  toContinue = emit(ev)
+                  toContinue
+                else
+                  RxResult.Stop
+            }
+          toContinue
+        end recoverError
+
+        // Recover from an OnFailure, which ended the input: the stream continues as the recovery
+        // stream
+        def recoverFailure(recoverySource: RxOps[?]): RxResult =
+          var toContinue: RxResult = RxResult.Continue
+          endInput()
+          c1 =
+            run(recoverySource) { ev =>
+              toContinue = emit(ev)
+              toContinue
+            }
+          toContinue
+
         c2 =
           run(in) { ev =>
             if inputEnded.get() then
@@ -837,48 +906,35 @@ class RxRunner extends LogSupport:
             else
               ev match
                 case OnError(e) if f.isDefinedAt(e) =>
-                  c1.cancel
-                  c1 = Cancelable.empty
+                  dropRecovery()
                   Try(f(e)) match
                     case Success(recoverySource) =>
-                      c1 =
-                        run(recoverySource) {
-                          case OnCompletion =>
-                            // The input continues past this error, so the recovery stream's
-                            // completion does not end the stream
-                            RxResult.Continue
-                          case ev =>
-                            toContinue = effect(ev)
-                            toContinue
-                        }
-                      toContinue
-                    case Failure(e) =>
-                      effect(OnError(e))
+                      recoverError(recoverySource)
+                    case Failure(e2) =>
+                      emit(ResumableError.like(ev, e2))
                 case OnFailure(e) if f.isDefinedAt(e) =>
-                  // The input ended with a failure: the stream continues as the recovery stream
-                  c1.cancel
-                  c1 = Cancelable.empty
+                  dropRecovery()
                   Try(f(e)) match
                     case Success(recoverySource) =>
-                      inputEnded.set(true)
-                      c2.cancel
-                      c1 =
-                        run(recoverySource) { ev =>
-                          toContinue = effect(ev)
-                          toContinue
-                        }
-                      toContinue
-                    case Failure(e) =>
-                      effect(OnFailure(e))
-                case ev @ OnNext(_) =>
+                      recoverFailure(recoverySource)
+                    case Failure(e2) =>
+                      emit(OnFailure(e2))
+                case OnFailure(_) =>
+                  // Not recovered, so the operator ends here, with any recovery stream
+                  dropRecovery()
+                  emit(ev)
+                case OnCompletion =>
+                  // Wait for the recovery stream of an earlier OnError
+                  inputEnded.set(true)
+                  tracker.completeInput(emit)
+                case OnNext(_) =>
                   // The input stays subscribed, and its next value replaces the recovery stream
-                  c1.cancel
-                  c1 = Cancelable.empty
-                  effect(ev)
-                case other =>
-                  effect(other)
+                  dropRecovery()
+                  emit(ev)
+                case OnError(_) =>
+                  emit(ev)
           }
-        // The input may fail while subscribing, before c2 is assigned
+        // The input may end while subscribing, before c2 is assigned
         if inputEnded.get() then
           c2.cancel
         Cancelable { () =>
@@ -1049,7 +1105,7 @@ class RxRunner extends LogSupport:
                 }
               )
             case Failure(e) =>
-              fanIn.error(slot, OnError(e), releasePermit, endSlot = true)
+              fanIn.error(slot, ResumableError(e), releasePermit, endSlot = true)
 
         fanIn
           .open()
@@ -1327,10 +1383,22 @@ class RxRunner extends LogSupport:
             }
             if failedEnd then
               effect(OnFailure(ex))
-            else
+            else if lastEvent.exists {
+                case Some(ResumableError(_)) =>
+                  false
+                case Some(OnError(_)) =>
+                  true
+                case _ =>
+                  false
+              }
+            then
+              // A plain OnError can be the last event of its source
               effect(OnError(ex))
+            else
+              effect(ResumableError(ex))
           else
             RxResult.Continue
+        end if
       end processEvents
 
       for i <- 0 until size do
@@ -1674,10 +1742,18 @@ class RxRunner extends LogSupport:
     }
 
     /**
-      * Mark the nested stream `current` as terminated; true if the input has already completed
+      * True unless the nested stream `current` was replaced or dropped
+      */
+    def isCurrent(current: Int): Boolean = synchronized {
+      current == generation
+    }
+
+    /**
+      * Mark the nested stream `current` as terminated; true if the input has already completed and
+      * the nested stream had not ended before
       */
     def endNested(current: Int): Boolean = synchronized {
-      if current == generation then
+      if current == generation && nestedActive then
         nestedActive = false
         inputDone
       else
@@ -1685,18 +1761,24 @@ class RxRunner extends LogSupport:
     }
 
     /**
-      * An error also terminates the nested stream (e.g., a failed Rx.future reports no
-      * OnCompletion). If the downstream recovered from it, complete here when the input has already
-      * completed. The error is delivered before the nested stream is marked as ended, so an input
-      * completing on another thread waits instead of overtaking the error or the recovered value.
+      * Deliver an error of the nested stream. A `ResumableError` (an operator's function threw)
+      * never ends the stream, which may still have values to come. Any other error terminates it: a
+      * plain `OnError` can be the last event of a stream (e.g., a timeout). If the downstream
+      * recovered from it, complete here when the input has already completed. The error is
+      * delivered before the nested stream is marked as ended, so an input completing on another
+      * thread waits instead of overtaking the error or the recovered value.
       */
     def nestedError(current: Int, ev: RxEvent, effect: RxEvent => RxResult): RxResult =
       val result = effect(ev)
-      val done   = endNested(current)
-      if done && result.toContinue then
-        effect(OnCompletion)
-      else
-        result
+      ev match
+        case ResumableError(_) =>
+          result
+        case _ =>
+          val done = endNested(current)
+          if done && result.toContinue then
+            effect(OnCompletion)
+          else
+            result
 
     /**
       * Mark the input as completed. Report the completion now unless the nested stream is still
