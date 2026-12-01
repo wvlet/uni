@@ -231,6 +231,74 @@ class OpfsTest extends UniTest:
     }
   }
 
+  test("reads never see a write in progress") {
+    withDir { d =>
+      val rounds = (1 to 20).map { i =>
+        val f     = s"${d}/f${i}"
+        val bytes = Array.ofDim[Byte](1024 * 1024)
+        Rx.zip(
+          Seq[Rx[Any]](
+            Opfs.writeBytes(f, bytes),
+            Opfs.exists(f),
+            Opfs.info(f).map(_.size),
+            Opfs
+              .readBytes(f)
+              .map(_.length)
+              .recover { case _: NoSuchFileException =>
+                -1
+              },
+            Opfs
+              .file(f)
+              .map(_.size.toInt)
+              .recover { case _: NoSuchFileException =>
+                -1
+              },
+            Opfs.appendBytes(f, bytes),
+            Opfs
+              .readBytes(f)
+              .map(_.length)
+              .recover { case _: NoSuchFileException =>
+                -1
+              },
+            Opfs
+              .readRange(f, 0, 1)
+              .map(_.length)
+              .recover { case _: NoSuchFileException =>
+                -1
+              }
+          )
+        )
+      }
+      Rx.zip(rounds)
+        .map { results =>
+          results.foreach { r =>
+            // 0 would be the empty file that a first write starts from
+            Seq(r(2), r(3), r(4), r(6), r(7)).contains(0) shouldBe false
+          }
+        }
+    }
+  }
+
+  test("list and info while a folder is deleted") {
+    withDir { d =>
+      val rounds = (1 to 10).map { i =>
+        val dir = s"${d}/r${i}"
+        for
+          _ <- Opfs.writeString(s"${dir}/a/b/c", "x")
+          _ <- Rx.zip(
+            Seq[Rx[Any]](
+              Opfs.deleteRecursively(s"${dir}/a"),
+              Opfs.list(dir, ListOptions().withRecursive(true)),
+              Opfs.info(s"${dir}/a/b/c"),
+              Opfs.exists(s"${dir}/a/b/c")
+            )
+          )
+        yield ()
+      }
+      Rx.zip(rounds).map(_.size shouldBe 10)
+    }
+  }
+
   // Parquet itself needs a bundler in browsers (it refers to Node.js built-ins), which this
   // project doesn't use, so this reads through the source alone
   test("read a byte source by slices, and fail once the file is rewritten") {

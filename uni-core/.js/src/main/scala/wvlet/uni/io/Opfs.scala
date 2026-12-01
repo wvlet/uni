@@ -36,8 +36,9 @@ import scala.util.Success
   * Paths start at the private root, so `a/b.txt` and `/a/b.txt` name the same file. Operations are
   * asynchronous, and run each time the returned [[Rx]] runs. Writes create missing parent folders.
   *
-  * Writes and deletes are ordered by Web Locks, so concurrent appends from several tabs and workers
-  * keep all data. Code that writes the same files without this object isn't covered.
+  * Web Locks order the operations: concurrent appends from several tabs and workers keep all data,
+  * and reading a file waits for a write of it in progress. Code that writes the same files without
+  * this object isn't covered.
   *
   * A failed write keeps the previous content, or leaves no file if there was none. If the page is
   * closed during the first write of a file, an empty file may remain. The browser may evict files
@@ -46,7 +47,7 @@ import scala.util.Success
 object Opfs:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
 
-  /** Writes hold this lock shared; deletes hold it alone, so folders don't vanish under a write */
+  /** Reads and writes share this lock; deletes hold it alone, so nothing vanishes under them */
   private val TreeLock = "wvlet.uni.io.opfs"
 
   /** True if this browser context can read and write the origin private file system */
@@ -65,7 +66,7 @@ object Opfs:
 
   /** Reads the whole file. Fails with [[NoSuchFileException]] if it doesn't exist. */
   def readBytes(path: IOPath): Rx[Array[Byte]] =
-    run(path) { p =>
+    runReading(path) { p =>
       openFile(p).flatMap(f => bytesOf(f))
     }
 
@@ -73,7 +74,7 @@ object Opfs:
 
   /** Reads `length` bytes starting at `offset` (fewer at the end of the file) */
   def readRange(path: IOPath, offset: Long, length: Long): Rx[Array[Byte]] =
-    run(path) { p =>
+    runReading(path) { p =>
       if offset < 0 || length < 0 then
         throw IllegalArgumentException(s"Invalid range: offset=${offset}, length=${length}")
       openFile(p).flatMap { f =>
@@ -94,7 +95,7 @@ object Opfs:
     * The file as a browser `File`, whose content is read only when asked for. Reading it after the
     * file was rewritten or deleted fails.
     */
-  def file(path: IOPath): Rx[dom.File] = run(path)(p => openFile(p))
+  def file(path: IOPath): Rx[dom.File] = runReading(path)(p => openFile(p))
 
   def file(path: String): Rx[dom.File] = file(IOPath.parse(path))
 
@@ -123,11 +124,7 @@ object Opfs:
     */
   def writeBytes(path: IOPath, content: Array[Byte], mode: WriteMode = WriteMode.Create): Rx[Unit] =
     run(path) { p =>
-      withLock(TreeLock, "shared") {
-        withLock(s"${TreeLock}:${p.path}", "exclusive") {
-          write(p, content, mode)
-        }
-      }
+      withFileLock(p, "exclusive")(write(p, content, mode))
     }
 
   def writeBytes(path: String, content: Array[Byte], mode: WriteMode): Rx[Unit] = writeBytes(
@@ -167,47 +164,52 @@ object Opfs:
   // List, info, delete
   // ------------------------------------------------------------
 
-  /** Files and folders under the folder, as absolute paths. Empty if there is no such folder. */
+  /**
+    * Files and folders under the folder, as absolute paths. Empty if there is no such folder. May
+    * include a file whose first write is still in progress.
+    */
   def list(path: IOPath, options: ListOptions = ListOptions.default): Rx[Seq[IOPath]] =
     run(path) { p =>
-      val maxDepth =
-        if options.recursive then
-          options.maxDepth.getOrElse(Int.MaxValue)
-        else
-          1
-      val glob                     = options.glob.map(ListOptions.globToRegex)
-      val exts                     = options.extensions.map(_.toLowerCase).toSet
-      def keep(x: IOPath): Boolean =
-        (options.includeHidden || !x.fileName.startsWith(".")) &&
-          glob.forall(r => r.matches(x.path) || r.matches(x.fileName)) &&
-          (exts.isEmpty || exts.contains(x.extension.toLowerCase))
+      withLock(TreeLock, "shared") {
+        val maxDepth =
+          if options.recursive then
+            options.maxDepth.getOrElse(Int.MaxValue)
+          else
+            1
+        val glob                     = options.glob.map(ListOptions.globToRegex)
+        val exts                     = options.extensions.map(_.toLowerCase).toSet
+        def keep(x: IOPath): Boolean =
+          (options.includeHidden || !x.fileName.startsWith(".")) &&
+            glob.forall(r => r.matches(x.path) || r.matches(x.fileName)) &&
+            (exts.isEmpty || exts.contains(x.extension.toLowerCase))
 
-      def walk(dir: js.Dynamic, at: IOPath, depth: Int): Future[Seq[IOPath]] =
-        if depth > maxDepth then
-          Future.successful(Seq.empty)
-        else
-          entries(dir).flatMap { children =>
-            children.foldLeft(Future.successful(Seq.empty[IOPath])) { (acc, child) =>
-              acc.flatMap { found =>
-                // Built from segments, so a name is never parsed as a path
-                val x    = IOPath(at.segments :+ child.name.asInstanceOf[String], isAbsolute = true)
-                val self =
-                  if keep(x) then
-                    Seq(x)
+        def walk(dir: js.Dynamic, at: IOPath, depth: Int): Future[Seq[IOPath]] =
+          if depth > maxDepth then
+            Future.successful(Seq.empty)
+          else
+            entries(dir).flatMap { children =>
+              children.foldLeft(Future.successful(Seq.empty[IOPath])) { (acc, child) =>
+                acc.flatMap { found =>
+                  // Built from segments, so a name is never parsed as a path
+                  val x = IOPath(at.segments :+ child.name.asInstanceOf[String], isAbsolute = true)
+                  val self =
+                    if keep(x) then
+                      Seq(x)
+                    else
+                      Seq.empty
+                  if isFolder(child) then
+                    walk(child, x, depth + 1).map(found ++ self ++ _)
                   else
-                    Seq.empty
-                if isFolder(child) then
-                  walk(child, x, depth + 1).map(found ++ self ++ _)
-                else
-                  Future.successful(found ++ self)
+                    Future.successful(found ++ self)
+                }
               }
             }
-          }
-      find(p).flatMap {
-        case Some(dir) if isFolder(dir) =>
-          walk(dir, p, 1).map(_.sortBy(_.path))
-        case _ =>
-          Future.successful(Seq.empty)
+        find(p).flatMap {
+          case Some(dir) if isFolder(dir) =>
+            walk(dir, p, 1).map(_.sortBy(_.path))
+          case _ =>
+            Future.successful(Seq.empty)
+        }
       }
     }
 
@@ -216,7 +218,7 @@ object Opfs:
 
   /** The size and type of a file or folder. The type is `NotFound` if there is none. */
   def info(path: IOPath): Rx[FileInfo] =
-    run(path) { p =>
+    runReading(path) { p =>
       val isHidden = p.fileName.startsWith(".")
       find(p).flatMap {
         case None =>
@@ -240,7 +242,7 @@ object Opfs:
 
   def info(path: String): Rx[FileInfo] = info(IOPath.parse(path))
 
-  def exists(path: IOPath): Rx[Boolean] = run(path)(p => find(p).map(_.isDefined))
+  def exists(path: IOPath): Rx[Boolean] = runReading(path)(p => find(p).map(_.isDefined))
   def exists(path: String): Rx[Boolean] = exists(IOPath.parse(path))
 
   /** Deletes a file or an empty folder. Returns false if there is none. */
@@ -296,6 +298,12 @@ object Opfs:
               ok
           }
       )
+    }
+
+  /** Like [[run]], but waits for writes of the file, so it never sees one in progress */
+  private def runReading[A](path: IOPath)(body: IOPath => Future[A]): Rx[A] =
+    run(path) { p =>
+      withFileLock(p, "shared")(body(p))
     }
 
   /** The absolute path without `.` and `..`, which also names the lock */
@@ -420,6 +428,11 @@ object Opfs:
         Future.unit.flatMap(_ => body).transform(r => Success(r.asInstanceOf[js.Any])).toJSPromise
     await[js.Any](g.navigator.locks.request(name, js.Dynamic.literal(mode = mode), callback))
       .flatMap(r => Future.fromTry(r.asInstanceOf[scala.util.Try[A]]))
+
+  private def withFileLock[A](path: IOPath, mode: String)(body: => Future[A]): Future[A] =
+    withLock(TreeLock, "shared") {
+      withLock(s"${TreeLock}:${path.path}", mode)(body)
+    }
 
   private def write(path: IOPath, content: Array[Byte], mode: WriteMode): Future[Unit] =
     if path.segments.isEmpty then

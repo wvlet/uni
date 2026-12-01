@@ -317,8 +317,8 @@ val gone = Opfs.deleteRecursively("notes")
 - Paths start at the private root: `a.txt` and `/a.txt` are the same file. Writes create missing
   parent folders. Missing files behave as in `IO`: reads fail with `NoSuchFileException`, `info`
   reports `NotFound`, `list` is empty, and deletes return `false`.
-- `Opfs` writes and deletes take Web Locks, so appends and `WriteMode.CreateNew` from several tabs
-  and workers don't lose data. Code that writes the same files in other ways isn't covered.
+- `Opfs` takes Web Locks, so appends and `WriteMode.CreateNew` from several tabs and workers don't lose
+  data, and reading a file waits for a write of it in progress. Code that writes the same files in other ways isn't covered.
 - A failed write keeps the old content. Closing the page during the first write of a file can leave
   an empty file, so check the content, or write it again, before relying on it.
 - Browsers may evict the files when space runs low. Request `navigator.storage.persist()` to keep them.
