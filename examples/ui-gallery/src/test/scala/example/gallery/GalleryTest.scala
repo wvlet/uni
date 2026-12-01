@@ -202,6 +202,50 @@ class GalleryTest extends DomTestSupport:
       }
   }
 
+  // Cards as tall as the docs embeds. The story adds 56px and 44px of padding around its card, which
+  // an embed page does not have.
+  for
+    (mode, layout, width, box) <- Seq(
+      (ViewMode.Code, "row", 1000, ".story-code-full"),
+      (ViewMode.Code, "stacked", 600, ".story-code-full"),
+      (ViewMode.Split, "row", 1000, ".uni-pane .story-side"),
+      (ViewMode.Split, "stacked", 600, ".story-side--stacked")
+    )
+    height <- Seq(360, 300)
+  do
+    test(s"the code scrolls to its last line: ${mode}, ${layout}, ${height}px") {
+      withCss(UiCssTokens.text + GalleryCss.text) {
+        val m = mount(
+          div(
+            styleAttr ->
+              s"width: ${width + 56}px; height: ${height +
+                  44}px; display: flex; flex-direction: column",
+            StoryView(Rx.variable(story("data-table/results")), Rx.variable(mode), embed = true)
+          )
+        )
+        // The pane slides open in Split, so wait past its transition
+        settle()
+          .flatMap(_ => waitMs(400))
+          .map { _ =>
+            m.get(".story-body").getAttribute("data-layout") shouldBe layout
+            // The closed side pane keeps a code block of its own
+            val block = m.get(s"${box} > .code-view .code-block")
+            (block.scrollHeight > block.clientHeight) shouldBe true
+            block.scrollTop = block.scrollHeight
+            val last = block.querySelector(".code-line:last-child").getBoundingClientRect()
+            val view = block.getBoundingClientRect()
+            val card = m.get(".story-card").getBoundingClientRect()
+            val body = m.get(".story-body").getBoundingClientRect()
+            card.height shouldBe height.toDouble
+            (last.top >= view.top) shouldBe true
+            // The event log is between the body and the bottom of the card
+            (last.bottom <= body.bottom) shouldBe true
+          }
+      }
+    }
+
+  end for
+
   test("the macro lists each component with the line that creates it") {
     val s     = story("button/variants")
     val src   = s.source.get
@@ -410,9 +454,11 @@ class GalleryTest extends DomTestSupport:
       waitMs(50).flatMap(_ => waitFor(ms - 50)(cond))
 
   /** Loads uni-ui.css into the test page, as index.html does in the gallery. */
-  private def withUniUiCss[A](body: => Rx[A]): Rx[A] =
+  private def withUniUiCss[A](body: => Rx[A]): Rx[A] = withCss(UiCssTokens.text)(body)
+
+  private def withCss[A](css: String)(body: => Rx[A]): Rx[A] =
     val style = dom.document.createElement("style")
-    style.textContent = UiCssTokens.text
+    style.textContent = css
     dom.document.head.appendChild(style)
     body.tapOn { case _ =>
       style.remove()

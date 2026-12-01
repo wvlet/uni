@@ -769,8 +769,16 @@ lazy val exampleUiGallery = project
             CssTokens.generate(
               (uni.js / Compile / resourceDirectory).value / "wvlet" / "uni" / "ui" / "uni-ui.css",
               (Test / sourceManaged).value,
-              "example.gallery"
-            )
+              "example.gallery",
+              "UiCssTokens"
+            ) ++
+              // The layout tests load the gallery's own styles too
+              CssTokens.generate(
+                baseDirectory.value / "web" / "gallery.css",
+                (Test / sourceManaged).value,
+                "example.gallery",
+                "GalleryCss"
+              )
           )
         }
         .taskValue,
