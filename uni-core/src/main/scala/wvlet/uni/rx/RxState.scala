@@ -294,7 +294,10 @@ private[rx] object RxState:
     val written = mutable.LinkedHashMap.empty[RootNode, Boolean]
     val ended   = mutable.ListBuffer.empty[(RootNode, RxEvent)]
 
-  private val context: ThreadLocal[Context] = ThreadLocal.withInitial(() => Context())
+  // Not ThreadLocal.withInitial, which Scala.js doesn't have
+  private val context: ThreadLocal[Context] =
+    new ThreadLocal[Context]:
+      override def initialValue(): Context = Context()
 
   def checkRead(n: Node): Unit =
     val c = context.get().computing

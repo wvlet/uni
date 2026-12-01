@@ -16,22 +16,30 @@ package wvlet.uni.rx
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import wvlet.uni.test.UniTest
 
 class RxComputedThreadTest extends UniTest:
 
   /** Run the bodies on their own threads, and fail if they don't finish */
   private def race(bodies: (() => Unit)*): Unit =
-    val done = CountDownLatch(bodies.size)
+    val done   = CountDownLatch(bodies.size)
+    val failed = AtomicReference[Throwable](null)
     bodies.foreach { b =>
       val t = Thread(() =>
-        try b()
-        finally done.countDown()
+        try
+          b()
+        catch
+          case e: Throwable =>
+            failed.set(e)
+        finally
+          done.countDown()
       )
       t.setDaemon(true)
       t.start()
     }
     done.await(60, TimeUnit.SECONDS) shouldBe true
+    failed.get() shouldBe null
 
   test("two writers leave every subscriber with the last value, without overlapping calls") {
     for round <- 0 until 200 do

@@ -35,10 +35,10 @@ Lane: Standard — a new public API in uni-core.
 - The inputs are listed explicitly, as with `join`, and must be state with a current value: an `RxVar`, an `RxOptionVar`, or another computed.
 - It stores its value and runs `f` once per change, shared by all subscribers. It emits only when the outcome differs. An error is a different outcome, so the next success is always emitted, even when it equals the value before the error.
 - A write marks computed values as out of date. Each subscriber is then given the value worked out from the inputs' current values, so it can't receive a mixed or older one.
-- It subscribes to its inputs only while it has a subscriber. Without one, `get` checks whether an input changed since the last run. So it needs no owner or dispose call.
+- It holds no subscription to its inputs: its subscribers register on the variables it is derived from, and `get` checks whether an input changed since the last run. So it needs no owner or dispose call.
 - `f` must be pure. Writing state, reading state that isn't listed, or reading the computed itself (a cycle through a `lazy val`) is a misuse error. It is thrown to the caller of `get`, or to the writer after the other subscribers were served. It never becomes an `OnError`, which a DOM section would only log.
 - Other exceptions from `f` are rethrown by `get` and reach subscribers as `OnError`, including a subscriber that attaches while the error lasts.
-- It completes when all inputs have completed while it was subscribed, and forwards their errors. This state is shared by its subscribers and reset when the last one leaves, because an `RxVar` doesn't replay its end. `get` keeps working after an end.
+- Each subscriber completes when all inputs have completed while it was subscribed, and receives their errors, as with `join`. An `RxVar` doesn't replay its end. `get` keeps working after an end.
 
 ### `Rx.batch`
 

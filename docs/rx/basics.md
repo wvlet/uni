@@ -80,6 +80,46 @@ counter := 1  // Prints: Counter is now: 1
 counter := 2  // Prints: Counter is now: 2
 ```
 
+## Derived State
+
+`Rx.computed` derives a value from variables and other computed values. Its inputs are listed, and
+its function runs once per change however many subscribers there are:
+
+```scala
+val price    = Rx.variable(10)
+val quantity = Rx.variable(1)
+val total    = Rx.computed(price, quantity)(_ * _)
+
+total.get // 10
+total.subscribe(t => info(s"Total: ${t}"))
+```
+
+A subscriber receives a value when it differs from the last one, and never a mix of old and new
+inputs. A computed holds no subscription of its own, so there is nothing to dispose of. Its function
+only computes: writing state, or reading state that isn't listed, throws `RxStateException` to the
+caller of `get` or to the code that wrote the input.
+
+Equality (`==`) decides whether a value changed, so keep state immutable.
+
+### Changing several variables at once
+
+`Rx.batch` notifies subscribers once, when it ends:
+
+```scala
+Rx.batch {
+  price    := 20
+  quantity := 3
+}
+// total emits 60 once
+```
+
+Writes take effect at once, so `get` inside the batch reads the new values. Subscribers are called
+in the order they subscribed, so an outer DOM section updates before the sections inside it. An
+exception in the body keeps the writes made so far. Batch the writes made when asynchronous work
+finishes; a body that returns an `Rx` or a `Future` doesn't compile.
+
+Use `computed` for state, which always has a current value, and `join` to combine event streams.
+
 ## Subscribing to Streams
 
 ### Basic Subscription
