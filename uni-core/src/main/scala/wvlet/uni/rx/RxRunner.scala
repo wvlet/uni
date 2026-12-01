@@ -41,6 +41,36 @@ object RxRunner extends LogSupport:
   // One runner for every entry point: OnError passes, and OnCompletion or OnFailure ends a stream
   private val runner = RxRunner()
 
+  /** An event that arrived during a delivery */
+  private[rx] class QueuedEvent(val ev: RxEvent):
+    // Set for a re-entrant event, whose caller takes the answer or the exception. Only the owner
+    // thread uses these
+    var reentrant         = false
+    var answer: RxResult  = null
+    var thrown: Throwable = null
+
+  // Used by join and zip
+  // The index of the check that runs once all inputs are subscribed
+  private val JoinAllSubscribed = -1
+
+  private[rx] class JoinQueued(val index: Int, ev: RxEvent) extends QueuedEvent(ev)
+
+  // What to send for an event
+  private enum JoinOutput:
+    case Nothing
+    case Completion
+    case Values(values: Seq[Any])
+    case Errors(errors: List[Throwable], failed: Boolean)
+
+    def isValue: Boolean = this.isInstanceOf[JoinOutput.Values]
+
+  private def isError(ev: RxEvent): Boolean =
+    ev match
+      case _: OnError | _: OnFailure =>
+        true
+      case _ =>
+        false
+
   /**
     * Run until the first error or the end. The effect receives each value, then the end: an error
     * ends the run and arrives as `OnFailure(e)`, so the effect never sees an `OnError`.
@@ -221,6 +251,11 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
   def this() = this(null)
 
   import Rx.*
+  import RxRunner.JoinAllSubscribed
+  import RxRunner.JoinOutput
+  import RxRunner.JoinQueued
+  import RxRunner.QueuedEvent
+  import RxRunner.isError
 
   /**
     * Build an executable chain of Rx operators. The resulting chain will be registered as a
@@ -1264,188 +1299,348 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     result
 
   /**
-    * A base implementation for merging streams and generating tuples
+    * A base implementation for merging streams and generating tuples. The inputs may emit from
+    * different threads: one thread at a time owns the delivery, and events of other threads wait in
+    * a queue that the owner drains. The owner chooses what to send for an event under the lock, and
+    * sends it outside the lock before it takes the next one, so a newer combination never overtakes
+    * an older one. Unlike `FanIn`, a downstream `Stop` does not close this operator.
+    *
     * @param input
     * @tparam A
     */
-  private[rx] abstract class CombinedStream[A](input: Rx[A]) extends LogSupport:
+  private abstract class CombinedStream[A](input: Rx[A], effect: RxEvent => RxResult)
+      extends OwnerDelivery
+      with LogSupport:
+    override protected type Q = JoinQueued
+
     protected val size = input.parents.size
 
-    protected val lastEvent: Array[Option[RxEvent]] = Array.fill(size)(None)
-    private val c: Array[Cancelable]                = Array.fill(size)(Cancelable.empty)
-    private val completed: AtomicBoolean            = new AtomicBoolean(false)
+    // The fields below, and those of subclasses, are guarded by this
+    protected val lastEvent: Array[RxEvent] = Array.fill(size)(null)
+    private val c: Array[Cancelable]        = Array.fill(size)(Cancelable.empty)
+    // The downstream answered Stop to a queued event of the input: its next event answers it
+    private val stopOwed: Array[Boolean] = Array.fill(size)(false)
+    // A terminal event was chosen: nothing can follow it
+    private var completed = false
+    // A failure was accepted and waits for delivery: nothing more is accepted
+    private var failing   = false
+    private var cancelled = false
+    // A cancel dropped an event. Sending later ones would leave a gap, so they are dropped, too
+    private var closed = false
+    // An event of another thread ended or closed this operator, or a failure of one waits. A source
+    // can't report an exception of the downstream from then on
+    private var overtaken = false
 
+    // Called under the lock
     protected def nextValue: Option[Seq[Any]]
 
+    // Called under the lock
     protected def update(index: Int, v: A): Unit
 
+    // Called under the lock
     protected def isCompleted: Boolean
 
-    def run(effect: RxEvent => RxResult): Cancelable =
-      def emit: RxResult =
-        // Emit the tuple result.
-        val toContinue =
-          nextValue match
-            case None =>
-              // Nothing to emit
-              RxResult.Continue
-            case Some(values) =>
-              // Generate tuples from last values.
-              // This code is a bit ad-hoc because there is no way to produce tuples from Seq[X] of lastValues
-              values.size match
-                case 2 =>
-                  effect(OnNext((values(0), values(1)).asInstanceOf[A]))
-                case 3 =>
-                  effect(OnNext((values(0), values(1), values(2)).asInstanceOf[A]))
-                case 4 =>
-                  effect(OnNext((values(0), values(1), values(2), values(3)).asInstanceOf[A]))
-                case 5 =>
-                  effect(
-                    OnNext((values(0), values(1), values(2), values(3), values(4)).asInstanceOf[A])
-                  )
-                case 6 =>
-                  effect(
-                    OnNext(
-                      (values(0), values(1), values(2), values(3), values(4), values(5))
-                        .asInstanceOf[A]
-                    )
-                  )
-                case 7 =>
-                  effect(
-                    OnNext(
-                      (values(0), values(1), values(2), values(3), values(4), values(5), values(6))
-                        .asInstanceOf[A]
-                    )
-                  )
-                case 8 =>
-                  effect(
-                    OnNext(
-                      (
-                        values(0),
-                        values(1),
-                        values(2),
-                        values(3),
-                        values(4),
-                        values(5),
-                        values(6),
-                        values(7)
-                      ).asInstanceOf[A]
-                    )
-                  )
-                case 9 =>
-                  effect(
-                    OnNext(
-                      (
-                        values(0),
-                        values(1),
-                        values(2),
-                        values(3),
-                        values(4),
-                        values(5),
-                        values(6),
-                        values(7),
-                        values(8)
-                      ).asInstanceOf[A]
-                    )
-                  )
-                case 10 =>
-                  effect(
-                    OnNext(
-                      (
-                        values(0),
-                        values(1),
-                        values(2),
-                        values(3),
-                        values(4),
-                        values(5),
-                        values(6),
-                        values(7),
-                        values(8),
-                        values(9)
-                      ).asInstanceOf[A]
-                    )
-                  )
-                case other =>
-                  throw new NotImplementedError(
-                    s"combining 10+ more Rx operators is not yet supported: ${other}"
-                  )
-        toContinue
-      end emit
-
-      // Scan the last events and emit the next value or a completion event
-      def processEvents(doEmit: Boolean): RxResult =
-        val errors = lastEvent.collect {
-          case Some(OnError(ex)) =>
-            ex
-          case Some(OnFailure(ex)) =>
-            ex
-        }
-        // A source that ended with a failure ends this operator with a failure too
-        val failedEnd = lastEvent.exists {
-          case Some(OnFailure(_)) =>
-            true
-          case _ =>
-            false
-        }
-        if errors.isEmpty then
-          val result =
-            if doEmit then
-              emit
-            else
-              RxResult.Continue
-          // Emitting can complete zip: its shortest source has completed and its last buffered
-          // value has just been paired
-          if result.toContinue && isCompleted && completed.compareAndSet(false, true) then
-            trace(s"emit OnCompletion")
-            effect(OnCompletion)
-          else
-            result
-        else
-          // Report a failed end only once; an OnError is reported each time
-          if !failedEnd || completed.compareAndSet(false, true) then
-            // If there are multiple exceptions, add them to the suppressed list
-            val ex: Throwable = errors.reduce { (e1, e2) =>
-              e1.addSuppressed(e2);
-              e1
-            }
-            if failedEnd then
-              effect(OnFailure(ex))
-            else
-              // Each source goes on after its OnError
-              effect(OnError(ex))
-          else
-            RxResult.Continue
-        end if
-      end processEvents
-
+    def run(): Cancelable =
       for i <- 0 until size do
-        c(i) =
-          runner.run(input.parents(i)) { e =>
-            if completed.get() then
-              // Nothing can follow the terminal event: stop buffering values that a live source
-              // (e.g., an RxVar) keeps sending after zip completed
-              RxResult.Stop
-            else
-              lastEvent(i) = Some(e)
-              trace(s"c(${i}) ${e}")
-              e match
-                case OnNext(v) =>
-                  update(i, v.asInstanceOf[A])
-                  processEvents(true)
-                case _ =>
-                  processEvents(false)
-          }
-
-      processEvents(false)
+        val subscription = runner.run(input.parents(i))(e => receive(i, e))
+        synchronized {
+          c(i) = subscription
+        }
+      receive(JoinAllSubscribed, null)
       Cancelable { () =>
-        c.foreach(_.cancel)
+        val subscriptions = synchronized {
+          cancelled = true
+          if queue.nonEmpty then
+            close()
+            queue.clear()
+          c.toList
+        }
+        subscriptions.foreach(_.cancel)
       }
 
-    end run
+    /**
+      * Process an event now, or leave it to the thread that is delivering. A re-entrant event is
+      * processed before this returns, after the events queued before it. A queued event answers
+      * Continue, since the downstream has not answered yet.
+      */
+    private def receive(index: Int, ev: RxEvent): RxResult =
+      trace(s"c(${index}) ${ev}")
+      val me                 = Thread.currentThread()
+      var chosen: JoinOutput = null
+      var outermost          = false
+      var queued: JoinQueued = null
+      var owed               = false
+      var accepted           = false
+      synchronized {
+        if !completed && !failing && !closed then
+          outermost = owner == null
+          val mine = outermost || (owner eq me)
+          if cancelled && !mine then
+            // Nothing may wait after a cancel
+            close()
+          else
+            accepted = true
+            if index >= 0 then
+              owed = stopOwed(index)
+              stopOwed(index) = false
+            if mine && (outermost || queue.isEmpty) then
+              owner = me
+              chosen = choose(index, ev)
+            else
+              queued = JoinQueued(index, ev)
+              queued.reentrant = mine
+              queue.enqueue(queued)
+              failing = ev.isInstanceOf[OnFailure]
+              if failing && !mine then
+                overtaken = true
+      }
+      val r =
+        if !accepted then
+          RxResult.Stop
+        else if outermost then
+          sendAndRelease(chosen)
+        else if chosen != null then
+          unlessOvertaken(send(chosen))
+        else if queued.reentrant then
+          unlessOvertaken(drainUpTo(queued))
+        else if ev.isInstanceOf[OnFailure] then
+          RxResult.Stop
+        else
+          RxResult.Continue
+      if owed then
+        RxResult.Stop
+      else
+        r
+
+    end receive
+
+    /**
+      * Record an event, and choose what to send for it. Called under the lock by the owner
+      */
+    private def choose(index: Int, ev: RxEvent): JoinOutput =
+      if index >= 0 then
+        lastEvent(index) = ev
+      ev match
+        case OnNext(v) =>
+          update(index, v.asInstanceOf[A])
+        case _ =>
+      if lastEvent.exists(isError) then
+        // A source that ended with a failure ends this operator with a failure, too. An OnError is
+        // reported each time, as each source goes on after it
+        val failed = lastEvent.exists(_.isInstanceOf[OnFailure])
+        if failed then
+          completed = true
+        JoinOutput.Errors(
+          lastEvent
+            .toList
+            .collect {
+              case OnError(e) =>
+                e
+              case OnFailure(e) =>
+                e
+            },
+          failed
+        )
+      else
+        val values =
+          ev match
+            case _: OnNext =>
+              nextValue
+            case _ =>
+              None
+        values match
+          case Some(v) =>
+            JoinOutput.Values(v)
+          case None =>
+            if complete() then
+              JoinOutput.Completion
+            else
+              JoinOutput.Nothing
+      end if
+
+    end choose
+
+    // Called under the lock by the owner. True if the caller must send OnCompletion
+    private def complete(): Boolean =
+      val done = !completed && !closed && isCompleted
+      if done then
+        completed = true
+      done
+
+    // Called under the lock
+    private def close(): Unit =
+      closed = true
+      overtaken = true
+
+    // Report an exception of the downstream here, if the source can't do it any more
+    private def unlessOvertaken(body: => RxResult): RxResult =
+      try
+        body
+      catch
+        case NonFatal(e) if synchronized(overtaken) =>
+          RxRunner.reportUnhandled(e)
+          RxResult.Stop
+
+    // Send what the owner chose, outside the lock
+    private def sendChosen(chosen: JoinOutput): RxResult =
+      chosen match
+        case JoinOutput.Nothing =>
+          RxResult.Continue
+        case JoinOutput.Completion =>
+          effect(OnCompletion)
+        case JoinOutput.Values(values) =>
+          effect(OnNext(toTuple(values)))
+        case JoinOutput.Errors(errors, failed) =>
+          // If there are multiple exceptions, add them to the suppressed list
+          val ex = errors.reduce { (e1, e2) =>
+            e1.addSuppressed(e2)
+            e1
+          }
+          if failed then
+            effect(OnFailure(ex))
+          else
+            effect(OnError(ex))
+
+    private def send(chosen: JoinOutput): RxResult =
+      val r = sendChosen(chosen)
+      // Emitting can complete zip: its shortest source has completed and its last buffered value
+      // has just been paired
+      if r.toContinue && chosen.isValue && synchronized(complete()) then
+        effect(OnCompletion)
+      else
+        r
+
+    // Send as `send`, as the outermost delivery of the owner
+    private def sendAndRelease(chosen: JoinOutput): RxResult =
+      var r: RxResult       = RxResult.Stop
+      var thrown: Throwable = null
+      var released          = false
+      try
+        r = sendChosen(chosen)
+        // One locked step for the completion and the release
+        val done = synchronized {
+          val done = r.toContinue && chosen.isValue && complete()
+          if !done && queue.isEmpty then
+            owner = null
+            released = true
+          done
+        }
+        if done then
+          r = effect(OnCompletion)
+      catch
+        case e: Throwable =>
+          thrown = e
+      if !released then
+        try
+          drainAndRelease()
+        catch
+          case e: Throwable =>
+            if thrown != null && (thrown ne e) then
+              e.addSuppressed(thrown)
+            throw e
+      if thrown == null then
+        r
+      else
+        unlessOvertaken(throw thrown)
+
+    end sendAndRelease
+
+    // Process an event that the owner took from the queue
+    override protected def sendOwn(q: JoinQueued): RxResult =
+      val chosen = synchronized {
+        // A cancel may have come after the event was taken
+        if cancelled && !q.reentrant then
+          close()
+        if completed || closed then
+          null
+        else
+          choose(q.index, q.ev)
+      }
+      if chosen == null then
+        RxResult.Stop
+      else
+        send(chosen)
+
+    /**
+      * Process an event of another thread. An exception of the downstream must not reach the source
+      * that this thread is running, so a value's exception becomes an OnError, as sources do, and
+      * others are reported. The OnError is not recorded as the input's last event, so later values
+      * still pair.
+      */
+    override protected def sendOfOtherThread(q: JoinQueued): Unit =
+      var r: RxResult = RxResult.Continue
+      reportFailure {
+        try
+          r = sendOwn(q)
+        catch
+          case NonFatal(e)
+              if q.ev.isInstanceOf[OnNext] && !synchronized(completed || closed || cancelled) =>
+            r = effect(OnError(e))
+            if r.toContinue && synchronized(complete()) then
+              r = effect(OnCompletion)
+      }
+      synchronized {
+        if completed then
+          overtaken = true
+        else if !r.toContinue && q.index >= 0 && !q.ev.isInstanceOf[OnEnd] then
+          stopOwed(q.index) = true
+      }
+
+    // This code is a bit ad-hoc because there is no way to produce tuples from Seq[X]
+    private def toTuple(values: Seq[Any]): A =
+      val tuple =
+        values.size match
+          case 2 =>
+            (values(0), values(1))
+          case 3 =>
+            (values(0), values(1), values(2))
+          case 4 =>
+            (values(0), values(1), values(2), values(3))
+          case 5 =>
+            (values(0), values(1), values(2), values(3), values(4))
+          case 6 =>
+            (values(0), values(1), values(2), values(3), values(4), values(5))
+          case 7 =>
+            (values(0), values(1), values(2), values(3), values(4), values(5), values(6))
+          case 8 =>
+            (values(0), values(1), values(2), values(3), values(4), values(5), values(6), values(7))
+          case 9 =>
+            (
+              values(0),
+              values(1),
+              values(2),
+              values(3),
+              values(4),
+              values(5),
+              values(6),
+              values(7),
+              values(8)
+            )
+          case 10 =>
+            (
+              values(0),
+              values(1),
+              values(2),
+              values(3),
+              values(4),
+              values(5),
+              values(6),
+              values(7),
+              values(8),
+              values(9)
+            )
+          case other =>
+            throw new NotImplementedError(
+              s"combining 10+ more Rx operators is not yet supported: ${other}"
+            )
+      tuple.asInstanceOf[A]
+
+    end toTuple
 
   end CombinedStream
 
-  private class ZipStream[A](input: Rx[A]) extends CombinedStream(input):
+  private class ZipStream[A](input: Rx[A], effect: RxEvent => RxResult)
+      extends CombinedStream[A](input, effect):
     private val lastValueBuffer: Array[Queue[A]] = Array.fill(size)(Queue.empty[A])
 
     override protected def nextValue: Option[Seq[Any]] =
@@ -1466,7 +1661,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     // Complete once a completed source has no buffered value left to pair (the shortest source
     // ends zip). Values must not count: an RxVar delivers its current value on subscription.
     override protected def isCompleted: Boolean = (0 until size).exists(i =>
-      lastEvent(i).contains(OnCompletion) && lastValueBuffer(i).isEmpty
+      (lastEvent(i) eq OnCompletion) && lastValueBuffer(i).isEmpty
     )
 
   /**
@@ -1704,10 +1899,13 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
       }
     }
 
-  private def zip[A](input: Rx[A])(effect: RxEvent => RxResult): Cancelable = new ZipStream(input)
-    .run(effect)
+  private def zip[A](input: Rx[A])(effect: RxEvent => RxResult): Cancelable = ZipStream(
+    input,
+    effect
+  ).run()
 
-  private class JoinStream[A](input: Rx[A]) extends CombinedStream(input):
+  private class JoinStream[A](input: Rx[A], effect: RxEvent => RxResult)
+      extends CombinedStream[A](input, effect):
     private val lastValue: Array[Option[A]] = Array.fill(size)(None)
 
     override protected def nextValue: Option[Seq[Any]] =
@@ -1721,12 +1919,12 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
 
     override protected def update(index: Int, v: A): Unit = lastValue(index) = Some(v)
 
-    override protected def isCompleted: Boolean = lastEvent.forall(x =>
-      x.isDefined && x.get == OnCompletion
-    )
+    override protected def isCompleted: Boolean = lastEvent.forall(_ eq OnCompletion)
 
-  private def join[A](input: Rx[A])(effect: RxEvent => RxResult): Cancelable = new JoinStream(input)
-    .run(effect)
+  private def join[A](input: Rx[A])(effect: RxEvent => RxResult): Cancelable = JoinStream(
+    input,
+    effect
+  ).run()
 
   /**
     * Tracks an input stream and its current nested stream (flatMap, transformRx), so that the
@@ -2060,6 +2258,95 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
   end NestedSwitch
 
   /**
+    * The delivery of an operator whose events may come from several threads (merge, parFlatMap,
+    * join, zip). One thread at a time owns it, and events of other threads wait in a queue that the
+    * owner drains. The lock guards only state: no downstream, source, or cancel is called under it,
+    * and no thread waits for another's delivery, so operators that reach into each other cannot
+    * deadlock on it.
+    */
+  private abstract class OwnerDelivery:
+    protected type Q >: Null <: QueuedEvent
+
+    // The fields below are guarded by this. The thread that is delivering, or null
+    protected var owner: Thread = null
+    // Empty when there is no owner
+    protected val queue = mutable.Queue.empty[Q]
+
+    // Deliver a queued event of this thread
+    protected def sendOwn(q: Q): RxResult
+
+    // Deliver a queued event of another thread. Only fatal exceptions may be thrown
+    protected def sendOfOtherThread(q: Q): Unit
+
+    private def dequeue(): Q = synchronized {
+      if queue.isEmpty then
+        null
+      else
+        queue.dequeue()
+    }
+
+    // Deliver the queued events until `target` is delivered, possibly by a delivery nested in an
+    // earlier one. Stop if it was dropped
+    protected def drainUpTo(target: Q): RxResult =
+      var next: Q = null
+      while target.answer == null && target.thrown == null && {
+          next = dequeue()
+          next != null
+        }
+      do
+        sendQueued(next)
+      if target.thrown != null then
+        throw target.thrown
+      else if target.answer != null then
+        target.answer
+      else
+        RxResult.Stop
+
+    // One lock covers the empty check and the release, so no event gets in between
+    private def dequeueOrRelease(): Q = synchronized {
+      val next = dequeue()
+      if next == null then
+        owner = null
+      next
+    }
+
+    protected def drainAndRelease(): Unit =
+      var fatal: Throwable = null
+      var next             = dequeueOrRelease()
+      while next != null do
+        try
+          sendQueued(next)
+        catch
+          case e: Throwable =>
+            // Release the ownership first, so that other threads can still deliver
+            if fatal == null then
+              fatal = e
+            else if fatal ne e then
+              fatal.addSuppressed(e)
+        next = dequeueOrRelease()
+      if fatal != null then
+        throw fatal
+
+    private def sendQueued(q: Q): Unit =
+      if q.reentrant then
+        try
+          q.answer = sendOwn(q)
+        catch
+          case e: Throwable =>
+            q.thrown = e
+      else
+        sendOfOtherThread(q)
+
+    protected def reportFailure(body: => Any): Unit =
+      try
+        body
+      catch
+        case NonFatal(e) =>
+          RxRunner.reportUnhandled(e)
+
+  end OwnerDelivery
+
+  /**
     * Joins streams that may run concurrently (merge, parFlatMap) into one downstream. The streams
     * may emit from different threads: one thread at a time owns the delivery, and events of other
     * threads wait in a queue that the owner drains. The downstream and the streams' cancels are
@@ -2069,7 +2356,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     * downstream `Stop`, or a cancellation stops the operator: running streams are cancelled and
     * later events are dropped.
     */
-  private class FanIn(effect: RxEvent => RxResult):
+  private class FanIn(effect: RxEvent => RxResult) extends OwnerDelivery:
     class Slot:
       var cancelable: Cancelable = Cancelable.empty
       // Set when the slot's stream is cancelled while the operator keeps running; later values
@@ -2089,12 +2376,10 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
       * An event that arrived during a delivery. If `slot` is not null, it ends after an OnError, or
       * when a value's delivery fails.
       */
-    private class Queued(val ev: RxEvent, val slot: Slot, val beforeEnd: () => Unit):
-      // Set for a re-entrant event, whose caller takes the answer or the exception. Only the owner
-      // thread uses these
-      var reentrant         = false
-      var answer: RxResult  = null
-      var thrown: Throwable = null
+    protected class Queued(ev: RxEvent, val slot: Slot, val beforeEnd: () => Unit)
+        extends QueuedEvent(ev)
+
+    override protected type Q = Queued
 
     private val running = mutable.LinkedHashSet.empty[Slot]
     // Accepts no more events: an end was accepted, the downstream stopped, or it was cancelled
@@ -2104,11 +2389,6 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     // The downstream stopped, or the operator was cancelled: queued events are not delivered either
     @volatile
     private var dropped = false
-
-    // The thread that is delivering, or null
-    private var owner: Thread = null
-    // Empty when there is no owner
-    private val queue = mutable.Queue.empty[Queued]
 
     def isStopped: Boolean = stopped
 
@@ -2304,71 +2584,14 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
         cancelRunning()
       r
 
-    private def dequeue(): Queued = synchronized {
-      if queue.isEmpty then
-        null
-      else
-        queue.dequeue()
-    }
-
-    // Deliver the queued events until `target` is delivered, possibly by a delivery nested in an
-    // earlier one. Stop if it was dropped
-    private def drainUpTo(target: Queued): RxResult =
-      var next: Queued = null
-      while target.answer == null && target.thrown == null && {
-          next = dequeue()
-          next != null
-        }
-      do
-        sendQueued(next)
-      if target.thrown != null then
-        throw target.thrown
-      else if target.answer != null then
-        target.answer
-      else
-        RxResult.Stop
-
-    // One lock covers the empty check and the release, so no event gets in between
-    private def dequeueOrRelease(): Queued = synchronized {
-      val next = dequeue()
-      if next == null then
-        owner = null
-      next
-    }
-
-    private def drainAndRelease(): Unit =
-      var fatal: Throwable = null
-      var next             = dequeueOrRelease()
-      while next != null do
-        try
-          sendQueued(next)
-        catch
-          case e: Throwable =>
-            // Release the ownership first, so that other threads can still deliver
-            if fatal == null then
-              fatal = e
-            else if fatal ne e then
-              fatal.addSuppressed(e)
-        next = dequeueOrRelease()
-      if fatal != null then
-        throw fatal
-
-    private def sendQueued(q: Queued): Unit =
-      if q.reentrant then
-        try
-          q.answer = send(q.ev)
-        catch
-          case e: Throwable =>
-            q.thrown = e
-      else
-        sendOfOtherThread(q)
+    override protected def sendOwn(q: Queued): RxResult = send(q.ev)
 
     /**
       * Deliver an event of another thread. An exception of the downstream must not reach the source
       * that this thread is running, so a value's exception becomes an OnError, as sources do, and
       * others are reported.
       */
-    private def sendOfOtherThread(q: Queued): Unit =
+    override protected def sendOfOtherThread(q: Queued): Unit =
       var endsSlot = false
       q.ev match
         case ev: OnNext =>
@@ -2384,13 +2607,6 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
           reportFailure(send(ev))
       if endsSlot && q.slot != null then
         reportFailure(failSlot(q.slot, q.beforeEnd))
-
-    private def reportFailure(body: => Any): Unit =
-      try
-        body
-      catch
-        case NonFatal(e) =>
-          RxRunner.reportUnhandled(e)
 
     private def cancelRunning(): Unit =
       val toCancel = synchronized {
