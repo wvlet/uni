@@ -130,10 +130,21 @@ class RxComputedThreadTest extends UniTest:
     val here   = AtomicInteger(0)
     val there  = AtomicInteger(0)
 
+    // Before the timeout of race, so a thread left alone stops spinning
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(50)
+
     def meet(round: Int, mine: AtomicInteger, other: AtomicInteger): Unit =
       mine.set(round + 1)
+      var spins = 0
       while other.get() <= round do
-        Thread.onSpinWait()
+        spins += 1
+        if spins < 10000 then
+          Thread.onSpinWait()
+        else
+          // The threads may share a core
+          Thread.`yield`()
+          if System.nanoTime() > deadline then
+            throw IllegalStateException(s"the other thread didn't reach round ${round}")
 
     race(
       () =>

@@ -144,7 +144,8 @@ private[rx] object RxState:
 
   end RootNode
 
-  // Counts writes of the variables that computed values derive from. A computed value checked at the current epoch needs no new check
+  // Counts writes of the variables that computed values derive from. A computed value checked at
+  // the current epoch needs no new check
   private val epoch           = AtomicLong(0)
   private val subscriptionIds = AtomicLong(0)
 
