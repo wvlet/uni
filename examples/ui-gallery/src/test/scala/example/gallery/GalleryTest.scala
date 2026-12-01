@@ -235,9 +235,11 @@ class GalleryTest extends DomTestSupport:
             val last = block.querySelector(".code-line:last-child").getBoundingClientRect()
             val view = block.getBoundingClientRect()
             val card = m.get(".story-card").getBoundingClientRect()
+            val body = m.get(".story-body").getBoundingClientRect()
             card.height shouldBe height.toDouble
             (last.top >= view.top) shouldBe true
-            (last.bottom <= card.bottom) shouldBe true
+            // The event log is between the body and the bottom of the card
+            (last.bottom <= body.bottom) shouldBe true
           }
       }
     }
