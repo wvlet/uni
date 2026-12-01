@@ -1810,7 +1810,7 @@ class RxRunner extends LogSupport:
         endSlot: Boolean
     ): RxResult =
       if endSlot then
-        // End the slot once: a cancelled RxVar subscription may still deliver the current event
+        // End the slot once: a source may still deliver an event after its end
         val c = synchronized {
           if slot.cancelled || slot.ended then
             None
