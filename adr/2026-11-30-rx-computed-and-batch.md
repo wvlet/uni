@@ -40,3 +40,9 @@ Design note: `plans/2026-11-30-rx-computed-and-batch.md`.
 - An operator that delivers each event in a batch (`rx.batched`) was considered. It has the same boundary problem at the next asynchronous step.
 - Separate variables notify one at a time, such as two-way bindings. A computed over them emits the intermediate state, which is real, never a stale mix.
 - `join` of two values mapped from one variable still emits mixed pairs. Use `computed`, or build the pair in one `map`.
+
+## Update (2026-12-01): only inputs advance the epoch
+
+- Every `RxVar` write incremented the global epoch, so threads that write unrelated variables contended: 8 threads took 164 ns per write on the JVM, against 7 ns before `computed`, and 243 ns against 24 ns on Scala Native. Now a variable advances it only once a computed derives from it: 16 and 54 ns. Writes to such inputs still contend.
+- The mark is set when the computed is created, before it reads its inputs. A writer stores its cell before checking the mark, so either the epoch advances or the computed reads the new cell.
+- Skipping the thread-local misuse check while no computed runs saves 2-3 ns per read, but needs a shared counter of running computeds, which made contended writes to inputs 1.5x (JVM) to 1.7x (Native) slower. The check stays.

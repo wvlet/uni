@@ -122,4 +122,52 @@ class RxComputedThreadTest extends UniTest:
       last shouldBe 1
   }
 
+  test("a computed created during a write doesn't keep the old value") {
+    // Both threads spin until the other is in the same round, so the write meets the creation
+    val rounds = 20000
+    val vars   = Vector.fill(rounds)(Rx.variable(0))
+    val values = Array.fill(rounds)(-1)
+    val here   = AtomicInteger(0)
+    val there  = AtomicInteger(0)
+
+    // Before the timeout of race, so a thread left alone stops spinning
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(50)
+
+    def meet(round: Int, mine: AtomicInteger, other: AtomicInteger): Unit =
+      mine.set(round + 1)
+      var spins = 0
+      while other.get() <= round do
+        spins += 1
+        if spins < 10000 then
+          Thread.onSpinWait()
+        else
+          // The threads may share a core
+          Thread.`yield`()
+          if System.nanoTime() > deadline then
+            throw IllegalStateException(s"the other thread didn't reach round ${round}")
+
+    race(
+      () =>
+        vars
+          .indices
+          .foreach { i =>
+            meet(2 * i, here, there)
+            vars(i) := 1
+            meet(2 * i + 1, here, there)
+          },
+      () =>
+        vars
+          .indices
+          .foreach { i =>
+            meet(2 * i, there, here)
+            val c = Rx.computed(vars(i))(identity)
+            c.get
+            meet(2 * i + 1, there, here)
+            // No other write advances the epoch before this read
+            values(i) = c.get
+          }
+    )
+    values.count(_ != 1) shouldBe 0
+  }
+
 end RxComputedThreadTest
