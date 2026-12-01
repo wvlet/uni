@@ -112,7 +112,23 @@ private[rx] object RxState:
   trait RootNode extends Node:
     private val computed = AtomicReference(Vector.empty[ComputedSubscriber])
 
+    // Set once, when a computed is derived from this variable
+    @volatile
+    private var isInput = false
+
     override def roots: Seq[RootNode] = Seq(this)
+
+    def markInput(): Unit =
+      if !isInput then
+        isInput = true
+
+    /**
+      * Call after storing a new cell. Only an input advances the epoch, as a counter shared by
+      * every write would make threads that write unrelated variables wait for each other.
+      */
+    def written(): Unit =
+      if isInput then
+        epoch.incrementAndGet()
 
     /** The end replayed to a late subscriber, or null */
     def terminal: RxEvent
@@ -126,11 +142,11 @@ private[rx] object RxState:
     def removeComputed(s: ComputedSubscriber): Unit  = computed.updateAndGet(_.filterNot(_ eq s))
     def computedSubscribers: Seq[ComputedSubscriber] = computed.get()
 
-  // Counts writes of any state. A computed value checked at the current epoch needs no new check
+  end RootNode
+
+  // Counts writes of the variables that computed values derive from. A computed value checked at the current epoch needs no new check
   private val epoch           = AtomicLong(0)
   private val subscriptionIds = AtomicLong(0)
-
-  def written(): Unit = epoch.incrementAndGet()
 
   /** A subscription, ordered by the time it started */
   class Subscriber(val effect: RxEvent => Any):
@@ -224,6 +240,10 @@ private[rx] object RxState:
     private val cache = AtomicReference[Cached](null)
 
     override val roots: Seq[RootNode] = inputs.flatMap(_.roots).distinct
+
+    // Before the first read of the inputs: a writer stores its cell and then checks the mark, so
+    // either it advances the epoch or this node reads the new cell
+    roots.foreach(_.markInput())
 
     private def same(a: Seq[Cell], b: Seq[Cell]): Boolean = a.corresponds(b)(_ eq _)
 

@@ -93,7 +93,7 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
     if force || currentValue != newValue then
       val c = RxState.Cell(newValue)
       cell = c
-      RxState.written()
+      node.written()
       RxState.delivering {
         if node.computedSubscribers.isEmpty then
           propagateEvent(c.event, c)
