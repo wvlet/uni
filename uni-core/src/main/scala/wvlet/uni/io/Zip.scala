@@ -102,14 +102,30 @@ trait ZipApi:
 end ZipApi
 
 /**
-  * CRC32 checksum implementation using the standard polynomial. Used by the Scala.js ZIP
-  * implementation which cannot rely on java.util.zip.CRC32.
+  * CRC32 checksums with the standard (gzip and zip) polynomial: the platform's implementation where
+  * there is one, and [[TableCRC32]] elsewhere.
   */
 object CRC32:
+  def compute(data: Array[Byte]): Int = compute(data, 0, data.length)
+
+  def compute(data: Array[Byte], offset: Int, length: Int): Int = CRC32Compat.compute(
+    data,
+    offset,
+    length
+  )
+
+end CRC32
+
+/**
+  * CRC32 in pure Scala, 8 bytes at a time: the tables advance each of 8 bytes past the ones after
+  * it (slicing-by-8), so one step replaces eight dependent table lookups.
+  */
+private[io] object TableCRC32:
   private val Polynomial = 0xedb88320
 
-  private val Table: Array[Int] =
-    val t = Array.ofDim[Int](256)
+  // Table k, at [256 * k, 256 * (k + 1)), holds the CRC of each byte followed by k zero bytes
+  private val Tables: Array[Int] =
+    val t = new Array[Int](256 * 8)
     var i = 0
     while i < 256 do
       var crc = i
@@ -122,17 +138,34 @@ object CRC32:
         j += 1
       t(i) = crc
       i += 1
+    while i < t.length do
+      val prev = t(i - 256)
+      t(i) = (prev >>> 8) ^ t(prev & 0xff)
+      i += 1
     t
 
-  def compute(data: Array[Byte]): Int = compute(data, 0, data.length)
-
   def compute(data: Array[Byte], offset: Int, length: Int): Int =
-    var crc = 0xffffffff
-    var i   = offset
-    val end = offset + length
+    val t    = Tables
+    var crc  = 0xffffffff
+    var i    = offset
+    val end  = offset + length
+    val end8 = offset + (length & ~7)
+    while i < end8 do
+      val lo =
+        crc ^ (
+          (data(i) & 0xff) |
+            ((data(i + 1) & 0xff) << 8) |
+            ((data(i + 2) & 0xff) << 16) |
+            (data(i + 3) << 24)
+        )
+      crc =
+        t(1792 + (lo & 0xff)) ^ t(1536 + ((lo >>> 8) & 0xff)) ^ t(1280 + ((lo >>> 16) & 0xff)) ^
+          t(1024 + (lo >>> 24)) ^ t(768 + (data(i + 4) & 0xff)) ^ t(512 + (data(i + 5) & 0xff)) ^
+          t(256 + (data(i + 6) & 0xff)) ^ t(data(i + 7) & 0xff)
+      i += 8
     while i < end do
-      crc = (crc >>> 8) ^ Table((crc ^ (data(i) & 0xff)) & 0xff)
+      crc = (crc >>> 8) ^ t((crc ^ data(i)) & 0xff)
       i += 1
     crc ^ 0xffffffff
 
-end CRC32
+end TableCRC32

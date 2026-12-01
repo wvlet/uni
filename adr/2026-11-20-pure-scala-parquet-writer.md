@@ -113,3 +113,17 @@ bounds). The JVM CI job therefore reads sample files with DuckDB and pyarrow, at
 `uni/scripts/check-writer-with-duckdb.sh` and `uni/scripts/check-writer-with-pyarrow.py` compare
 every value, and the statistics of each row group and column, with what was written. Committed Scala
 tests don't need either.
+
+## Addendum (2026-11-30): page CRCs
+
+- **Every page header carries a CRC by default**, for every codec and platform
+  (`ParquetWriteOptions.writeChecksums`). It costs about 1% or less of write time with SNAPPY and
+  ZSTD on the JVM, Node.js, and Native. Uncompressed batch writes pay more (about 3-4% on the JVM,
+  and an estimated 4% in browsers), which was accepted so that the default does not depend on the
+  codec or the platform.
+- **Verification on read is off by default** (`ParquetReadOptions.verifyChecksums`), as in pyarrow,
+  since it costs decode time. Pages are checked when their stored bytes are first decoded, so
+  skipped pages and unused dictionaries cost nothing.
+- **There is one CRC32**, `wvlet.uni.io.CRC32`, with a platform implementation where there is one.
+  The byte-at-a-time table it replaced would have cost about 30% of a SNAPPY batch write.
+- Plan: `plans/2026-11-30-parquet-page-crc.md`

@@ -85,6 +85,9 @@ the rows per batch. A row group whose column holds over 1 GiB of values is split
 large files need no settings; `readRowGroup(i)` returns a whole row group and fails when one column
 passes 2 GiB.
 
+`ParquetReadOptions.default.withVerifyChecksums(true)` checks the CRC of every page read that
+carries one, and throws a `ParquetException` naming the column on a mismatch (off by default).
+
 `file.schema`, `file.numRows`, and `file.rowGroups` (with statistics) come from the footer.
 `batch.row(i)` gives the same `Map[String, Any]` as `readRows`; `vector.getValue(i)` applies the
 logical type.
@@ -532,7 +535,7 @@ def streamArrow(path: String, out: java.io.OutputStream): Unit =
 
 `ParquetWriteOptions.default` writes SNAPPY, data page v1, dictionary encoding (falls back to
 PLAIN past `dictionaryPageSize`, 1 MiB, or when the dictionary is no smaller than PLAIN after 20,000 values), 1 MiB pages, and 128 MiB row groups, with min/max/null
-statistics. Change them with `withCompression(CompressionCodec.ZSTD)` (or `withCompression(CompressionCodec.ZSTD, 9)` for a
+statistics and page CRCs (`withWriteChecksums(false)` leaves the CRCs out). Change them with `withCompression(CompressionCodec.ZSTD)` (or `withCompression(CompressionCodec.ZSTD, 9)` for a
 level, 1-22; default 3; also `LZ4_RAW`, and `GZIP`, not in browsers), `noCompression()`, `noDictionary()`, `withPageSize`, `withRowGroupSize`, and `withParallelism(n)` (JVM: batch columns, dataset partitions, and row-group compression run on up to 8 threads by default; same bytes at any setting; 1 for the calling thread only). One row
 group is buffered in memory; on Scala.js a file stream holds the whole file until `close()`.
 

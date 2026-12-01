@@ -8,6 +8,9 @@ encodings, codecs, and legacy schema layouts that DuckDB does not produce.
 Files the reader rejects on purpose:
 
 - `nation.dict-malformed.parquet`: a dictionary page whose value count is larger than its data
+- `datapage_v1-corrupt-checksum.parquet`, `rle-dict-uncompressed-corrupt-checksum.parquet`: pages
+  whose CRC doesn't match their bytes, rejected with `withVerifyChecksums(true)` only. The other
+  `*-checksum.parquet` files carry CRCs that match.
 - `encrypt_columns_and_footer.parquet.encrypted`, `encrypt_columns_plaintext_footer.parquet.encrypted`:
   modular encryption is not supported
 

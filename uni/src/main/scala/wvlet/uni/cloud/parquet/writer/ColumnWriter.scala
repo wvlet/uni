@@ -7,6 +7,7 @@ import wvlet.uni.cloud.parquet.column.BinaryBuffer
 import wvlet.uni.cloud.parquet.encoding.BitPacking
 import wvlet.uni.cloud.parquet.encoding.RleEncoder
 import wvlet.uni.cloud.parquet.format.*
+import wvlet.uni.io.CRC32
 import wvlet.uni.io.codec.ByteBuf
 import wvlet.uni.cloud.parquet.io.IntBuf
 
@@ -352,7 +353,7 @@ private[parquet] final class ColumnWriter(
           pageType = PageType.DATA_PAGE,
           uncompressedSize = body.size,
           compressedSize = compressed.length,
-          crc = None,
+          crc = checksum(compressed),
           dataPage = Some(DataPageHeader(pageValues, encoding, Encoding.RLE, Encoding.RLE)),
           dataPageV2 = None,
           dictionaryPage = None
@@ -366,6 +367,13 @@ private[parquet] final class ColumnWriter(
       dictIndices.reset()
       plainValues.reset()
       boolValues.reset()
+
+  /** The CRC of a page: of its bytes as stored, which its header is not part of */
+  private def checksum(body: Array[Byte]): Option[Int] =
+    if options.writeChecksums then
+      Some(CRC32.compute(body))
+    else
+      None
 
   private def addPage(header: Array[Byte], body: Array[Byte], rawSize: Int): Unit =
     val page = new Array[Byte](header.length + body.length)
@@ -401,7 +409,7 @@ private[parquet] final class ColumnWriter(
             pageType = PageType.DICTIONARY_PAGE,
             uncompressedSize = dictBytes.size,
             compressedSize = compressed.length,
-            crc = None,
+            crc = checksum(compressed),
             dataPage = None,
             dataPageV2 = None,
             dictionaryPage = Some(DictionaryPageHeader(dictionarySize, Encoding.PLAIN))

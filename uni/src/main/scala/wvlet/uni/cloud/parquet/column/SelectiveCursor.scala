@@ -30,7 +30,8 @@ private[parquet] final class SelectiveCursor(
     meta: ColumnChunkMeta,
     input: ChunkInput,
     int32AsLong: Boolean = false,
-    dictionaryCodesOnly: Boolean = false
+    dictionaryCodesOnly: Boolean = false,
+    verifyChecksums: Boolean = false
 ):
   import SelectiveCursor.*
 
@@ -53,7 +54,7 @@ private[parquet] final class SelectiveCursor(
 
   // The dictionary page, kept compressed until a page needs its values
   private var dictPage: Array[Byte]           = null
-  private var dictSize                        = 0
+  private var dictHeader: PageHeader          = null
   private var dictValues                      = 0
   private var dictionary: Option[ValueBuffer] = None
   // A dictionary page's expanded indices, from LevelBuffers.ints like positions
@@ -282,7 +283,7 @@ private[parquet] final class SelectiveCursor(
     val chunk = input.bytes(pos, size)
     val start = input.offset
     dictPage = java.util.Arrays.copyOfRange(chunk, start, start + size)
-    dictSize = header.uncompressedSize
+    dictHeader = header
     dictValues = numValues
     dictionary = None
     pos += size
@@ -342,6 +343,8 @@ private[parquet] final class SelectiveCursor(
     val chunk     = input.bytes(pos, size)
     val pageStart = input.offset
     pos += size
+    if verifyChecksums then
+      PageChecksum.verify(field, header, chunk, pageStart)
     if maxDef > 0 && (pageDefs == null || pageDefs.length < k) then
       if pageDefs != null then
         LevelBuffers.bytes.release(pageDefs)
@@ -407,6 +410,9 @@ private[parquet] final class SelectiveCursor(
       case None =>
         if dictPage == null then
           throw ParquetException.corrupt("dictionary-encoded page without a dictionary page")
+        if verifyChecksums then
+          PageChecksum.verify(field, dictHeader, dictPage, 0)
+        val dictSize = dictHeader.uncompressedSize
         // Decoded into an array of its own: the page buffer holds the data page
         val page =
           if meta.codec == CompressionCodec.UNCOMPRESSED then
@@ -429,6 +435,7 @@ private[parquet] final class SelectiveCursor(
         )
         dictionary = Some(d)
         dictPage = null
+        dictHeader = null
         d
 
   /** The values of a page, `n` of them non-null, in [start, end) of `buf` */

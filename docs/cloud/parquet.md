@@ -249,6 +249,22 @@ row group, up to 2 GiB of values per column; for a larger row group it fails and
 one range. The asynchronous methods decode all batches of a row group before emitting the first,
 so they hold a whole row group in memory.
 
+### Verifying Page Checksums
+
+A page header can carry a CRC of the page's bytes. `withVerifyChecksums(true)` checks it for every
+page that is read, and a page whose bytes don't match fails with a `ParquetException` that names the
+column:
+
+```scala
+val checked = Parquet.readRows("events.parquet", ParquetReadOptions.default.withVerifyChecksums(true))
+```
+
+It is off by default, since it costs decode time. Pages without a CRC are accepted, and pages that
+are skipped (columns that aren't read, or pages with no row a filter selects) are not checked. The
+CRCs cover the pages only, not their headers or the footer. Dataset reads take the option in their
+read options; the delete files, checkpoints, and compaction inputs that table formats read
+internally are not checked.
+
 ## Reading over HTTP
 
 Parquet keeps its footer at the end of the file, so the reader starts with one Range request for
@@ -861,7 +877,9 @@ dictionary encoding for every column except booleans. A column whose dictionary 
 whose dictionary is no smaller than PLAIN after its first 20,000 values, such as IDs, prices, or
 free text with mostly distinct values. Like parquet-java, the writer then rewrites those values
 as PLAIN, so the chunk has no dictionary page. Each column chunk
-stores min, max, and null counts, so `ParquetFilter`, DuckDB, and Spark can skip row groups.
+stores min, max, and null counts, so `ParquetFilter`, DuckDB, and Spark can skip row groups. Each
+page header stores a CRC of the page's bytes, so readers can
+[detect damaged pages](#verifying-page-checksums); `withWriteChecksums(false)` leaves it out.
 
 ```scala
 import wvlet.uni.cloud.parquet.format.CompressionCodec
