@@ -5,23 +5,17 @@ package wvlet.uni.io.codec
   * streams require. The last byte holds a 1 marking where the data starts.
   */
 private[codec] final class BackwardBitReader(buf: Array[Byte], start: Int, end: Int):
-  if end <= start then
-    Zstd.fail("bitstream is empty")
-
-  private val last = buf(end - 1) & 0xff
-  if last == 0 then
-    Zstd.fail("bitstream has no end marker")
-
   // As in zstd's BIT_DStream: `container` holds the 8 stream bytes at [ptr, ptr + 8) as a
   // little-endian word, and reads take bits from its top down; `consumed` counts the bits already
   // taken. `ptr` may go below `start`: the bytes there read as zeros, as the format requires.
-  // Not private: ZstdSequences keeps these in locals in its hot loop
+  // Not private: ZstdHuffman keeps these in locals in its hot loops
   private[codec] var ptr: Int        = 0
   private[codec] var container: Long = 0L
   private[codec] var consumed: Int   = 0
 
   locally {
-    val length = end - start
+    val bitCount = BackwardBitReader.bitCount(buf, start, end)
+    val length   = end - start
     if length >= 8 then
       ptr = end - 8
       container = Word8.le64(buf, ptr)
@@ -35,8 +29,14 @@ private[codec] final class BackwardBitReader(buf: Array[Byte], start: Int, end: 
       ptr = end - 8
       container = v << (8 * (8 - length))
     // Skip the zero padding above the end marker, and the marker itself
-    consumed = 8 - Zstd.highBit(last)
+    consumed = length * 8 - bitCount
   }
+
+  /** Continues with `n` bits consumed from the 8 bytes at `p`, which must be inside the stream */
+  private[codec] def moveTo(p: Int, n: Int): Unit =
+    ptr = p
+    consumed = n
+    container = Word8.le64(buf, p)
 
   /** Bits not yet read; negative after reading past the start (the missing bits are zeros) */
   def remaining: Long = (ptr - start).toLong * 8 + 64 - consumed
@@ -79,6 +79,36 @@ private[codec] final class BackwardBitReader(buf: Array[Byte], start: Int, end: 
   def skip(n: Int): Unit = consumed += n
 
   def isOverflowed: Boolean = remaining < 0
+
+end BackwardBitReader
+
+private[codec] object BackwardBitReader:
+  /** The number of data bits in `buf[start, end)`, below the end marker */
+  def bitCount(buf: Array[Byte], start: Int, end: Int): Int =
+    if end <= start then
+      Zstd.fail("bitstream is empty")
+    val last = buf(end - 1) & 0xff
+    if last == 0 then
+      Zstd.fail("bitstream has no end marker")
+    (end - start - 1) * 8 + Zstd.highBit(last)
+
+  /**
+    * The `n` (<= 32) bits above bit `pos` of the stream starting at `buf(start)`, byte by byte. The
+    * bits below the start, where `pos` is negative, read as zeros.
+    */
+  def bitsAt(buf: Array[Byte], start: Int, pos: Int, n: Int): Int =
+    if pos + n <= 0 then
+      0
+    else
+      var v   = 0L
+      var i   = (pos + n - 1) >> 3
+      val low = pos >> 3
+      while i >= low do
+        v <<= 8
+        if i >= 0 then
+          v |= buf(start + i) & 0xffL
+        i -= 1
+      ((v >>> (pos & 7)) & ~(-1L << n)).toInt
 
 end BackwardBitReader
 

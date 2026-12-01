@@ -18,8 +18,8 @@ private[uni] object Zstd:
 
   /**
     * Decodes into `out(0)` to `out(expectedSize - 1)`, so a caller can reuse one buffer for many
-    * pages. `out` may be longer than `expectedSize`: frames that decode to more bytes still fail,
-    * after writing past `expectedSize`.
+    * pages. `out` may be longer than `expectedSize`: nothing is written past `expectedSize`, and
+    * frames that decode to more bytes fail.
     */
   def decompressInto(
       src: Array[Byte],
@@ -32,7 +32,13 @@ private[uni] object Zstd:
       throw IllegalArgumentException(
         s"ZSTD: the output buffer holds ${out.length} bytes, fewer than ${expectedSize}"
       )
-    val op = decodeFrames(src, offset, length, FrameOutput.fixed(out), verifyChecksum = false)
+    val op = decodeFrames(
+      src,
+      offset,
+      length,
+      FrameOutput.fixed(out, expectedSize),
+      verifyChecksum = false
+    )
     if op != expectedSize then
       fail(s"decoded ${op} bytes, expected ${expectedSize}")
 
@@ -269,12 +275,11 @@ private[codec] object FseTable:
 
 end FseTable
 
-/** A Huffman decoding table for literals: index by the next `maxBits` bits */
-private[codec] final class HuffmanTable(
-    val maxBits: Int,
-    val symbols: Array[Byte],
-    val bits: Array[Byte]
-)
+/**
+  * A Huffman decoding table for literals: index by the next `maxBits` bits. An entry holds the
+  * symbol in bits 8-15 and the length of its code in bits 0-7, so one load gives both.
+  */
+private[codec] final class HuffmanTable(val maxBits: Int, val entries: Array[Int])
 
 private[codec] object HuffmanTable:
   /** Reads a Huffman tree description. Returns the table and the bytes used. */
@@ -374,32 +379,19 @@ private[codec] object HuffmanTable:
       next += rankCount(w) << (w - 1)
       w += 1
     val size    = 1 << maxBits
-    val symbols = new Array[Byte](size)
-    val bits    = new Array[Byte](size)
+    val entries = new Array[Int](size)
     i = 0
     while i < numSymbols do
       val wt = weights(i)
       if wt > 0 then
         val len = 1 << (wt - 1)
         val st  = rankStart(wt)
-        java.util.Arrays.fill(symbols, st, st + len, i.toByte)
-        java.util.Arrays.fill(bits, st, st + len, (maxBits + 1 - wt).toByte)
+        java.util.Arrays.fill(entries, st, st + len, (i << 8) | (maxBits + 1 - wt))
         rankStart(wt) += len
       i += 1
-    HuffmanTable(maxBits, symbols, bits)
+    HuffmanTable(maxBits, entries)
 
   end build
-
-  /** Decodes `n` literals from one stream into `out` */
-  def decodeStream(
-      t: HuffmanTable,
-      buf: Array[Byte],
-      start: Int,
-      end: Int,
-      out: Array[Byte],
-      outPos: Int,
-      n: Int
-  ): Unit = ZstdHuffman.decode(t, buf, start, end, out, outPos, n)
 
 end HuffmanTable
 
@@ -426,7 +418,8 @@ private[codec] final class FrameOutput(var buf: Array[Byte], val canGrow: Boolea
         buf = java.util.Arrays.copyOf(buf, size.toInt)
 
 private[codec] object FrameOutput:
-  def fixed(buf: Array[Byte]): FrameOutput = FrameOutput(buf, canGrow = false, buf.length)
+  /** An output of `size` bytes at the start of `buf`, which may be longer */
+  def fixed(buf: Array[Byte], size: Int): FrameOutput = FrameOutput(buf, canGrow = false, size)
 
   def growable(initialSize: Int, limit: Int): FrameOutput = FrameOutput(
     new Array[Byte](initialSize),
@@ -446,7 +439,14 @@ private[codec] final class FrameDecoder(
 ):
   import Zstd.*
 
-  private var out    = output.buf
+  private var out = output.buf
+  // Where the writable bytes of `out` end: a buffer that grows is all the decoder's own
+  private def outEnd: Int =
+    if output.canGrow then
+      out.length
+    else
+      output.limit
+
   var inputPos: Int  = start
   var outputPos: Int = outStart
 
@@ -563,7 +563,7 @@ private[codec] final class FrameDecoder(
       blockType match
         case 0 =>
           // Raw block
-          if blockSize > end - inputPos || blockSize > out.length - outputPos then
+          if blockSize > end - inputPos || blockSize > outEnd - outputPos then
             fail("raw block is out of range")
           System.arraycopy(src, inputPos, out, outputPos, blockSize)
           inputPos += blockSize
@@ -572,7 +572,7 @@ private[codec] final class FrameDecoder(
           // RLE block: one byte repeated blockSize times
           val b = byteAt(inputPos).toByte
           inputPos += 1
-          if blockSize > out.length - outputPos then
+          if blockSize > outEnd - outputPos then
             fail("RLE block exceeds the expected output")
           java.util.Arrays.fill(out, outputPos, outputPos + blockSize, b)
           outputPos += blockSize
@@ -672,7 +672,7 @@ private[codec] final class FrameDecoder(
         else if huffman == null then
           fail("treeless literals without a previous Huffman table")
         if numStreams == 1 then
-          HuffmanTable.decodeStream(huffman, src, p, litEnd, literals, 0, regenSize)
+          ZstdHuffman.decode(huffman, src, p, litEnd, literals, regenSize)
         else
           if litEnd - p < 6 then
             fail("literal jump table is truncated")
@@ -686,21 +686,17 @@ private[codec] final class FrameDecoder(
           val seg = (regenSize + 3) / 4
           if seg * 3 > regenSize then
             fail("too few literals for four streams")
-          var at = base
-          HuffmanTable.decodeStream(huffman, src, at, at + s1, literals, 0, seg)
-          at += s1
-          HuffmanTable.decodeStream(huffman, src, at, at + s2, literals, seg, seg)
-          at += s2
-          HuffmanTable.decodeStream(huffman, src, at, at + s3, literals, 2 * seg, seg)
-          at += s3
-          HuffmanTable.decodeStream(
+          ZstdHuffman.decode4(
             huffman,
             src,
-            at,
+            base,
+            base + s1,
+            base + s1 + s2,
+            base + s1 + s2 + s3,
             litEnd,
             literals,
-            3 * seg,
-            regenSize - 3 * seg
+            seg,
+            regenSize
           )
         end if
         ip = litEnd
@@ -773,6 +769,7 @@ private[codec] final class FrameDecoder(
         regenSize,
         out,
         outputPos,
+        outEnd,
         frameStart,
         rep
       )
@@ -782,7 +779,7 @@ private[codec] final class FrameDecoder(
 
     // Remaining literals
     val rest = regenSize - litPos
-    if rest > out.length - outputPos then
+    if rest > outEnd - outputPos then
       fail("literals exceed the expected output")
     System.arraycopy(literals, litPos, out, outputPos, rest)
     outputPos += rest

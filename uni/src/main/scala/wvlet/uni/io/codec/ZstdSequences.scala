@@ -52,11 +52,17 @@ private[codec] object ZstdSequences:
 
   /**
     * Decodes `nbSeq` sequences from `src[start, end)`, copying literals from `literals` and matches
-    * within `out` from `outputPos`, and updates the repeat offsets in `rep`.
+    * within `out` from `outputPos` to at most `outEnd`, and updates the repeat offsets in `rep`.
     *
-    * The bit reader's state lives in local variables here, so the JIT keeps it in registers: with
-    * it in the reader's fields, every read waits on the previous read's store. Only refills near
-    * the stream's start, which are rare, go through the reader.
+    * The bit reader's state is one number here, the count of unread bits, and the inner loop reads
+    * a whole sequence from one 8-byte load. What it can't cover goes through [[SequenceReader]],
+    * one sequence at a time: the last sequence, the few at the start of the stream, and those of
+    * more than 56 bits.
+    *
+    * The shape of this method matters to C2, which inlines [[resolveOffset]] and [[copySequence]]
+    * either way: written out in the loop they cost 10-20% of the speed, as does a shared wide copy
+    * in the rare path, or moving the inner loop to a method of its own. Measure every change here
+    * on several JVM runs.
     *
     * @return
     *   the output position in the low 32 bits and the literals consumed in the high 32 bits
@@ -73,128 +79,170 @@ private[codec] object ZstdSequences:
       regenSize: Int,
       out: Array[Byte],
       outputPos: Int,
+      outEnd: Int,
       frameStart: Int,
       rep: Array[Int]
   ): Long =
-    val llT       = SeqTables.literalLengths(llTable)
-    val mlT       = SeqTables.matchLengths(mlTable)
-    val ofT       = SeqTables.offsets(ofTable)
-    val br        = BackwardBitReader(src, start, end)
-    var container = br.container
-    var consumed  = br.consumed
-    var ptr       = br.ptr
-
-    // Makes the next n (<= 56) bits readable
-    inline def ensure(n: Int): Unit =
-      if consumed + n > 64 then
-        val bytes = consumed >>> 3
-        if ptr - bytes >= start then
-          ptr -= bytes
-          consumed &= 7
-          container = Word8.le64(src, ptr)
-        else
-          br.container = container
-          br.consumed = consumed
-          br.ptr = ptr
-          br.refill(n)
-          container = br.container
-          consumed = br.consumed
-          ptr = br.ptr
-
-    // Reloads the container so at least 57 bits are readable, without a data-dependent branch
-    inline def reload(): Unit =
-      val bytes = consumed >>> 3
-      if ptr - bytes >= start then
-        ptr -= bytes
-        consumed &= 7
-        container = Word8.le64(src, ptr)
-      else
-        ensure(57)
-
-    // The next n (<= 56) bits, made readable by ensure
-    inline def read(n: Int): Long =
-      val v = (container << consumed) >>> 1 >>> (63 - n)
-      consumed += n
-      v
-
-    ensure(llTable.accuracyLog + ofTable.accuracyLog + mlTable.accuracyLog)
-    var llState = read(llTable.accuracyLog).toInt
-    var ofState = read(ofTable.accuracyLog).toInt
-    var mlState = read(mlTable.accuracyLog).toInt
+    val llT     = SeqTables.literalLengths(llTable)
+    val mlT     = SeqTables.matchLengths(mlTable)
+    val ofT     = SeqTables.offsets(ofTable)
+    val reader  = SequenceReader(src, start, end)
+    var llState = reader.read(llTable.accuracyLog)
+    var ofState = reader.read(ofTable.accuracyLog)
+    var mlState = reader.read(mlTable.accuracyLog)
+    var bitPos  = reader.bitPos
     var op      = outputPos
     var litPos  = 0
     var s       = 0
-    while s < nbSeq do
-      val llE = llT(llState)
-      val mlE = mlT(mlState)
-      val ofE = ofT(ofState)
-      // Up to 31 offset bits, then up to 16 + 16 length bits, then up to 9 + 9 + 8 state bits
-      val ofBits = SeqTables.extraBits(ofE)
-      reload()
-      val offsetValue = SeqTables.base(ofE) + read(ofBits)
-      val mlBits      = SeqTables.extraBits(mlE)
-      val llBits      = SeqTables.extraBits(llE)
-      reload()
-      val ml = SeqTables.base(mlE).toInt + read(mlBits).toInt
-      val ll = SeqTables.base(llE).toInt + read(llBits).toInt
-      if s + 1 < nbSeq then
-        reload()
-        llState = SeqTables.nextState(llE) + read(SeqTables.stateBits(llE)).toInt
-        mlState = SeqTables.nextState(mlE) + read(SeqTables.stateBits(mlE)).toInt
-        ofState = SeqTables.nextState(ofE) + read(SeqTables.stateBits(ofE)).toInt
 
-      // Resolve repeat offsets
-      val offset: Int =
-        if offsetValue > 3 then
-          val o = offsetValue - 3
-          if o > Int.MaxValue then
-            Zstd.fail("offset is too large")
-          rep(2) = rep(1)
-          rep(1) = rep(0)
-          rep(0) = o.toInt
-          o.toInt
-        else
-          var idx = offsetValue.toInt
-          if ll == 0 then
-            idx += 1
-          if idx == 1 then
-            rep(0)
-          else
-            val o =
-              idx match
-                case 2 =>
-                  rep(1)
-                case 3 =>
-                  rep(2)
-                case _ =>
-                  rep(0) - 1
-            if idx != 2 then
-              rep(2) = rep(1)
-            rep(1) = rep(0)
-            rep(0) = o
-            o
-
-      // Copy literals, then the match
-      if ll > regenSize - litPos || ll > out.length - op then
+    inline def execute(offsetValue: Long, ml: Int, ll: Int, inline wide: Boolean): Unit =
+      val offset = resolveOffset(offsetValue, ll, rep)
+      if ll > regenSize - litPos || ll > outEnd - op then
         Zstd.fail("literal length is out of range")
-      WideCopy.literal(literals, litPos, out, op, ll, out.length)
-      litPos += ll
-      op += ll
-      if offset <= 0 || offset > op - frameStart then
+      val matchPos = op + ll
+      if offset <= 0 || offset > matchPos - frameStart then
         Zstd.fail(s"match offset ${offset} is out of range")
-      if ml > out.length - op then
+      if ml > outEnd - matchPos then
         Zstd.fail("match exceeds the expected output")
-      WideCopy.matchCopy(out, op, offset, ml, out.length)
-      op += ml
+      inline if wide then
+        copySequence(literals, litPos, ll, out, op, offset, ml, outEnd)
+      else
+        System.arraycopy(literals, litPos, out, op, ll)
+        Lz77.copyMatch(out, matchPos, offset, ml)
+      litPos += ll
+      op = matchPos + ml
       s += 1
+
+    while s < nbSeq do
+      var at    = 0
+      var total = 0
+      while s < nbSeq - 1 && {
+          // The word to load ends with the byte that holds the next bit
+          at = (bitPos >> 3) - 7
+          at >= 0
+        } && {
+          // The fields of an entry are wide enough to add
+          val sum = llT(llState) + mlT(mlState) + ofT(ofState)
+          total = SeqTables.extraBits(sum) + SeqTables.stateBits(sum)
+          total <= 56
+        }
+      do
+        val llE  = llT(llState)
+        val mlE  = mlT(mlState)
+        val ofE  = ofT(ofState)
+        val word = Word8.le64(src, start + at)
+        // Unread bits in the word, at least 56
+        val avail = 56 + (bitPos & 7)
+        bitPos -= total
+        // The state bits come last, so they are the low ones. Taking them from that end, the next
+        // states don't wait for the lengths of the value fields
+        val states = word >>> (avail - total)
+        val ofN    = SeqTables.stateBits(ofE)
+        val mlN    = SeqTables.stateBits(mlE)
+        ofState = SeqTables.nextState(ofE) + lowBits(states, ofN)
+        mlState = SeqTables.nextState(mlE) + lowBits(states >>> ofN, mlN)
+        llState =
+          SeqTables.nextState(llE) + lowBits(states >>> (ofN + mlN), SeqTables.stateBits(llE))
+        val ofBits = SeqTables.extraBits(ofE)
+        val mlBits = SeqTables.extraBits(mlE)
+        val llBits = SeqTables.extraBits(llE)
+        val ofAt   = avail - ofBits
+        val mlAt   = ofAt - mlBits
+        val llAt   = mlAt - llBits
+        execute(
+          SeqTables.base(ofE) + lowBits(word >>> ofAt, ofBits),
+          SeqTables.base(mlE).toInt + lowBits(word >>> mlAt, mlBits),
+          SeqTables.base(llE).toInt + lowBits(word >>> llAt, llBits),
+          wide = true
+        )
+      end while
+      if s < nbSeq then
+        reader.bitPos = bitPos
+        reader.next(llT(llState), mlT(mlState), ofT(ofState), s == nbSeq - 1)
+        bitPos = reader.bitPos
+        llState = reader.llState
+        mlState = reader.mlState
+        ofState = reader.ofState
+        execute(reader.offsetValue, reader.matchLength, reader.literalLength, wide = false)
     end while
-    br.container = container
-    br.consumed = consumed
-    br.ptr = ptr
-    if br.remaining != 0 then
+    if bitPos != 0 then
       Zstd.fail("sequence bitstream has the wrong length")
     (litPos.toLong << 32) | (op & 0xffffffffL)
 
   end decode
 
+  /** The low n (<= 31) bits of v */
+  private inline def lowBits(v: Long, n: Int): Int = (v & ~(-1L << n)).toInt
+
+  private def copySequence(
+      literals: Array[Byte],
+      litPos: Int,
+      ll: Int,
+      out: Array[Byte],
+      op: Int,
+      offset: Int,
+      ml: Int,
+      outEnd: Int
+  ): Unit =
+    WideCopy.literal(literals, litPos, out, op, ll, outEnd)
+    WideCopy.matchCopy(out, op + ll, offset, ml, outEnd)
+
+  /** The offset of a sequence, updating the repeat offsets */
+  private def resolveOffset(offsetValue: Long, ll: Int, rep: Array[Int]): Int =
+    if offsetValue > 3 then
+      val o = offsetValue - 3
+      if o > Int.MaxValue then
+        Zstd.fail("offset is too large")
+      rep(2) = rep(1)
+      rep(1) = rep(0)
+      rep(0) = o.toInt
+      o.toInt
+    else
+      var idx = offsetValue.toInt
+      if ll == 0 then
+        idx += 1
+      if idx == 1 then
+        rep(0)
+      else
+        val o =
+          idx match
+            case 2 =>
+              rep(1)
+            case 3 =>
+              rep(2)
+            case _ =>
+              rep(0) - 1
+        if idx != 2 then
+          rep(2) = rep(1)
+        rep(1) = rep(0)
+        rep(0) = o
+        o
+
 end ZstdSequences
+
+/** Reads whole sequences from `src[start, end)` byte by byte, wherever they are in the stream */
+private[codec] final class SequenceReader(src: Array[Byte], start: Int, end: Int):
+  /** The number of unread bits; negative after reading past the start, which gives zeros */
+  var bitPos: Int        = BackwardBitReader.bitCount(src, start, end)
+  var llState: Int       = 0
+  var mlState: Int       = 0
+  var ofState: Int       = 0
+  var offsetValue: Long  = 0L
+  var matchLength: Int   = 0
+  var literalLength: Int = 0
+
+  def read(n: Int): Int =
+    bitPos -= n
+    BackwardBitReader.bitsAt(src, start, bitPos, n)
+
+  /** Reads the sequence of the given table entries, and the next states unless it is the last */
+  def next(llE: Long, mlE: Long, ofE: Long, last: Boolean): Unit =
+    offsetValue = SeqTables.base(ofE) + read(SeqTables.extraBits(ofE))
+    matchLength = SeqTables.base(mlE).toInt + read(SeqTables.extraBits(mlE))
+    literalLength = SeqTables.base(llE).toInt + read(SeqTables.extraBits(llE))
+    if !last then
+      llState = SeqTables.nextState(llE) + read(SeqTables.stateBits(llE))
+      mlState = SeqTables.nextState(mlE) + read(SeqTables.stateBits(mlE))
+      ofState = SeqTables.nextState(ofE) + read(SeqTables.stateBits(ofE))
+
+end SequenceReader
