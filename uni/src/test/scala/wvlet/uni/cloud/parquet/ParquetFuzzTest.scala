@@ -542,6 +542,39 @@ class ParquetFuzzTest extends UniTest:
     }
   }
 
+  test("the VARIANT decoder rejects corrupt values with ParquetException") {
+    // An input is the metadata's length, the metadata, and the value. File fuzzing rarely gets this
+    // far, as most mutations break a page before its values are decoded.
+    def input(metadata: Array[Byte], value: Array[Byte]) =
+      metadata.length.toByte +: (metadata ++ value)
+    val f     = Parquet.open(TestFiles.bytes("duckdb/variant_types.parquet"))
+    val seeds =
+      try
+        f.readBatches()
+          .flatMap { batch =>
+            batch.column("v") match
+              case s: ColumnVector.StructColumn =>
+                def bytes(name: String, i: Int) =
+                  s.child(name) match
+                    case Some(b: ColumnVector.BinaryColumn) if !b.isNull(i) =>
+                      b.data.slice(b.offsets(i), b.offsets(i) + b.length(i))
+                    case _ =>
+                      Array.emptyByteArray
+                (0 until s.size).map(i => input(bytes("metadata", i), bytes("value", i)))
+              case other =>
+                fail(s"unexpected column ${other}")
+          }
+          .toSeq
+      finally f.close()
+    val nested = VariantTest.nested(Variant.MaxDepth)
+    fuzz("parquet-variant-decode").withSeedBytes((seeds :+ input(VariantTest.noNames, nested))*) {
+      bytes =>
+        if bytes.nonEmpty then
+          val m = math.min(u8(bytes, 0), bytes.length - 1)
+          VariantTest.decodeFirst(bytes.slice(1, 1 + m) -> bytes.drop(1 + m))
+    }
+  }
+
   test("written files read back the same rows under every codec") {
     // Writing and reading valid rows must not fail at all
     fuzzGen("parquet-round-trip", writtenFiles)
