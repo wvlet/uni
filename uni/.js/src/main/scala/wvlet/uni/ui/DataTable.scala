@@ -655,9 +655,11 @@ class DataTable[A, K] private (
       "uni-table__cell"
 
   // All rows sorted, then the preview's first rows unless the user expanded them
+  // Reads `sort.get`, as the joined sort is one step behind rows derived from it. `rows` must stay
+  // the first input, so it is delivered before the sort.
   private val shown: Rx[Seq[A]] = Rx
     .join(rows, sort, toggled)
-    .map { (xs, s, _) =>
+    .map { (xs, _, _) =>
       val open = expandedRows.exists(DataTable.sameRows(_, xs))
       // Other rows start folded, and the expanded ones are let go
       if !open then
@@ -667,7 +669,7 @@ class DataTable[A, K] private (
       // The footer went away under the active cell
       if !p.hasFooter && onFooter.get then
         onFooter := false
-      val all = DataTable.sortRows(xs, columns, s)
+      val all = DataTable.sortRows(xs, columns, sort.get)
       if p.expanded then
         all
       else

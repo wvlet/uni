@@ -14,7 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
-import wvlet.uni.dom.all.{button as htmlButton, div, span, styleAttr}
+import wvlet.uni.dom.all.{button as htmlButton, div, input, span, styleAttr}
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.{Rx, RxVar}
@@ -1300,6 +1300,80 @@ class CollectionTest extends DomTestSupport:
       run := 6
       rowTexts(m) shouldBe Seq("1", "2")
       m.get(".uni-table__more").textContent shouldBe "+4 more rows"
+    }
+  }
+
+  // A table whose rows follow its sort, as a top-rows query does. Row "b" is second by name and
+  // first by value, but the rows by value put it third by name.
+  private case class Score(name: String, value: Int)
+
+  private def topScores(s: Option[SortBy]): Seq[Score] =
+    s.map(_.column) match
+      case Some("value") =>
+        Seq(Score("b", 9), Score("a2", 8), Score("a1", 7))
+      case _ =>
+        Seq(Score("a", 1), Score("b", 9), Score("c", 0))
+
+  private val scoreColumns = Seq(
+    Column[Score]("name", "Name", cell = r => span(input(), r.name)).sortBy(_.name),
+    Column[Score]("value", "Value", cell = r => span(r.value.toString)).sortBy(_.value)
+  )
+
+  for
+    (kind, scores) <- Seq[(String, RxVar[Option[SortBy]] => Rx[Seq[Score]])](
+      "mapped"   -> (_.map(topScores)),
+      "computed" -> (Rx.computed(_)(topScores))
+    )
+    preview <- Seq(true, false)
+  do
+    test(
+      s"a data table keeps the active cell and the focus when ${kind} rows follow its sort (preview: ${preview})"
+    ) {
+      val sort = Rx.variable(Option(SortBy("name", SortDirection.Ascending)))
+      val base = DataTable(scores(sort), key = (r: Score) => r.name, columns = scoreColumns)
+        .withSort(sort)
+      val m = mount(
+        if preview then
+          base.withPreviewRows(2)
+        else
+          base
+      )
+      val table = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
+      settle().map { _ =>
+        table.focus()
+        fireEvent.keyDown(table, "ArrowDown")
+        val cell = activeRow(table)
+        cell.map(_.textContent) shouldBe Some("b")
+        val field = m.queryAll(".uni-list__row input").apply(1).asInstanceOf[dom.HTMLElement]
+        field.focus()
+        sort := Some(SortBy("value", SortDirection.Descending))
+        rowTexts(m).map(_.takeWhile(!_.isDigit)).head shouldBe "b"
+        (activeRow(table) == cell) shouldBe true
+        (active eq field) shouldBe true
+      }
+    }
+
+  end for
+
+  test("a tree keeps the active row when its roots follow the open rows") {
+    case class Node(id: String, kids: Seq[Node])
+    val open = Rx.variable(Set("a"))
+    // "x" is under whichever root is open
+    val roots = open.map { e =>
+      Seq("a", "b").map(id => Node(id, Seq("x").filter(_ => e.contains(id)).map(Node(_, Nil))))
+    }
+    val m = mount(
+      Tree(roots, children = (_: Node).kids, key = (_: Node).id, render = (n: Node) => span(n.id))
+        .withExpanded(open)
+    )
+    val tree = m.get(".uni-tree")
+    settle().map { _ =>
+      tree.asInstanceOf[dom.HTMLElement].focus()
+      fireEvent.keyDown(tree, "ArrowDown")
+      activeRow(tree).map(_.textContent) shouldBe Some("x")
+      open := Set("b")
+      rowTexts(m) shouldBe Seq("a", "b", "x")
+      activeRow(tree).map(_.textContent) shouldBe Some("x")
     }
   }
 
