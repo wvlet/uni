@@ -5,8 +5,8 @@ import wvlet.uni.cloud.parquet.format.*
 import wvlet.uni.io.codec.ByteBuf
 
 /**
-  * Tracks the min, max, and null count of a column chunk in the column's sort order: signed for
-  * integers and decimals, unsigned bytes for strings and other binary, and numeric for floating
+  * Tracks the min, max, and null count of a column chunk in the column's [[ColumnOrder]]: signed
+  * for integers and decimals, unsigned bytes for strings and other binary, and numeric for floating
   * point (NaN is skipped). Values arrive unboxed through the method of the column's physical type.
   *
   * A column whose type has no defined order gets a null count only: other readers trust min and
@@ -16,22 +16,15 @@ private[parquet] final class ColumnStats(field: ParquetField.Primitive):
   import ColumnStats.*
 
   private val physical = field.physicalType
-  private val unsigned =
-    field.logicalType match
-      case Some(LogicalType.Integer(_, false)) =>
-        true
-      case _ =>
-        false
+  // Decided once per column, as values arrive one by one
+  private val order    = ColumnOrder.of(field)
+  private val ordered  = order.isDefined
+  private val unsigned = order.exists(o =>
+    o == ColumnOrder.Unsigned32 || o == ColumnOrder.Unsigned64
+  )
 
-  private val signedBytes =
-    field.logicalType match
-      case Some(LogicalType.Decimal(_, _)) =>
-        true
-      case _ =>
-        false
-
-  private val float16 = isFloat16(field)
-  private val ordered = hasOrder(field)
+  private val signedBytes = order.contains(ColumnOrder.SignedBytes)
+  private val float16     = order.contains(ColumnOrder.Half)
 
   private var nulls = 0L
   private var has   = false
@@ -196,56 +189,6 @@ end ColumnStats
 
 private[writer] object ColumnStats:
   private final val MaxBinaryStat = 64
-
-  private def isFloat16(p: ParquetField.Primitive): Boolean =
-    p.physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY && p.typeLength == 2 &&
-      p.logicalType.contains(LogicalType.Float16)
-
-  /**
-    * Whether the Parquet spec defines how the column's values compare. Types are listed one by one:
-    * INTERVAL, GEOMETRY, GEOGRAPHY, and INT96 have no order, and neither has an annotation on a
-    * physical type it doesn't belong to (or one that Uni doesn't know), which readers may ignore or
-    * apply as they like.
-    */
-  private def hasOrder(p: ParquetField.Primitive): Boolean =
-    p.physicalType match
-      case PhysicalType.BOOLEAN | PhysicalType.FLOAT | PhysicalType.DOUBLE =>
-        p.logicalType.isEmpty
-      case PhysicalType.INT32 =>
-        p.logicalType match
-          case None | Some(LogicalType.Integer(8 | 16 | 32, _)) | Some(LogicalType.Date) | Some(
-                LogicalType.Time(_, TimeUnit.MILLIS)
-              ) | Some(LogicalType.Decimal(_, _)) =>
-            true
-          case _ =>
-            false
-      case PhysicalType.INT64 =>
-        p.logicalType match
-          case None | Some(LogicalType.Integer(64, _)) | Some(
-                LogicalType.Time(_, TimeUnit.MICROS | TimeUnit.NANOS)
-              ) | Some(LogicalType.Timestamp(_, _)) | Some(LogicalType.Decimal(_, _)) =>
-            true
-          case _ =>
-            false
-      case PhysicalType.INT96 =>
-        false
-      case PhysicalType.BYTE_ARRAY =>
-        p.logicalType match
-          case None | Some(LogicalType.String) | Some(LogicalType.Enum) | Some(LogicalType.Json) |
-              Some(LogicalType.Bson) | Some(LogicalType.Decimal(_, _)) =>
-            true
-          case _ =>
-            false
-      case PhysicalType.FIXED_LEN_BYTE_ARRAY =>
-        p.logicalType match
-          case None | Some(LogicalType.Decimal(_, _)) =>
-            true
-          case Some(LogicalType.Uuid) =>
-            p.typeLength == 16
-          case Some(LogicalType.Float16) =>
-            isFloat16(p)
-          case _ =>
-            false
 
   private def isFloat16NaN(bits: Int): Boolean = (bits & 0x7fff) > 0x7c00
 
