@@ -85,12 +85,13 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
         effect(end)
     finally
       started(subscriber)
-    Cancelable { () =>
-      // Mark it first, so a delivery in progress skips it
-      subscriber.cancelled = true
-      lock.synchronized {
-        subscribers = subscribers.filterNot(_ eq subscriber)
-      }
+    Cancelable(() => unsubscribe(subscriber))
+
+  private def unsubscribe(s: RxState.Subscriber): Unit =
+    // Mark it first, so a delivery in progress skips it
+    s.cancelled = true
+    lock.synchronized {
+      subscribers = subscribers.filterNot(_ eq s)
     }
 
   // Let other threads deliver to the subscriber, and send what they skipped
@@ -104,7 +105,13 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
         run = claim(d)
     }
     if d != null then
-      RxState.delivering(perform(d, run))
+      try
+        RxState.delivering(perform(d, run))
+      catch
+        case e: Throwable =>
+          // The caller gets no Cancelable to unsubscribe with
+          unsubscribe(s)
+          throw e
 
   /**
     * Updates the variable and trigger the recalculation of the subscribers currentValue =>

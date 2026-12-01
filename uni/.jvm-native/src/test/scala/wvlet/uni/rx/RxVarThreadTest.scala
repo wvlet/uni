@@ -418,6 +418,36 @@ class RxVarThreadTest extends UniTest:
     seen.asScala.toSeq shouldBe Seq(OnNext(0), OnNext(1))
   }
 
+  test("a subscription whose missed events throw is not left registered") {
+    val v       = Rx.variable(0)
+    val started = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val seen    = ConcurrentLinkedQueue[RxEvent]()
+    val thrown  = AtomicReference[Throwable](null)
+    val t       = daemon {
+      try
+        v.foreachEvent { ev =>
+          seen.add(ev)
+          if ev == OnNext(0) then
+            started.countDown()
+            await(release) shouldBe true
+          else
+            throw RxStateException("misuse")
+        }
+      catch
+        case e: Throwable =>
+          thrown.set(e)
+    }
+    await(started) shouldBe true
+    v := 1
+    release.countDown()
+    joined(t)
+    thrown.get() shouldMatch { case _: RxStateException =>
+    }
+    v := 2
+    seen.asScala.toSeq shouldBe Seq(OnNext(0), OnNext(1))
+  }
+
   // Run the bodies at the same time, and fail if they don't finish
   private def race(bodies: (() => Unit)*): Unit =
     val start  = CountDownLatch(1)
