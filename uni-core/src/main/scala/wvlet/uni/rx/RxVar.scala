@@ -22,15 +22,22 @@ import scala.util.{Failure, Success, Try}
   * A reactive variable supporting update and propagation of the updated value to the chained
   * operators
   */
-class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
-  override def toString: String                          = s"RxVar(${currentValue})"
-  override def parents: Seq[Rx[?]]                       = Seq.empty
-  private val subscribers: ArrayBuffer[RxVar.Subscriber] = ArrayBuffer.empty
+class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
+  @volatile
+  private var cell: RxState.Cell = RxState.Cell(initialValue)
+
+  private def currentValue: A = cell.value.asInstanceOf[A]
+
+  override def toString: String                            = s"RxVar(${currentValue})"
+  override def parents: Seq[Rx[?]]                         = Seq.empty
+  private val subscribers: ArrayBuffer[RxState.Subscriber] = ArrayBuffer.empty
 
   override def toOption[X, A1 >: A](implicit ev: A1 <:< Option[X]): RxOptionVar[X] =
     new RxOptionVar(this.asInstanceOf[RxVar[Option[X]]])
 
-  override def get: A = currentValue
+  override def get: A =
+    RxState.checkRead(node)
+    currentValue
 
   override def foreach[U](f: A => U): Cancelable =
     val s =
@@ -54,10 +61,13 @@ class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
   override def foreachEvent[U](effect: RxEvent => U): Cancelable =
     // Register the subscriber and send it the current state in one locked step, as propagateEvent
     // sends under the same lock: an update in between would otherwise reach it twice
-    val subscriber = RxVar.Subscriber(effect)
+    RxState.checkRead(node)
+    val subscriber = RxState.Subscriber(effect)
     synchronized {
       subscribers += subscriber
-      effect(OnNext(currentValue))
+      val c = cell
+      subscriber.lastCell = c
+      effect(c.event)
       val t = terminalEvent
       if t != null then
         effect(t)
@@ -78,19 +88,31 @@ class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
     * is true (default: false), it will always propagate the event to the downstream subscribers.
     */
   override def update(updater: A => A, force: Boolean = false): Unit =
+    RxState.checkWrite()
     val newValue = updater(currentValue)
     if force || currentValue != newValue then
-      currentValue = newValue
-      propagateEvent(OnNext(newValue))
+      val c = RxState.Cell(newValue)
+      cell = c
+      RxState.written()
+      if !RxState.deferWrite(node, force) then
+        if node.computedSubscribers.isEmpty then
+          propagateEvent(c.event, c)
+        else
+          RxState.flush(Seq(node -> force))
 
   /**
     * Stop updating this variable and send an `OnCompletion` event to the downstream subscribers.
     * After this method is called, the behavior of the downstream subscribers is undefined for
     * further updates of this variable.
     */
-  override def stop(): Unit = propagateEvent(OnCompletion)
+  override def stop(): Unit = end(OnCompletion)
 
-  private def propagateEvent(e: RxEvent): Unit =
+  private def end(e: RxEvent): Unit =
+    RxState.checkWrite()
+    if !RxState.deferEnd(node, e) then
+      node.propagateEnd(e)
+
+  private def propagateEvent(e: RxEvent, c: RxState.Cell): Unit =
     // Wrap with a synchrnoized block to avoid concurrent modification of subscribers
     synchronized {
       // Iterate over a snapshot as a subscriber may unsubscribe while handling the event,
@@ -100,31 +122,40 @@ class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
       val currentSubscribers = subscribers.toList
       currentSubscribers.foreach { s =>
         if !s.cancelled then
-          try
-            s.effect(e)
-          catch
-            case NonFatal(e) =>
-              // A subscriber's handler threw: report it to that subscriber as an error. If it throws
-              // again, log it, so the other subscribers still receive the event
-              try
-                s.effect(OnError(e))
-              catch
-                case NonFatal(e2) =>
-                  RxRunner.reportUnhandled(e2)
+          if c != null then
+            s.lastCell = c
+          s.send(e)
       }
     }
 
   /**
     * End this variable with a failure: subscribers receive `OnFailure(e)`.
     */
-  override def setException(e: Throwable): Unit = propagateEvent(OnFailure(e))
+  override def setException(e: Throwable): Unit = end(OnFailure(e))
+
+  private[rx] override val node: RxState.RootNode =
+    new RxState.RootNode:
+      override def current: RxState.Cell = cell
+      override def terminal: RxEvent     = terminalEvent
+
+      override def ownSubscribers: Seq[RxState.Subscriber] = RxVar.this.synchronized {
+        subscribers.toList
+      }
+
+      override def deliver(s: RxState.Subscriber, forced: Boolean): Unit = RxVar.this.synchronized {
+        val c    = cell
+        val last = s.lastCell
+        if !s.cancelled && (c ne last) then
+          s.lastCell = c
+          if forced || !c.sameOutcome(last) then
+            s.send(c.event)
+      }
+
+      override def propagateEnd(e: RxEvent): Unit =
+        propagateEvent(e, null)
+        computedSubscribers.foreach(_.end(this, e))
 
 end RxVar
-
-object RxVar:
-  private class Subscriber(val effect: RxEvent => Any):
-    @volatile
-    var cancelled: Boolean = false
 
 /**
   * The variable behind `Rx.future` and `Rx.fromFuture`: None until the future completes, then its

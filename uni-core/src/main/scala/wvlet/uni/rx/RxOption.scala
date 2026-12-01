@@ -163,11 +163,15 @@ case class RxOptionOp[+A](override protected val in: Rx[Option[A]]) extends RxOp
   * RxVar implementation for Option[A] type values
   * @tparam A
   */
-class RxOptionVar[A](variable: RxVar[Option[A]]) extends RxOption[A] with RxVarOps[Option[A]]:
+class RxOptionVar[A](variable: RxVar[Option[A]])
+    extends RxOption[A]
+    with RxVarOps[Option[A]]
+    with RxState[Option[A]]:
   override def toString: String            = s"RxOptionVar(${variable.get})"
   override protected def in: Rx[Option[A]] = variable
   override def parents: Seq[RxOps[?]]      = Seq(in)
 
+  private[rx] override def node: RxState.Node                    = variable.node
   override def get: Option[A]                                    = variable.get
   override def foreach[U](f: Option[A] => U): Cancelable         = variable.foreach(f)
   override def foreachEvent[U](effect: RxEvent => U): Cancelable = variable.foreachEvent(effect)

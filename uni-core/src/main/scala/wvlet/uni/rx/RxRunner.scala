@@ -758,6 +758,10 @@ class RxRunner extends LogSupport:
           .foreachEvent { ev =>
             effect(ev)
           }
+      case c: RxComputed[?] =>
+        c.foreachEvent { ev =>
+          effect(ev)
+        }
       case v: RxVar[?] =>
         v.asInstanceOf[RxVar[A]]
           .foreachEvent { ev =>
