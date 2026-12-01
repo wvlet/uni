@@ -436,9 +436,18 @@ class RxTerminalErrorTest extends UniTest:
     seen.result()
 
   private val oneShots: Seq[(String, () => Rx[Any])] = Seq(
-    "single"     -> (() => Rx.single(1)),
-    "const"      -> (() => Rx.const(1)),
-    "async"      -> (() => Rx.AsyncOp[Int](cb => { cb(Success(1)); Cancelable.empty }, "test")),
+    "single" -> (() => Rx.single(1)),
+    "const"  -> (() => Rx.const(1)),
+    "async"  -> (
+      () =>
+        Rx.AsyncOp[Int](
+          cb =>
+            cb(Success(1));
+            Cancelable.empty
+          ,
+          "test"
+        )
+    ),
     "lastOption" -> (() => Rx.fromSeq(Seq(0, 1)).lastOption.toRx)
   )
 
@@ -504,6 +513,73 @@ class RxTerminalErrorTest extends UniTest:
     v := 2
     v.stop()
     seen.result() shouldBe Seq("1", "error bad", "2", "completion")
+  }
+
+  test("flatMap: an input failure ends it, and cancels the nested stream") {
+    val v       = Rx.variable(1)
+    val w       = Rx.variable(10)
+    var cancels = 0
+    val probe   = RawProbe(
+      v.flatMap(_ =>
+        w.onCancel {
+          cancels += 1
+        }
+      )
+    )
+    v.setException(bad)
+    w := 11
+    cancels shouldBe 1
+    probe.seen shouldBe Seq("10", "failure bad")
+  }
+
+  test("a live input is cancelled at its next value after a nested failure") {
+    for (name, switch) <- switches do
+      val v       = Rx.variable(1)
+      val w       = Rx.variable(10)
+      var cancels = 0
+      RawProbe(
+        switch(
+          v.onCancel {
+            cancels += 1
+          },
+          _ => w
+        )
+      )
+      w.setException(bad)
+      cancels shouldBe 0
+      v := 2
+      cancels shouldBe 1
+  }
+
+  test("a handler that throws on the error too still gets the completion") {
+    val seen = Seq.newBuilder[String]
+    try
+      RxRunner.runContinuously(Rx.single(1)) { ev =>
+        seen += message(ev)
+        if ev != OnCompletion then
+          throw bad
+      }
+    catch
+      case _: IllegalStateException =>
+    seen.result() shouldBe Seq("1", "error bad", "completion")
+  }
+
+  test("flatMap completes after a handler throws on a nested fromSeq") {
+    throwingOn1(Rx.single(0).flatMap(_ => Rx.fromSeq(Seq(1, 2)))) shouldBe
+      Seq("1", "error bad", "completion")
+  }
+
+  test("materialize sends one end after a handler throws") {
+    var first = true
+    val seen  = Seq.newBuilder[String]
+    RxRunner().run(Rx.single(1).materialize) { ev =>
+      seen += message(ev).takeWhile(_ != '(')
+      if first then
+        first = false
+        throw bad
+      RxResult.Continue
+    }
+    seen.result() shouldBe Seq("Success", "Failure", "completion")
   }
 
 end RxTerminalErrorTest

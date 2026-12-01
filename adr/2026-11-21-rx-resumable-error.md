@@ -63,19 +63,34 @@ To get there one operator at a time, step 2 adds an internal marker and changes 
   on a failure, as `transform` does, and a throwing `Rx.fromSeq` argument ends with `OnFailure`.
   uni-dom treats an `OnFailure` of a rendered stream as an `OnError`: it logs a warning, and clears
   the section. Before, it ignored a failed end.
-- These sites still send a plain `OnError`, because their downstream threw, not their source:
-  `TryOp`, `SingleOp`, `TimerOp`, `AsyncOp`, `NextFrameOp`, `LastOp`, a value of another thread in
-  `FanIn`, and a subscriber of `RxVar` or `RxComputed` (`Subscriber.send`). An `OnFailure` there would end
-  a live stream when one call of a handler throws, as in `clicks.flatMap(x => Rx.single(x))`. `zip`
-  and `join` pass a plain `OnError` of their source on as one. `recover` of an `OnFailure` sends
-  `OnFailure` when its downstream throws, because its input has ended. `RxSource.cancelNext` adds
-  an `OnError` only to wake a blocked reader, after the subscription was cancelled. Remaining limits:
-  - When the downstream throws on a value of such a source, a `recoverWith` in between may recover
-    from that `OnError`, and then never ends, as no end follows it.
-  - A nested `OnFailure` (now also a timeout) passes through `flatMap` and `transformRx` without
-    cancelling their input, as the Lean model has it. A runner reports nothing after it, but a live
-    `RxVar` input still calls the function.
-  - An event of the nested stream of `transformRx` that another thread is already delivering may
-    arrive after the `OnFailure`. A runner drops it.
-  - `timeout` cannot cancel an input that blocks its thread while being subscribed, such as an
-    `RxBlockingQueue`. The failure is reported at once, and the input's later events are dropped.
+- Amended 2026-12-01 (`plans/2026-12-01-rx-end-limits.md`): an `OnError` never ends a stream. A
+  one-value source (`TryOp`, `SingleOp`, `TimerOp`, `AsyncOp`, `NextFrameOp`, `LastOp`) whose
+  downstream threw on its value sends `OnError`, then `OnCompletion`, because it has sent all it had.
+  An `OnFailure` there would end a live stream when one call of a handler throws, as in
+  `clicks.flatMap(x => Rx.single(x))`. Breaking: `concat` goes on after a handler threw. Code that
+  reports an error and then a success must guard against both, as the access log and the SSE handler
+  now do. `recover` of an `OnFailure` sends `OnFailure` when its downstream throws, because its input
+  has ended. Nothing depends on the `ResumableError` mark any more, so it can be removed.
+- Amended 2026-12-01: a nested `OnFailure` ends `flatMap` and `transformRx`, and an input `OnFailure`
+  ends `flatMap` (`switch_over` in `RxLive.lean`). The input's events are dropped from then on, and
+  it is cancelled at its next value or error. Not at the failure: `Rx.future` sends its value, then
+  its completion, and a cancel in between loses the `concat` cleanup in the input, such as the
+  server stop of `startAndAwait`. `recoverWith` still cancels its input at once.
+- Amended 2026-12-01: an end of `flatMap`, `transformRx`, or `recoverWith` waits for the values and
+  errors that other threads are delivering (`EndGate`), so nothing follows it. A cancel drops a
+  waiting end; a downstream `Stop` does not, as `concat` needs it. An end raised by the delivering
+  thread goes out at once. An exception of a handler that comes after the end was accepted is
+  reported as unhandled, since no event can carry it.
+- Amended 2026-12-01: `timeout` cancels an `RxSource` that blocks while being subscribed, through a
+  child runner that knows the sources subscribed before the first event. `RxBlockingQueue` wakes the
+  cancelled reader without adding an event to the queue, which another reader could take.
+- `RxSource.cancelNext` of other sources adds an `OnError` only to wake a blocked reader, after the
+  subscription was cancelled, and once per subscription. Remaining limits:
+  - If a handler blocks, a failure from another thread waits until it returns, as in `merge`. Sending
+    it earlier would let the value's later events follow the end.
+  - After a nested failure, a silent input stays subscribed until its next event or the caller's
+    cancel. A live input that sends a value before it completes does not reach a `concat` in it.
+  - A thread blocked in user code, such as `Rx.single(Thread.sleep(...))`, is not interrupted by
+    `timeout`: the interrupt could hit unrelated work on that thread.
+  - A blocking input of `flatMap` without `timeout` stays blocked until its next element.
+  - An element that a reader took just before the timeout fired is dropped with it.

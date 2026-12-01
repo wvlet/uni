@@ -23,6 +23,7 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.rx.RxRunner
 import wvlet.uni.telemetry.Telemetry
 
+import java.util.concurrent.atomic.AtomicBoolean
 import scala.util.control.NonFatal
 import scala.util.{Failure, Success}
 
@@ -253,16 +254,24 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
         onConnect(response)
         handler.onConnect(response)
     )
+    // An error does not end the stream, so its completion may follow. It was reported already
+    val failed = AtomicBoolean(false)
     ServerSentEventParser
       .parseStream(chunks)
       .tap(handler.onEvent)
-      .tapOnFailure(handler.onError)
+      .tapOnFailure { e =>
+        failed.set(true)
+        handler.onError(e)
+      }
       .concat(
         Rx.fromSeq {
-          handler.onCompletion()
+          if !failed.get() then
+            handler.onCompletion()
           Seq.empty
         }
       )
+
+  end sseEvents
 
   private def prepareRequest(request: HttpRequest): HttpRequest =
     val uri = config.resolveUri(request.uri)
