@@ -1720,12 +1720,14 @@ class RxRunner extends LogSupport:
   end NestedStreamTracker
 
   /**
-    * Joins streams that may run concurrently (merge, parFlatMap) into one downstream. Events are
-    * forwarded under a lock, since the streams may emit from different threads. The operator
-    * completes when every opened slot has ended. An error the downstream recovers from ends only
-    * the failing slot, as in flatMap. An `OnError` passes. An `OnFailure` of a slot, a downstream
-    * `Stop`, or a cancellation stops the operator: running streams are cancelled and later events
-    * are dropped.
+    * Joins streams that may run concurrently (merge, parFlatMap) into one downstream. The streams
+    * may emit from different threads: one thread at a time owns the delivery, and events of other
+    * threads wait in a queue that the owner drains. The downstream and the streams' cancels are
+    * called outside the lock, so operators that reach into each other cannot deadlock on it. The
+    * operator completes when every opened slot has ended. An error the downstream recovers from
+    * ends only the failing slot, as in flatMap. An `OnError` passes. An `OnFailure` of a slot, a
+    * downstream `Stop`, or a cancellation stops the operator: running streams are cancelled and
+    * later events are dropped.
     */
   private class FanIn(effect: RxEvent => RxResult):
     class Slot:
@@ -1735,13 +1737,30 @@ class RxRunner extends LogSupport:
       @volatile
       var cancelled = false
 
+      // Set when an error that ends this slot is queued: the slot ends once the error is delivered,
+      // and its later events are dropped
+      @volatile
+      var failing = false
+
       // Set by the first end
       var ended = false
 
+    /**
+      * An event that arrived during a delivery. `slot` ends after the event, if not null
+      */
+    private class Queued(val ev: RxEvent, val slot: Slot, val beforeEnd: () => Unit)
+
     private val running = mutable.LinkedHashSet.empty[Slot]
+    // Accepts no more events: an end was accepted, the downstream stopped, or it was cancelled
+    @volatile
     private var stopped = false
 
-    def isStopped: Boolean = synchronized(stopped)
+    // The thread that is delivering, or null
+    private var owner: Thread = null
+    // Empty when there is no owner
+    private val queue = mutable.Queue.empty[Queued]
+
+    def isStopped: Boolean = stopped
 
     /**
       * Register a stream before starting it. None if the operator has already stopped
@@ -1776,7 +1795,7 @@ class RxRunner extends LogSupport:
     def next(ev: OnNext): RxResult = deliver(ev)
 
     def next(slot: Slot, ev: OnNext): RxResult =
-      if slot.cancelled then
+      if slot.cancelled || slot.failing then
         result
       else
         deliver(ev)
@@ -1795,41 +1814,28 @@ class RxRunner extends LogSupport:
     ): RxResult =
       ev match
         case _: OnEnd =>
-          val r = synchronized {
-            if stopped then
-              RxResult.Stop
-            else
-              stopped = true
-              effect(ev)
-          }
-          cancelRunning()
-          r
+          // Cancel the other streams also when the downstream throws
+          try deliver(ev)
+          finally cancelRunning()
+        case _ if endSlot =>
+          deliver(ev, slot, beforeEnd)
         case _ =>
-          failSlot(slot, deliver(ev), beforeEnd, endSlot)
+          deliver(ev)
 
-    private def failSlot(
-        slot: Slot,
-        r: RxResult,
-        beforeEnd: () => Unit,
-        endSlot: Boolean
-    ): RxResult =
-      if endSlot then
-        // End the slot once: a source may still deliver an event after its end
-        val c = synchronized {
-          if slot.cancelled || slot.ended then
-            None
-          else
-            slot.cancelled = true
-            Some(slot.cancelable)
-        }
-        c match
-          case Some(c) =>
-            c.cancel
-            end(slot, beforeEnd)
-          case None =>
-            r
-      else
-        r
+    private def failSlot(slot: Slot, beforeEnd: () => Unit): Unit =
+      // End the slot once: a source may still deliver an event after its end
+      val c = synchronized {
+        if slot.cancelled || slot.ended then
+          None
+        else
+          slot.cancelled = true
+          slot.failing = false
+          Some(slot.cancelable)
+      }
+      c.foreach { c =>
+        c.cancel
+        end(slot, beforeEnd)
+      }
 
     /**
       * End a slot after running `beforeEnd`, which may open other slots. Reports OnCompletion when
@@ -1839,8 +1845,9 @@ class RxRunner extends LogSupport:
       // A slot ends once: a cancelled stream may still report its end, which must not release
       // parFlatMap's permit again
       val first = synchronized {
-        val first = !slot.ended
-        slot.ended = true
+        val first = !slot.ended && !slot.failing
+        if first then
+          slot.ended = true
         first
       }
       if !first then
@@ -1852,36 +1859,152 @@ class RxRunner extends LogSupport:
           running.isEmpty
         }
         if last then
-          synchronized {
-            if !stopped then
-              stopped = true
-              effect(OnCompletion)
-          }
+          deliver(OnCompletion)
           RxResult.Stop
         else
           result
 
     def cancelable: Cancelable = Cancelable { () =>
-      synchronized {
-        stopped = true
-      }
+      stop()
       cancelRunning()
     }
 
-    private def deliver(ev: RxEvent): RxResult =
-      val r = synchronized {
-        if stopped then
-          RxResult.Stop
-        else
-          val r = effect(ev)
-          if !r.toContinue then
+    // Drop the queue, and accept nothing more
+    private def stop(): Unit = synchronized {
+      stopped = true
+      queue.clear()
+    }
+
+    /**
+      * Deliver an event now, or leave it to the thread that is delivering. A re-entrant event is
+      * delivered before this returns, after the events queued before it. A queued event answers
+      * Continue, since the downstream has not answered yet. If `failed` is given, that slot ends
+      * after the event is delivered.
+      */
+    private def deliver(
+        ev: RxEvent,
+        failed: Slot = null,
+        beforeEnd: () => Unit = () => ()
+    ): RxResult =
+      val me = Thread.currentThread()
+      // Queue the event unless this thread can deliver it at once
+      var accepted        = false
+      var outermost       = false
+      var waiting: Queued = null
+      var mine            = false
+      synchronized {
+        if !stopped then
+          accepted = true
+          if ev.isInstanceOf[OnEnd] then
             stopped = true
-          r
+          outermost = owner == null
+          mine = outermost || (owner eq me)
+          if outermost then
+            owner = me
+          else if !mine || queue.nonEmpty then
+            waiting = Queued(ev, failed, beforeEnd)
+            queue.enqueue(waiting)
+            if !mine && failed != null then
+              failed.failing = true
       }
-      // The downstream stopped: cancel every running stream
-      if !r.toContinue then
+      if !accepted then
+        RxResult.Stop
+      else if mine then
+        val r =
+          try
+            if waiting == null || drainUpTo(waiting) then
+              send(ev)
+            else
+              RxResult.Stop
+          finally
+            if outermost then
+              drainAndRelease()
+        if failed == null then
+          r
+        else
+          failSlot(failed, beforeEnd)
+          r && result
+      else if ev.isInstanceOf[OnEnd] then
+        RxResult.Stop
+      else
+        RxResult.Continue
+
+    end deliver
+
+    private def send(ev: RxEvent): RxResult =
+      val r = effect(ev)
+      // The downstream stopped: cancel every running stream. An end has closed the operator already
+      if !r.toContinue && !ev.isInstanceOf[OnEnd] then
+        stop()
         cancelRunning()
       r
+
+    // Deliver the events before `target`. False if a Stop or a cancel dropped the target
+    @tailrec
+    private def drainUpTo(target: Queued): Boolean =
+      val next = synchronized {
+        if queue.isEmpty then
+          null
+        else
+          queue.dequeue()
+      }
+      if next == null then
+        false
+      else if next eq target then
+        true
+      else
+        sendQueued(next)
+        drainUpTo(target)
+
+    // One lock covers the empty check and the release, so no event gets in between
+    private def drainAndRelease(): Unit =
+      def nextOrRelease(): Queued = synchronized {
+        if queue.isEmpty then
+          owner = null
+          null
+        else
+          queue.dequeue()
+      }
+
+      var fatal: Throwable = null
+      var next             = nextOrRelease()
+      while next != null do
+        try
+          sendQueued(next)
+        catch
+          case e: Throwable =>
+            // Release the ownership first, so that other threads can still deliver
+            fatal = e
+        next = nextOrRelease()
+      if fatal != null then
+        throw fatal
+
+    /**
+      * Deliver an event of another thread. An exception of the downstream must not reach the source
+      * that this thread is running, so a value's exception becomes an OnError, as sources do, and
+      * others are reported.
+      */
+    private def sendQueued(q: Queued): Unit =
+      try
+        q.ev match
+          case ev: OnNext =>
+            try
+              send(ev)
+            catch
+              case NonFatal(e) =>
+                if !stopped then
+                  send(OnError(e))
+          case ev =>
+            send(ev)
+      catch
+        case NonFatal(e) =>
+          RxRunner.reportUnhandled(e)
+      if q.slot != null then
+        try
+          failSlot(q.slot, q.beforeEnd)
+        catch
+          case NonFatal(e) =>
+            RxRunner.reportUnhandled(e)
 
     private def cancelRunning(): Unit =
       val toCancel = synchronized {

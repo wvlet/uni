@@ -246,6 +246,78 @@ class RxMergeTest extends UniTest:
       .map(_ shouldBe (Seq(10, 20, 30), (1, "a")))
   }
 
+  test("merge and parFlatMap of long synchronous streams do not grow the stack") {
+    val n        = 20000
+    val expected = n.toLong * (n + 1) / 2
+    Seq(
+      Rx.fromSeq(1 to n).merge(Rx.fromSeq(1 to n)).map(_.toLong),
+      Rx.fromSeq(1 to 2).parFlatMap(1)(_ => Rx.fromSeq(1 to n)).map(_.toLong),
+      Rx.fromSeq(1 to n).parFlatMap(1)(i => Rx.fromSeq(Seq(i, i))).map(_.toLong)
+    ).foreach { rx =>
+      var sum = 0L
+      var end = 0
+      RxRunner.run(rx) {
+        case OnNext(v) =>
+          sum += v.toString.toLong
+        case OnCompletion =>
+          end += 1
+        case _ =>
+      }
+      sum shouldBe expected * 2
+      end shouldBe 1
+    }
+  }
+
+  test("a re-entrant event is delivered before its source continues") {
+    val a      = RxQueue[Int]()
+    val b      = RxQueue[Int]()
+    val events = mutable.ArrayBuffer.empty[String]
+    RxRunner.run(a.merge(b)) {
+      case OnNext(1) =>
+        events += "1 starts"
+        b.put(2)
+        a.stop()
+        b.stop()
+        events += "1 ends"
+      case OnNext(v) =>
+        events += v.toString
+      case ev =>
+        events += (
+          if ev == OnCompletion then
+            "completion"
+          else
+            "failure"
+        )
+    }
+    a.put(1)
+    events.toSeq shouldBe Seq("1 starts", "2", "1 ends", "completion")
+  }
+
+  test("a parallel step started from another one's value, end, or error") {
+    def failing: Rx[Int] = RxParallel
+      .parSequenceN(2)(
+        Seq(Rx.single(1), Rx.exception[Int](IllegalStateException("bad")), Rx.single(3))
+      )
+      .map(_.sum)
+    def load(v: Int): Rx[Int] = RxParallel
+      .parSequenceN(2)(
+        Seq(Rx.single(v), Rx.single(v).merge(Rx.single(v)).lastOption.toRx.map(_.get), Rx.single(v))
+      )
+      .map(_.sum)
+    load(1)
+      .flatMap(v => load(v))
+      .flatMap(v =>
+        failing.recover { case _: IllegalStateException =>
+          v + 1
+        }
+      )
+      .flatMap(_ => failing)
+      .recoverWith { case _: IllegalStateException =>
+        load(5)
+      }
+      .map(_ shouldBe 15)
+  }
+
   test("Rx.parallel is RxParallel") {
     (Rx.parallel eq RxParallel) shouldBe true
   }
