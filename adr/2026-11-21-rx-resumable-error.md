@@ -95,3 +95,7 @@ To get there one operator at a time, step 2 adds an internal marker and changes 
     `timeout`: the interrupt could hit unrelated work on that thread.
   - A blocking input of `flatMap` without `timeout` stays blocked until its next element.
   - An element that a reader took just before the timeout fired is dropped with it.
+- Amended 2026-12-01 (`plans/2026-12-01-rx-resumable-error-removal.md`): `ResumableError` is
+  removed, as no `OnError` ends a stream and nothing read the mark. Operators raise a plain
+  `OnError`. `run` and `runOnce` still turn an `OnError` into `OnFailure`. The parts of this ADR
+  about the mark are history.

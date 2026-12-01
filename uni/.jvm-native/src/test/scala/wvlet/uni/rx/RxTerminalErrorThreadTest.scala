@@ -18,6 +18,7 @@ import wvlet.uni.test.UniTest
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import scala.compiletime.testing.typeCheckErrors
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -267,6 +268,17 @@ class RxTerminalErrorThreadTest extends UniTest:
         case Seq("failure timeout") =>
       }
     }
+  }
+
+  test("RxBlockingQueue: next cannot be overridden, as the runner would not call it") {
+    val errors = typeCheckErrors(
+      "class Q extends RxBlockingQueue[Int] { override def next: Rx[RxEvent] = Rx.const(OnCompletion) }"
+    )
+    errors.size shouldBe 1
+    errors.head.message shouldContain "cannot override final member method next"
+    typeCheckErrors(
+      "class Q extends RxBlockingQueue[Int] { override def add(ev: RxEvent): Unit = super.add(ev) }"
+    ) shouldBe Nil
   }
 
   test("a custom blocking source is woken once by a timeout") {

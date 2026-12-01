@@ -15,11 +15,11 @@ package wvlet.uni.rx
 
 import wvlet.uni.test.UniTest
 
-class RxResumableErrorTest extends UniTest:
+class RxOnErrorTest extends UniTest:
   private val boom = IllegalStateException("boom")
 
   /**
-    * Run on an RxRunner instance, which shows the internal events.
+    * Run on an RxRunner instance, whose sink goes on after every event.
     */
   private def internalEvents[A](rx: Rx[A])(body: => Unit): Seq[RxEvent] =
     val events = Seq.newBuilder[RxEvent]
@@ -32,19 +32,7 @@ class RxResumableErrorTest extends UniTest:
     finally c.cancel
     events.result()
 
-  private def isPlain(ev: RxEvent): Boolean = ResumableError.unapply(ev).isEmpty
-
-  test("a resumable error is an OnError") {
-    val ev: RxEvent = ResumableError(boom)
-    ev shouldMatch {
-      case OnError(e) if e eq boom =>
-    }
-    (ev == OnError(boom)) shouldBe true
-    (OnError(boom) == ev) shouldBe true
-    isPlain(OnError(boom)) shouldBe true
-  }
-
-  test("operator functions raise a resumable error, and the source keeps running") {
+  test("a throwing operator function raises an OnError, and the source keeps running") {
     val fail                         = (x: Int) => x == 2
     val ops: Seq[Rx[Int] => Rx[Any]] = Seq(
       _.map(x =>
@@ -104,7 +92,7 @@ class RxResumableErrorTest extends UniTest:
       events.collect { case e: OnError =>
         e
       } shouldMatch {
-        case Seq(ResumableError(e)) if e eq boom =>
+        case Seq(OnError(e)) if e eq boom =>
       }
       events.lastOption shouldMatch { case Some(OnNext(_)) =>
       }
@@ -120,7 +108,7 @@ class RxResumableErrorTest extends UniTest:
     events shouldBe Seq(OnNext(2), OnFailure(boom))
   }
 
-  test("run and runOnce end with OnFailure; runContinuously delivers a plain OnError") {
+  test("run and runOnce end with OnFailure; runContinuously delivers an OnError") {
     val failing = Rx
       .sequence(1, 2)
       .map(x =>
@@ -153,7 +141,7 @@ class RxResumableErrorTest extends UniTest:
     v := 3
     c.cancel
     contEvents.result() shouldMatch {
-      case Seq(OnNext(1), e: OnError, OnNext(3)) if isPlain(e) =>
+      case Seq(OnNext(1), OnError(e), OnNext(3)) if e eq boom =>
     }
   }
 
@@ -248,7 +236,7 @@ class RxResumableErrorTest extends UniTest:
     mergeEvents.result() shouldBe Seq(OnNext(1))
   }
 
-  test("recover handles a resumable error as an error") {
+  test("recover handles the error of a throwing function") {
     val v      = Rx.variable(1)
     val events =
       internalEvents(
@@ -268,4 +256,4 @@ class RxResumableErrorTest extends UniTest:
     events shouldBe Seq(OnNext(1), OnNext(0), OnNext(3))
   }
 
-end RxResumableErrorTest
+end RxOnErrorTest

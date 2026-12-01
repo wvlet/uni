@@ -30,7 +30,8 @@ class RxBlockingQueue[A] extends RxSource[A]:
     events.notifyAll()
   }
 
-  override def next: Rx[RxEvent] = nextUnless(() => false)
+  // Final, as RxRunner reads with nextUnless and would bypass an override
+  final override def next: Rx[RxEvent] = nextUnless(() => false)
 
   private[rx] override def nextUnless(cancelled: () => Boolean): Rx[RxEvent] = Rx.const(
     take(cancelled)

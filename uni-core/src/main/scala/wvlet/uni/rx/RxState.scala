@@ -130,7 +130,7 @@ private[rx] object RxState:
       if error == null then
         OnNext(value)
       else
-        ResumableError(error)
+        OnError(error)
 
   end Cell
 

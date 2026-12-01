@@ -58,7 +58,7 @@ object RxRunner extends LogSupport:
             RxResult.Continue
           case other =>
             if ended.compareAndSet(false, true) then
-              effect(ResumableError.toTerminal(other))
+              effect(toTerminal(other))
             RxResult.Stop
     }
 
@@ -73,7 +73,7 @@ object RxRunner extends LogSupport:
     val observed = AtomicBoolean(false)
     tracked(runner, rx, "runOnce", endsAtError = true) { ev =>
       if observed.compareAndSet(false, true) then
-        effect(ResumableError.toTerminal(ev))
+        effect(toTerminal(ev))
       RxResult.Stop
     }
 
@@ -98,9 +98,22 @@ object RxRunner extends LogSupport:
             RxResult.Stop
           case other =>
             // The stream continues past an error
-            effect(ResumableError.toPublic(other))
+            effect(other)
             RxResult.Continue
     }
+
+  /**
+    * The event as `run` and `runOnce` deliver it: they stop at the first error, so it is the
+    * stream's end, `OnFailure(e)` (R3's `OnErrorResumeAsFailure`).
+    */
+  private def toTerminal(ev: RxEvent): RxRunEvent =
+    ev match
+      case n: OnNext =>
+        n
+      case end: OnEnd =>
+        end
+      case OnError(e) =>
+        OnFailure(e)
 
   /**
     * Report an error that a values-only subscriber (`subscribe`, `runContinuously(f)`,
@@ -230,7 +243,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
               case Success(x) =>
                 effect(OnNext(x))
               case Failure(e) =>
-                effect(ResumableError(e))
+                effect(OnError(e))
           case other =>
             effect(other)
         }
@@ -246,7 +259,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                 switcher.subscribeNested(rxb)
               case Failure(e) =>
                 switcher.tracker.dropNested()
-                switcher.emit(ResumableError(e))
+                switcher.emit(OnError(e))
           case end: OnFailure =>
             switcher.fail(end)
           case OnCompletion =>
@@ -267,7 +280,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                   // a later value, e.g. a pending Rx.future, arrives
                   RxResult.Continue
                 case Failure(e) =>
-                  effect(ResumableError(e))
+                  effect(OnError(e))
             case other =>
               effect(other)
         }
@@ -280,13 +293,13 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                 case Success(x) =>
                   effect(OnNext(x))
                 case Failure(e) =>
-                  effect(ResumableError(e))
+                  effect(OnError(e))
             case OnError(e) =>
               Try(tryFunc(Failure(e))) match
                 case Success(x) =>
                   effect(OnNext(x))
                 case Failure(e2) =>
-                  effect(ResumableError.like(ev, e2))
+                  effect(OnError(e2))
             case OnFailure(e) =>
               // The stream ended with a failure: emit the transformed value, then complete
               Try(tryFunc(Failure(e))) match
@@ -312,13 +325,13 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                 case Success(x) =>
                   effect(OnNext(x))
                 case Failure(e) =>
-                  effect(ResumableError(e))
+                  effect(OnError(e))
             case OnError(e) =>
               tryFunc(Failure(e)) match
                 case Success(x) =>
                   effect(OnNext(x))
                 case Failure(e2) =>
-                  effect(ResumableError.like(ev, e2))
+                  effect(OnError(e2))
             case OnFailure(e) =>
               tryFunc(Failure(e)) match
                 case Success(x) =>
@@ -346,14 +359,14 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                 switcher.subscribeNested(rxb)
               case Failure(e) =>
                 switcher.tracker.dropNested()
-                switcher.emit(ResumableError(e))
-          case ev @ OnError(e) =>
+                switcher.emit(OnError(e))
+          case OnError(e) =>
             Try(tryFunc(Failure(e))) match
               case Success(rxb) =>
                 // The input continues past an error, so it does not complete here
                 switcher.subscribeNested(rxb)
               case Failure(e2) =>
-                switcher.emit(ResumableError.like(ev, e2))
+                switcher.emit(OnError(e2))
           case OnFailure(e) =>
             Try(tryFunc(Failure(e))) match
               case Success(rxb) =>
@@ -399,7 +412,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                 acc = x
                 effect(OnNext(x))
               case Failure(e) =>
-                effect(ResumableError(e))
+                effect(OnError(e))
           case other =>
             effect(other)
         }
@@ -416,7 +429,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                   lastKey = Some(k)
                   effect(next)
               case Failure(e) =>
-                effect(ResumableError(e))
+                effect(OnError(e))
           case other =>
             effect(other)
         }
@@ -449,7 +462,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                 firstItems
               } match
                 case Failure(e) =>
-                  effect(ResumableError(e))
+                  effect(OnError(e))
                 case Success(firstItems) =>
                   val pairs = firstItems
                     .toSeq
@@ -768,7 +781,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                     // operator after recover failed on the recovered value
                     result
                   case Failure(e2) =>
-                    effect(ResumableError.like(ev, e2))
+                    effect(OnError(e2))
               case OnFailure(e) if f.isDefinedAt(e) =>
                 // The stream ended with a failure: emit the recovered value, then complete unless
                 // the downstream stopped
@@ -894,7 +907,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                     case Success(recoverySource) =>
                       recoverError(recoverySource)
                     case Failure(e2) =>
-                      emit(ResumableError.like(ev, e2))
+                      emit(OnError(e2))
                 case OnFailure(e) if f.isDefinedAt(e) =>
                   dropRecovery()
                   Try(f(e)) match
@@ -934,13 +947,13 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                 case Success(value) =>
                   effect(ev)
                 case Failure(e) =>
-                  effect(ResumableError(e))
+                  effect(OnError(e))
             case OnError(e) =>
               Try(f0.applyOrElse(Failure(e), (_: Try[?]) => ())) match
                 case Success(value) =>
                   effect(ev)
                 case Failure(e2) =>
-                  effect(ResumableError.like(ev, e2))
+                  effect(OnError(e2))
             case OnFailure(e) =>
               Try(f0.applyOrElse(Failure(e), (_: Try[?]) => ())) match
                 case Success(value) =>
@@ -1085,7 +1098,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                 }
               )
             case Failure(e) =>
-              fanIn.error(slot, ResumableError(e), releasePermit, endSlot = true)
+              fanIn.error(slot, OnError(e), releasePermit, endSlot = true)
 
         fanIn
           .open()
@@ -1399,7 +1412,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
               effect(OnFailure(ex))
             else
               // Each source goes on after its OnError
-              effect(ResumableError(ex))
+              effect(OnError(ex))
           else
             RxResult.Continue
         end if
