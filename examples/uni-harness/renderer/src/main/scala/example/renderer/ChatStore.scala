@@ -28,17 +28,18 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
   val thinking = Rx.variable(Set.empty[String])
 
   /** True while the selected conversation waits for a reply. */
-  val pending: Rx[Boolean] = Rx.join(sending, selected).map((s, sel) => sel.exists(s))
+  val pending: Rx[Boolean] = Rx.computed(sending, selected)((s, sel) => sel.exists(s))
 
   /** True while the selected conversation waits for the first part of its reply. */
-  val waitingForFirstPart: Rx[Boolean] = Rx.join(thinking, selected).map((t, sel) => sel.exists(t))
+  val waitingForFirstPart: Rx[Boolean] = Rx.computed(thinking, selected)((t, sel) => sel.exists(t))
 
-  val selectedConversation: Rx[Option[Conversation]] = conversations.flatMap { cs =>
-    selected.map(id => cs.find(c => id.contains(c.id)))
-  }
+  val selectedConversation: Rx[Option[Conversation]] =
+    Rx.computed(conversations, selected) { (cs, id) =>
+      cs.find(c => id.contains(c.id))
+    }
 
   /** Messages stored on the server, without the draft shown while a send is in flight. */
-  val messageCount: Rx[Int] = messages.map(_.count(m => !ChatStore.isDraft(m)))
+  val messageCount: Rx[Int] = Rx.computed(messages)(_.count(m => !ChatStore.isDraft(m)))
 
   private var drafts = 0
 
@@ -96,9 +97,11 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
       case Some(id) =>
         // Show the prompt right away as a draft; `Started` replaces it with the stored message
         val draft = newDraft("user", text)
-        messages.update(_ :+ draft)
-        sending.update(_ + id)
-        thinking.update(_ + id)
+        Rx.batch {
+          messages.update(_ :+ draft)
+          sending.update(_ + id)
+          thinking.update(_ + id)
+        }
         var started = false
 
         def shown: Boolean = selected.get.contains(id)
@@ -186,15 +189,18 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
     val done                     = Promise[Unit]()
     var finished                 = false
     def fail(e: Throwable): Unit =
-      onFailure()
-      error := Some(explain(method, e))
+      Rx.batch {
+        onFailure()
+        error := Some(explain(method, e))
+      }
       done.trySuccess(())
     error := None
     RxRunner.run(rx) {
       case OnNext(a) =>
         val event = a.asInstanceOf[A]
         finished = finished || isLast(event)
-        onEvent(event)
+        // One event writes several variables; the UI sees them change together
+        Rx.batch(onEvent(event))
       case OnFailure(e) =>
         fail(e)
       case OnCompletion =>
@@ -210,13 +216,17 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
   ): Future[Unit] =
     val done = Promise[Unit]()
     rx.map { a =>
-        error := None
-        onSuccess(a)
+        Rx.batch {
+          error := None
+          onSuccess(a)
+        }
         done.trySuccess(())
       }
       .recover { case e: Throwable =>
-        onFailure()
-        error := Some(explain(method, e))
+        Rx.batch {
+          onFailure()
+          error := Some(explain(method, e))
+        }
         done.trySuccess(())
       }
       .run()

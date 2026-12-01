@@ -47,6 +47,27 @@ emitted so far (often nothing). Use `await` for the first value, or return the
   counter; `Rx.timer(n, unit)` emits `0L` once.
 - `Rx.future(f)` needs a `given ExecutionContext`.
 
+## Derived state
+
+```scala
+val price    = Rx.variable(10)
+val quantity = Rx.variable(1)
+val total    = Rx.computed(price, quantity)(_ * _) // cached, and shared by its subscribers
+
+Rx.batch {       // subscribers are notified once, at the end
+  price    := 20
+  quantity := 3
+}
+total.get        // 60
+```
+
+- List every input (`RxVar`, `RxOptionVar`, or another computed). The function only computes:
+  writing state or reading unlisted state throws `RxStateException`.
+- Use `computed` for state and `join` for event streams. Subscribers never see a mix of old and new
+  inputs, and there is nothing to dispose of.
+- `batch` covers writes made before its body returns, so batch in the callback of async work. It
+  doesn't roll back on an exception.
+
 ## Events
 
 A stream emits `OnNext(v)` values and `OnError(e)` errors it continues past (a throwing

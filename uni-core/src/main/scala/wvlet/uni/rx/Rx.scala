@@ -777,6 +777,196 @@ object Rx extends LogSupport:
   def some[A](v: => A): RxOption[A]                   = option(Some(v))
   val none: RxOption[Nothing]                         = option(None)
 
+  /**
+    * Derive state from other state. The inputs are listed, as for `join`, and have a current value:
+    * an `RxVar`, an `RxOptionVar`, or another computed. `compute` runs once per change, shared by
+    * all subscribers, and must only compute a value: it can't write state or read unlisted state.
+    *
+    * {{{
+    *   val total = Rx.computed(price, quantity)(_ * _)
+    *   total.get
+    * }}}
+    */
+  def computed[A, Z](a: RxState[A])(compute: A => Z): RxComputed[Z] = RxComputed(
+    Seq(a),
+    v => compute(v(0).asInstanceOf[A])
+  )
+
+  def computed[A, B, Z](a: RxState[A], b: RxState[B])(compute: (A, B) => Z): RxComputed[Z] =
+    RxComputed(Seq(a, b), v => compute(v(0).asInstanceOf[A], v(1).asInstanceOf[B]))
+
+  def computed[A, B, C, Z](a: RxState[A], b: RxState[B], c: RxState[C])(
+      compute: (A, B, C) => Z
+  ): RxComputed[Z] = RxComputed(
+    Seq(a, b, c),
+    v => compute(v(0).asInstanceOf[A], v(1).asInstanceOf[B], v(2).asInstanceOf[C])
+  )
+
+  def computed[A, B, C, D, Z](a: RxState[A], b: RxState[B], c: RxState[C], d: RxState[D])(
+      compute: (A, B, C, D) => Z
+  ): RxComputed[Z] = RxComputed(
+    Seq(a, b, c, d),
+    v =>
+      compute(
+        v(0).asInstanceOf[A],
+        v(1).asInstanceOf[B],
+        v(2).asInstanceOf[C],
+        v(3).asInstanceOf[D]
+      )
+  )
+
+  def computed[A, B, C, D, E, Z](
+      a: RxState[A],
+      b: RxState[B],
+      c: RxState[C],
+      d: RxState[D],
+      e: RxState[E]
+  )(compute: (A, B, C, D, E) => Z): RxComputed[Z] = RxComputed(
+    Seq(a, b, c, d, e),
+    v =>
+      compute(
+        v(0).asInstanceOf[A],
+        v(1).asInstanceOf[B],
+        v(2).asInstanceOf[C],
+        v(3).asInstanceOf[D],
+        v(4).asInstanceOf[E]
+      )
+  )
+
+  def computed[A, B, C, D, E, F, Z](
+      a: RxState[A],
+      b: RxState[B],
+      c: RxState[C],
+      d: RxState[D],
+      e: RxState[E],
+      f: RxState[F]
+  )(compute: (A, B, C, D, E, F) => Z): RxComputed[Z] = RxComputed(
+    Seq(a, b, c, d, e, f),
+    v =>
+      compute(
+        v(0).asInstanceOf[A],
+        v(1).asInstanceOf[B],
+        v(2).asInstanceOf[C],
+        v(3).asInstanceOf[D],
+        v(4).asInstanceOf[E],
+        v(5).asInstanceOf[F]
+      )
+  )
+
+  def computed[A, B, C, D, E, F, G, Z](
+      a: RxState[A],
+      b: RxState[B],
+      c: RxState[C],
+      d: RxState[D],
+      e: RxState[E],
+      f: RxState[F],
+      g: RxState[G]
+  )(compute: (A, B, C, D, E, F, G) => Z): RxComputed[Z] = RxComputed(
+    Seq(a, b, c, d, e, f, g),
+    v =>
+      compute(
+        v(0).asInstanceOf[A],
+        v(1).asInstanceOf[B],
+        v(2).asInstanceOf[C],
+        v(3).asInstanceOf[D],
+        v(4).asInstanceOf[E],
+        v(5).asInstanceOf[F],
+        v(6).asInstanceOf[G]
+      )
+  )
+
+  def computed[A, B, C, D, E, F, G, H, Z](
+      a: RxState[A],
+      b: RxState[B],
+      c: RxState[C],
+      d: RxState[D],
+      e: RxState[E],
+      f: RxState[F],
+      g: RxState[G],
+      h: RxState[H]
+  )(compute: (A, B, C, D, E, F, G, H) => Z): RxComputed[Z] = RxComputed(
+    Seq(a, b, c, d, e, f, g, h),
+    v =>
+      compute(
+        v(0).asInstanceOf[A],
+        v(1).asInstanceOf[B],
+        v(2).asInstanceOf[C],
+        v(3).asInstanceOf[D],
+        v(4).asInstanceOf[E],
+        v(5).asInstanceOf[F],
+        v(6).asInstanceOf[G],
+        v(7).asInstanceOf[H]
+      )
+  )
+
+  def computed[A, B, C, D, E, F, G, H, I, Z](
+      a: RxState[A],
+      b: RxState[B],
+      c: RxState[C],
+      d: RxState[D],
+      e: RxState[E],
+      f: RxState[F],
+      g: RxState[G],
+      h: RxState[H],
+      i: RxState[I]
+  )(compute: (A, B, C, D, E, F, G, H, I) => Z): RxComputed[Z] = RxComputed(
+    Seq(a, b, c, d, e, f, g, h, i),
+    v =>
+      compute(
+        v(0).asInstanceOf[A],
+        v(1).asInstanceOf[B],
+        v(2).asInstanceOf[C],
+        v(3).asInstanceOf[D],
+        v(4).asInstanceOf[E],
+        v(5).asInstanceOf[F],
+        v(6).asInstanceOf[G],
+        v(7).asInstanceOf[H],
+        v(8).asInstanceOf[I]
+      )
+  )
+
+  def computed[A, B, C, D, E, F, G, H, I, J, Z](
+      a: RxState[A],
+      b: RxState[B],
+      c: RxState[C],
+      d: RxState[D],
+      e: RxState[E],
+      f: RxState[F],
+      g: RxState[G],
+      h: RxState[H],
+      i: RxState[I],
+      j: RxState[J]
+  )(compute: (A, B, C, D, E, F, G, H, I, J) => Z): RxComputed[Z] = RxComputed(
+    Seq(a, b, c, d, e, f, g, h, i, j),
+    v =>
+      compute(
+        v(0).asInstanceOf[A],
+        v(1).asInstanceOf[B],
+        v(2).asInstanceOf[C],
+        v(3).asInstanceOf[D],
+        v(4).asInstanceOf[E],
+        v(5).asInstanceOf[F],
+        v(6).asInstanceOf[G],
+        v(7).asInstanceOf[H],
+        v(8).asInstanceOf[I],
+        v(9).asInstanceOf[J]
+      )
+  )
+
+  /**
+    * Write several variables as one change. Each write takes effect at once, but subscribers are
+    * notified when the outermost batch ends: once each, with the latest value, in the order they
+    * subscribed. If the body throws, the writes made so far are kept and notified.
+    *
+    * {{{
+    *   Rx.batch {
+    *     price    := 20
+    *     quantity := 3
+    *   }
+    * }}}
+    */
+  def batch[A](body: => A)(using RxBatchBody[A]): A = RxState.batch(body)
+
   def queue[A](): RxSource[A] = new RxQueue[A]()
 
   def join[A, B](a: RxOps[A], b: RxOps[B]): Rx[(A, B)]                    = JoinOp(a, b)

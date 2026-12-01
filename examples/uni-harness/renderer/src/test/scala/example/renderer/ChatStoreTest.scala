@@ -254,4 +254,38 @@ class ChatStoreTest extends UniTest:
       store.messages.get.exists(ChatStore.isDraft) shouldBe false
   }
 
+  test("a new chat reaches the UI as one change") {
+    val store = ChatStore(ChatService(respond = ChatService.atOnce(instant)))
+    for
+      _ <- store.load()
+      _ <- store.send("Hello Uni")
+      seen = mutable.ListBuffer.empty[(Option[String], Int)]
+      _    = Rx
+        .computed(store.conversations, store.selected, store.messages) { (cs, id, ms) =>
+          (cs.find(c => id.contains(c.id)).map(_.title), ms.size)
+        }
+        .runContinuously(seen += _)
+      _ <- store.newChat()
+    yield
+      val title = store.conversations.get.head.title
+      seen.toList shouldBe List(Some("Hello Uni") -> 2, Some(title) -> 0)
+  }
+
+  test("a prompt and its reply each reach the UI as one change") {
+    val store = ChatStore(ChatService(respond = ChatService.atOnce(instant)))
+    for
+      _ <- store.load()
+      seen = mutable.ListBuffer.empty[(Boolean, Int, Boolean)]
+      _    = Rx
+        .computed(store.sending, store.messages) { (s, ms) =>
+          (s.nonEmpty, ms.size, ms.exists(ChatStore.isDraft))
+        }
+        .runContinuously(seen += _)
+      _ <- store.send("Hello Uni")
+    yield
+      // Never a draft without `sending`, or a settled reply that is still a draft
+      seen.exists((sending, _, draft) => draft && !sending) shouldBe false
+      seen.last shouldBe (false, 2, false)
+  }
+
 end ChatStoreTest

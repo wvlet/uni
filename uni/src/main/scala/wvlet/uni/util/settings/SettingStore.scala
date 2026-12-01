@@ -214,10 +214,15 @@ class SettingStore[A] private (
 
   override def update(updater: A => A, force: Boolean = false): Unit = synchronized {
     val before = get
-    super.update(updater, force)
-    val after = get
-    if force || before != after then
-      save(after)
+    var done   = false
+    try
+      super.update(updater, force)
+      done = true
+    finally
+      // A subscribed Rx.computed that misuses state throws here after the value was set
+      val after = get
+      if before != after || (force && done) then
+        save(after)
   }
 
   private def save(v: A): Unit =
@@ -231,6 +236,7 @@ class SettingStore[A] private (
     * Remove the stored data and reset the value to the default
     */
   def clear(): Unit = synchronized {
+    checkWrite()
     try
       backend.remove(key)
     catch
