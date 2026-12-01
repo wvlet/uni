@@ -162,7 +162,7 @@ val result = IO.run(Seq("my-command", "--flag"), config)
 
 | Feature | JVM | Scala Native | Scala.js |
 |---------|-----|--------------|----------|
-| File operations | Supported | Supported | Node.js only (async recommended) |
+| File operations | Supported | Supported | Node.js; [in memory](./filesystem#cross-platform-support) on browser pages |
 | Subprocess execution | Supported | Supported | `IO.run` / `IO.call` on Node.js; not in browsers |
 
 On Node.js, `IO.run` and `IO.call` use `child_process.spawnSync`. `IO.spawn` is JVM and Scala
