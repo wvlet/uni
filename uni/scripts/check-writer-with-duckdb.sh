@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Checks that DuckDB reads the files Uni writes, with the expected value in every column.
-# A development-time check: committed tests do not need DuckDB.
+# The JVM CI job runs it, then check-writer-with-pyarrow.py on the same files. Committed Scala tests
+# do not need DuckDB.
 #
-# Needs DuckDB 1.3 or later (lambda syntax).
+# Needs DuckDB 2.0 or later (FLOAT16, GEOMETRY, GEOGRAPHY, and 12-byte TIMESTAMP columns).
 #
 # Usage (from the repository root): uni/scripts/check-writer-with-duckdb.sh [duckdb]
+#   with the version CI uses, from PyPI:
+#   uv run --no-project --with duckdb-cli==<version> uni/scripts/check-writer-with-duckdb.sh
 set -euo pipefail
 
 DUCKDB="${1:-duckdb}"
@@ -75,7 +78,8 @@ check() {
 }
 
 ZEROS="true$(printf ',0%.0s' {1..20})"
-for f in orders orders-uncompressed orders-lz4_raw orders-zstd orders-gzip orders-plain; do
+for f in orders orders-uncompressed orders-lz4_raw orders-zstd orders-gzip orders-plain \
+  orders-{uncompressed,snappy,lz4_raw,zstd,gzip}-nodict; do
   check "${f}" "$(orders_check "${DIR}/${f}.parquet")" "${ZEROS}"
 done
 
@@ -96,5 +100,34 @@ check "statistics" "$("${DUCKDB}" -csv -noheader -c "
   WHERE path_in_schema = 'id' AND row_group_id = 0")" "0,$(( $("${DUCKDB}" -csv -noheader -c "
   SELECT row_group_num_rows FROM parquet_metadata('${DIR}/fallback.parquet')
   WHERE path_in_schema = 'id' AND row_group_id = 0") - 1 )),0"
+
+# FLOAT16: the byte order says the max is 1.1, so DuckDB skips the row group if min/max follow it
+check "float16" "$("${DUCKDB}" -csv -noheader -c "
+  SELECT count(*) FROM '${DIR}/float16.parquet' WHERE x = 5.0")" "1"
+
+# Every type: DuckDB reads each column, with the null count the writer was given. It shows the
+# bounds of types without a defined order, which pyarrow hides, so check here that there are none.
+for set in types single; do
+  nulls="$("${DUCKDB}" -csv -noheader -c "
+    SELECT len(list_filter(COLUMNS(* EXCLUDE (id)), lambda x: x IS NULL))
+    FROM read_json('${DIR}/${set}.json', maximum_object_size = 100000000)")"
+  fives="$(grep '^"f16":' "${DIR}/${set}.json" | grep -o '"0045"' | wc -l | tr -d ' ')"
+  zeros="$(grep '^"f16":' "${DIR}/${set}.json" | grep -o -E '"00(00|80)"' | wc -l | tr -d ' ')"
+  for codec in uncompressed snappy lz4_raw zstd gzip; do
+    for encoding in dict nodict; do
+      f="${DIR}/${set}-${codec}-${encoding}.parquet"
+      check "${set}-${codec}-${encoding} nulls" "$("${DUCKDB}" -csv -noheader -c "
+        SELECT count_if(COLUMNS(* EXCLUDE (id)) IS NULL) FROM '${f}'")" "${nulls}"
+      check "${set}-${codec}-${encoding} f16" "$("${DUCKDB}" -csv -noheader -c "
+        SELECT (SELECT count(*) FROM '${f}' WHERE f16 = 5.0),
+               (SELECT count(*) FROM '${f}' WHERE f16 = 0.0)")" "${fives},${zeros}"
+      check "${set}-${codec}-${encoding} bounds" "$("${DUCKDB}" -csv -noheader -c "
+        SELECT count(DISTINCT path_in_schema), count(stats_null_count) = count(*),
+               count(stats_min), count(stats_max), count(stats_min_value), count(stats_max_value)
+        FROM parquet_metadata('${f}')
+        WHERE path_in_schema IN ('ts_flba12', 'interval', 'geom', 'geog')")" "4,true,0,0,0,0"
+    done
+  done
+done
 
 exit "${status}"

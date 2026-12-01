@@ -60,6 +60,11 @@ bit-packing code, and the decoders, which the writer reuses.
   so readers trust `min_value`/`max_value`. Numeric columns also get the deprecated min/max for
   old readers; binary columns do not, since those used signed byte order. Binary bounds over 64
   bytes are left out rather than truncated.
+- **Bounds only where the spec defines an order:** `ColumnStats` lists the pairs of physical and
+  logical type that get min/max, and any other column gets a null count only, so a type added later
+  can't get wrong bounds. Binary values compare as unsigned bytes, DECIMAL as signed integers, and
+  FLOAT16 by value. INTERVAL, GEOMETRY, GEOGRAPHY, 12-byte TIMESTAMP, and an annotation on a physical
+  type it doesn't belong to get no bounds. Wrong bounds make another engine drop matching rows.
 - **Pure-Scala Snappy and LZ4_RAW compressors** (greedy matching on a 4-byte hash), GZIP through
   `wvlet.uni.io.Gzip` where a platform zlib exists. ZSTD and BROTLI compressors are much larger and
   are left out; SNAPPY stays the default, as in parquet-java and Spark. The compressors stay
@@ -99,6 +104,12 @@ bit-packing code, and the decoders, which the writer reuses.
 ## Not supported
 
 Data page v2, the DELTA and BYTE_STREAM_SPLIT encodings, page indexes, bloom filters, BROTLI
-compression, INT96 columns, and encryption. The dev-time script
-`uni-parquet/scripts/check-writer-with-duckdb.sh` checks written files against DuckDB; committed
-tests only round-trip through the uni-parquet reader.
+compression, INT96 columns, and encryption.
+
+## Checked by other readers
+
+Uni's own reader can't show some writer bugs (it doesn't filter FLOAT16, so it never uses those
+bounds). The JVM CI job therefore reads sample files with DuckDB and pyarrow, at pinned versions:
+`uni/scripts/check-writer-with-duckdb.sh` and `uni/scripts/check-writer-with-pyarrow.py` compare
+every value, and the statistics of each row group and column, with what was written. Committed Scala
+tests don't need either.
