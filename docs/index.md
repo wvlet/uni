@@ -151,7 +151,7 @@ on their own. [All Modules](/modules) lists every page.
 - **Data & Files:** [Weaver](/core/weaver) (JSON and MessagePack codecs),
   [JSON](/core/json), [MessagePack](/core/msgpack), [YAML](/text/yaml),
   [Markdown](/text/markdown), [CSV](/text/csv), [Cron](/text/cron), [IO](/core/io),
-  [FileSystem](/core/filesystem), and [Canvas](/core/canvas) (off-heap memory)
+  [FileSystem](/core/filesystem), [Compression](/core/compression), and [Canvas](/core/canvas) (off-heap memory)
 - **Rx & Control Flow:** [Rx](/rx/) ([operators](/rx/operators), [events](/rx/events),
   [concurrency](/rx/concurrency)), [fibers](/control/fiber), [retry](/control/retry),
   [circuit breaker](/control/circuit-breaker), [rate limiter](/control/rate-limiter),
