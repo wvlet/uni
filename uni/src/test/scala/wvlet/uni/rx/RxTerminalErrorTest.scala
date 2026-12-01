@@ -350,4 +350,24 @@ class RxTerminalErrorTest extends UniTest:
     }
   }
 
+  test("a handler that throws does not end an open RxBoundedQueue") {
+    // Elements taken from the buffer, or by a waiting reader
+    Seq(true, false).foreach { buffered =>
+      val q           = RxBoundedQueue[Int](4)
+      def add(): Unit = Seq(1, 2).foreach(x => q.add(OnNext(x)))
+      val read        = Seq.newBuilder[String]
+      if buffered then
+        add()
+      RxRunner.runContinuously(q) { ev =>
+        read += message(ev)
+        if ev == OnNext(1) then
+          throw bad
+      }
+      if !buffered then
+        add()
+      q.stop()
+      read.result() shouldBe Seq("1", "error bad", "2", "completion")
+    }
+  }
+
 end RxTerminalErrorTest

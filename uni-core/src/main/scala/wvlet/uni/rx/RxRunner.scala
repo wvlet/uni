@@ -316,8 +316,8 @@ class RxRunner extends LogSupport:
         @volatile
         var c1: Cancelable = Cancelable.empty
         val tracker        = NestedStreamTracker()
-        // Set when f threw on the input's failure, which ends the operator: no event follows its end.
-        // Another thread may still be delivering an event of the nested stream
+        // Set when f threw on the input's failure, which ends the operator: later events are
+        // dropped. An event that another thread is delivering already may still arrive
         val failed = AtomicBoolean(false)
 
         def emit(ev: RxEvent): RxResult =

@@ -56,7 +56,8 @@ To get there one operator at a time, step 2 adds an internal marker and changes 
 - Amended 2026-12-01: `timeout` and a `transformRx` function that throws on an `OnFailure` end with
   `OnFailure`, and nothing follows it. Before, their last event was a plain `OnError`, so
   `timeout(...).recoverWith` never completed. A failed `RxBoundedQueue` also ends with `OnFailure`;
-  it reported an `OnError` at every read, forever. Breaking: a timed-out stream now ends
+  it reported an `OnError` at every read, forever, and a handler that threw stalled
+  its reader. Breaking: a timed-out stream now ends
   `runContinuously`, `merge`, and `parFlatMap`, so recover inside the nested stream to go on.
   A throwing `transformTry` function raises a `ResumableError` on a value and ends with `OnFailure`
   on a failure, as `transform` does, and a throwing `Rx.fromSeq` argument ends with `OnFailure`.
@@ -74,5 +75,7 @@ To get there one operator at a time, step 2 adds an internal marker and changes 
   - A nested `OnFailure` (now also a timeout) passes through `flatMap` and `transformRx` without
     cancelling their input, as the Lean model has it. A runner reports nothing after it, but a live
     `RxVar` input still calls the function.
+  - An event of the nested stream of `transformRx` that another thread is already delivering may
+    arrive after the `OnFailure`. A runner drops it.
   - `timeout` cannot cancel an input that blocks its thread while being subscribed, such as an
     `RxBlockingQueue`. The failure is reported at once, and the input's later events are dropped.

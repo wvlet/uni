@@ -143,15 +143,13 @@ object RxBoundedQueue:
         case None =>
           IllegalStateException("Queue is not completed")
 
-    override def next: Rx[RxEvent] = take.transform {
-      case Success(a) =>
-        OnNext(a)
-      case Failure(_: QueueCompleted) =>
+    // A failure passes through as it is: a failed queue ends with OnFailure, and an OnError (the
+    // reader threw on an element) does not end it
+    override def next: Rx[RxEvent] = take
+      .map[RxEvent](OnNext(_))
+      .recover { case _: QueueCompleted =>
         OnCompletion
-      case Failure(e) =>
-        // A failed queue has ended. After an OnError, its reader would read the failure again
-        OnFailure(e)
-    }
+      }
 
     // Cancelling the take already unregisters the waiter; adding an error would complete the queue
     override def cancelNext(): Unit = ()
