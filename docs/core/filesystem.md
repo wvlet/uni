@@ -251,7 +251,7 @@ IO.isDirectory("src")        // true
 
 ## Async Operations
 
-All async operations return `Future[...]` and work on every platform, including browsers.
+All async operations return `Future[...]`. On browser pages they use the same [in-memory files](#cross-platform-support) as the sync operations.
 
 ```scala
 import wvlet.uni.io.{IO, IOPath, FileInfo}
@@ -280,15 +280,20 @@ explicit type annotations.
 
 ## Cross-Platform Support
 
-| Operation | JVM | JS (Node) | JS (Browser) | Native |
-|-----------|-----|-----------|-------------|--------|
-| Sync read/write | Yes | Yes | No | Yes |
-| Async read/write | Yes | Yes | Yes | Yes |
-| Directory operations | Yes | Yes | No | Yes |
-| File metadata | Yes | Yes | No | Yes |
-| Temporary files | Yes | Yes | No | Yes |
+| Operation | JVM | Native | JS (Node.js) | JS (browser page) | JS (Web Worker) |
+|-----------|-----|--------|--------------|-------------------|-----------------|
+| Sync read/write | Yes | Yes | Yes | In memory | No |
+| Async read/write | Yes | Yes | Yes | In memory | No |
+| Directory operations | Yes | Yes | Yes | In memory | No |
+| File metadata | Yes | Yes | Yes | In memory | No |
+| Temporary files | Yes | Yes | Yes | In memory | No |
 
-Sync operations throw `UnsupportedOperationException` in browser environments. Use async operations for cross-platform code that needs to run in browsers.
+On a browser page, `IO` keeps files in the page's memory, for both sync and async operations. They are
+lost when the page reloads or closes, and other tabs don't see them. To keep files, use
+[`Opfs`](#origin-private-file-system), which also works in workers.
+
+In Web Workers, `IO` has no file system: sync operations throw `UnsupportedOperationException`, async
+operations return a failed `Future`, and `exists` and `info` report that no file is there.
 
 ## Origin Private File System
 
@@ -331,7 +336,7 @@ val gone = Opfs.deleteRecursively("notes")
 ## Best Practices
 
 1. **Use `IO` as the single entry point** — `IO.readString(...)`, `IO.list(...)`, etc. Pass paths as plain strings, and use `IO.path(...)` only when you need an `IOPath` value.
-2. **Prefer async operations** for code that must run on all platforms
+2. **Use `Opfs` for browser files that must survive a reload**, since `IO` keeps browser files in memory
 3. **Use `ListOptions`** with glob or extension filters instead of filtering results manually
 4. **Use `WriteMode.CreateNew`** when you want to avoid overwriting existing files
 5. **Use `deleteIfExists`** to avoid error handling for missing files

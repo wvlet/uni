@@ -32,7 +32,7 @@ Maven Central. Uni facts are from the current source.
 | MCP servers | Not included | [`uni.mcp`](../mcp/): a stdio MCP server on all three platforms |
 | Reactive streams | Not included | [Rx](../rx/): `Rx.variable`, `Rx.single`, `map`/`flatMap` |
 | CLI | No argument parser; os-lib runs subprocesses | [Command Launcher](../cli/launcher) for arguments and sub-commands, plus terminal colors, progress bars, and spinners. No subprocess API |
-| File I/O | [os-lib](https://github.com/com-lihaoyi/os-lib): JVM and Native; **not in the Scala.js artifact** | [`IO`](../core/filesystem): JVM, Scala.js (Node.js; async APIs in browsers), Native |
+| File I/O | [os-lib](https://github.com/com-lihaoyi/os-lib): JVM and Native; **not in the Scala.js artifact** | [`IO`](../core/filesystem): JVM, Scala.js (Node.js; [`Opfs`](../core/filesystem#origin-private-file-system) in browsers), Native |
 | Testing | [MUnit](https://scalameta.org/munit/) via `toolkit-test`: `assertEquals` | [UniTest](../unitest/): `shouldBe`, `shouldMatch`, property checks |
 | Scala versions | Scala 3 (built on 3.3 LTS) and Scala 2.13 | Scala 3.9 or later only |
 | Platforms | JVM, Scala.js, Scala Native 0.5 | JVM, Scala.js, Scala Native |
