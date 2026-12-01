@@ -23,9 +23,9 @@ import scala.util.{Failure, Success, Try}
   * operators
   */
 class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
-  override def toString: String                        = s"RxVar(${currentValue})"
-  override def parents: Seq[Rx[?]]                     = Seq.empty
-  private val subscribers: ArrayBuffer[RxEvent => Any] = ArrayBuffer.empty
+  override def toString: String                          = s"RxVar(${currentValue})"
+  override def parents: Seq[Rx[?]]                       = Seq.empty
+  private val subscribers: ArrayBuffer[RxVar.Subscriber] = ArrayBuffer.empty
 
   override def toOption[X, A1 >: A](implicit ev: A1 <:< Option[X]): RxOptionVar[X] =
     new RxOptionVar(this.asInstanceOf[RxVar[Option[X]]])
@@ -54,18 +54,21 @@ class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
   override def foreachEvent[U](effect: RxEvent => U): Cancelable =
     // Register the subscriber and send it the current state in one locked step, as propagateEvent
     // sends under the same lock: an update in between would otherwise reach it twice
+    val subscriber = RxVar.Subscriber(effect)
     synchronized {
-      subscribers += effect
+      subscribers += subscriber
       effect(OnNext(currentValue))
       val t = terminalEvent
       if t != null then
         effect(t)
     }
     Cancelable { () =>
+      // Mark it first, so a delivery in progress skips it
+      subscriber.cancelled = true
       // #3109 Avoid concurrent modification of the subscriber list
       synchronized {
         // Unsubscribe if cancelled
-        subscribers -= effect
+        subscribers -= subscriber
       }
     }
 
@@ -91,23 +94,23 @@ class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
     // Wrap with a synchrnoized block to avoid concurrent modification of subscribers
     synchronized {
       // Iterate over a snapshot as a subscriber may unsubscribe while handling the event,
-      // e.g., take(n) cancels its subscription right after the nth value
+      // e.g., take(n) cancels its subscription right after the nth value. A subscriber that an
+      // earlier one cancelled is skipped: flatMap over the same variable cancels its nested stream
+      // before this delivery reaches it
       val currentSubscribers = subscribers.toList
       currentSubscribers.foreach { s =>
-        // The subscriber instance might be null if it is cleaned up in JS
-        Option(s).foreach { subscriber =>
+        if !s.cancelled then
           try
-            subscriber(e)
+            s.effect(e)
           catch
             case NonFatal(e) =>
               // A subscriber's handler threw: report it to that subscriber as an error. If it throws
               // again, log it, so the other subscribers still receive the event
               try
-                subscriber(OnError(e))
+                s.effect(OnError(e))
               catch
                 case NonFatal(e2) =>
                   RxRunner.reportUnhandled(e2)
-        }
       }
     }
 
@@ -118,7 +121,10 @@ class RxVar[A](private var currentValue: A) extends Rx[A] with RxVarOps[A]:
 
 end RxVar
 
-object RxVar {}
+object RxVar:
+  private class Subscriber(val effect: RxEvent => Any):
+    @volatile
+    var cancelled: Boolean = false
 
 /**
   * The variable behind `Rx.future` and `Rx.fromFuture`: None until the future completes, then its

@@ -334,9 +334,9 @@ object DomRenderer extends LogSupport:
         case rx: RxOps[?] =>
           val (start, end) = node.createMountSection(anchor)
           var c1           = Cancelable.empty
-          // An RxVar notifies the subscribers it had before the update, so an enclosing section or
-          // keyed item that re-renders on the same update can cancel this one and remove its
-          // markers before the update reaches it
+          // An enclosing section or keyed item that re-renders on the same update can cancel this
+          // one and remove its markers before the update reaches it. An RxVar skips a cancelled
+          // subscriber, but other sources may not
           var cancelled = false
           val c2        =
             RxRunner.runContinuously(rx) {
