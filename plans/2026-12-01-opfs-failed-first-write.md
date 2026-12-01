@@ -16,7 +16,7 @@
 Lane: Express by its content (a bug fix with a clear diagnosis), but gated because the user asked to see the fix first.
 
 - User flow: a caller whose first write of a file fails, for example for lack of space, gets the same error as today, and `exists` then returns false. A retry with `CreateNew` works instead of failing with "already exists".
-- Retry the removal while it fails with NoModificationAllowedError, with short growing delays, for about one second in total. Other errors aren't retried. The file's Uni lock is held meanwhile, so no Uni caller sees the file in between.
+- Retry the removal while it fails with NoModificationAllowedError, with short growing delays, for about one second in total. Other errors aren't retried. The file's Uni lock is held meanwhile, so Uni's reads, `info`, and `exists` wait. Only `list`, which is documented to include files whose first write is in progress, can show it in between.
 - If it still fails, the write's error stays the one reported, and the removal's error is added to it as suppressed instead of being dropped. The scaladoc says a file may then remain.
 - Only this cleanup retries. `delete` still fails at once on a file that is open elsewhere, as documented.
 - The test also checks that the second write failed, and covers the retry by making `removeEntry` fail a set number of times, so it doesn't depend on timing.
