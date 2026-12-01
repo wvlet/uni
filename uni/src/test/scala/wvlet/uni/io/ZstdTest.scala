@@ -75,6 +75,34 @@ class ZstdTest extends UniTest:
     e.getMessage shouldContain "block size"
   }
 
+  test("reject blocks larger than the frame's window") {
+    val header = Array(0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00).map(_.toByte) // a 1 KiB window
+    Zstd.decompress(header ++ rle(1024, last = true)).length shouldBe 1024
+    val e = intercept[ZstdException](Zstd.decompress(header ++ rle(1025, last = true)))
+    e.getMessage shouldContain "block size"
+  }
+
+  test("copy the output few times when many small frames grow it") {
+    // Growing by one frame at a time would copy all earlier output for each of these frames
+    val one =
+      Array(0x28, 0xb5, 0x2f, 0xfd, 0x60, 0x00, 0x03).map(_.toByte) ++ rle(1024, last = true)
+    val n =
+      if isScalaJVM then
+        100000
+      else
+        2000
+    val frames = new Array[Byte](one.length * n)
+    for i <- 0 until n do
+      System.arraycopy(one, 0, frames, i * one.length, one.length)
+    val start = System.nanoTime()
+    Zstd.decompress(frames).length shouldBe n * 1024
+    val millis = (System.nanoTime() - start) / 1000000
+    debug(s"decoded ${n} frames in ${millis} ms")
+    if isScalaJVM then
+      // Under 1 s with doubling, and minutes without
+      (millis < 20000) shouldBe true
+  }
+
   test("verify checksums") {
     for name <- Seq("empty", "small", "text", "mixed") do
       val data = CodecTestData.file(s"${name}.3.zst").clone()

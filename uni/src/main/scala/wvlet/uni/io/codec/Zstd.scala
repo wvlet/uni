@@ -408,11 +408,20 @@ end HuffmanTable
   * `limit` bytes of output.
   */
 private[codec] final class FrameOutput(var buf: Array[Byte], val canGrow: Boolean, val limit: Int):
-  /** Makes room for `n` more bytes at `pos`, when the buffer can grow, without exceeding `max` */
-  def reserve(pos: Int, n: Int, max: Long): Unit =
+  /**
+    * Makes room for `n` more bytes at `pos`, up to `frameEnd`, when the buffer can grow. It doubles
+    * even past `frameEnd`: growing by a frame at a time would copy all output for every small
+    * frame. Only a first frame of known size stops at its end, as it is usually the only one.
+    */
+  def reserve(pos: Int, n: Int, frameStart: Int, frameEnd: Long): Unit =
     if canGrow then
-      val need = math.min(pos.toLong + n, max)
+      val need = math.min(pos.toLong + n, frameEnd)
       if need > buf.length then
+        val max =
+          if frameStart == 0 then
+            frameEnd
+          else
+            limit.toLong + Zstd.MaxBlockSize
         val size = math.max(need, math.min(buf.length.toLong * 2, max))
         buf = java.util.Arrays.copyOf(buf, size.toInt)
 
@@ -523,7 +532,7 @@ private[codec] final class FrameDecoder(
         fail(s"frame content size ${contentSize} exceeds the expected output")
     val frameStart = outputPos
     // The output can grow to the frame's end, or past the limit by a block to see it is exceeded
-    val maxOutput =
+    val frameEnd =
       if contentSize >= 0 then
         frameStart + contentSize
       else
@@ -537,16 +546,17 @@ private[codec] final class FrameDecoder(
       val blockType = (h >>> 1) & 3
       val blockSize = h >>> 3
       if output.canGrow then
-        if blockSize > MaxBlockSize then
+        if blockSize > maxBlock then
           fail(s"block size ${blockSize} exceeds the maximum")
         output.reserve(
           outputPos,
           if blockType == 2 then
-            MaxBlockSize
+            maxBlock
           else
             blockSize
           ,
-          maxOutput
+          frameStart,
+          frameEnd
         )
         out = output.buf
       val blockStart = outputPos
@@ -575,7 +585,7 @@ private[codec] final class FrameDecoder(
           fail("reserved block type")
       if output.canGrow then
         // The spare room in the buffer must not decide whether an oversized block is accepted
-        if outputPos - blockStart > MaxBlockSize then
+        if outputPos - blockStart > maxBlock then
           fail("block decodes to more than the maximum block size")
         if outputPos > output.limit then
           throw CodecSizeLimitException(output.limit)
