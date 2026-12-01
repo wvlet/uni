@@ -1,0 +1,258 @@
+package wvlet.uni.dom
+
+import wvlet.uni.cloud.parquet.*
+import wvlet.uni.io.*
+import wvlet.uni.rx.Rx
+import wvlet.uni.test.UniTest
+
+import scala.scalajs.js
+
+/** Runs against the real origin private file system of headless Chromium */
+class OpfsTest extends UniTest:
+  private var count = 0
+
+  /** A fresh folder for each test, deleted afterwards */
+  private def withDir[A](body: String => Rx[A]): Rx[A] =
+    count += 1
+    val dir = s"uni-opfs-test-${js.Date.now().toLong}-${count}"
+    body(dir).transformRx { r =>
+      Opfs.deleteRecursively(dir).flatMap(_ => Rx.fromTry(r))
+    }
+
+  private def failure[A](rx: Rx[A]): Rx[Option[Throwable]] = rx.transform(_.failed.toOption)
+
+  test("support OPFS in Chromium") {
+    Opfs.isSupported shouldBe true
+  }
+
+  test("write, read, and append") {
+    withDir { d =>
+      for
+        _ <- Opfs.writeString(s"${d}/a/b.txt", "hello")
+        _ <- Opfs.appendString(s"${d}/a/b.txt", " 世界")
+        s <- Opfs.readString(s"/${d}/a/b.txt")
+        _ <- Opfs.writeString(s"${d}/a/b.txt", "x")
+        t <- Opfs.readString(s"${d}/./a/c/../b.txt")
+        _ <- Opfs.appendBytes(s"${d}/new", Array[Byte](-1, 2))
+        b <- Opfs.readBytes(s"${d}/new")
+      yield
+        s shouldBe "hello 世界"
+        t shouldBe "x"
+        b.toSeq shouldBe Seq[Byte](-1, 2)
+    }
+  }
+
+  test("run a write each time the Rx runs") {
+    withDir { d =>
+      val append = Opfs.appendString(s"${d}/f", "x")
+      for
+        before <- Opfs.exists(s"${d}/f")
+        _      <- append
+        _      <- append
+        s      <- Opfs.readString(s"${d}/f")
+      yield
+        before shouldBe false
+        s shouldBe "xx"
+    }
+  }
+
+  test("read a range") {
+    withDir { d =>
+      val f = s"${d}/f"
+      for
+        _    <- Opfs.writeString(f, "0123456789")
+        mid  <- Opfs.readRange(f, 2, 3)
+        tail <- Opfs.readRange(f, 8, Long.MaxValue)
+        past <- Opfs.readRange(f, 20, 1)
+        bad  <- failure(Opfs.readRange(f, -1, 1))
+      yield
+        String(mid, "UTF-8") shouldBe "234"
+        String(tail, "UTF-8") shouldBe "89"
+        past.length shouldBe 0
+        bad shouldMatch { case Some(_: IllegalArgumentException) =>
+        }
+    }
+  }
+
+  test("CreateNew keeps an existing file") {
+    withDir { d =>
+      val f = s"${d}/f"
+      for
+        _ <- Opfs.writeString(f, "a", WriteMode.CreateNew)
+        e <- failure(Opfs.writeString(f, "b", WriteMode.CreateNew))
+        s <- Opfs.readString(f)
+      yield
+        e shouldMatch { case Some(_: FileAlreadyExistsException) =>
+        }
+        s shouldBe "a"
+    }
+  }
+
+  test("keep every concurrent append") {
+    withDir { d =>
+      for
+        _ <- Rx.zip(
+          Rx.zip(Opfs.appendString(s"${d}/f", "aa"), Opfs.appendString(s"${d}/x/../f", "bb")),
+          Rx.zip(Opfs.appendString(s"${d}/f", "cc"), Opfs.appendString(s"${d}/f", "dd"))
+        )
+        s <- Opfs.readString(s"${d}/f")
+      yield s.grouped(2).toSeq.sorted shouldBe Seq("aa", "bb", "cc", "dd")
+    }
+  }
+
+  test("only one concurrent CreateNew succeeds") {
+    withDir { d =>
+      def create(s: String) = failure(Opfs.writeString(s"${d}/f", s, WriteMode.CreateNew))
+      Rx.zip(create("a"), create("b"))
+        .map { (a, b) =>
+          Seq(a, b).count(_.isEmpty) shouldBe 1
+        }
+    }
+  }
+
+  private def withFailingWrites[A](body: => Rx[A]): Rx[A] =
+    val proto    = js.Dynamic.global.FileSystemWritableFileStream.prototype
+    val original = proto.write
+    val fail: js.Function1[js.Any, js.Promise[Unit]] = _ => js.Promise.reject(js.Error("no space"))
+    proto.write = fail
+    body.transform { r =>
+      proto.write = original
+      r.get
+    }
+
+  test("a failed write keeps the old content, or leaves no file") {
+    withDir { d =>
+      for
+        _    <- Opfs.writeString(s"${d}/old", "old")
+        e    <- withFailingWrites(failure(Opfs.writeString(s"${d}/old", "new")))
+        _    <- withFailingWrites(failure(Opfs.writeString(s"${d}/new", "new")))
+        old  <- Opfs.readString(s"${d}/old")
+        made <- Opfs.exists(s"${d}/new")
+        // The locks are released
+        _    <- Opfs.writeString(s"${d}/old", "next")
+        next <- Opfs.readString(s"${d}/old")
+      yield
+        e shouldMatch { case Some(_: IOOperationException) =>
+        }
+        old shouldBe "old"
+        made shouldBe false
+        next shouldBe "next"
+    }
+  }
+
+  test("list and info") {
+    withDir { d =>
+      for
+        _     <- Opfs.writeString(s"${d}/a.txt", "abc")
+        _     <- Opfs.writeString(s"${d}/.hidden", "")
+        _     <- Opfs.writeString(s"${d}/s/t/b.csv", "")
+        flat  <- Opfs.list(d)
+        all   <- Opfs.list(d, ListOptions().withRecursive(true).withIncludeHidden(true))
+        two   <- Opfs.list(d, ListOptions().withRecursive(true).withMaxDepth(2))
+        csv   <- Opfs.list(d, ListOptions().withRecursive(true).withExtensions("csv"))
+        glob  <- Opfs.list(d, ListOptions().withGlob("*.txt"))
+        none  <- Opfs.list(s"${d}/none")
+        file  <- Opfs.info(s"${d}/a.txt")
+        dir   <- Opfs.info(s"${d}/s")
+        miss  <- Opfs.info(s"${d}/none")
+        under <- Opfs.info(s"${d}/a.txt/x")
+      yield
+        def rel(xs: Seq[IOPath]) = xs.map(_.posixPath.stripPrefix(s"/${d}/"))
+        rel(flat) shouldBe Seq("a.txt", "s")
+        rel(all) shouldBe Seq(".hidden", "a.txt", "s", "s/t", "s/t/b.csv")
+        rel(two) shouldBe Seq("a.txt", "s", "s/t")
+        rel(csv) shouldBe Seq("s/t/b.csv")
+        rel(glob) shouldBe Seq("a.txt")
+        none shouldBe Seq.empty
+        file.isFile shouldBe true
+        file.size shouldBe 3L
+        file.lastModified.isDefined shouldBe true
+        dir.isDirectory shouldBe true
+        miss.exists shouldBe false
+        under.exists shouldBe false
+    }
+  }
+
+  test("delete") {
+    withDir { d =>
+      for
+        _    <- Opfs.writeString(s"${d}/s/f", "")
+        full <- failure(Opfs.delete(s"${d}/s"))
+        one  <- Opfs.delete(s"${d}/s/f")
+        two  <- Opfs.delete(s"${d}/s/f")
+        dir  <- Opfs.delete(s"${d}/s")
+        _    <- Opfs.writeString(s"${d}/t/u/f", "")
+        tree <- Opfs.deleteRecursively(s"${d}/t")
+        miss <- Opfs.deleteRecursively(s"${d}/t")
+        root <- failure(Opfs.deleteRecursively("/"))
+        read <- failure(Opfs.readString(s"${d}/t/u/f"))
+      yield
+        full shouldMatch { case Some(_: IOOperationException) =>
+        }
+        (one, two, dir, tree, miss) shouldBe (true, false, true, true, false)
+        root shouldMatch { case Some(_: IOOperationException) =>
+        }
+        read shouldMatch { case Some(_: NoSuchFileException) =>
+        }
+    }
+  }
+
+  test("a folder delete waits for writes in it") {
+    withDir { d =>
+      for
+        _ <- Opfs.writeString(s"${d}/t/a", "a")
+        r <- Rx.zip(
+          failure(Opfs.writeBytes(s"${d}/t/b", Array.ofDim[Byte](4 * 1024 * 1024))),
+          failure(Opfs.deleteRecursively(s"${d}/t"))
+        )
+      yield r shouldBe (None, None)
+    }
+  }
+
+  test("reject paths outside the root, drives, and folders used as files") {
+    withDir { d =>
+      for
+        up     <- failure(Opfs.readString("/../x"))
+        drive  <- failure(Opfs.readString("C:\\x"))
+        unc    <- failure(Opfs.readString("\\\\server\\share\\x"))
+        _      <- Opfs.writeString(s"${d}/s/f", "")
+        folder <- failure(Opfs.readString(s"${d}/s"))
+        over   <- failure(Opfs.writeString(s"${d}/s", "x"))
+        under  <- failure(Opfs.writeString(s"${d}/s/f/x", "x"))
+      yield
+        Seq(up, drive, unc).foreach(
+          _ shouldMatch { case Some(_: IllegalArgumentException) =>
+          }
+        )
+        Seq(folder, over, under).foreach(
+          _ shouldMatch { case Some(_: IOOperationException) =>
+          }
+        )
+    }
+  }
+
+  // Parquet itself needs a bundler in browsers (it refers to Node.js built-ins), which this
+  // project doesn't use, so this reads through the source alone
+  test("read a byte source by slices, and fail once the file is rewritten") {
+    withDir { d =>
+      val path = s"${d}/f.parquet"
+      for
+        missing <- failure(BlobSource.ofOpfs(path))
+        _       <- Opfs.writeString(path, "0123456789")
+        source  <- BlobSource.ofOpfs(path)
+        mid     <- source.readAsync(2, 3)
+        tail    <- source.readTailAsync(4)
+        _       <- Opfs.writeString(path, "rewritten!")
+        stale   <- failure(source.readAsync(2, 3))
+      yield
+        missing shouldMatch { case Some(_: NoSuchFileException) =>
+        }
+        String(mid, "UTF-8") shouldBe "234"
+        String(tail._1, "UTF-8") shouldBe "6789"
+        tail._2 shouldBe 10L
+        stale shouldMatch { case Some(_: ParquetException) =>
+        }
+    }
+  }
+
+end OpfsTest

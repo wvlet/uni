@@ -290,6 +290,44 @@ explicit type annotations.
 
 Sync operations throw `UnsupportedOperationException` in browser environments. Use async operations for cross-platform code that needs to run in browsers.
 
+## Origin Private File System
+
+In browsers, `wvlet.uni.io.Opfs` (Scala.js only) keeps files in the
+[origin private file system](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system),
+where they survive page reloads. It works on pages and in workers. All operations return `Rx`, and
+run each time the `Rx` runs:
+
+```scala
+import wvlet.uni.io.Opfs
+import wvlet.uni.rx.Rx
+
+val saved: Rx[String] =
+  for
+    _    <- Opfs.writeString("notes/today.txt", "hello")
+    _    <- Opfs.appendString("notes/today.txt", " world")
+    text <- Opfs.readString("notes/today.txt")
+  yield text
+
+val part = Opfs.readRange("notes/today.txt", offset = 6, length = 5)
+val all  = Opfs.list("notes")
+val size = Opfs.info("notes/today.txt").map(_.size)
+val gone = Opfs.deleteRecursively("notes")
+```
+
+- Paths start at the private root: `a.txt` and `/a.txt` are the same file. Writes create missing
+  parent folders. Missing files behave as in `IO`: reads fail with `NoSuchFileException`, `info`
+  reports `NotFound`, `list` is empty, and deletes return `false`.
+- `Opfs` writes and deletes take Web Locks, so appends and `WriteMode.CreateNew` from several tabs
+  and workers don't lose data. Code that writes the same files in other ways isn't covered.
+- A failed write keeps the old content. Closing the page during the first write of a file can leave
+  an empty file, so check the content, or write it again, before relying on it.
+- Browsers may evict the files when space runs low. Request `navigator.storage.persist()` to keep them.
+- `Opfs.isSupported` is false outside secure contexts (HTTPS or localhost), in Node.js, and in browsers
+  without `createWritable`, such as older versions of Safari. Operations fail there with
+  `UnsupportedOperationException`.
+- `Opfs.file(path)` returns the file as a browser `File`, and
+  [`BlobSource.ofOpfs`](../cloud/parquet#reading-browser-files) reads it as Parquet.
+
 ## Best Practices
 
 1. **Use `IO` as the single entry point** — `IO.readString(...)`, `IO.list(...)`, etc. Pass paths as plain strings, and use `IO.path(...)` only when you need an `IOPath` value.

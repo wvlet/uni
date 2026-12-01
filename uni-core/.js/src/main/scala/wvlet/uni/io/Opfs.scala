@@ -1,0 +1,492 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package wvlet.uni.io
+
+import org.scalajs.dom
+import wvlet.uni.rx.Rx
+
+import java.nio.charset.StandardCharsets
+import java.time.Instant
+import scala.concurrent.ExecutionContext
+import scala.concurrent.Future
+import scala.scalajs.js
+import scala.scalajs.js.Dynamic.global as g
+import scala.scalajs.js.typedarray.ArrayBuffer
+import scala.scalajs.js.typedarray.Int8Array
+import scala.scalajs.js.typedarray.byteArray2Int8Array
+import scala.scalajs.js.typedarray.int8Array2ByteArray
+import scala.util.Failure
+import scala.util.Success
+
+/**
+  * Files in the browser's origin private file system (OPFS), which survive page reloads. Works on
+  * pages and in workers, in secure contexts (HTTPS or localhost).
+  *
+  * Paths start at the private root, so `a/b.txt` and `/a/b.txt` name the same file. Operations are
+  * asynchronous, and run each time the returned [[Rx]] runs. Writes create missing parent folders.
+  *
+  * Writes and deletes are ordered by Web Locks, so concurrent appends from several tabs and workers
+  * keep all data. Code that writes the same files without this object isn't covered.
+  *
+  * A failed write keeps the previous content, or leaves no file if there was none. If the page is
+  * closed during the first write of a file, an empty file may remain. The browser may evict files
+  * when space runs low, unless `navigator.storage.persist()` was granted.
+  */
+object Opfs:
+  private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
+
+  /** Writes hold this lock shared; deletes hold it alone, so folders don't vanish under a write */
+  private val TreeLock = "wvlet.uni.io.opfs"
+
+  /** True if this browser context can read and write the origin private file system */
+  def isSupported: Boolean = missingFeature.isEmpty
+
+  // ------------------------------------------------------------
+  // Read
+  // ------------------------------------------------------------
+
+  /** Reads the file as UTF-8 text. Fails with [[NoSuchFileException]] if it doesn't exist. */
+  def readString(path: IOPath): Rx[String] = readBytes(path).map(b =>
+    String(b, StandardCharsets.UTF_8)
+  )
+
+  def readString(path: String): Rx[String] = readString(IOPath.parse(path))
+
+  /** Reads the whole file. Fails with [[NoSuchFileException]] if it doesn't exist. */
+  def readBytes(path: IOPath): Rx[Array[Byte]] =
+    run(path) { p =>
+      openFile(p).flatMap(f => bytesOf(f))
+    }
+
+  def readBytes(path: String): Rx[Array[Byte]] = readBytes(IOPath.parse(path))
+
+  /** Reads `length` bytes starting at `offset` (fewer at the end of the file) */
+  def readRange(path: IOPath, offset: Long, length: Long): Rx[Array[Byte]] =
+    run(path) { p =>
+      if offset < 0 || length < 0 then
+        throw IllegalArgumentException(s"Invalid range: offset=${offset}, length=${length}")
+      openFile(p).flatMap { f =>
+        val total = f.size.toLong
+        val start = math.min(offset, total)
+        val end   = start + math.min(length, total - start)
+        bytesOf(f.slice(start.toDouble, end.toDouble))
+      }
+    }
+
+  def readRange(path: String, offset: Long, length: Long): Rx[Array[Byte]] = readRange(
+    IOPath.parse(path),
+    offset,
+    length
+  )
+
+  /**
+    * The file as a browser `File`, whose content is read only when asked for. Reading it after the
+    * file was rewritten or deleted fails.
+    */
+  def file(path: IOPath): Rx[dom.File] = run(path)(p => openFile(p))
+
+  def file(path: String): Rx[dom.File] = file(IOPath.parse(path))
+
+  // ------------------------------------------------------------
+  // Write
+  // ------------------------------------------------------------
+
+  def writeString(path: IOPath, content: String, mode: WriteMode = WriteMode.Create): Rx[Unit] =
+    writeBytes(path, content.getBytes(StandardCharsets.UTF_8), mode)
+
+  def writeString(path: String, content: String, mode: WriteMode): Rx[Unit] = writeString(
+    IOPath.parse(path),
+    content,
+    mode
+  )
+
+  def writeString(path: String, content: String): Rx[Unit] = writeString(
+    IOPath.parse(path),
+    content
+  )
+
+  /**
+    * Writes the file. Other readers see the new content once the write completes. Don't modify
+    * `content` before then. Fails with [[FileAlreadyExistsException]] if the mode is `CreateNew`
+    * and the file exists.
+    */
+  def writeBytes(path: IOPath, content: Array[Byte], mode: WriteMode = WriteMode.Create): Rx[Unit] =
+    run(path) { p =>
+      withLock(TreeLock, "shared") {
+        withLock(s"${TreeLock}:${p.path}", "exclusive") {
+          write(p, content, mode)
+        }
+      }
+    }
+
+  def writeBytes(path: String, content: Array[Byte], mode: WriteMode): Rx[Unit] = writeBytes(
+    IOPath.parse(path),
+    content,
+    mode
+  )
+
+  def writeBytes(path: String, content: Array[Byte]): Rx[Unit] = writeBytes(
+    IOPath.parse(path),
+    content
+  )
+
+  def appendString(path: IOPath, content: String): Rx[Unit] = writeString(
+    path,
+    content,
+    WriteMode.Append
+  )
+
+  def appendString(path: String, content: String): Rx[Unit] = appendString(
+    IOPath.parse(path),
+    content
+  )
+
+  def appendBytes(path: IOPath, content: Array[Byte]): Rx[Unit] = writeBytes(
+    path,
+    content,
+    WriteMode.Append
+  )
+
+  def appendBytes(path: String, content: Array[Byte]): Rx[Unit] = appendBytes(
+    IOPath.parse(path),
+    content
+  )
+
+  // ------------------------------------------------------------
+  // List, info, delete
+  // ------------------------------------------------------------
+
+  /** Files and folders under the folder, as absolute paths. Empty if there is no such folder. */
+  def list(path: IOPath, options: ListOptions = ListOptions.default): Rx[Seq[IOPath]] =
+    run(path) { p =>
+      val maxDepth =
+        if options.recursive then
+          options.maxDepth.getOrElse(Int.MaxValue)
+        else
+          1
+      val glob                     = options.glob.map(ListOptions.globToRegex)
+      val exts                     = options.extensions.map(_.toLowerCase).toSet
+      def keep(x: IOPath): Boolean =
+        (options.includeHidden || !x.fileName.startsWith(".")) &&
+          glob.forall(r => r.matches(x.path) || r.matches(x.fileName)) &&
+          (exts.isEmpty || exts.contains(x.extension.toLowerCase))
+
+      def walk(dir: js.Dynamic, at: IOPath, depth: Int): Future[Seq[IOPath]] =
+        if depth > maxDepth then
+          Future.successful(Seq.empty)
+        else
+          entries(dir).flatMap { children =>
+            children.foldLeft(Future.successful(Seq.empty[IOPath])) { (acc, child) =>
+              acc.flatMap { found =>
+                // Built from segments, so a name is never parsed as a path
+                val x    = IOPath(at.segments :+ child.name.asInstanceOf[String], isAbsolute = true)
+                val self =
+                  if keep(x) then
+                    Seq(x)
+                  else
+                    Seq.empty
+                if isFolder(child) then
+                  walk(child, x, depth + 1).map(found ++ self ++ _)
+                else
+                  Future.successful(found ++ self)
+              }
+            }
+          }
+      find(p).flatMap {
+        case Some(dir) if isFolder(dir) =>
+          walk(dir, p, 1).map(_.sortBy(_.path))
+        case _ =>
+          Future.successful(Seq.empty)
+      }
+    }
+
+  def list(path: String, options: ListOptions): Rx[Seq[IOPath]] = list(IOPath.parse(path), options)
+  def list(path: String): Rx[Seq[IOPath]]                       = list(IOPath.parse(path))
+
+  /** The size and type of a file or folder. The type is `NotFound` if there is none. */
+  def info(path: IOPath): Rx[FileInfo] =
+    run(path) { p =>
+      val isHidden = p.fileName.startsWith(".")
+      find(p).flatMap {
+        case None =>
+          Future.successful(FileInfo.notFound(p))
+        case Some(dir) if isFolder(dir) =>
+          Future.successful(
+            FileInfo(p, FileType.Directory, size = 0L, lastModified = None, isHidden = isHidden)
+          )
+        case Some(handle) =>
+          await[dom.File](handle.getFile()).map { f =>
+            FileInfo(
+              p,
+              FileType.File,
+              size = f.size.toLong,
+              lastModified = Some(Instant.ofEpochMilli(f.lastModified.toLong)),
+              isHidden = isHidden
+            )
+          }
+      }
+    }
+
+  def info(path: String): Rx[FileInfo] = info(IOPath.parse(path))
+
+  def exists(path: IOPath): Rx[Boolean] = run(path)(p => find(p).map(_.isDefined))
+  def exists(path: String): Rx[Boolean] = exists(IOPath.parse(path))
+
+  /** Deletes a file or an empty folder. Returns false if there is none. */
+  def delete(path: IOPath): Rx[Boolean] = run(path)(p => remove(p, recursive = false))
+  def delete(path: String): Rx[Boolean] = delete(IOPath.parse(path))
+
+  /**
+    * Deletes a file, or a folder with everything in it. Returns false if there is none. If this
+    * fails, part of the folder may already be deleted.
+    */
+  def deleteRecursively(path: IOPath): Rx[Boolean] = run(path)(p => remove(p, recursive = true))
+  def deleteRecursively(path: String): Rx[Boolean] = deleteRecursively(IOPath.parse(path))
+
+  // ------------------------------------------------------------
+  // Implementation
+  // ------------------------------------------------------------
+
+  private def isFunction(v: js.Any): Boolean = js.typeOf(v) == "function"
+
+  private def missingFeature: Option[String] =
+    def isMissing(v: js.Any): Boolean = js.isUndefined(v) || v == null
+    if js.typeOf(g.navigator) == "undefined" then
+      Some("navigator")
+    else if isMissing(g.navigator.storage) || !isFunction(g.navigator.storage.getDirectory) then
+      Some("navigator.storage.getDirectory (it needs a secure context)")
+    else if js.typeOf(g.FileSystemFileHandle) == "undefined" ||
+      !isFunction(g.FileSystemFileHandle.prototype.createWritable)
+    then
+      Some("FileSystemFileHandle.createWritable")
+    else if isMissing(g.navigator.locks) then
+      Some("navigator.locks")
+    else
+      None
+
+  /** Runs `body` on the resolved path each time the Rx runs */
+  private def run[A](path: IOPath)(body: IOPath => Future[A]): Rx[A] = Rx
+    .single(())
+    .flatMap { _ =>
+      missingFeature.foreach { feature =>
+        throw UnsupportedOperationException(
+          s"The origin private file system is not available: ${feature} is missing"
+        )
+      }
+      val p = resolve(path)
+      Rx.future(
+        Future
+          .unit
+          .flatMap(_ => body(p))
+          .transform {
+            case Failure(e) =>
+              Failure(translate(p, e))
+            case ok =>
+              ok
+          }
+      )
+    }
+
+  /** The absolute path without `.` and `..`, which also names the lock */
+  private def resolve(path: IOPath): IOPath =
+    if path.segments.headOption.exists(s => s.startsWith("//") || s.slice(1, 2) == ":") then
+      throw IllegalArgumentException(s"Drive and UNC paths are not supported: ${path}")
+    val segments =
+      path
+        .segments
+        .foldLeft(Seq.empty[String]) {
+          case (acc, ".") =>
+            acc
+          case (acc, "..") =>
+            if acc.isEmpty then
+              throw IllegalArgumentException(
+                s"Path is outside the origin private file system: ${path}"
+              )
+            acc.init
+          case (acc, s) =>
+            acc :+ s
+        }
+    IOPath(segments, isAbsolute = true)
+
+  private def await[A](promise: js.Any): Future[A] = promise.asInstanceOf[js.Promise[A]].toFuture
+
+  private def errorName(e: Throwable): String =
+    e match
+      case js.JavaScriptException(error) if error != null && !js.isUndefined(error) =>
+        s"${error.asInstanceOf[js.Dynamic].name}"
+      case _ =>
+        ""
+
+  private def translate(path: IOPath, e: Throwable): Throwable =
+    e match
+      case js.JavaScriptException(_) =>
+        val translated =
+          errorName(e) match
+            case "NotFoundError" =>
+              NoSuchFileException(s"File not found: ${path}")
+            case "TypeMismatchError" =>
+              IOOperationException(
+                s"A file is in place of a folder, or a folder of a file: ${path}"
+              )
+            case "InvalidModificationError" =>
+              IOOperationException(s"Directory not empty: ${path}")
+            case _ =>
+              IOOperationException(s"Failed to access ${path}: ${e.getMessage}")
+        translated.initCause(e)
+        translated
+      case _ =>
+        e
+
+  private def isFolder(handle: js.Dynamic): Boolean =
+    handle.kind.asInstanceOf[String] == "directory"
+
+  private def root: Future[js.Dynamic] = await(g.navigator.storage.getDirectory())
+
+  /** The folder of these segments, creating missing ones if `create` is set */
+  private def folder(segments: Seq[String], create: Boolean): Future[js.Dynamic] =
+    segments.foldLeft(root) { (dir, name) =>
+      dir.flatMap(d =>
+        await[js.Dynamic](d.getDirectoryHandle(name, js.Dynamic.literal(create = create)))
+      )
+    }
+
+  /** None if `f` fails because the entry, or a folder above it, doesn't exist */
+  private def optional[A](f: Future[A]): Future[Option[A]] = f
+    .map(Option(_))
+    .recover {
+      case e if errorName(e) == "NotFoundError" =>
+        None
+    }
+
+  /** The file or folder handle at the path */
+  private def find(path: IOPath): Future[Option[js.Dynamic]] =
+    if path.segments.isEmpty then
+      root.map(Some(_))
+    else
+      folder(path.segments.init, create = false)
+        .flatMap { dir =>
+          await[js.Dynamic](dir.getFileHandle(path.fileName)).recoverWith {
+            case e if errorName(e) == "TypeMismatchError" =>
+              await[js.Dynamic](dir.getDirectoryHandle(path.fileName))
+          }
+        }
+        .map(Some(_))
+        .recover {
+          // TypeMismatchError: a file is in place of a parent folder
+          case e if errorName(e) == "NotFoundError" || errorName(e) == "TypeMismatchError" =>
+            None
+        }
+
+  private def openFile(path: IOPath): Future[dom.File] = find(path).flatMap {
+    case Some(handle) if isFolder(handle) =>
+      throw IOOperationException(s"Cannot read directory: ${path}")
+    case Some(handle) =>
+      await[dom.File](handle.getFile())
+    case None =>
+      throw NoSuchFileException(s"File not found: ${path}")
+  }
+
+  private def bytesOf(blob: dom.Blob): Future[Array[Byte]] = await[ArrayBuffer](blob.arrayBuffer())
+    .map(b => int8Array2ByteArray(Int8Array(b)))
+
+  private def entries(dir: js.Dynamic): Future[Seq[js.Dynamic]] =
+    val it                                                     = dir.values()
+    def loop(acc: Vector[js.Dynamic]): Future[Seq[js.Dynamic]] = await[js.Dynamic](it.next())
+      .flatMap { r =>
+        if r.done.asInstanceOf[Boolean] then
+          Future.successful(acc)
+        else
+          loop(acc :+ r.value)
+      }
+    loop(Vector.empty)
+
+  private def withLock[A](name: String, mode: String)(body: => Future[A]): Future[A] =
+    import scala.scalajs.js.JSConverters.*
+    // The lock is held until this promise settles. The body's result goes through it as a
+    // Success or Failure, so Scala exceptions come back unchanged
+    val callback: js.Function1[js.Any, js.Promise[js.Any]] =
+      _ =>
+        Future.unit.flatMap(_ => body).transform(r => Success(r.asInstanceOf[js.Any])).toJSPromise
+    await[js.Any](g.navigator.locks.request(name, js.Dynamic.literal(mode = mode), callback))
+      .flatMap(r => Future.fromTry(r.asInstanceOf[scala.util.Try[A]]))
+
+  private def write(path: IOPath, content: Array[Byte], mode: WriteMode): Future[Unit] =
+    if path.segments.isEmpty then
+      throw IOOperationException(s"Cannot write to a directory: ${path}")
+    val name = path.fileName
+    for
+      dir      <- folder(path.segments.init, create = true)
+      existing <- optional(await[js.Dynamic](dir.getFileHandle(name)))
+      _ = existing.foreach { _ =>
+        if mode == WriteMode.CreateNew then
+          throw FileAlreadyExistsException(s"File already exists: ${path}")
+      }
+      handle <-
+        existing match
+          case Some(h) =>
+            Future.successful(h)
+          case None =>
+            await[js.Dynamic](dir.getFileHandle(name, js.Dynamic.literal(create = true)))
+      _ <- writeTo(handle, content, mode).recoverWith { case e =>
+        // Creating the handle has already made an empty file
+        val cleanup =
+          if existing.isEmpty then
+            await[Unit](dir.removeEntry(name))
+          else
+            Future.unit
+        cleanup.transformWith(_ => Future.failed(e))
+      }
+    yield ()
+
+  private def writeTo(handle: js.Dynamic, content: Array[Byte], mode: WriteMode): Future[Unit] =
+    val append = mode == WriteMode.Append
+    for
+      offset <-
+        if append then
+          await[dom.File](handle.getFile()).map(_.size)
+        else
+          Future.successful(0.0)
+      out <- await[js.Dynamic](handle.createWritable(js.Dynamic.literal(keepExistingData = append)))
+      _   <-
+        val written =
+          for
+            _ <- await[Unit](out.seek(offset))
+            _ <- await[Unit](out.write(byteArray2Int8Array(content)))
+            _ <- await[Unit](out.close())
+          yield ()
+        written.recoverWith { case e =>
+          // Discards the new content. Fails if the stream has already failed
+          await[Unit](out.abort()).transformWith(_ => Future.failed(e))
+        }
+    yield ()
+
+  end writeTo
+
+  private def remove(path: IOPath, recursive: Boolean): Future[Boolean] =
+    if path.segments.isEmpty then
+      throw IOOperationException("Cannot delete the root of the origin private file system")
+    withLock(TreeLock, "exclusive") {
+      find(path).flatMap {
+        case None =>
+          Future.successful(false)
+        case Some(_) =>
+          folder(path.segments.init, create = false)
+            .flatMap(dir =>
+              await[Unit](dir.removeEntry(path.fileName, js.Dynamic.literal(recursive = recursive)))
+            )
+            .map(_ => true)
+      }
+    }
+
+end Opfs

@@ -394,6 +394,24 @@ class ModelPickerTest extends DomTestSupport:
   }
 ```
 
+## Files that survive reloads (OPFS)
+
+`Opfs` keeps files in the browser's origin private file system, on pages and in workers. Every
+operation returns a cold `Rx`, so return it, run it, or embed it. Check `Opfs.isSupported` first: it
+needs a secure context and `createWritable`. `BlobSource` reads Parquet from those files, or from any
+`Blob` or `File`.
+
+```scala reset
+import wvlet.uni.cloud.parquet.{BlobSource, Parquet, ParquetFile}
+import wvlet.uni.io.{IOPath, Opfs}
+import wvlet.uni.rx.Rx
+
+def save(bytes: Array[Byte]): Rx[Unit] = Opfs.writeBytes("cache/events.parquet", bytes)
+val files: Rx[Seq[IOPath]]             = Opfs.list("cache")
+val opened: Rx[ParquetFile]            =
+  BlobSource.ofOpfs("cache/events.parquet").flatMap(source => Parquet.openAsync(source))
+```
+
 ## Mistakes to avoid
 
 - **A JVM project.** uni-dom and uni-ui are Scala.js only.
