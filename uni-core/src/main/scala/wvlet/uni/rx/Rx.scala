@@ -953,20 +953,6 @@ object Rx extends LogSupport:
       )
   )
 
-  /**
-    * Write several variables as one change. Each write takes effect at once, but subscribers are
-    * notified when the outermost batch ends: once each, with the latest value, in the order they
-    * subscribed. If the body throws, the writes made so far are kept and notified.
-    *
-    * {{{
-    *   Rx.batch {
-    *     price    := 20
-    *     quantity := 3
-    *   }
-    * }}}
-    */
-  def batch[A](body: => A)(using RxBatchBody[A]): A = RxState.batch(body)
-
   def queue[A](): RxSource[A] = new RxQueue[A]()
 
   def join[A, B](a: RxOps[A], b: RxOps[B]): Rx[(A, B)]                    = JoinOp(a, b)

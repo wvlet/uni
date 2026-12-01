@@ -94,13 +94,12 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
       val c = RxState.Cell(newValue)
       cell = c
       RxState.written()
-      if !RxState.deferWrite(node, force) then
-        RxState.delivering {
-          if node.computedSubscribers.isEmpty then
-            propagateEvent(c.event, c)
-          else
-            RxState.flush(Seq(node -> force))
-        }
+      RxState.delivering {
+        if node.computedSubscribers.isEmpty then
+          propagateEvent(c.event, c)
+        else
+          RxState.flush(node, force)
+      }
 
   /**
     * Stop updating this variable and send an `OnCompletion` event to the downstream subscribers.
@@ -114,8 +113,7 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
 
   private def end(e: RxEvent): Unit =
     RxState.checkWrite()
-    if !RxState.deferEnd(node, e) then
-      RxState.delivering(node.propagateEnd(e))
+    RxState.delivering(node.propagateEnd(e))
 
   private def propagateEvent(e: RxEvent, c: RxState.Cell): Unit =
     // Wrap with a synchrnoized block to avoid concurrent modification of subscribers

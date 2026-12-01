@@ -24,59 +24,51 @@ import scala.language.implicitConversions
 class RxComputedDomTest extends UniTest:
 
   test("an outer section goes before the inner section that reads the same variable") {
-    for batched <- Seq(true, false) do
-      val sel    = Rx.variable(Option("a"))
-      val isOpen = Rx.computed(sel)(_.isDefined)
-      var reads  = 0
-      val (n, c) = DomRenderer.createNode(
-        div(
-          isOpen.map { open =>
-            if open then
-              span(
-                sel.map { s =>
-                  reads += 1
-                  s.get
-                }
-              )
-            else
-              span("closed")
-          }
-        )
+    val sel    = Rx.variable(Option("a"))
+    val isOpen = Rx.computed(sel)(_.isDefined)
+    var reads  = 0
+    val (n, c) = DomRenderer.createNode(
+      div(
+        isOpen.map { open =>
+          if open then
+            span(
+              sel.map { s =>
+                reads += 1
+                s.get
+              }
+            )
+          else
+            span("closed")
+        }
       )
-      n.textContent shouldBe "a"
-      if batched then
-        Rx.batch(sel := None)
-      else
-        sel := None
-      n.textContent shouldBe "closed"
-      reads shouldBe 1
-      sel := Some("b")
-      n.textContent shouldBe "b"
-      c.cancel
+    )
+    n.textContent shouldBe "a"
+    sel := None
+    n.textContent shouldBe "closed"
+    reads shouldBe 1
+    sel := Some("b")
+    n.textContent shouldBe "b"
+    c.cancel
   }
 
-  test("sections and attributes render once per batch, and stop on cancel") {
-    val price = Rx.variable(10)
-    val count = Rx.variable(1)
+  test("sections and attributes render once per change, and stop on cancel") {
+    val order = Rx.variable((10, 1))
     var runs  = 0
     val total =
-      Rx.computed(price, count) { (p, n) =>
+      Rx.computed(order) { (p, n) =>
         runs += 1
         p * n
       }
     val (n, c) = DomRenderer.createNode(
       div(titleAttr -> total.map(_.toString), total.map(t => span(t.toString)))
     )
-    Rx.batch {
-      price := 20
-      count := 3
-    }
+    order := (20, 3)
     val e = n.asInstanceOf[dom.HTMLElement]
     e.textContent shouldBe "60"
     e.getAttribute("title") shouldBe "60"
     runs shouldBe 2
     c.cancel
-    price := 30
+    order := (30, 3)
     e.textContent shouldBe "60"
     runs shouldBe 2
   }

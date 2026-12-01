@@ -60,7 +60,7 @@ class RxComputedThreadTest extends UniTest:
         () => (1 to 50).foreach(i => a := i),
         () =>
           (1 to 50).foreach { i =>
-            Rx.batch(b := i)
+            b := i
           }
       )
       c.get shouldBe (50, 50)
@@ -75,7 +75,7 @@ class RxComputedThreadTest extends UniTest:
     val d = Rx.computed(c, a)(_ + _)
     race(
       () => (1 to 3000).foreach(i => a := i),
-      () => (1 to 3000).foreach(i => Rx.batch(b := i)),
+      () => (1 to 3000).foreach(i => b := i),
       () => (1 to 3000).foreach(_ => d.runContinuously(_ => ()).cancel),
       () => (1 to 3000).foreach(_ => c.runContinuously(_ => ()).cancel)
     )
