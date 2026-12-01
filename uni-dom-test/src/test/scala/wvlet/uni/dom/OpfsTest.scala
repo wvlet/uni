@@ -142,7 +142,7 @@ object OpfsCases extends OpfsCaseList:
       for
         _    <- Opfs.writeString(s"${d}/old", "old")
         e    <- withFailingWrites(failure(Opfs.writeString(s"${d}/old", "new")))
-        _    <- withFailingWrites(failure(Opfs.writeString(s"${d}/new", "new")))
+        e2   <- withFailingWrites(failure(Opfs.writeString(s"${d}/new", "new")))
         old  <- Opfs.readString(s"${d}/old")
         made <- Opfs.exists(s"${d}/new")
         // The locks are released
@@ -151,9 +151,69 @@ object OpfsCases extends OpfsCaseList:
       yield
         e shouldMatch { case Some(_: IOOperationException) =>
         }
+        e2 shouldMatch { case Some(_: IOOperationException) =>
+        }
+        e2.get.getSuppressed.toSeq shouldBe Seq.empty
         old shouldBe "old"
         made shouldBe false
         next shouldBe "next"
+    }
+  }
+
+  /** Makes the next `times` removals fail as Chromium's do while a file is locked */
+  private def withLockedRemovals[A](times: Int, error: String)(body: => Rx[A]): Rx[(A, Int)] =
+    val proto    = js.Dynamic.global.FileSystemDirectoryHandle.prototype
+    val original = proto.removeEntry
+    var calls    = 0
+    val remove: js.ThisFunction1[js.Dynamic, js.Any, js.Any] =
+      (dir, name) =>
+        calls += 1
+        if calls <= times then
+          js.Promise.reject(js.Dynamic.newInstance(js.Dynamic.global.DOMException)("locked", error))
+        else
+          original.call(dir, name)
+    proto.removeEntry = remove
+    body.transform { r =>
+      proto.removeEntry = original
+      (r.get, calls)
+    }
+
+  test("a failed first write waits for the lock of the file to remove it") {
+    withDir { d =>
+      for
+        (e, calls) <-
+          withLockedRemovals(3, "NoModificationAllowedError") {
+            withFailingWrites(failure(Opfs.writeString(s"${d}/f", "new")))
+          }
+        made <- Opfs.exists(s"${d}/f")
+        _    <- Opfs.writeString(s"${d}/f", "next", WriteMode.CreateNew)
+      yield
+        e shouldMatch { case Some(_: IOOperationException) =>
+        }
+        // The browser may refuse a removal itself as well
+        (calls >= 4) shouldBe true
+        made shouldBe false
+    }
+  }
+
+  test("a failed first write reports a file that can't be removed") {
+    withDir { d =>
+      def failed(name: String, error: String) =
+        withLockedRemovals(Int.MaxValue, error) {
+          withFailingWrites(failure(Opfs.writeString(s"${d}/${name}", "new")))
+        }
+      for
+        (locked, tries) <- failed("a", "NoModificationAllowedError")
+        (other, once)   <- failed("b", "InvalidStateError")
+      yield
+        // The write's error is the one reported
+        Seq(locked, other).foreach { e =>
+          e.get.getMessage shouldContain "no space"
+          e.get.getSuppressed.length shouldBe 1
+        }
+        tries shouldBe 11
+        // Other errors aren't retried
+        once shouldBe 1
     }
   }
 
