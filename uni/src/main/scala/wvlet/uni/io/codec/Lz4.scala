@@ -10,7 +10,11 @@ private[uni] object Lz4:
       throw CodecException.corrupt(s"LZ4: decoded ${n} bytes, expected ${expectedSize}")
     out
 
-  /** Decodes one block and returns the number of bytes written */
+  /**
+    * Decodes one block into `out(outOffset)` to `out(outOffset + outLimit - 1)`, leaving the bytes
+    * past those as they were, and returns the number of bytes written. On the JVM, [[Lz4Loop]]
+    * decodes most of the block, and the code here its last bytes and anything corrupt.
+    */
   def decompressInto(
       src: Array[Byte],
       offset: Int,
@@ -42,6 +46,11 @@ private[uni] object Lz4:
             fail("length overflows")
       len
 
+    if Lz4Loop.enabled then
+      val st = Lz4Loop.run(src, ip, end, out, op, oe)
+      ip = (st >>> 32).toInt
+      op = st.toInt
+
     var done = length == 0
     while !done do
       val token = byteAt(ip)
@@ -61,7 +70,8 @@ private[uni] object Lz4:
         if matchOffset == 0 || matchOffset > op - outOffset then
           fail(s"match offset ${matchOffset} is out of range")
         val matchLen = readLength(token & 0x0f) + 4
-        if matchLen > oe - op then
+        // A length near Int.MaxValue overflows when 4 is added
+        if matchLen < 0 || matchLen > oe - op then
           fail("match runs past the end of the output")
         Lz77.copyMatch(out, op, matchOffset, matchLen)
         op += matchLen
