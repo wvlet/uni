@@ -573,6 +573,8 @@ body {
 .story-code-full {
   flex: 1;
   min-width: 0;
+  /* Stacked, the body is a column: stay within it, so the code block scrolls */
+  min-height: 0;
 }
 
 .story-body > .uni-pane {
@@ -825,7 +827,8 @@ body {
 }
 
 .story-body[data-layout='stacked'] .story-preview {
-  min-height: 200px;
+  /* In a short card, leave half for the side view */
+  min-height: min(200px, 50%);
 }
 
 /* Stacked, the side view goes below the preview (.story-side--stacked), so the pane stays out of the
@@ -835,7 +838,7 @@ body {
 }
 
 .story-side--stacked {
-  flex: 0 0 55%;
+  flex: 0 1 55%;
   min-height: 0;
   border-top: 1px solid var(--uni-line);
 }
