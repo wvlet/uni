@@ -39,7 +39,7 @@ object RxResult:
 object RxRunner extends LogSupport:
 
   // One runner for every entry point: OnError passes, and OnCompletion or OnFailure ends a stream
-  private val runner = new RxRunner
+  private val runner = RxRunner()
 
   /**
     * Run until the first error or the end. The effect receives each value, then the end: an error
@@ -143,6 +143,53 @@ object RxRunner extends LogSupport:
         finally handle.release()
       }
 
+  /**
+    * The `RxSource`s that were subscribed before the first event of a `timeout`'s input.
+    * Subscribing to one may block the thread, so its `Cancelable` is not returned in time for the
+    * timeout.
+    */
+  private class EarlySources(parent: EarlySources):
+    private var open    = true
+    private var fired   = false
+    private var sources = List.empty[Cancelable]
+
+    /** Register a source before reading from it */
+    def add(c: Cancelable): Unit =
+      if parent != null then
+        parent.add(c)
+      val cancelNow = synchronized {
+        if open then
+          sources = c :: sources
+        fired
+      }
+      if cancelNow then
+        c.cancel
+
+    /** The first event arrived, or the subscription was cancelled */
+    def close(): Unit = synchronized {
+      open = false
+      sources = Nil
+    }
+
+    /** The timeout fired: cancel the sources, and every one subscribed from now on */
+    def fire(): Unit =
+      val toCancel = synchronized {
+        val cs = sources
+        open = false
+        fired = true
+        sources = Nil
+        cs
+      }
+      toCancel.foreach { c =>
+        try
+          c.cancel
+        catch
+          case NonFatal(e) =>
+            reportUnhandled(e)
+      }
+
+  end EarlySources
+
 end RxRunner
 
 /**
@@ -151,9 +198,14 @@ end RxRunner
   * and `adr/2026-11-21-rx-onfailure.md`). A downstream `Stop` means the downstream wants nothing
   * more: `runContinuously` answers `Continue` to an error, and `run` / `runOnce` answer `Stop` to
   * the event that ends their run (`adr/2026-11-21-rx-sink-continue.md`).
+  *
+  * @param early
+  *   the `timeout`s that must reach a source which blocks while it is being subscribed, or null
   */
-class RxRunner extends LogSupport:
+class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
   runner =>
+
+  def this() = this(null)
 
   import Rx.*
 
@@ -182,54 +234,25 @@ class RxRunner extends LogSupport:
           case other =>
             effect(other)
         }
-      case fm @ FlatMapOp(in, f) =>
-        // This var is a placeholder to remember the preceding Cancelable operator, which will be updated later
-        var c1      = Cancelable.empty
-        val tracker = NestedStreamTracker()
-        // Set when the input completes: a source that keeps emitting after its end is not followed
-        val inputEnded = AtomicBoolean(false)
-        val c2         =
-          run(fm.input) {
-            case _ if inputEnded.get() =>
-              RxResult.Stop
-            case OnNext(x) =>
-              var toContinue: RxResult = RxResult.Continue
-              // A new input value replaces the previous nested stream, even when f throws
-              c1.cancel
-              c1 = Cancelable.empty
-              Try(fm.f.asInstanceOf[Function[Any, RxOps[?]]](x)) match
-                case Success(rxb) =>
-                  val current = tracker.startNested()
-                  c1 =
-                    run(rxb) {
-                      case n @ OnNext(x) =>
-                        toContinue = effect(n)
-                        toContinue
-                      case OnCompletion =>
-                        if tracker.endNested(current) then
-                          toContinue = effect(OnCompletion)
-                        toContinue
-                      case ev @ OnError(e) =>
-                        toContinue = tracker.nestedError(current, ev, effect)
-                        toContinue
-                      case ev @ OnFailure(e) =>
-                        toContinue = tracker.nestedError(current, ev, effect)
-                        toContinue
-                    }
-                  toContinue
-                case Failure(e) =>
-                  tracker.dropNested()
-                  effect(ResumableError(e))
-              end match
-            case OnCompletion =>
-              inputEnded.set(true)
-              tracker.completeInput(effect)
-            case other =>
-              effect(other)
-          }
-        Cancelable { () =>
-          c1.cancel;
-          c2.cancel
+      case FlatMapOp(in, f) =>
+        val func     = f.asInstanceOf[Any => RxOps[?]]
+        val switcher = NestedSwitch(effect)
+        switcher.subscribeInput(in) {
+          case OnNext(x) =>
+            // A new input value replaces the previous nested stream, even when f throws
+            switcher.cancelNested()
+            Try(func(x)) match
+              case Success(rxb) =>
+                switcher.subscribeNested(rxb)
+              case Failure(e) =>
+                switcher.tracker.dropNested()
+                switcher.emit(ResumableError(e))
+          case end: OnFailure =>
+            switcher.fail(end)
+          case OnCompletion =>
+            switcher.completeInput()
+          case other =>
+            switcher.emit(other)
         }
       case FilterOp(in, cond) =>
         run(in) { ev =>
@@ -311,94 +334,40 @@ class RxRunner extends LogSupport:
               effect(other)
         }
       case TransformRxOp(in, f) =>
-        val tryFunc = f.asInstanceOf[Try[?] => RxOps[?]]
-        // A place holder for properly cancel the subscription against the result of Try[?] => Rx[?]
-        @volatile
-        var c1: Cancelable = Cancelable.empty
-        val tracker        = NestedStreamTracker()
-        // Set when f threw on the input's failure, which ends the operator: later events are
-        // dropped. An event that another thread is delivering already may still arrive
-        val failed = AtomicBoolean(false)
-
-        def emit(ev: RxEvent): RxResult =
-          if failed.get() then
-            RxResult.Stop
-          else
-            effect(ev)
-
-        def evalRx(rxb: RxOps[?]): RxResult =
-          var toContinue: RxResult = RxResult.Continue
-          c1.cancel
-          val current = tracker.startNested()
-          c1 =
-            run(rxb) {
-              case _ if failed.get() =>
-                RxResult.Stop
-              case n @ OnNext(x) =>
-                toContinue = emit(n)
-                toContinue
-              case OnCompletion =>
-                if tracker.endNested(current) then
-                  toContinue = emit(OnCompletion)
-                toContinue
-              case ev @ OnError(e) =>
-                toContinue = tracker.nestedError(current, ev, emit)
-                toContinue
-              case ev @ OnFailure(e) =>
-                toContinue = tracker.nestedError(current, ev, emit)
-                toContinue
-            }
-          // f may throw on the input's failure while this stream is being subscribed
-          if failed.get() then
-            c1.cancel
-          toContinue
-
+        val tryFunc  = f.asInstanceOf[Try[?] => RxOps[?]]
+        val switcher = NestedSwitch(effect)
         // Call f: Try[?] => Rx[?] using the input
-        val c2: Cancelable =
-          run(in) {
-            case _ if failed.get() =>
-              RxResult.Stop
-            case OnNext(x) =>
-              // A new input value replaces the previous nested stream, even when f throws
-              c1.cancel
-              c1 = Cancelable.empty
-              Try(tryFunc(Success(x))) match
-                case Success(rxb) =>
-                  evalRx(rxb)
-                case Failure(e) =>
-                  tracker.dropNested()
-                  emit(ResumableError(e))
-            case ev @ OnError(e) =>
-              Try(tryFunc(Failure(e))) match
-                case Success(rxb) =>
-                  // The input continues past an error, so it does not complete here
-                  evalRx(rxb)
-                case Failure(e2) =>
-                  emit(ResumableError.like(ev, e2))
-            case OnFailure(e) =>
-              Try(tryFunc(Failure(e))) match
-                case Success(rxb) =>
-                  val result = evalRx(rxb)
-                  // An OnFailure ends the input, so complete once the nested stream built
-                  // from it ends
-                  if !result.toContinue then
-                    result
-                  else
-                    tracker.completeInput(emit)
-                case Failure(e2) =>
-                  failed.set(true)
-                  // Drop the nested stream before cancelling it: a cancel may make it end
-                  tracker.dropNested()
-                  var result: RxResult = RxResult.Stop
-                  try c1.cancel
-                  finally result = effect(OnFailure(e2))
+        switcher.subscribeInput(in) {
+          case OnNext(x) =>
+            // A new input value replaces the previous nested stream, even when f throws
+            switcher.cancelNested()
+            Try(tryFunc(Success(x))) match
+              case Success(rxb) =>
+                switcher.subscribeNested(rxb)
+              case Failure(e) =>
+                switcher.tracker.dropNested()
+                switcher.emit(ResumableError(e))
+          case ev @ OnError(e) =>
+            Try(tryFunc(Failure(e))) match
+              case Success(rxb) =>
+                // The input continues past an error, so it does not complete here
+                switcher.subscribeNested(rxb)
+              case Failure(e2) =>
+                switcher.emit(ResumableError.like(ev, e2))
+          case OnFailure(e) =>
+            Try(tryFunc(Failure(e))) match
+              case Success(rxb) =>
+                val result = switcher.subscribeNested(rxb)
+                // An OnFailure ends the input, so complete once the nested stream built
+                // from it ends
+                if !result.toContinue then
                   result
-            case OnCompletion =>
-              tracker.completeInput(emit)
-          }
-        Cancelable { () =>
-          c1.cancel;
-          c2.cancel
+                else
+                  switcher.completeInput()
+              case Failure(e2) =>
+                switcher.fail(OnFailure(e2))
+          case OnCompletion =>
+            switcher.completeInput()
         }
       case ConcatOp(first, next) =>
         var c1 = Cancelable.empty
@@ -531,11 +500,7 @@ class RxRunner extends LogSupport:
           case err @ OnFailure(e) =>
             effect(err)
           case OnCompletion =>
-            Try(effect(OnNext(last))) match
-              case Success(v) =>
-                effect(OnCompletion)
-              case Failure(e) =>
-                effect(OnError(e))
+            sendOnly(last, effect)
         }
       case cache @ CacheOp(in, lastValue, lastUpdatedNanos, _, ticker) =>
         lastValue match
@@ -623,11 +588,7 @@ class RxRunner extends LogSupport:
       case TimerOp(interval, unit, time) =>
         val delayMillis = TimeUnit.MILLISECONDS.convert(interval, unit).max(1)
         time.scheduleOnce(delayMillis) {
-          Try(effect(OnNext(0L))) match
-            case Success(c) =>
-              effect(OnCompletion)
-            case Failure(e) =>
-              effect(OnError(e))
+          sendOnly(0L, effect)
         }
       case EveryFrameOp(frames) =>
         val stopped             = AtomicBoolean(false)
@@ -655,7 +616,7 @@ class RxRunner extends LogSupport:
               if c.toContinue then
                 effect(OnCompletion)
             case Failure(e) =>
-              effect(OnError(e))
+              failOnly(e, effect)
         }
       case SampleFrameOp(in, frames) =>
         sampleFrame(in, frames)(effect)
@@ -688,18 +649,23 @@ class RxRunner extends LogSupport:
         // Read by the timer, which may run on another thread
         @volatile
         var inputCancelable = Cancelable.empty
+        // The input may block this thread while being subscribed
+        val sources = RxRunner.EarlySources(early)
         // Schedule the timeout
         val timeoutCancelable =
           time.scheduleOnce(timeoutMillis) {
             if state.compareAndSet(0, 2) then
-              try inputCancelable.cancel
+              try
+                try sources.fire()
+                finally inputCancelable.cancel
               finally effect(OnFailure(Rx.TimeoutException(duration, unit)))
           }
         inputCancelable =
-          run(in) { ev =>
+          RxRunner(sources).run(in) { ev =>
             // Cancel the timeout on the first event, but continue processing
             if state.compareAndSet(0, 1) then
               timeoutCancelable.cancel
+              sources.close()
             if state.get() == 2 then
               RxResult.Stop
             else
@@ -710,6 +676,7 @@ class RxRunner extends LogSupport:
           inputCancelable.cancel
         Cancelable { () =>
           timeoutCancelable.cancel
+          sources.close()
           inputCancelable.cancel
         }
       case z @ ZipOp(r1, r2) =>
@@ -765,11 +732,7 @@ class RxRunner extends LogSupport:
         e.eval match
           case Success(x) =>
             // A single-value source: complete after the value, as SingleOp does
-            Try(effect(OnNext(x))) match
-              case Success(_) =>
-                effect(OnCompletion)
-              case Failure(e) =>
-                effect(OnError(e))
+            sendOnly(x, effect)
           case Failure(e) =>
             // A failed source ends with OnFailure
             effect(OnFailure(e))
@@ -822,24 +785,31 @@ class RxRunner extends LogSupport:
                 effect(other)
         }
       case MaterializeOp(in) =>
-        run(in) { ev =>
-          ev match
-            case OnNext(v) =>
-              effect(OnNext(Result.Success(v)))
-            case OnError(e) =>
-              val downstream = effect(OnNext(Result.Failure(e)))
-              if downstream.toContinue then
+        // Set at the first error or end: the input may go on after an error
+        val ended                        = AtomicBoolean(false)
+        def fail(e: Throwable): RxResult =
+          ended.set(true)
+          Try(effect(OnNext(Result.Failure(e)))) match
+            case Success(r) =>
+              if r.toContinue then
                 effect(OnCompletion)
               else
-                downstream
-            case OnFailure(e) =>
-              val downstream = effect(OnNext(Result.Failure(e)))
-              if downstream.toContinue then
-                effect(OnCompletion)
-              else
-                downstream
-            case OnCompletion =>
-              effect(OnCompletion)
+                r
+            case Failure(e2) =>
+              // Nothing from the input is sent any more, so complete here
+              failOnly(e2, effect)
+        run(in) {
+          case _ if ended.get() =>
+            RxResult.Stop
+          case OnNext(v) =>
+            effect(OnNext(Result.Success(v)))
+          case OnError(e) =>
+            fail(e)
+          case OnFailure(e) =>
+            fail(e)
+          case OnCompletion =>
+            ended.set(true)
+            effect(OnCompletion)
         }
       case RecoverWithOp(in, f) =>
         // Both are read by a recovery stream, which may run on another thread. c2 is assigned after
@@ -852,20 +822,10 @@ class RxRunner extends LogSupport:
         // Set when the input has ended, or when a failed recovery stream ended the operator: later
         // input events are not followed
         val inputEnded = AtomicBoolean(false)
-        // Set when the operator has ended: no event follows its end
-        val ended = AtomicBoolean(false)
+        // No event follows the operator's end
+        val gate = EndGate(effect)
 
-        def emit(ev: RxEvent): RxResult =
-          ev match
-            case _ if ended.get() =>
-              RxResult.Stop
-            case end: OnEnd =>
-              if ended.compareAndSet(false, true) then
-                effect(end)
-              else
-                RxResult.Stop
-            case other =>
-              effect(other)
+        def emit(ev: RxEvent): RxResult = gate.emit(ev)
 
         def dropRecovery(): Unit =
           // Drop it before cancelling: a cancel may make the recovery stream fail or complete, which
@@ -885,25 +845,27 @@ class RxRunner extends LogSupport:
           var toContinue: RxResult = RxResult.Continue
           val current              = tracker.startNested()
           c1 =
-            run(recoverySource) {
-              case ev @ OnNext(_) =>
-                toContinue = emit(ev)
-                toContinue
-              case OnCompletion =>
-                if tracker.endNested(current) then
-                  toContinue = emit(OnCompletion)
-                toContinue
-              case ev @ OnError(_) =>
-                toContinue = tracker.nestedError(current, ev, emit)
-                toContinue
-              case ev @ OnFailure(_) =>
-                // A failed recovery stream ends the operator, unless it was replaced
-                if tracker.isCurrent(current) then
-                  endInput()
+            tracker.subscribing(current) {
+              run(recoverySource) {
+                case ev @ OnNext(_) =>
                   toContinue = emit(ev)
                   toContinue
-                else
-                  RxResult.Stop
+                case OnCompletion =>
+                  if tracker.endNested(current) then
+                    toContinue = emit(OnCompletion)
+                  toContinue
+                case ev @ OnError(_) =>
+                  toContinue = emit(ev)
+                  toContinue
+                case ev @ OnFailure(_) =>
+                  // A failed recovery stream ends the operator, unless it was replaced
+                  if tracker.isCurrent(current) then
+                    endInput()
+                    toContinue = emit(ev)
+                    toContinue
+                  else
+                    RxResult.Stop
+              }
             }
           toContinue
         end recoverError
@@ -959,6 +921,7 @@ class RxRunner extends LogSupport:
         if inputEnded.get() then
           c2.cancel
         Cancelable { () =>
+          gate.cancel()
           c1.cancel;
           c2.cancel
         }
@@ -1016,11 +979,7 @@ class RxRunner extends LogSupport:
           if done.compareAndSet(false, true) then
             result match
               case Success(v) =>
-                Try(effect(OnNext(v.asInstanceOf[A]))) match
-                  case Success(_) =>
-                    effect(OnCompletion)
-                  case Failure(e) =>
-                    effect(OnError(e))
+                sendOnly(v, effect)
               case Failure(e) =>
                 effect(OnFailure(e))
             true
@@ -1159,11 +1118,7 @@ class RxRunner extends LogSupport:
       case SingleOp(v) =>
         Try(v.eval) match
           case Success(x) =>
-            Try(effect(OnNext(x))) match
-              case Success(c) =>
-                effect(OnCompletion)
-              case Failure(e) =>
-                effect(OnError(e))
+            sendOnly(x, effect)
           case Failure(e) =>
             // A failed source ends with OnFailure
             effect(OnFailure(e))
@@ -1180,15 +1135,17 @@ class RxRunner extends LogSupport:
               case head :: tail =>
                 if effect(OnNext(head)).toContinue then
                   loop(tail)
+        val subscription = Cancelable(() => cancelled.set(true))
+        // A timeout must be able to stop the loop before this returns
+        if early != null then
+          early.add(subscription)
         Try(inputList.eval.toList) match
           case Success(lst) =>
             loop(lst)
           case Failure(e) =>
             // A failed source ends with OnFailure
             effect(OnFailure(e))
-        Cancelable { () =>
-          cancelled.set(true)
-        }
+        subscription
       case source: RxSource[?] =>
         val cancelled = AtomicBoolean(false)
         // Set by OnCompletion, or by a downstream Stop: nothing more is read
@@ -1219,28 +1176,39 @@ class RxRunner extends LogSupport:
                   ended.set(true)
                 r
 
+        // False if a cancel came before this read. A cancel that comes later wakes the read
+        def startAwaiting(): Boolean =
+          awaiting.set(true)
+          !cancelled.get || !awaiting.compareAndSet(true, false)
+
+        // Call cancelNext once per read that waits
+        def wakeNext(): Unit =
+          if awaiting.compareAndSet(true, false) then
+            source.cancelNext()
+
         // Read one event at a time. An event that is already available continues this loop; one
         // that arrives later continues from its callback. Polling `next` again before its event
         // arrives would spin on an empty source.
         def pull(): Unit =
           var again = true
-          while again && active do
+          while again && active && startAwaiting() do
             // 0: waiting, 1: the event arrived during run(next), 2: run(next) returned first
             val state = AtomicInteger(0)
-            awaiting.set(true)
             current.set(
-              run(source.next) {
+              run(source.nextUnless(() => cancelled.get)) {
                 case OnNext(ev: RxEvent) =>
                   deliver(ev)
+                case ev @ OnError(_) =>
+                  // The effect threw. The end of `next` follows, and then reading continues
+                  deliver(ev)
                 case other =>
-                  // The event's Rx ended: OnEnd, or OnError if the effect threw, after which
-                  // reading continues
+                  // The event's Rx ended
                   val r =
                     other match
-                      case OnCompletion =>
-                        RxResult.Continue
+                      case end: OnFailure =>
+                        deliver(end)
                       case _ =>
-                        deliver(other)
+                        RxResult.Continue
                   if !state.compareAndSet(0, 1) then
                     pull()
                   r
@@ -1249,18 +1217,38 @@ class RxRunner extends LogSupport:
             // A cancellation that ran before this subscription existed could not cancel it
             if cancelled.get then
               current.get.cancel
-              if awaiting.get then
-                source.cancelNext()
+              wakeNext()
             again = !state.compareAndSet(0, 2)
         end pull
 
-        pull()
-        Cancelable { () =>
-          cancelled.set(true)
-          current.get.cancel
-          if awaiting.get then
-            source.cancelNext()
+        val subscription = Cancelable { () =>
+          if cancelled.compareAndSet(false, true) then
+            current.get.cancel
+            wakeNext()
         }
+        // pull may block this thread, so a timeout must know the subscription before it
+        if early != null then
+          early.add(subscription)
+        pull()
+        subscription
+
+  /**
+    * Send the value of a source that has only one, then complete. If the downstream throws on the
+    * value, it gets the error before the completion: the source has sent everything it had.
+    */
+  private def sendOnly(v: Any, effect: RxEvent => RxResult): RxResult =
+    Try(effect(OnNext(v))) match
+      case Success(_) =>
+        effect(OnCompletion)
+      case Failure(e) =>
+        failOnly(e, effect)
+
+  private def failOnly(e: Throwable, effect: RxEvent => RxResult): RxResult =
+    // Complete also when the downstream throws on the error
+    var result: RxResult = RxResult.Stop
+    try effect(OnError(e))
+    finally result = effect(OnCompletion)
+    result
 
   /**
     * A base implementation for merging streams and generating tuples
@@ -1409,18 +1397,8 @@ class RxRunner extends LogSupport:
             }
             if failedEnd then
               effect(OnFailure(ex))
-            else if lastEvent.exists {
-                case Some(ResumableError(_)) =>
-                  false
-                case Some(OnError(_)) =>
-                  true
-                case _ =>
-                  false
-              }
-            then
-              // A plain OnError can be the last event of its source
-              effect(OnError(ex))
             else
+              // Each source goes on after its OnError
               effect(ResumableError(ex))
           else
             RxResult.Continue
@@ -1768,6 +1746,14 @@ class RxRunner extends LogSupport:
     }
 
     /**
+      * The current nested stream is being replaced: it cannot end any more, and the input's
+      * completion waits for the next one
+      */
+    def replaceNested(): Unit = synchronized {
+      generation += 1
+    }
+
+    /**
       * True unless the nested stream `current` was replaced or dropped
       */
     def isCurrent(current: Int): Boolean = synchronized {
@@ -1787,24 +1773,19 @@ class RxRunner extends LogSupport:
     }
 
     /**
-      * Deliver an error of the nested stream. A `ResumableError` (an operator's function threw)
-      * never ends the stream, which may still have values to come. Any other error terminates it: a
-      * plain `OnError` is the last event of a source whose downstream threw (e.g., `SingleOp`). If
-      * the downstream recovered from it, complete here when the input has already completed. The
-      * error is delivered before the nested stream is marked as ended, so an input completing on
-      * another thread waits instead of overtaking the error or the recovered value.
+      * Subscribe to the nested stream `current`. If the subscription throws (e.g., the downstream
+      * threw on a value of `Rx.fromSeq`), no end will follow, so the input does not wait for it
       */
-    def nestedError(current: Int, ev: RxEvent, effect: RxEvent => RxResult): RxResult =
-      val result = effect(ev)
-      ev match
-        case ResumableError(_) =>
-          result
-        case _ =>
-          val done = endNested(current)
-          if done && result.toContinue then
-            effect(OnCompletion)
-          else
-            result
+    def subscribing(current: Int)(subscribe: => Cancelable): Cancelable =
+      try
+        subscribe
+      catch
+        case e: Throwable =>
+          synchronized {
+            if current == generation then
+              nestedActive = false
+          }
+          throw e
 
     /**
       * Mark the input as completed. Report the completion now unless the nested stream is still
@@ -1826,6 +1807,244 @@ class RxRunner extends LogSupport:
         effect(OnCompletion)
 
   end NestedStreamTracker
+
+  /**
+    * Orders the end of an operator whose events may come from several threads: nothing follows it,
+    * and it waits for the values and errors that other threads are delivering. Only an end waits.
+    * The downstream is called outside the lock, and an end raised within a delivery of the same
+    * thread is sent at once, so no thread waits for itself.
+    */
+  private class EndGate(effect: RxEvent => RxResult):
+    @volatile
+    private var ended = false
+
+    // Thrown by the downstream on the end
+    @volatile
+    private var thrownOnEnd: Throwable = null
+
+    // The fields below are guarded by this. The end that waits for other threads
+    private var waiting: OnEnd = null
+    private var cancelled      = false
+    // One entry per delivery in progress
+    private var delivering: List[Thread] = Nil
+
+    /** True once an end was accepted, even if it has not been delivered yet */
+    def isEnded: Boolean = ended
+
+    def emit(ev: RxEvent): RxResult =
+      ev match
+        case e: OnEnd =>
+          end(e)(())
+        case _ =>
+          val me       = Thread.currentThread()
+          val accepted = synchronized {
+            if !ended then
+              delivering = me :: delivering
+            !ended
+          }
+          if accepted then
+            deliver(ev, me)
+          else
+            RxResult.Stop
+
+    /**
+      * End the operator, unless it has ended. `cleanup` cancels its streams: whatever they send
+      * from there is dropped
+      */
+    def end(ev: OnEnd)(cleanup: => Unit): RxResult =
+      val first = synchronized {
+        val first = !ended
+        ended = true
+        first
+      }
+      if !first then
+        RxResult.Stop
+      else
+        var result: RxResult = RxResult.Stop
+        try
+          cleanup
+        finally
+          val now = synchronized {
+            val now = delivering.forall(_ eq Thread.currentThread())
+            if !now && !cancelled then
+              waiting = ev
+            now
+          }
+          if now then
+            try
+              result = effect(ev)
+            catch
+              case NonFatal(e) =>
+                thrownOnEnd = e
+                throw e
+        result
+
+    /**
+      * True if the event is an exception of the downstream on the end, which a source caught and
+      * sends back. It cannot be delivered, so it is reported here
+      */
+    def isThrownOnEnd(ev: RxEvent): Boolean =
+      ev match
+        case OnError(e) if e eq thrownOnEnd =>
+          thrownOnEnd = null
+          RxRunner.reportUnhandled(e)
+          true
+        case _ =>
+          false
+
+    /**
+      * Drop the end that waits. A downstream Stop does not: `concat` needs the end for its cleanup
+      */
+    def cancel(): Unit = synchronized {
+      cancelled = true
+      waiting = null
+    }
+
+    private def deliver(ev: RxEvent, me: Thread): RxResult =
+      var result: RxResult  = RxResult.Stop
+      var thrown: Throwable = null
+      try
+        result = effect(ev)
+      catch
+        case e: Throwable =>
+          thrown = e
+      val endNow = synchronized {
+        delivering = remove(delivering, me)
+        if delivering.isEmpty then
+          val e = waiting
+          waiting = null
+          e
+        else
+          null
+      }
+      if endNow != null then
+        // It belongs to another source, so its exception must not reach this one
+        try
+          result = effect(endNow)
+        catch
+          case NonFatal(e) =>
+            RxRunner.reportUnhandled(e)
+      thrown match
+        case null =>
+          result
+        case NonFatal(e) if ended =>
+          // The source can't report it downstream any more: nothing follows the end
+          RxRunner.reportUnhandled(e)
+          RxResult.Stop
+        case e =>
+          throw e
+
+    end deliver
+
+    private def remove(threads: List[Thread], t: Thread): List[Thread] =
+      if threads.head eq t then
+        threads.tail
+      else
+        threads.head :: remove(threads.tail, t)
+
+  end EndGate
+
+  /**
+    * The nested stream of flatMap and transformRx, which the next input value replaces, and the end
+    * of the operator. After a failure nothing is sent, and the input is cancelled at its next value
+    * or error. Its completion still arrives, so that a one-value input (e.g., Rx.future) can run
+    * the cleanup that a `concat` in it holds.
+    */
+  private class NestedSwitch(effect: RxEvent => RxResult):
+    val tracker      = NestedStreamTracker()
+    private val gate = EndGate(effect)
+    // The fields below may be read by another thread
+    @volatile
+    private var nested = Cancelable.empty
+
+    @volatile
+    private var input = Cancelable.empty
+
+    // Set when the input completes: a source that keeps emitting after its end is not followed
+    @volatile
+    private var inputEnded = false
+
+    // The input sent an event after the operator's end
+    @volatile
+    private var inputCancelled = false
+
+    def emit(ev: RxEvent): RxResult = gate.emit(ev)
+
+    def cancelNested(): Unit =
+      // A cancel may make the stream fail, which must not end the operator
+      tracker.replaceNested()
+      val c = nested
+      nested = Cancelable.empty
+      c.cancel
+
+    /** End the operator with a failure. Returns Stop if it has ended already */
+    def fail(ev: OnFailure): RxResult =
+      gate.end(ev) {
+        // Drop the nested stream before cancelling it: a cancel may make it end
+        tracker.dropNested()
+        cancelNested()
+      }
+
+    def completeInput(): RxResult =
+      inputEnded = true
+      tracker.completeInput(emit)
+
+    def subscribeNested(rx: RxOps[?]): RxResult =
+      var toContinue: RxResult = RxResult.Continue
+      cancelNested()
+      val current = tracker.startNested()
+      val c       =
+        tracker.subscribing(current) {
+          run(rx) {
+            case ev if gate.isEnded =>
+              gate.isThrownOnEnd(ev)
+              RxResult.Stop
+            case OnCompletion =>
+              if tracker.endNested(current) then
+                toContinue = emit(OnCompletion)
+              toContinue
+            case ev @ OnFailure(_) =>
+              // A replaced stream cannot end the operator
+              if tracker.isCurrent(current) then
+                toContinue = fail(ev)
+                toContinue
+              else
+                RxResult.Stop
+            case ev =>
+              toContinue = emit(ev)
+              toContinue
+          }
+        }
+      // The stream may have been replaced, or the operator ended, during the subscription
+      if tracker.isCurrent(current) then
+        nested = c
+      if !tracker.isCurrent(current) || gate.isEnded then
+        c.cancel
+      toContinue
+
+    end subscribeNested
+
+    def subscribeInput(in: RxOps[?])(onEvent: RxEvent => RxResult): Cancelable =
+      input =
+        run(in) { ev =>
+          if gate.isEnded || inputEnded then
+            if gate.isEnded && !ev.isInstanceOf[OnEnd] && !gate.isThrownOnEnd(ev) then
+              inputCancelled = true
+              input.cancel
+            RxResult.Stop
+          else
+            onEvent(ev)
+        }
+      // The event may have come before the subscription was assigned
+      if inputCancelled then
+        input.cancel
+      Cancelable { () =>
+        gate.cancel()
+        nested.cancel
+        input.cancel
+      }
+
+  end NestedSwitch
 
   /**
     * Joins streams that may run concurrently (merge, parFlatMap) into one downstream. The streams

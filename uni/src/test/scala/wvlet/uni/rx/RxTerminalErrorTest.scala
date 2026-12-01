@@ -370,4 +370,266 @@ class RxTerminalErrorTest extends UniTest:
     }
   }
 
+  private val switches: Seq[(String, (Rx[Int], Int => Rx[Int]) => Rx[Int])] = Seq(
+    "flatMap"     -> ((in, f) => in.flatMap(f)),
+    "transformRx" -> ((in, f) => in.transformRx(t => f(t.get)))
+  )
+
+  for (name, switch) <- switches do
+    test(s"${name}: a nested failure ends it, and a live input calls the function no more") {
+      val v     = Rx.variable(1)
+      val w     = Rx.variable(10)
+      var calls = 0
+      val probe = RawProbe(
+        switch(
+          v,
+          _ =>
+            calls += 1
+            w
+        )
+      )
+      w.setException(bad)
+      v := 2
+      v.setException(late)
+      probe.seen shouldBe Seq("10", "failure bad")
+      calls shouldBe 1
+    }
+
+    test(s"${name}: a nested timeout ends it") {
+      given time: ManualTimeProvider = RxTimeProvider.manual()
+      val v                          = Rx.variable(1)
+      val probe                      = RawProbe(switch(v, _ => never.timeout(100)))
+      time.advance(100)
+      v := 2
+      time.advance(100)
+      v.stop()
+      probe.seen shouldBe Seq("failure timeout")
+    }
+
+    test(s"${name}: a nested failure lets the concat cleanup of a one-shot input run") {
+      val p       = Promise[Int]()
+      var cleaned = 0
+      val input   = Rx
+        .future(p.future)
+        .concat(
+          Rx.single {
+            cleaned += 1
+            0
+          }
+        )
+      val first = Seq.newBuilder[String]
+      RxRunner.runOnce(switch(input, _ => Rx.exception[Int](bad)))(ev => first += message(ev))
+      p.success(1)
+      cleaned shouldBe 1
+      first.result() shouldBe Seq("failure bad")
+    }
+  end for
+
+  // What a handler that throws on 1 has seen
+  private def throwingOn1(rx: RxOps[Any]): Seq[String] =
+    val seen = Seq.newBuilder[String]
+    RxRunner.runContinuously(rx) { ev =>
+      seen += message(ev)
+      if ev == OnNext(1) || ev == OnNext(Some(1)) then
+        throw bad
+    }
+    seen.result()
+
+  private val oneShots: Seq[(String, () => Rx[Any])] = Seq(
+    "single" -> (() => Rx.single(1)),
+    "const"  -> (() => Rx.const(1)),
+    "async"  -> (
+      () =>
+        Rx.AsyncOp[Int](
+          cb =>
+            cb(Success(1));
+            Cancelable.empty
+          ,
+          "test"
+        )
+    ),
+    "lastOption" -> (() => Rx.fromSeq(Seq(0, 1)).lastOption.toRx)
+  )
+
+  for (name, source) <- oneShots do
+    test(s"${name}: a handler that throws gets an OnError, then the completion") {
+      throwingOn1(source()) shouldBe Seq(message(source0(source)), "error bad", "completion")
+    }
+
+    test(s"${name}: recoverWith, recover, flatMap, and merge complete after a handler throws") {
+      val value = message(source0(source))
+      throwingOn1(
+        source().recoverWith { case _ =>
+          Rx.single(9)
+        }
+      ) shouldBe Seq(value, "9", "completion")
+      throwingOn1(
+        source().recover { case _ =>
+          9
+        }
+      ) shouldBe Seq(value, "9", "completion")
+      throwingOn1(Rx.single(0).flatMap(_ => source())) shouldBe
+        Seq(value, "error bad", "completion")
+      throwingOn1(source().merge(Rx.empty)) shouldBe Seq(value, "error bad", "completion")
+    }
+
+  private def source0(source: () => Rx[Any]): RxEvent =
+    var first: RxEvent = null
+    RxRunner.runOnce(source())(first = _)
+    first
+
+  test("timer and nextFrame: recoverWith completes after a handler throws") {
+    given time: ManualTimeProvider    = RxTimeProvider.manual()
+    given frames: ManualFrameProvider = RxFrameProvider.manual()
+    Seq[(Rx[Any], () => Unit)](
+      Rx.delay(10, java.util.concurrent.TimeUnit.MILLISECONDS) -> (() => time.advance(10): Unit),
+      Rx.nextFrame -> (() => frames.advanceFrame(): Unit)
+    ).foreach { (rx, fire) =>
+      val seen  = Seq.newBuilder[String]
+      var first = true
+      RxRunner.runContinuously(
+        rx.recoverWith { case _ =>
+          Rx.single(9)
+        }
+      ) { ev =>
+        seen += message(ev)
+        if first then
+          first = false
+          throw bad
+      }
+      fire()
+      seen.result().drop(1) shouldBe Seq("9", "completion")
+    }
+  }
+
+  test("a live input goes on when the handler of its one-shot nested stream throws") {
+    val v    = Rx.variable(1)
+    val seen = Seq.newBuilder[String]
+    RxRunner.runContinuously(v.flatMap(x => Rx.single(x))) { ev =>
+      seen += message(ev)
+      if ev == OnNext(1) then
+        throw bad
+    }
+    v := 2
+    v.stop()
+    seen.result() shouldBe Seq("1", "error bad", "2", "completion")
+  }
+
+  test("flatMap: an input failure ends it, and cancels the nested stream") {
+    val v       = Rx.variable(1)
+    val w       = Rx.variable(10)
+    var cancels = 0
+    val probe   = RawProbe(
+      v.flatMap(_ =>
+        w.onCancel {
+          cancels += 1
+        }
+      )
+    )
+    v.setException(bad)
+    w := 11
+    cancels shouldBe 1
+    probe.seen shouldBe Seq("10", "failure bad")
+  }
+
+  test("a live input is cancelled at its next value after a nested failure") {
+    for (name, switch) <- switches do
+      val v       = Rx.variable(1)
+      val w       = Rx.variable(10)
+      var cancels = 0
+      RawProbe(
+        switch(
+          v.onCancel {
+            cancels += 1
+          },
+          _ => w
+        )
+      )
+      w.setException(bad)
+      cancels shouldBe 0
+      v := 2
+      cancels shouldBe 1
+  }
+
+  test("a handler that throws on the error too still gets the completion") {
+    val seen = Seq.newBuilder[String]
+    try
+      RxRunner.runContinuously(Rx.single(1)) { ev =>
+        seen += message(ev)
+        if ev != OnCompletion then
+          throw bad
+      }
+    catch
+      case _: IllegalStateException =>
+    seen.result() shouldBe Seq("1", "error bad", "completion")
+  }
+
+  test("flatMap completes after a handler throws on a nested fromSeq") {
+    throwingOn1(Rx.single(0).flatMap(_ => Rx.fromSeq(Seq(1, 2)))) shouldBe
+      Seq("1", "error bad", "completion")
+  }
+
+  test("materialize sends one end after a handler throws") {
+    var first = true
+    val seen  = Seq.newBuilder[String]
+    RxRunner().run(Rx.single(1).materialize) { ev =>
+      seen += message(ev).takeWhile(_ != '(')
+      if first then
+        first = false
+        throw bad
+      RxResult.Continue
+    }
+    seen.result() shouldBe Seq("Success", "Failure", "completion")
+  }
+
+  for (name, switch) <- switches do
+    test(s"${name}: a handler that throws on the failure does not lose the input's cleanup") {
+      val p       = Promise[Int]()
+      var cleaned = 0
+      val input   = Rx
+        .future(p.future)
+        .concat(
+          Rx.single {
+            cleaned += 1
+            0
+          }
+        )
+      RxRunner.runContinuously(switch(input, _ => Rx.exception[Int](bad))) {
+        case OnFailure(_) =>
+          throw late
+        case _ =>
+      }
+      p.success(1)
+      cleaned shouldBe 1
+    }
+
+    test(s"${name}: a nested stream that fails while it is replaced does not end it") {
+      val v     = Rx.variable(1)
+      val probe = RawProbe(
+        switch(
+          v,
+          x =>
+            if x == 1 then
+              val y = Rx.variable(0)
+              Rx.variable(0).onCancel(y.setException(bad)).zip(y).map(_ + _)
+            else
+              Rx.single(x)
+        )
+      )
+      v := 2
+      v.stop()
+      probe.seen shouldBe Seq("0", "2", "completion")
+    }
+  end for
+
+  test("materialize completes when the handler throws on the error value") {
+    val seen = Seq.newBuilder[String]
+    RxRunner.runContinuously(Rx.single(1).map[Int](_ => throw bad).materialize) { ev =>
+      seen += message(ev).takeWhile(_ != '(')
+      if seen.result().size == 1 then
+        throw late
+    }
+    seen.result() shouldBe Seq("Failure", "error late", "completion")
+  }
+
 end RxTerminalErrorTest

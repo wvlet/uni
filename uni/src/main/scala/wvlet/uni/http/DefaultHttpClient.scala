@@ -23,6 +23,7 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.rx.RxRunner
 import wvlet.uni.telemetry.Telemetry
 
+import java.util.concurrent.atomic.AtomicBoolean
 import scala.util.control.NonFatal
 import scala.util.{Failure, Success}
 
@@ -244,25 +245,35 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
       onConnect: HttpResponse => Unit
   ): Rx[ServerSentEvent] =
     val handler = request.eventHandler
+    // An error does not end the stream, so its completion may follow. It was reported already
+    val failed = AtomicBoolean(false)
     // Not retried: a stream that has started cannot be replayed without sending the request again.
     // UTF-8 is used per the SSE specification.
     val chunks = channel.sendStreaming(
       request,
       config,
       response =>
+        // The stream may be run again
+        failed.set(false)
         onConnect(response)
         handler.onConnect(response)
     )
     ServerSentEventParser
       .parseStream(chunks)
       .tap(handler.onEvent)
-      .tapOnFailure(handler.onError)
+      .tapOnFailure { e =>
+        failed.set(true)
+        handler.onError(e)
+      }
       .concat(
         Rx.fromSeq {
-          handler.onCompletion()
+          if !failed.get() then
+            handler.onCompletion()
           Seq.empty
         }
       )
+
+  end sseEvents
 
   private def prepareRequest(request: HttpRequest): HttpRequest =
     val uri = config.resolveUri(request.uri)

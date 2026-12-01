@@ -20,6 +20,13 @@ trait RxSource[A] extends Rx[A]:
   def put(e: A): Unit = add(OnNext(e))
   def add(ev: RxEvent): Unit
   def next: Rx[RxEvent]
+
+  /**
+    * The event that a subscription reads. A source that blocks in [[next]] stops waiting once
+    * `cancelled` holds and [[cancelNext]] was called, without taking an event.
+    */
+  private[rx] def nextUnless(cancelled: () => Boolean): Rx[RxEvent] = next
+
   def stop(): Unit = add(OnCompletion)
 
   /**

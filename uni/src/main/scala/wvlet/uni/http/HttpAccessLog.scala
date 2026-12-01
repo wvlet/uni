@@ -167,10 +167,15 @@ class HttpAccessLogFilter(
       context: HttpAccessLogFilter.LogContext,
       rpc: Map[String, Any]
   ): Rx[ServerSentEvent] =
-    val streamStartNanos                                 = System.nanoTime()
-    var count                                            = 0L
-    var bytes                                            = 0L
+    val streamStartNanos = System.nanoTime()
+    var count            = 0L
+    var bytes            = 0L
+    // An error does not end a stream, so its completion may follow: write one entry, for the first
+    val logged                                           = AtomicBoolean(false)
     def writeStreamEntry(error: Option[Throwable]): Unit =
+      if logged.compareAndSet(false, true) then
+        writeEntry(error)
+    def writeEntry(error: Option[Throwable]): Unit =
       val entry =
         requestEntry(request, startMillis) ++
           Map(

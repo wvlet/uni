@@ -13,7 +13,7 @@
  */
 package wvlet.uni.rx
 
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.ArrayDeque
 
 /**
   * Blocking queue implementation for supporting gRPC streaming with Rx
@@ -21,7 +21,35 @@ import java.util.concurrent.LinkedBlockingQueue
 class RxBlockingQueue[A] extends RxSource[A]:
   override def parents: Seq[Rx[?]] = Seq.empty
 
-  private val blockingQueue = new LinkedBlockingQueue[RxEvent]()
+  // Guarded by itself
+  private val events = ArrayDeque[RxEvent]()
 
-  override def add(event: RxEvent): Unit = blockingQueue.add(event)
-  override def next: Rx[RxEvent]         = Rx.const(blockingQueue.take())
+  override def add(event: RxEvent): Unit = events.synchronized {
+    events.add(event)
+    // A waiting reader may have been cancelled, so wake them all
+    events.notifyAll()
+  }
+
+  override def next: Rx[RxEvent] = nextUnless(() => false)
+
+  private[rx] override def nextUnless(cancelled: () => Boolean): Rx[RxEvent] = Rx.const(
+    take(cancelled)
+  )
+
+  // Wake the readers, so that the cancelled one returns. Nothing is added to the queue, where
+  // another reader could take it
+  override def cancelNext(): Unit = events.synchronized {
+    events.notifyAll()
+  }
+
+  // Wait for an event. A cancelled reader takes none, and its OnCompletion is dropped
+  private def take(cancelled: () => Boolean): RxEvent = events.synchronized {
+    while events.isEmpty && !cancelled() do
+      events.wait()
+    if cancelled() then
+      OnCompletion
+    else
+      events.poll()
+  }
+
+end RxBlockingQueue

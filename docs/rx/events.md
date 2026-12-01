@@ -108,6 +108,11 @@ so it completes here only because the sequence did. `concat` starts its second s
 the first one completes. `materialize` turns events into `Result` values, and it ends at the first
 error.
 
+When a handler throws on the value of a one-value stream, such as `Rx.single(1)`, the stream sends
+`OnError(e)` and then `OnCompletion`: it has sent all it had. A failure of a stream inside `flatMap`
+or `transformRx` ends the whole stream. To go on with the next input value, recover inside:
+`rx.flatMap(x => load(x).recover { case e => fallback })`.
+
 Each lane in the gallery runs one of these streams. Press **Replay** to run them again:
 
 <UiGallery story="rx-events/traces" embed height="800px" />

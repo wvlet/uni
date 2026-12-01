@@ -106,8 +106,10 @@ theorem runFrom_silent {σ : Type} (step : σ → Action → σ × List Out) (p 
 
 Var 0 is the input. The function maps the input value 1 to var 1, 2 to var 2, and throws on any
 other value. `transformRx` maps an input error to var 2. A var's own failure (`setException`) ends
-the var with an `OnFailure`, so the operator completes once the nested
-stream built from it ends. -/
+the var with an `OnFailure`, so `transformRx` completes once the nested stream built from it ends.
+A nested failure ends both operators, and an input failure ends `flatMap`: nothing follows, and the
+function is not called again. The input is cancelled only at its next event (`RxRunner.NestedSwitch`),
+which the sink cannot see. -/
 
 /-- The nested var for an input value; `none` when the function throws. -/
 def target (x : Int) : Option Nat :=
@@ -128,6 +130,8 @@ structure Switch where
   active : Bool := false
   /-- `NestedStreamTracker.inputDone` -/
   inputDone : Bool := false
+  /-- The operator ended with a failure -/
+  over : Bool := false
 
 /-- Subscribe to the nested var `i`, which delivers its current value at once. -/
 def Switch.subscribe (s : Switch) (i : Nat) : Switch × List Out :=
@@ -150,7 +154,7 @@ def Switch.onInput (k : SwitchKind) (s : Switch) : VarEvent → Switch × List O
   | .done => s.completeInput
   | .fail =>
     match k with
-    | .flatMap => (s, [.fail])
+    | .flatMap => ({ s with nested := none, active := false, over := true }, [.fail])
     | .transformRx =>
       let r := s.subscribe 2
       -- The failure ends the input, so complete once the nested stream built from it ends
@@ -163,8 +167,7 @@ def Switch.onNested (s : Switch) (i : Nat) (e : VarEvent) : Switch × List Out :
     match e with
     | .next v => (s, [.next v])
     | .done => ({ s with active := false }, if s.inputDone then [.done] else [])
-    -- The sink answers Stop to the error, so the operator does not complete after it
-    | .fail => ({ s with active := false }, [.fail])
+    | .fail => ({ s with nested := none, active := false, over := true }, [.fail])
   else (s, [])
 
 def Switch.step (k : SwitchKind) (s : Switch) (a : Action) : Switch × List Out :=
@@ -173,7 +176,7 @@ def Switch.step (k : SwitchKind) (s : Switch) (a : Action) : Switch × List Out 
     if a = .cancel then ({ s with vars := vs, live := false, nested := none }, [])
     else ({ s with vars := vs }, [])
   | (some (i, e), vs) =>
-    if !s.live then ({ s with vars := vs }, [])
+    if !s.live || s.over then ({ s with vars := vs }, [])
     else if i = 0 then ({ s with vars := vs }).onInput k e
     else ({ s with vars := vs }).onNested i e
 
@@ -215,9 +218,10 @@ theorem switch_done (k : SwitchKind) (s : Switch) (a : Action) (h : Out.done ∈
   unfold Switch.step at h ⊢
   rcases hap : s.vars.apply a with ⟨_ | ⟨i, e⟩, vs⟩ <;> simp only [hap] at h ⊢
   · by_cases hc : a = .cancel <;> simp [hc] at h
-  · by_cases hl : s.live = true
-    · by_cases hi : i = 0
-      · simp only [hl, hi, Bool.not_true, Bool.false_eq_true, ite_false, ite_true] at h ⊢
+  · by_cases hl : s.live = true ∧ s.over = false
+    · obtain ⟨hl, ho⟩ := hl
+      by_cases hi : i = 0
+      · simp only [hl, ho, hi, Bool.not_true, Bool.or_false, Bool.false_eq_true, ite_false, ite_true] at h ⊢
         cases e with
         | next x =>
           simp only [Switch.onInput] at h ⊢
@@ -232,12 +236,47 @@ theorem switch_done (k : SwitchKind) (s : Switch) (a : Action) (h : Out.done ∈
           · simp [Switch.onInput] at h
           · simp only [Switch.onInput, Switch.subscribe, Switch.completeInput] at h
             split at h <;> simp at h
-      · simp only [hl, hi, Bool.not_true, Bool.false_eq_true, ite_false] at h ⊢
+      · simp only [hl, ho, hi, Bool.not_true, Bool.or_false, Bool.false_eq_true, ite_false] at h ⊢
         simp only [Switch.onNested] at h ⊢
         by_cases hn : s.nested = some i
         · cases e <;> simp_all
         · simp [hn] at h
-    · simp [hl] at h
+    · have : (!s.live || s.over) = true := by
+        cases hlv : s.live <;> cases hov : s.over <;> simp_all
+      simp [this] at h
+
+/-- Once a failure has ended the operator, the sink records nothing more. -/
+theorem Switch.step_over (k : SwitchKind) (s : Switch) (a : Action) (h : s.over = true) :
+    (s.step k a).1.over = true ∧ (s.step k a).2 = [] := by
+  unfold Switch.step
+  split <;> (try split) <;> simp_all
+
+theorem switch_over (k : SwitchKind) (s : Switch) (as : List Action) (h : s.over = true) :
+    runFrom (Switch.step k) s as = [] :=
+  runFrom_silent _ (fun s => s.over = true) (fun s a h => Switch.step_over k s a h) _ _ h
+
+/-- A failure of the current nested stream ends the operator. -/
+theorem switch_nested_failed (k : SwitchKind) (s : Switch) (i : Nat) (as : List Action)
+    (hi : i ≠ 0) (hl : s.live = true) (ho : s.over = false) (hn : s.nested = some i)
+    (he : s.vars.ended i = false) :
+    (s.step k (.fail i)).2 = [.fail] ∧ runFrom (Switch.step k) (s.step k (.fail i)).1 as = [] := by
+  have hs : (s.step k (.fail i)).2 = [.fail] ∧ (s.step k (.fail i)).1.over = true := by
+    simp [Switch.step, Vars.apply, he, hl, ho, hi, Switch.onNested, hn]
+  exact ⟨hs.1, switch_over k _ as hs.2⟩
+
+/-- A failure of the input ends `flatMap`. -/
+theorem flatMap_input_failed (s : Switch) (as : List Action) (hl : s.live = true)
+    (ho : s.over = false) (he : s.vars.ended 0 = false) :
+    (s.step .flatMap (.fail 0)).2 = [.fail] ∧
+      runFrom (Switch.step .flatMap) (s.step .flatMap (.fail 0)).1 as = [] := by
+  have hs : (s.step .flatMap (.fail 0)).2 = [.fail] ∧
+      (s.step .flatMap (.fail 0)).1.over = true := by
+    simp [Switch.step, Vars.apply, he, hl, ho, Switch.onInput]
+  exact ⟨hs.1, switch_over _ _ as hs.2⟩
+
+/-- A live input does not call the function after a nested failure. -/
+example : runSwitch .flatMap [.fail 1, .set 0 2, .fail 0] = [.next 10, .fail] := by decide
+example : runSwitch .transformRx [.fail 1, .set 0 2, .fail 0] = [.next 10, .fail] := by decide
 
 /-- Completion waits for the nested stream, in either order. -/
 example : runSwitch .flatMap [.stop 0, .stop 1] = [.next 10, .done] := by decide
