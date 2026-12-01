@@ -561,7 +561,7 @@ object Opfs:
 
   private def openHandle(path: IOPath, readOnly: Boolean, mode: String): Future[OpfsFile] =
     holdOpenLock(path, mode).flatMap { lock =>
-      val opened =
+      def open: Future[js.Dynamic] =
         if readOnly then
           find(path).flatMap {
             case Some(handle) if isFolder(handle) =>
@@ -573,7 +573,10 @@ object Opfs:
           }
         else
           withFileHandle(path, WriteMode.Create)(openHandle(_, js.Dynamic.literal()))
-      opened
+      // flatMap, so that an exception thrown by open releases the lock too
+      Future
+        .unit
+        .flatMap(_ => open)
         .map(handle => OpfsFile(path, readOnly, handle, lock))
         .recoverWith { case e =>
           lock.release()

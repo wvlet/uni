@@ -206,6 +206,22 @@ object OpfsSyncCases extends OpfsCaseList:
     }
   }
 
+  test("opening a folder fails, and releases the lock") {
+    withDir { d =>
+      for
+        _      <- Opfs.writeString(s"${d}/s/f", "x")
+        root   <- failure(Opfs.openSync("/"))
+        folder <- failure(Opfs.openSync(s"${d}/s"))
+        ro     <- failure(Opfs.openSyncForRead(s"${d}/s"))
+        again  <- failure(Opfs.openSync("/"))
+        read   <- failure(Opfs.readBytes("/"))
+      yield Seq(root, folder, ro, again, read).foreach { e =>
+        refused(e)
+        e.get.getMessage.contains("synchronous access") shouldBe false
+      }
+    }
+  }
+
   test("handles with asynchronous methods are unsupported") {
     withDir { d =>
       val proto    = js.Dynamic.global.FileSystemSyncAccessHandle.prototype

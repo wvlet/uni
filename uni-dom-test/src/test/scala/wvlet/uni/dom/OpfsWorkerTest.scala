@@ -115,9 +115,9 @@ object OpfsWorkerTest:
         .remove(e.data.id.asInstanceOf[Int])
         .foreach { p =>
           if e.data.error == null then
-            p.success(())
+            p.trySuccess(())
           else
-            p.failure(Exception(e.data.error.asInstanceOf[String]))
+            p.tryFailure(Exception(e.data.error.asInstanceOf[String]))
         }
     }: js.Function1[js.Dynamic, Unit]
 
