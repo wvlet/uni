@@ -32,9 +32,56 @@ private[uni] object Zstd:
       throw IllegalArgumentException(
         s"ZSTD: the output buffer holds ${out.length} bytes, fewer than ${expectedSize}"
       )
+    val op = decodeFrames(src, offset, length, FrameOutput.fixed(out), verifyChecksum = false)
+    if op != expectedSize then
+      fail(s"decoded ${op} bytes, expected ${expectedSize}")
+
+  /** The largest output [[decompressUnknownSize]] can hold, leaving room for one more block */
+  final val MaxOutputSize = Int.MaxValue - 8 - MaxBlockSize
+
+  /**
+    * Decodes frames whose total size isn't known, growing the output as blocks are decoded, so a
+    * header that claims a large size allocates nothing by itself.
+    *
+    * @param maxSize
+    *   decoding more bytes than this fails with a [[CodecSizeLimitException]]. The default suits
+    *   Avro's zstandard blocks, which hold about 64 KB of records
+    * @param verifyChecksum
+    *   whether to check the XXH64 checksum of the frames that have one
+    */
+  def decompressUnknownSize(
+      src: Array[Byte],
+      offset: Int,
+      length: Int,
+      maxSize: Int,
+      verifyChecksum: Boolean
+  ): Array[Byte] =
+    val limit = math.min(maxSize, MaxOutputSize)
+    val out   = FrameOutput.growable(math.min(length.toLong * 4 + 1024, limit).toInt, limit)
+    val op    = decodeFrames(src, offset, length, out, verifyChecksum)
+    if op == out.buf.length then
+      out.buf
+    else
+      java.util.Arrays.copyOf(out.buf, op)
+
+  def decompressUnknownSize(src: Array[Byte], offset: Int, length: Int): Array[Byte] =
+    val maxSize = math.min(length.toLong * 256 + (1 << 20), MaxOutputSize).toInt
+    decompressUnknownSize(src, offset, length, maxSize, verifyChecksum = false)
+
+  /** Decodes every frame in `src[offset, offset + length)`, and returns the output size */
+  private def decodeFrames(
+      src: Array[Byte],
+      offset: Int,
+      length: Int,
+      out: FrameOutput,
+      verifyChecksum: Boolean
+  ): Int =
     var ip  = offset
     val end = offset + length
     var op  = 0
+    // Shared by the frames: one buffer for each would make many tiny frames costly. The slack is
+    // for wide copies
+    val literals = new Array[Byte](MaxBlockSize + 16)
     while ip < end do
       if end - ip < 4 then
         fail("frame header is truncated")
@@ -50,58 +97,14 @@ private[uni] object Zstd:
       else if magic != Magic then
         fail(f"unknown frame magic 0x${magic}%08x")
       else
-        val frame = FrameDecoder(src, ip + 4, end, out, op)
+        val frame = FrameDecoder(src, ip + 4, end, out, op, literals, verifyChecksum)
         frame.run()
         ip = frame.inputPos
         op = frame.outputPos
-    if op != expectedSize then
-      fail(s"decoded ${op} bytes, expected ${expectedSize}")
-
-  end decompressInto
-
-  /**
-    * Decodes frames whose total size isn't known, as in Avro's zstandard blocks. Decoding fails
-    * when the output buffer is too small, so this retries with a buffer twice as large.
-    */
-  def decompressUnknownSize(src: Array[Byte], offset: Int, length: Int): Array[Byte] =
-    var size = math.max(length.toLong * 4, 1024L)
-    // Avro blocks hold about 64 KB of records, so a few doublings suffice
-    while true do
-      val out = new Array[Byte](size.toInt)
-      var ip  = offset
-      val end = offset + length
-      var op  = 0
-      try
-        while ip < end do
-          if end - ip < 4 then
-            fail("frame header is truncated")
-          val magic = le32(src, ip)
-          if (magic & 0xfffffff0) == 0x184d2a50 then
-            if end - ip < 8 then
-              fail("skippable frame is truncated")
-            val skip = le32(src, ip + 4).toLong & 0xffffffffL
-            if skip > end - ip - 8 then
-              fail("skippable frame is truncated")
-            ip += 8 + skip.toInt
-          else if magic != Magic then
-            fail(f"unknown frame magic 0x${magic}%08x")
-          else
-            val frame = FrameDecoder(src, ip + 4, end, out, op)
-            frame.run()
-            ip = frame.inputPos
-            op = frame.outputPos
-        return java.util.Arrays.copyOf(out, op)
-      catch
-        case e: CodecException =>
-          // The buffer was too small, or the data is corrupt and fails again at every size, so
-          // stop at a ratio no real block reaches
-          size *= 2
-          if size > math.min(length.toLong * 256 + (1 << 20), Int.MaxValue - 8L) then
-            throw e
     end while
-    throw IllegalStateException("unreachable")
+    op
 
-  end decompressUnknownSize
+  end decodeFrames
 
   private[codec] inline def le32(b: Array[Byte], i: Int): Int =
     (b(i) & 0xff) | ((b(i + 1) & 0xff) << 8) | ((b(i + 2) & 0xff) << 16) | ((b(i + 3) & 0xff) << 24)
@@ -400,16 +403,50 @@ private[codec] object HuffmanTable:
 
 end HuffmanTable
 
+/**
+  * Where frames are decoded to: a buffer of fixed size, or one that grows before each block up to
+  * `limit` bytes of output.
+  */
+private[codec] final class FrameOutput(var buf: Array[Byte], val canGrow: Boolean, val limit: Int):
+  /**
+    * Makes room for `n` more bytes at `pos`, up to `frameEnd`, when the buffer can grow. It doubles
+    * even past `frameEnd`: growing by a frame at a time would copy all output for every small
+    * frame. Only a first frame of known size stops at its end, as it is usually the only one.
+    */
+  def reserve(pos: Int, n: Int, frameStart: Int, frameEnd: Long): Unit =
+    if canGrow then
+      val need = math.min(pos.toLong + n, frameEnd)
+      if need > buf.length then
+        val max =
+          if frameStart == 0 then
+            frameEnd
+          else
+            limit.toLong + Zstd.MaxBlockSize
+        val size = math.max(need, math.min(buf.length.toLong * 2, max))
+        buf = java.util.Arrays.copyOf(buf, size.toInt)
+
+private[codec] object FrameOutput:
+  def fixed(buf: Array[Byte]): FrameOutput = FrameOutput(buf, canGrow = false, buf.length)
+
+  def growable(initialSize: Int, limit: Int): FrameOutput = FrameOutput(
+    new Array[Byte](initialSize),
+    canGrow = true,
+    limit
+  )
+
 /** Decodes one frame, keeping the state shared by its blocks */
 private[codec] final class FrameDecoder(
     src: Array[Byte],
     start: Int,
     end: Int,
-    out: Array[Byte],
-    outStart: Int
+    output: FrameOutput,
+    outStart: Int,
+    literals: Array[Byte],
+    verifyChecksum: Boolean
 ):
   import Zstd.*
 
+  private var out    = output.buf
   var inputPos: Int  = start
   var outputPos: Int = outStart
 
@@ -418,7 +455,6 @@ private[codec] final class FrameDecoder(
   private var ofTable: FseTable     = null
   private var mlTable: FseTable     = null
   private val rep                   = Array(1, 4, 8)
-  private val literals              = new Array[Byte](MaxBlockSize + 16) // slack for wide copies
   private var maxBlock              = MaxBlockSize
 
   private def byteAt(i: Int): Int =
@@ -488,9 +524,19 @@ private[codec] final class FrameDecoder(
         else
           v
       inputPos += fcsSize
-    if contentSize > out.length - outputPos then
-      fail(s"frame content size ${contentSize} exceeds the expected output")
+    // An 8-byte size is unsigned: a negative value is one past 2^63
+    if fcsSize > 0 && (contentSize < 0 || contentSize > output.limit - outputPos) then
+      if output.canGrow then
+        throw CodecSizeLimitException(output.limit)
+      else
+        fail(s"frame content size ${contentSize} exceeds the expected output")
     val frameStart = outputPos
+    // The output can grow to the frame's end, or past the limit by a block to see it is exceeded
+    val frameEnd =
+      if contentSize >= 0 then
+        frameStart + contentSize
+      else
+        output.limit.toLong + MaxBlockSize
 
     var last = false
     while !last do
@@ -499,6 +545,21 @@ private[codec] final class FrameDecoder(
       last = (h & 1) != 0
       val blockType = (h >>> 1) & 3
       val blockSize = h >>> 3
+      if output.canGrow then
+        if blockSize > maxBlock then
+          fail(s"block size ${blockSize} exceeds the maximum")
+        output.reserve(
+          outputPos,
+          if blockType == 2 then
+            maxBlock
+          else
+            blockSize
+          ,
+          frameStart,
+          frameEnd
+        )
+        out = output.buf
+      val blockStart = outputPos
       blockType match
         case 0 =>
           // Raw block
@@ -522,10 +583,20 @@ private[codec] final class FrameDecoder(
           inputPos += blockSize
         case _ =>
           fail("reserved block type")
+      if output.canGrow then
+        // The spare room in the buffer must not decide whether an oversized block is accepted
+        if outputPos - blockStart > maxBlock then
+          fail("block decodes to more than the maximum block size")
+        if outputPos > output.limit then
+          throw CodecSizeLimitException(output.limit)
     end while
     if hasChecksum then
       if end - inputPos < 4 then
         fail("frame checksum is truncated")
+      if verifyChecksum &&
+        le32(src, inputPos) != XXHash64.hash(out, frameStart, outputPos - frameStart).toInt
+      then
+        fail("frame checksum does not match")
       inputPos += 4
     if contentSize >= 0 && outputPos - frameStart != contentSize then
       fail(s"frame decoded to ${outputPos - frameStart} bytes, but its header says ${contentSize}")

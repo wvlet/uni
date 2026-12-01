@@ -28,3 +28,10 @@
 ## Addendum: `wvlet.uni.cloud.parquet`
 
 The package is now `wvlet.uni.cloud.parquet`, and Iceberg and Delta are the sibling packages `cloud.iceberg` and `cloud.delta`; see the "data formats under `wvlet.uni.cloud`" addendum of `2026-11-21-package-layout.md`.
+
+## Addendum: public `wvlet.uni.io.Zstd`
+
+- ZSTD has a public API beside `Gzip`; `wvlet.uni.io.codec` stays internal. It throws `ZstdException` (an `IOException`, like corrupt gzip data), since `CodecException` is internal and wrapped at each boundary.
+- Decompression is bounded by default (`maxSize`, 256 MiB) and grows its buffer block by block, so neither a claimed content size nor a retry loop decides how much memory a small input takes. The buffer doubles across frames rather than stopping at each frame's end, which copied all earlier output for every small frame (98 s for 100,000 frames, now 44 ms). Block sizes are checked against the window when growing, so the spare room in the buffer never decides whether a frame is valid.
+- Only the public API verifies checksums: Parquet and Avro reads keep their cost, as their callers know the decoded size or bound it.
+- It holds whole inputs in memory. HTTP `Content-Encoding: zstd` is a separate decision, since streaming needs an incremental codec.
