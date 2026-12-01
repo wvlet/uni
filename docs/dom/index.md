@@ -35,13 +35,6 @@ drops the ones your app doesn't use:
 libraryDependencies += "org.wvlet.uni" %% "uni" % "<version>"
 ```
 
-::: warning Upgrading from the `uni-ui` artifact
-The components used to be in an artifact of their own. Remove `uni-ui` from `libraryDependencies`:
-an old `uni-ui` jar next to a newer `uni` puts two copies of the same classes on the classpath.
-Upgrade sbt-uni too, and set `uniUiCssFile` if your build relied on its old default,
-`target/uni-ui.css`. Imports, CSS class names, and `--uni-*` variables are unchanged.
-:::
-
 Every example in these pages assumes these imports. The `given` import enables embedding
 `String`, `Int`, `Rx`, `Seq`, and `Option` directly as children/attribute values;
 `implicitConversions` is required by Scala 3 for those conversions. Drop `wvlet.uni.ui.*` if you
