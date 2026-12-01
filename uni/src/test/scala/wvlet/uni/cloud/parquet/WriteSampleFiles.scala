@@ -6,7 +6,8 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
 
 /**
   * Writes sample files for checking the writer against another reader. Run by
-  * `scripts/check-writer-with-duckdb.sh`, which compares every value with what DuckDB reads:
+  * `uni/scripts/check-writer-with-duckdb.sh`, which compares every value with what DuckDB reads,
+  * and read by `uni/scripts/check-writer-with-pyarrow.py`:
   *
   * {{{
   * ./sbt "uniJVM/Test/runMain wvlet.uni.cloud.parquet.WriteSampleFiles target/parquet-samples"
@@ -33,6 +34,15 @@ object WriteSampleFiles:
         orders,
         ParquetWriteOptions.default.withCompression(codec)
       )
+    TypeSamples
+      .codecs
+      .foreach { codec =>
+        Parquet.write(
+          out(s"orders-${codec.toString.toLowerCase}-nodict.parquet"),
+          orders,
+          ParquetWriteOptions.default.withCompression(codec).noDictionary()
+        )
+      }
     Parquet.write(
       out("orders-plain.parquet"),
       orders,
@@ -71,6 +81,7 @@ object WriteSampleFiles:
       w.write("""[4, "x", 0, "1970-01-02", 1, "[1,2]"]""")
     finally
       w.close()
+    TypeSamples.write(dir)
     println(s"Wrote sample files to ${dir}")
 
   end main

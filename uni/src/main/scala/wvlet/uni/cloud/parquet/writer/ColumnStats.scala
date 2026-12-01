@@ -8,6 +8,9 @@ import wvlet.uni.io.codec.ByteBuf
   * Tracks the min, max, and null count of a column chunk in the column's sort order: signed for
   * integers and decimals, unsigned bytes for strings and other binary, and numeric for floating
   * point (NaN is skipped). Values arrive unboxed through the method of the column's physical type.
+  *
+  * A column whose type has no defined order gets a null count only: other readers trust min and
+  * max, so bounds in the wrong order make them skip rows that match.
   */
 private[parquet] final class ColumnStats(field: ParquetField.Primitive):
   import ColumnStats.*
@@ -27,9 +30,12 @@ private[parquet] final class ColumnStats(field: ParquetField.Primitive):
       case _ =>
         false
 
+  private val float16 = isFloat16(field)
+  private val ordered = hasOrder(field)
+
   private var nulls = 0L
   private var has   = false
-  // INT32, INT64, and BOOLEAN (0 or 1)
+  // INT32, INT64, BOOLEAN (0 or 1), and FLOAT16 (its float16Key)
   private var minL = 0L
   private var maxL = 0L
   // FLOAT (widened, which keeps its order) and DOUBLE
@@ -96,7 +102,13 @@ private[parquet] final class ColumnStats(field: ParquetField.Primitive):
           maxD = v
 
   def addBytes(src: Array[Byte], off: Int, len: Int): Unit =
-    if !has then
+    if float16 then
+      val bits = (src(off) & 0xff) | ((src(off + 1) & 0xff) << 8)
+      if !isFloat16NaN(bits) then
+        addInt(float16Key(bits))
+    else if !ordered then
+      ()
+    else if !has then
       has = true
       setMin(src, off, len)
       setMax(src, off, len)
@@ -130,7 +142,7 @@ private[parquet] final class ColumnStats(field: ParquetField.Primitive):
 
   def result(): Statistics =
     val (lo, hi) =
-      if !has then
+      if !has || !ordered then
         (None, None)
       else
         val (a, b) = bounds
@@ -147,6 +159,9 @@ private[parquet] final class ColumnStats(field: ParquetField.Primitive):
     val lo = ByteBuf(8)
     val hi = ByteBuf(8)
     physical match
+      case PhysicalType.FIXED_LEN_BYTE_ARRAY if float16 =>
+        writeShortLE(lo, float16Bits(minL.toInt, zero = 0x8000))
+        writeShortLE(hi, float16Bits(maxL.toInt, zero = 0x0000))
       case PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY =>
         lo.write(minB, 0, minLen)
         hi.write(maxB, 0, maxLen)
@@ -167,6 +182,10 @@ private[parquet] final class ColumnStats(field: ParquetField.Primitive):
         hi.writeIntLE(maxL.toInt)
     (lo.toByteArray, hi.toByteArray)
 
+  private def writeShortLE(out: ByteBuf, v: Int): Unit =
+    out.writeByte(v)
+    out.writeByte(v >>> 8)
+
   private def zeroAs(v: Double, zero: Double): Double =
     if v == 0.0 then
       zero
@@ -177,6 +196,75 @@ end ColumnStats
 
 private[writer] object ColumnStats:
   private final val MaxBinaryStat = 64
+
+  private def isFloat16(p: ParquetField.Primitive): Boolean =
+    p.physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY && p.typeLength == 2 &&
+      p.logicalType.contains(LogicalType.Float16)
+
+  /**
+    * Whether the Parquet spec defines how the column's values compare. Types are listed one by one:
+    * INTERVAL, GEOMETRY, GEOGRAPHY, and INT96 have no order, and neither has an annotation on a
+    * physical type it doesn't belong to (or one that Uni doesn't know), which readers may ignore or
+    * apply as they like.
+    */
+  private def hasOrder(p: ParquetField.Primitive): Boolean =
+    p.physicalType match
+      case PhysicalType.BOOLEAN | PhysicalType.FLOAT | PhysicalType.DOUBLE =>
+        p.logicalType.isEmpty
+      case PhysicalType.INT32 =>
+        p.logicalType match
+          case None | Some(LogicalType.Integer(8 | 16 | 32, _)) | Some(LogicalType.Date) | Some(
+                LogicalType.Time(_, TimeUnit.MILLIS)
+              ) | Some(LogicalType.Decimal(_, _)) =>
+            true
+          case _ =>
+            false
+      case PhysicalType.INT64 =>
+        p.logicalType match
+          case None | Some(LogicalType.Integer(64, _)) | Some(
+                LogicalType.Time(_, TimeUnit.MICROS | TimeUnit.NANOS)
+              ) | Some(LogicalType.Timestamp(_, _)) | Some(LogicalType.Decimal(_, _)) =>
+            true
+          case _ =>
+            false
+      case PhysicalType.INT96 =>
+        false
+      case PhysicalType.BYTE_ARRAY =>
+        p.logicalType match
+          case None | Some(LogicalType.String) | Some(LogicalType.Enum) | Some(LogicalType.Json) |
+              Some(LogicalType.Bson) | Some(LogicalType.Decimal(_, _)) =>
+            true
+          case _ =>
+            false
+      case PhysicalType.FIXED_LEN_BYTE_ARRAY =>
+        p.logicalType match
+          case None | Some(LogicalType.Decimal(_, _)) =>
+            true
+          case Some(LogicalType.Uuid) =>
+            p.typeLength == 16
+          case Some(LogicalType.Float16) =>
+            isFloat16(p)
+          case _ =>
+            false
+
+  private def isFloat16NaN(bits: Int): Boolean = (bits & 0x7fff) > 0x7c00
+
+  /** An integer that orders as the half-precision value does; -0.0 and +0.0 are both 0 */
+  private def float16Key(bits: Int): Int =
+    val magnitude = bits & 0x7fff
+    if (bits & 0x8000) != 0 then
+      -magnitude
+    else
+      magnitude
+
+  /** The inverse of [[float16Key]], with the zero to use for key 0 */
+  private def float16Bits(key: Int, zero: Int): Int =
+    if key == 0 then
+      zero
+    else if key < 0 then
+      0x8000 | -key
+    else
+      key
 
   def unsignedCompare(a: Array[Byte], ao: Int, al: Int, b: Array[Byte], bo: Int, bl: Int): Int =
     val n = math.min(al, bl)
