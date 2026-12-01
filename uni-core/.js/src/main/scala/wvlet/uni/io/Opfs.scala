@@ -46,14 +46,19 @@ import scala.util.Success
   * it is open, other reads and writes of the file fail instead of waiting.
   *
   * A failed write keeps the previous content, or leaves no file if there was none. If the page is
-  * closed during the first write of a file, an empty file may remain. The browser may evict files
-  * when space runs low, unless `navigator.storage.persist()` was granted.
+  * closed during the first write of a file, or the browser doesn't let the file be removed after a
+  * failed first write, an empty file may remain. In the latter case the error of the write has the
+  * removal's error as suppressed. The browser may evict files when space runs low, unless
+  * `navigator.storage.persist()` was granted.
   */
 object Opfs:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
 
   /** Reads and writes share this lock; deletes hold it alone, so nothing vanishes under them */
   private val TreeLock = "wvlet.uni.io.opfs"
+
+  /** The last delay between attempts to remove a locked file. The delays double from 1. */
+  private val MaxRemoveDelayMillis = 512
 
   /** True if this browser context can read and write the origin private file system */
   def isSupported: Boolean = missingFeature.orElse(missingWritable).isEmpty
@@ -627,14 +632,36 @@ object Opfs:
         // Creating the handle has already made an empty file
         val cleanup =
           if existing.isEmpty then
-            await[Unit](dir.removeEntry(name))
+            removeUnlocked(dir, name)
           else
             Future.unit
-        cleanup.transformWith(_ => Future.failed(e))
+        cleanup.transformWith {
+          case Failure(left) if errorName(left) != "NotFoundError" =>
+            val reported = translate(path, e)
+            reported.addSuppressed(translate(path, left))
+            Future.failed(reported)
+          case _ =>
+            Future.failed(e)
+        }
       }
     yield result
+    end for
 
   end withFileHandle
+
+  /**
+    * Removes a file whose writable was just aborted. In Chromium the lock of the writable can
+    * outlive `abort()`, and the file can't be removed until it is gone, so this retries for about a
+    * second.
+    */
+  private def removeUnlocked(dir: js.Dynamic, name: String, delayMillis: Int = 1): Future[Unit] =
+    await[Unit](dir.removeEntry(name)).recoverWith {
+      case e
+          if errorName(e) == "NoModificationAllowedError" && delayMillis <= MaxRemoveDelayMillis =>
+        val waited = Promise[Unit]()
+        js.timers.setTimeout(delayMillis.toDouble)(waited.success(()))
+        waited.future.flatMap(_ => removeUnlocked(dir, name, delayMillis * 2))
+    }
 
   private def writeTo(handle: js.Dynamic, content: Array[Byte], mode: WriteMode): Future[Unit] =
     val append = mode == WriteMode.Append

@@ -324,8 +324,10 @@ val gone = Opfs.deleteRecursively("notes")
   reports `NotFound`, `list` is empty, and deletes return `false`.
 - `Opfs` takes Web Locks, so appends and `WriteMode.CreateNew` from several tabs and workers don't lose
   data, and reading a file waits for a write of it in progress. Code that writes the same files in other ways isn't covered.
-- A failed write keeps the old content. Closing the page during the first write of a file can leave
-  an empty file, so check the content, or write it again, before relying on it.
+- A failed write keeps the old content, or leaves no file if there was none. Closing the page during
+  the first write of a file can leave an empty file, so check the content, or write it again, before
+  relying on it. So can a failed first write, if the browser refuses to remove the file for about a
+  second; the write's error then has the removal's error as suppressed.
 - Browsers may evict the files when space runs low. Request `navigator.storage.persist()` to keep them.
 - `Opfs.isSupported` is false outside secure contexts (HTTPS or localhost) and in Node.js, where operations
   fail with `UnsupportedOperationException`. It is also false in browsers without `createWritable`, such as
