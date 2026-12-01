@@ -633,8 +633,8 @@ val newestFirst = ParquetDatasetWriteOptions
   - strings, enums, JSON, BSON, UUIDs, and binary without an annotation
 
   Any other column is rejected with an `IllegalArgumentException` when the writer is created: INT96,
-  INTERVAL, FLOAT16, GEOMETRY, GEOGRAPHY, a 12-byte TIMESTAMP, or an annotation on a physical type or
-  length it doesn't belong to.
+  INTERVAL, GEOMETRY, GEOGRAPHY, a 12-byte TIMESTAMP, or an annotation on a physical type or length
+  it doesn't belong to. So is FLOAT16, which has an order but isn't supported as a sort column.
 - **Runs.** A partition's rows are held in memory and written as one sorted run when the writer
   closes. File rolling (`withMaxRowsPerFile`, `withMaxFileSize`) splits a run into files that
   cover consecutive key ranges. When the held rows exceed `withMaxBufferedBytes`, the largest

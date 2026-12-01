@@ -32,7 +32,8 @@ enum ParquetWriteMode:
   *
   * @param column
   *   a top-level primitive column that is not a partition column, of a type whose order the Parquet
-  *   format defines (so not INT96, INTERVAL, FLOAT16, or a 12-byte TIMESTAMP, for example)
+  *   format defines (so not INT96, INTERVAL, or a 12-byte TIMESTAMP, for example). FLOAT16 is not
+  *   supported either.
   * @param descending
   *   largest first
   * @param nullsFirst
