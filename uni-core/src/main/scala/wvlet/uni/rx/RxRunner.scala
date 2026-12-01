@@ -847,9 +847,11 @@ class RxRunner extends LogSupport:
               effect(other)
 
         def dropRecovery(): Unit =
+          // Drop it before cancelling: a cancel may make the recovery stream fail or complete, which
+          // must not end the operator
+          tracker.dropNested()
           c1.cancel
           c1 = Cancelable.empty
-          tracker.dropNested()
 
         def endInput(): Unit =
           inputEnded.set(true)
@@ -1381,10 +1383,22 @@ class RxRunner extends LogSupport:
             }
             if failedEnd then
               effect(OnFailure(ex))
-            else
+            else if lastEvent.exists {
+                case Some(ResumableError(_)) =>
+                  false
+                case Some(OnError(_)) =>
+                  true
+                case _ =>
+                  false
+              }
+            then
+              // A plain OnError can be the last event of its source
               effect(OnError(ex))
+            else
+              effect(ResumableError(ex))
           else
             RxResult.Continue
+        end if
       end processEvents
 
       for i <- 0 until size do

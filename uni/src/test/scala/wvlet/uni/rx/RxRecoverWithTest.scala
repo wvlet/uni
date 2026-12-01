@@ -227,6 +227,29 @@ class RxRecoverWithTest extends UniTest:
     probe.seen shouldBe Seq("failure late")
   }
 
+  test("a recovery that fails while it is replaced does not end the operator") {
+    val p     = Promise[Int]()
+    val input = Rx.variable(1)
+    val probe = Probe(
+      input
+        .map { x =>
+          if x == 1 then
+            throw bad
+          x
+        }
+        .recoverWith { case _ =>
+          // Cancelling the first source fails the second one, which is still subscribed
+          Rx.future(Promise[Int]().future)
+            .onCancel(p.failure(late))
+            .zip(Rx.future(p.future))
+            .map(_ + _)
+        }
+    )
+    input := 2
+    input.stop()
+    probe.seen shouldBe Seq("2", "completion")
+  }
+
   test("an unrecovered failure of the input drops a pending recovery") {
     val p     = Promise[Int]()
     val input = Rx.variable(1)
@@ -284,6 +307,33 @@ class RxRecoverWithTest extends UniTest:
       )
       p.success(9)
       probe.seen shouldBe Seq("error late", "9", "completion")
+    }
+
+    val combines: Seq[(String, (Rx[Int], Rx[Int]) => Rx[Int])] = Seq(
+      "zip"  -> ((a, b) => a.zip(b).map(_ + _)),
+      "join" -> ((a, b) => a.join(b).map(_ + _))
+    )
+    combines.foreach { (combineName, combine) =>
+      test(s"${name}: a nested ${combineName} goes on after a function of its source throws") {
+        val a     = Rx.variable(1)
+        val b     = Rx.variable(10)
+        val probe = Probe(
+          nest(
+            combine(
+              a.map { x =>
+                if x == 1 then
+                  throw late
+                x
+              },
+              b
+            )
+          )
+        )
+        a := 2
+        a.stop()
+        b.stop()
+        probe.seen.distinct shouldBe Seq("error late", "12", "completion")
+      }
     }
 
     // Each handler throws while handling an OnError, which does not end the nested stream either

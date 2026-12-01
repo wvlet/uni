@@ -44,6 +44,7 @@ says not to merge, so the PR is held.
   `parFlatMap` function, and a throwing `recover`, `recoverWith`, or `transformRx` function on a
   `ResumableError`. A function that throws on an `OnFailure` is unchanged. A throwing `recoverWith`
   function drops the recovery it replaced, so the input's completion does not wait for it.
+- `zip` and `join`, which rebuild the error, keep it resumable unless a source's error is plain.
 - The tracker reports a nested stream's end only once, so the operator cannot complete twice.
 - Behavior change in `flatMap`: `Rx.single(1).flatMap(_ => rxVar.map(throws))` stays open after the
   error while the var is live, as `flatMap_nested_resume` in `RxR3Ops.lean` says. It ships here
