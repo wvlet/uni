@@ -653,8 +653,17 @@ val newestFirst = ParquetDatasetWriteOptions
   and decimals signed; unsigned integers unsigned; strings and binary by their UTF-8 bytes; false
   before true; NaN after every other number. Nulls go last by default, as in DuckDB, in either
   direction. Rows with equal keys keep the order they were written in.
-- **Sort columns** are top-level primitive columns other than the partition columns. INT96,
-  INTERVAL, and FLOAT16 columns have no defined order and are rejected when the writer is created.
+- **Sort columns** are top-level primitive columns other than the partition columns, of a type whose
+  order the Parquet format defines:
+  - booleans, floats, and doubles
+  - integers, signed and unsigned: 8 to 32 bits on INT32, and 64 bits on INT64
+  - dates, times, and timestamps, stored as INT32 or INT64
+  - decimals of every physical type
+  - strings, enums, JSON, BSON, UUIDs, and binary without an annotation
+
+  Any other column is rejected with an `IllegalArgumentException` when the writer is created: INT96,
+  INTERVAL, GEOMETRY, GEOGRAPHY, a 12-byte TIMESTAMP, or an annotation on a physical type or length
+  it doesn't belong to. So is FLOAT16, which has an order but isn't supported as a sort column.
 - **Runs.** A partition's rows are held in memory and written as one sorted run when the writer
   closes. File rolling (`withMaxRowsPerFile`, `withMaxFileSize`) splits a run into files that
   cover consecutive key ranges. When the held rows exceed `withMaxBufferedBytes`, the largest

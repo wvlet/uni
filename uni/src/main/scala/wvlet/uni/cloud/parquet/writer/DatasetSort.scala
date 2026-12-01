@@ -6,14 +6,13 @@ import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.ParquetSchema
 import wvlet.uni.cloud.parquet.ParquetSortKey
-import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.cloud.parquet.format.SortingColumn
 
 /**
   * The sort order of a dataset write: which file columns rows are sorted by, and how their physical
-  * values compare. The order is the one [[ColumnStats]] uses for min and max, so the statistics of
-  * a sorted row group are tight.
+  * values compare. The order is the [[ColumnOrder]] that [[ColumnStats]] uses for min and max, so
+  * the statistics of a sorted row group are tight.
   *
   * Keys are physical values, as [[Shredder.stagedValue]] gives them: Boolean, Int, Long, Float,
   * Double, or Array[Byte], or null.
@@ -102,22 +101,11 @@ end DatasetSort
 
 private[parquet] object DatasetSort:
 
-  /** How the physical values of a column compare */
-  private enum Order:
-    case Bool,
-      Signed32,
-      Unsigned32,
-      Signed64,
-      Unsigned64,
-      Floating,
-      UnsignedBytes,
-      SignedBytes
-
   private final case class Spec(
       key: ParquetSortKey,
       field: ParquetField.Primitive,
       col: Int,
-      order: Order
+      order: ColumnOrder
   ):
     def compare(a: Any, b: Any): Int =
       if a == null || b == null then
@@ -134,73 +122,54 @@ private[parquet] object DatasetSort:
         else
           c
 
-  private def compareValues(order: Order, a: Any, b: Any): Int =
+  private def compareValues(order: ColumnOrder, a: Any, b: Any): Int =
     order match
-      case Order.Bool =>
+      case ColumnOrder.Bool =>
         java.lang.Boolean.compare(a.asInstanceOf[Boolean], b.asInstanceOf[Boolean])
-      case Order.Signed32 =>
+      case ColumnOrder.Signed32 =>
         Integer.compare(a.asInstanceOf[Int], b.asInstanceOf[Int])
-      case Order.Unsigned32 =>
+      case ColumnOrder.Unsigned32 =>
         Integer.compareUnsigned(a.asInstanceOf[Int], b.asInstanceOf[Int])
-      case Order.Signed64 =>
+      case ColumnOrder.Signed64 =>
         java.lang.Long.compare(a.asInstanceOf[Long], b.asInstanceOf[Long])
-      case Order.Unsigned64 =>
+      case ColumnOrder.Unsigned64 =>
         java.lang.Long.compareUnsigned(a.asInstanceOf[Long], b.asInstanceOf[Long])
-      case Order.Floating =>
+      case ColumnOrder.Floating =>
         // Double.compare puts NaN after every other value, and -0.0 before 0.0
         java.lang.Double.compare(toDouble(a), toDouble(b))
-      case Order.UnsignedBytes =>
+      case ColumnOrder.UnsignedBytes =>
         val x = a.asInstanceOf[Array[Byte]]
         val y = b.asInstanceOf[Array[Byte]]
         ColumnStats.unsignedCompare(x, 0, x.length, y, 0, y.length)
-      case Order.SignedBytes =>
+      case ColumnOrder.SignedBytes =>
         val x = a.asInstanceOf[Array[Byte]]
         val y = b.asInstanceOf[Array[Byte]]
         ColumnStats.signedCompare(x, 0, x.length, y, 0, y.length)
+      case ColumnOrder.Half =>
+        throw IllegalStateException("FLOAT16 columns can't be sort keys")
 
   // On Scala.js a Float and a Double are the same runtime value, so match on neither
   private def toDouble(v: Any): Double = v.asInstanceOf[Number].doubleValue()
 
-  private def orderOf(p: ParquetField.Primitive): Option[Order] =
-    p.logicalType match
-      case Some(
-            LogicalType.Float16 | LogicalType.Interval | LogicalType.Geometry(_) | LogicalType
-              .Geography(_, _) | LogicalType.Other(_)
-          ) =>
-        None
-      case Some(LogicalType.Integer(_, false)) =>
-        p.physicalType match
-          case PhysicalType.INT32 =>
-            Some(Order.Unsigned32)
-          case PhysicalType.INT64 =>
-            Some(Order.Unsigned64)
-          case _ =>
-            None
-      case lt =>
-        p.physicalType match
-          case PhysicalType.BOOLEAN =>
-            Some(Order.Bool)
-          case PhysicalType.INT32 =>
-            Some(Order.Signed32)
-          case PhysicalType.INT64 =>
-            Some(Order.Signed64)
-          case PhysicalType.FLOAT | PhysicalType.DOUBLE =>
-            Some(Order.Floating)
-          case PhysicalType.INT96 =>
-            None
-          case PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY =>
-            lt match
-              case Some(LogicalType.Decimal(_, _)) =>
-                Some(Order.SignedBytes)
-              case _ =>
-                Some(Order.UnsignedBytes)
+  /**
+    * The order to sort a column by. FLOAT16 is the one type that has statistics but can't be a sort
+    * key.
+    */
+  private def orderOf(p: ParquetField.Primitive): Option[ColumnOrder] = ColumnOrder
+    .of(p)
+    .filter(_ != ColumnOrder.Half)
 
   private def describe(p: ParquetField.Primitive): String =
+    val kind =
+      if p.physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY then
+        s"${p.physicalType}(${p.typeLength})"
+      else
+        p.physicalType.toString
     p.logicalType match
       case Some(lt) =>
-        s"${p.physicalType} (${lt})"
+        s"${kind} (${lt})"
       case None =>
-        p.physicalType.toString
+        kind
 
   private def vectorValue(v: ColumnVector, i: Int): Any =
     if v.isNull(i) then

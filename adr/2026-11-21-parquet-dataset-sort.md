@@ -27,7 +27,11 @@ The dataset writers stream each row into its partition's open file, so files kee
   - Floats compare with `Double.compare`: NaN after every other value, and -0.0 before 0.0.
   - Nulls go last by default in either direction, as in DuckDB (Spark puts them first for ascending).
   - The sort is stable (TimSort), so equal keys keep arrival order.
-- Sort columns are top-level primitive columns of the files. Partition columns are rejected because they are constant within a partition. INT96, INTERVAL, FLOAT16, and unknown logical types are rejected because they have no defined order.
+- Sort columns are top-level primitive columns of the files. Partition columns are rejected because they are constant within a partition. Columns without a defined order are rejected (see the next point).
+- **One definition of a column's order** (`ColumnOrder`, added 2026-11-30) serves both statistics and sort keys. It lists the (physical, logical) pairs whose order the Parquet spec defines. Any other column gets no min and max, and is rejected as a sort key: INT96, INTERVAL, GEOMETRY, GEOGRAPHY, UNKNOWN, unknown logical types, FIXED(12) TIMESTAMP, and an annotation on a physical type or length it doesn't belong to.
+  - The sort used to choose orders itself. It accepted most annotations anywhere and compared FIXED(12) TIMESTAMP, a little-endian integer, as bytes, so files recorded `sorting_columns` for rows in the wrong order.
+  - FLOAT16 is the one exception: it has statistics, but sorting by it is not supported. Float comparisons also stay separate, because a sort has to place NaN and statistics skip it.
+  - Not recording `sorting_columns` for such keys was rejected, because the order the rows come out in would still mean nothing.
 - Every row group of a sorted file records Parquet's `sorting_columns`, as leaf indexes into the file schema (which leaves out the partition columns). `RowGroupMeta.sortingColumns` reads it back. Readers don't otherwise use it yet.
 
 Rejected alternatives:
