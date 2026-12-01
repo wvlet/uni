@@ -52,6 +52,30 @@ To get there one operator at a time, step 2 adds an internal marker and changes 
   nested stream, and a plain `OnError` does. An operator must therefore raise a `ResumableError`
   whenever its stream goes on. `parFlatMap` does so when its function throws, and `recover`,
   `recoverWith`, and `transformRx` do so when their function throws on a `ResumableError`. `zip` and
-  `join` do so unless a source reported a plain `OnError`. Known
-  limit: an input whose last event is a plain `OnError` (`timeout`, a `transformRx` function that
-  throws on an `OnFailure`) never ends `recoverWith`, as no end follows it.
+  `join` do so unless a source reported a plain `OnError`.
+- Amended 2026-12-01: `timeout` and a `transformRx` function that throws on an `OnFailure` end with
+  `OnFailure`, and nothing follows it. Before, their last event was a plain `OnError`, so
+  `timeout(...).recoverWith` never completed. A failed `RxBoundedQueue` also ends with `OnFailure`;
+  it reported an `OnError` at every read, forever, and a handler that threw stalled
+  its reader. Breaking: a timed-out stream now ends
+  `runContinuously`, `merge`, and `parFlatMap`, so recover inside the nested stream to go on.
+  A throwing `transformTry` function raises a `ResumableError` on a value and ends with `OnFailure`
+  on a failure, as `transform` does, and a throwing `Rx.fromSeq` argument ends with `OnFailure`.
+  uni-dom treats an `OnFailure` of a rendered stream as an `OnError`: it logs a warning, and clears
+  the section. Before, it ignored a failed end.
+- These sites still send a plain `OnError`, because their downstream threw, not their source:
+  `TryOp`, `SingleOp`, `TimerOp`, `AsyncOp`, `NextFrameOp`, `LastOp`, a value of another thread in
+  `FanIn`, and a subscriber of `RxVar` or `RxComputed` (`Subscriber.send`). An `OnFailure` there would end
+  a live stream when one call of a handler throws, as in `clicks.flatMap(x => Rx.single(x))`. `zip`
+  and `join` pass a plain `OnError` of their source on as one. `recover` of an `OnFailure` sends
+  `OnFailure` when its downstream throws, because its input has ended. `RxSource.cancelNext` adds
+  an `OnError` only to wake a blocked reader, after the subscription was cancelled. Remaining limits:
+  - When the downstream throws on a value of such a source, a `recoverWith` in between may recover
+    from that `OnError`, and then never ends, as no end follows it.
+  - A nested `OnFailure` (now also a timeout) passes through `flatMap` and `transformRx` without
+    cancelling their input, as the Lean model has it. A runner reports nothing after it, but a live
+    `RxVar` input still calls the function.
+  - An event of the nested stream of `transformRx` that another thread is already delivering may
+    arrive after the `OnFailure`. A runner drops it.
+  - `timeout` cannot cancel an input that blocks its thread while being subscribed, such as an
+    `RxBlockingQueue`. The failure is reported at once, and the input's later events are dropped.

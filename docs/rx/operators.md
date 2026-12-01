@@ -177,10 +177,20 @@ With `flatMap`, `debounce` gives search as you type:
 
 ### timeout
 
-Fail if no value in time:
+Fail if no event arrives in time. The stream ends with `OnFailure(Rx.TimeoutException)`, and its
+source is cancelled:
 
 ```scala
 val withTimeout = stream.timeout(5, TimeUnit.SECONDS)
+```
+
+Use `recover` or `recoverWith` for a fallback. Inside `flatMap` or `parFlatMap`, recover in the
+nested stream, so one timed-out request doesn't end the whole stream:
+
+```scala
+val replies = requests.flatMap { r =>
+  send(r).timeout(5, TimeUnit.SECONDS).recoverWith { case _: Rx.TimeoutException => cached(r) }
+}
 ```
 
 ### sampleFrame

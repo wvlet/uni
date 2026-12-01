@@ -688,7 +688,8 @@ trait Rx[+A] extends RxOps[A]:
     * Timeout the computation if no event is received within the specified duration. The timeout
     * applies only until the first event arrives; once the first event is received, the timeout is
     * cancelled and subsequent events are passed through without timeout. If the timeout is reached
-    * before the first event, the computation is cancelled and a TimeoutException is emitted.
+    * before the first event, the computation is cancelled and the stream ends with
+    * `OnFailure(TimeoutException)`: no event follows it.
     *
     * Note: This operator is designed for single-value or first-event timeout scenarios. For
     * timeout-between-emissions behavior, consider using other operators like throttle or sample.
@@ -698,7 +699,8 @@ trait Rx[+A] extends RxOps[A]:
     * @param unit
     *   the time unit for the duration
     * @return
-    *   an Rx that emits events or a TimeoutException if the first event doesn't arrive in time
+    *   an Rx that emits events, or fails with a TimeoutException if the first event doesn't arrive
+    *   in time
     */
   def timeout(duration: Long, unit: TimeUnit = TimeUnit.MILLISECONDS)(using
       time: RxTimeProvider

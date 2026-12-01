@@ -94,6 +94,7 @@ What a handler of `RxRunner.runContinuously` receives, where `boom` is a `map` t
 | `Rx.single(1)` | `OnNext(1)` `OnCompletion` |
 | `Rx.exception(e)` | `OnFailure(e)` |
 | `Rx.future(f)`, where `f` fails with `e` | `OnFailure(e)` |
+| `Rx.future(f).timeout(100)`, where `f` is too late | `OnFailure(Rx.TimeoutException(...))` |
 | `Rx.fromSeq(Seq(1, 2, 3)).map(boom)` | `OnNext(1)` `OnError(e)` `OnNext(3)` `OnCompletion` |
 | `Rx.fromSeq(Seq(1, 2, 3)).filter(_ > 10)` | `OnCompletion` |
 | `Rx.fromSeq(Seq(1, 2, 3)).take(2)` | `OnNext(1)` `OnNext(2)` `OnCompletion` |
@@ -166,8 +167,9 @@ goes on:
 `subscribe` suits UI state and other long-lived streams. Its function sees values only. An error
 it can't handle is logged as a warning, never thrown back to the code that sent the event, such as
 the caller of `:=`. Handle errors in the chain with `recover` or `tapOnFailure`, or use
-`RxRunner.runContinuously` to see every event. A uni-dom binding shows nothing for an `OnError`
-and renders the next value.
+`RxRunner.runContinuously` to see every event. A uni-dom binding logs an
+`OnError` or an `OnFailure` as a warning and shows nothing. After an `OnError`, it renders the next
+value.
 
 ## How Operators End
 
