@@ -327,11 +327,39 @@ val gone = Opfs.deleteRecursively("notes")
 - A failed write keeps the old content. Closing the page during the first write of a file can leave
   an empty file, so check the content, or write it again, before relying on it.
 - Browsers may evict the files when space runs low. Request `navigator.storage.persist()` to keep them.
-- `Opfs.isSupported` is false outside secure contexts (HTTPS or localhost), in Node.js, and in browsers
-  without `createWritable`, such as older versions of Safari. Operations fail there with
-  `UnsupportedOperationException`.
+- `Opfs.isSupported` is false outside secure contexts (HTTPS or localhost) and in Node.js, where operations
+  fail with `UnsupportedOperationException`. It is also false in browsers without `createWritable`, such as
+  older versions of Safari, where only the async writes fail.
 - `Opfs.file(path)` returns the file as a browser `File`, and
   [`BlobSource.ofOpfs`](../cloud/parquet#reading-browser-files) reads it as Parquet.
+
+### Synchronous Access in Workers
+
+In a dedicated worker, `Opfs.openSync(path)` opens a file for synchronous reads and writes, creating it
+if needed. `Opfs.openSyncForRead(path)` opens an existing file for reading only. Check
+`Opfs.isSyncSupported` first.
+
+```scala
+val updated: Rx[Unit] = Opfs
+  .openSync("data/pages.bin")
+  .flatMap { file =>
+    file.write(0, Array[Byte](1, 2, 3))
+    file.append(Array[Byte](4))
+    val head = file.read(offset = 0, length = 2)
+    file.flush()
+    file.closeAsync
+  }
+```
+
+- Writes change the file in place. If the worker stops midway, the file keeps what was written so far.
+- While a file is open, other `Opfs` reads and writes of it, and deletes of it or its folder, fail at once
+  with `IOOperationException`. Reads go on while it is open only for reading, and `info`, `exists`, and
+  `list` always work.
+- `closeAsync` completes when others can use the file again. After a plain `close()`, that takes until the
+  worker yields. A worker that ends releases its files.
+- Chromium lets several workers open a file with `openSyncForRead`. Other browsers allow one.
+- Don't change a file in place while a `File` or `BlobSource` made from it is in use: reads may mix old and
+  new bytes.
 
 ## Best Practices
 

@@ -14,12 +14,14 @@
 package wvlet.uni.io
 
 import org.scalajs.dom
+import wvlet.uni.rx.Cancelable
 import wvlet.uni.rx.Rx
 
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
+import scala.concurrent.Promise
 import scala.scalajs.js
 import scala.scalajs.js.Dynamic.global as g
 import scala.scalajs.js.typedarray.ArrayBuffer
@@ -40,6 +42,9 @@ import scala.util.Success
   * and reading a file waits for a write of it in progress. Code that writes the same files without
   * this object isn't covered.
   *
+  * In dedicated workers, [[openSync]] opens a file for synchronous reads and writes in place. While
+  * it is open, other reads and writes of the file fail instead of waiting.
+  *
   * A failed write keeps the previous content, or leaves no file if there was none. If the page is
   * closed during the first write of a file, an empty file may remain. The browser may evict files
   * when space runs low, unless `navigator.storage.persist()` was granted.
@@ -51,7 +56,10 @@ object Opfs:
   private val TreeLock = "wvlet.uni.io.opfs"
 
   /** True if this browser context can read and write the origin private file system */
-  def isSupported: Boolean = missingFeature.isEmpty
+  def isSupported: Boolean = missingFeature.orElse(missingWritable).isEmpty
+
+  /** True in a dedicated worker whose browser supports [[openSync]] */
+  def isSyncSupported: Boolean = missingFeature.orElse(missingSync).isEmpty
 
   // ------------------------------------------------------------
   // Read
@@ -67,7 +75,7 @@ object Opfs:
   /** Reads the whole file. Fails with [[NoSuchFileException]] if it doesn't exist. */
   def readBytes(path: IOPath): Rx[Array[Byte]] =
     runReading(path) { p =>
-      openFile(p).flatMap(f => bytesOf(f))
+      withOpenLock(p, "shared")(openFile(p).flatMap(f => bytesOf(f)))
     }
 
   def readBytes(path: String): Rx[Array[Byte]] = readBytes(IOPath.parse(path))
@@ -77,11 +85,13 @@ object Opfs:
     runReading(path) { p =>
       if offset < 0 || length < 0 then
         throw IllegalArgumentException(s"Invalid range: offset=${offset}, length=${length}")
-      openFile(p).flatMap { f =>
-        val total = f.size.toLong
-        val start = math.min(offset, total)
-        val end   = start + math.min(length, total - start)
-        bytesOf(f.slice(start.toDouble, end.toDouble))
+      withOpenLock(p, "shared") {
+        openFile(p).flatMap { f =>
+          val total = f.size.toLong
+          val start = math.min(offset, total)
+          val end   = start + math.min(length, total - start)
+          bytesOf(f.slice(start.toDouble, end.toDouble))
+        }
       }
     }
 
@@ -93,9 +103,13 @@ object Opfs:
 
   /**
     * The file as a browser `File`, whose content is read only when asked for. Reading it after the
-    * file was rewritten or deleted fails.
+    * file was rewritten or deleted fails in Chromium. If the file is changed in place by
+    * [[openSync]], reading it may return old and new bytes mixed, without an error.
     */
-  def file(path: IOPath): Rx[dom.File] = runReading(path)(p => openFile(p))
+  def file(path: IOPath): Rx[dom.File] =
+    runReading(path) { p =>
+      withOpenLock(p, "shared")(openFile(p))
+    }
 
   def file(path: String): Rx[dom.File] = file(IOPath.parse(path))
 
@@ -123,8 +137,10 @@ object Opfs:
     * and the file exists.
     */
   def writeBytes(path: IOPath, content: Array[Byte], mode: WriteMode = WriteMode.Create): Rx[Unit] =
-    run(path) { p =>
-      withFileLock(p, "exclusive")(write(p, content, mode))
+    run(path, missingWritable) { p =>
+      withFileLock(p, "exclusive") {
+        withOpenLock(p, "exclusive")(write(p, content, mode))
+      }
     }
 
   def writeBytes(path: String, content: Array[Byte], mode: WriteMode): Rx[Unit] = writeBytes(
@@ -257,6 +273,26 @@ object Opfs:
   def deleteRecursively(path: String): Rx[Boolean] = deleteRecursively(IOPath.parse(path))
 
   // ------------------------------------------------------------
+  // Synchronous access
+  // ------------------------------------------------------------
+
+  /**
+    * Opens the file for synchronous reads and writes in place, creating it if needed. Works only in
+    * dedicated workers (see [[isSyncSupported]]). Fails with [[IOOperationException]] if the file
+    * is already open. Close the returned file after use; a worker that ends releases its files.
+    */
+  def openSync(path: IOPath): Rx[OpfsFile] = opening(path, readOnly = false)
+  def openSync(path: String): Rx[OpfsFile] = openSync(IOPath.parse(path))
+
+  /**
+    * Opens the file for synchronous reads. Works only in dedicated workers. Fails with
+    * [[NoSuchFileException]] if the file doesn't exist. Chromium lets several workers open the same
+    * file this way; other browsers allow one.
+    */
+  def openSyncForRead(path: IOPath): Rx[OpfsFile] = opening(path, readOnly = true)
+  def openSyncForRead(path: String): Rx[OpfsFile] = openSyncForRead(IOPath.parse(path))
+
+  // ------------------------------------------------------------
   // Implementation
   // ------------------------------------------------------------
 
@@ -268,26 +304,44 @@ object Opfs:
       Some("navigator")
     else if isMissing(g.navigator.storage) || !isFunction(g.navigator.storage.getDirectory) then
       Some("navigator.storage.getDirectory (it needs a secure context)")
-    else if js.typeOf(g.FileSystemFileHandle) == "undefined" ||
-      !isFunction(g.FileSystemFileHandle.prototype.createWritable)
-    then
-      Some("FileSystemFileHandle.createWritable")
     else if isMissing(g.navigator.locks) then
       Some("navigator.locks")
     else
       None
 
+  private def missingMethod(name: String): Option[String] =
+    if js.typeOf(g.FileSystemFileHandle) == "undefined" ||
+      !isFunction(g.FileSystemFileHandle.prototype.selectDynamic(name))
+    then
+      Some(s"FileSystemFileHandle.${name}")
+    else
+      None
+
+  private def missingWritable: Option[String] = missingMethod("createWritable")
+
+  private def missingSync: Option[String] = missingMethod("createSyncAccessHandle").map(m =>
+    s"${m} (it needs a dedicated worker)"
+  )
+
   /** Runs `body` on the resolved path each time the Rx runs */
-  private def run[A](path: IOPath)(body: IOPath => Future[A]): Rx[A] = Rx
+  private def run[A](path: IOPath, missing: => Option[String] = None)(
+      body: IOPath => Future[A]
+  ): Rx[A] = start(path, missing)(body)(f => Rx.future(f))
+
+  private def start[A](path: IOPath, missing: => Option[String])(
+      body: IOPath => Future[A]
+  )(toRx: Future[A] => Rx[A]): Rx[A] = Rx
     .single(())
     .flatMap { _ =>
-      missingFeature.foreach { feature =>
-        throw UnsupportedOperationException(
-          s"The origin private file system is not available: ${feature} is missing"
-        )
-      }
+      missingFeature
+        .orElse(missing)
+        .foreach { feature =>
+          throw UnsupportedOperationException(
+            s"The origin private file system is not available: ${feature} is missing"
+          )
+        }
       val p = resolve(path)
-      Rx.future(
+      toRx(
         Future
           .unit
           .flatMap(_ => body(p))
@@ -297,6 +351,28 @@ object Opfs:
             case ok =>
               ok
           }
+      )
+    }
+
+  private def opening(path: IOPath, readOnly: Boolean): Rx[OpfsFile] =
+    start(path, missingSync) { p =>
+      val mode =
+        if readOnly then
+          "shared"
+        else
+          "exclusive"
+      withFileLock(p, mode)(openHandle(p, readOnly, mode))
+    } { opened =>
+      Rx.AsyncOp[OpfsFile](
+        deliver =>
+          opened.onComplete { r =>
+            // Nobody else can close a file that was opened after the run was cancelled
+            if !deliver(r) then
+              r.foreach(_.close())
+          }
+          Cancelable.empty
+        ,
+        s"Opfs.openSync(${path})"
       )
     }
 
@@ -336,7 +412,7 @@ object Opfs:
       case _ =>
         ""
 
-  private def translate(path: IOPath, e: Throwable): Throwable =
+  private[io] def translate(path: IOPath, e: Throwable): Throwable =
     e match
       case js.JavaScriptException(_) =>
         val translated =
@@ -347,6 +423,8 @@ object Opfs:
               IOOperationException(
                 s"A file is in place of a folder, or a folder of a file: ${path}"
               )
+            case "NoModificationAllowedError" =>
+              IOOperationException(s"${path}, or a file in it, is open elsewhere")
             case "InvalidModificationError" =>
               IOOperationException(s"Directory not empty: ${path}")
             case _ =>
@@ -434,7 +512,98 @@ object Opfs:
       withLock(s"${TreeLock}:${path.path}", mode)(body)
     }
 
+  private[io] class HeldLock(val release: () => Unit, val released: Future[Unit])
+
+  /**
+    * Takes the lock that says whether a file is open for synchronous access, and keeps it until
+    * released. It is only tried and never waited for: a file may stay open for long, and a worker
+    * waiting for its own file would never finish. Take it inside [[withFileLock]].
+    */
+  private def holdOpenLock(path: IOPath, mode: String): Future[HeldLock] =
+    import scala.scalajs.js.JSConverters.*
+    val acquired                                             = Promise[Boolean]()
+    val done                                                 = Promise[Unit]()
+    val callback: js.Function1[js.Dynamic, js.Promise[Unit]] =
+      lock =>
+        acquired.trySuccess(lock != null)
+        if lock == null then
+          js.Promise.resolve[Unit](())
+        else
+          done.future.toJSPromise
+    val request = await[Any](
+      g.navigator
+        .locks
+        .request(
+          s"${TreeLock}.open:${path.path}",
+          js.Dynamic.literal(mode = mode, ifAvailable = true),
+          callback
+        )
+    ).map(_ => ())
+    request.failed.foreach(e => acquired.tryFailure(e))
+    acquired
+      .future
+      .map { ok =>
+        if !ok then
+          throw IOOperationException(s"File is open for synchronous access: ${path}")
+        HeldLock(() => done.trySuccess(()), request)
+      }
+
+  private def withOpenLock[A](path: IOPath, mode: String)(body: => Future[A]): Future[A] =
+    holdOpenLock(path, mode).flatMap { lock =>
+      Future
+        .unit
+        .flatMap(_ => body)
+        .transformWith { r =>
+          lock.release()
+          lock.released.transform(_ => r)
+        }
+    }
+
+  private def openHandle(path: IOPath, readOnly: Boolean, mode: String): Future[OpfsFile] =
+    holdOpenLock(path, mode).flatMap { lock =>
+      val opened =
+        if readOnly then
+          find(path).flatMap {
+            case Some(handle) if isFolder(handle) =>
+              throw IOOperationException(s"Cannot read directory: ${path}")
+            case Some(handle) =>
+              openHandle(handle, js.Dynamic.literal(mode = "read-only"))
+            case None =>
+              throw NoSuchFileException(s"File not found: ${path}")
+          }
+        else
+          withFileHandle(path, WriteMode.Create)(openHandle(_, js.Dynamic.literal()))
+      opened
+        .map(handle => OpfsFile(path, readOnly, handle, lock))
+        .recoverWith { case e =>
+          lock.release()
+          lock.released.transformWith(_ => Future.failed(e))
+        }
+    }
+
+  private def openHandle(file: js.Dynamic, options: js.Any): Future[js.Dynamic] = await[js.Dynamic](
+    file.createSyncAccessHandle(options)
+  ).flatMap { handle =>
+    if js.typeOf(handle.getSize()) == "number" then
+      Future.successful(handle)
+    else
+      // Chromium before 108 has a handle whose getSize, flush, and close return promises
+      await[Any](js.Promise.resolve[Any](handle.close())).transformWith { _ =>
+        Future.failed(
+          UnsupportedOperationException(
+            "Synchronous access is not available: this browser's handles are asynchronous"
+          )
+        )
+      }
+  }
+
   private def write(path: IOPath, content: Array[Byte], mode: WriteMode): Future[Unit] =
+    withFileHandle(path, mode)(handle => writeTo(handle, content, mode))
+
+  /** Runs `body` on the file, creating it if needed. If `body` fails, a created file is removed. */
+  private def withFileHandle[A](path: IOPath, mode: WriteMode)(
+      body: js.Dynamic => Future[A]
+  ): Future[A] =
     if path.segments.isEmpty then
       throw IOOperationException(s"Cannot write to a directory: ${path}")
     val name = path.fileName
@@ -451,7 +620,7 @@ object Opfs:
             Future.successful(h)
           case None =>
             await[js.Dynamic](dir.getFileHandle(name, js.Dynamic.literal(create = true)))
-      _ <- writeTo(handle, content, mode).recoverWith { case e =>
+      result <- body(handle).recoverWith { case e =>
         // Creating the handle has already made an empty file
         val cleanup =
           if existing.isEmpty then
@@ -460,7 +629,9 @@ object Opfs:
             Future.unit
         cleanup.transformWith(_ => Future.failed(e))
       }
-    yield ()
+    yield result
+
+  end withFileHandle
 
   private def writeTo(handle: js.Dynamic, content: Array[Byte], mode: WriteMode): Future[Unit] =
     val append = mode == WriteMode.Append
