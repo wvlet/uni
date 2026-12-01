@@ -9,7 +9,7 @@ Design note: `plans/2026-11-30-rx-computed-and-batch.md`.
 ## Decision
 
 - **State is separate from streams.** `RxState` has a current value: `RxVar`, `RxOptionVar`, and `RxComputed`. Operators keep their semantics.
-- **Inputs are explicit.** Reading unlisted state or writing state inside the function throws `RxStateException` to the caller of `get` or to the writer, after the other subscribers were served. It never becomes an `OnError`, which a DOM section would only log.
+- **Inputs are explicit.** Reading unlisted state or writing state inside the function throws `RxStateException` to the caller of `get` or to the writer, after the other subscribers were served. Errors are collected per thread during a delivery and thrown once, by the outermost write, batch, or subscription, so no subscriber or end is skipped. Misuse doesn't become an `OnError`, which a DOM section would only log, except when an operator's own function (`map`) calls `get`: operators turn any exception of their function into one.
 - **A cell's identity is the version.** Each write stores a new cell, and a computed is current while its inputs still have the cells it was computed from. A counter could repeat when two threads write at once. A global epoch limits the check to once per node and write.
 - **Subscribers register on the root variables.** A computed has no subscription to its inputs, so there is no activation, reference count, or dispose. The roots are fixed when it is created.
 - **One delivery order.** A batch, and an unbatched write that reaches a subscribed computed, call the subscribers of all affected state in the order they subscribed. Each receives the current value if it differs from what it last received. Other unbatched writes are delivered as before.

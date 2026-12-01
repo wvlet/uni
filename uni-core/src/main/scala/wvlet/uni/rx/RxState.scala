@@ -33,8 +33,8 @@ trait RxState[+A] extends RxOps[A]:
 
 /**
   * Thrown when the function of `Rx.computed` writes state, or reads state that isn't one of its
-  * inputs. It is thrown to the caller of `get` or to the code that wrote the state, and never
-  * becomes an `OnError`.
+  * inputs. It is thrown to the caller of `get`, or to the code that wrote the state after every
+  * subscriber was served, rather than sent to subscribers as an `OnError`.
   */
 class RxStateException(message: String) extends IllegalStateException(message)
 
