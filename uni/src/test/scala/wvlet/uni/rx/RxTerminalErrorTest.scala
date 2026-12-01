@@ -582,4 +582,54 @@ class RxTerminalErrorTest extends UniTest:
     seen.result() shouldBe Seq("Success", "Failure", "completion")
   }
 
+  for (name, switch) <- switches do
+    test(s"${name}: a handler that throws on the failure does not lose the input's cleanup") {
+      val p       = Promise[Int]()
+      var cleaned = 0
+      val input   = Rx
+        .future(p.future)
+        .concat(
+          Rx.single {
+            cleaned += 1
+            0
+          }
+        )
+      RxRunner.runContinuously(switch(input, _ => Rx.exception[Int](bad))) {
+        case OnFailure(_) =>
+          throw late
+        case _ =>
+      }
+      p.success(1)
+      cleaned shouldBe 1
+    }
+
+    test(s"${name}: a nested stream that fails while it is replaced does not end it") {
+      val v     = Rx.variable(1)
+      val probe = RawProbe(
+        switch(
+          v,
+          x =>
+            if x == 1 then
+              val y = Rx.variable(0)
+              Rx.variable(0).onCancel(y.setException(bad)).zip(y).map(_ + _)
+            else
+              Rx.single(x)
+        )
+      )
+      v := 2
+      v.stop()
+      probe.seen shouldBe Seq("0", "2", "completion")
+    }
+  end for
+
+  test("materialize completes when the handler throws on the error value") {
+    val seen = Seq.newBuilder[String]
+    RxRunner.runContinuously(Rx.single(1).map[Int](_ => throw bad).materialize) { ev =>
+      seen += message(ev).takeWhile(_ != '(')
+      if seen.result().size == 1 then
+        throw late
+    }
+    seen.result() shouldBe Seq("Failure", "error late", "completion")
+  }
+
 end RxTerminalErrorTest

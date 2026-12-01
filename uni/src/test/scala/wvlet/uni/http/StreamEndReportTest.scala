@@ -52,7 +52,13 @@ class StreamEndReportTest extends UniTest:
             request: HttpRequest,
             config: HttpClientConfig,
             onResponse: HttpResponse => Unit
-        ): Rx[Array[Byte]]         = sendStreaming(request, config)
+        ): Rx[Array[Byte]] = Rx
+          .single(())
+          .flatMap { _ =>
+            onResponse(HttpResponse(HttpStatus.Ok_200))
+            sendStreaming(request, config)
+          }
+
         override def close(): Unit = ()
     val calls   = Seq.newBuilder[String]
     val handler =
@@ -61,8 +67,12 @@ class StreamEndReportTest extends UniTest:
         override def onError(e: Throwable): Unit       = calls += "error"
         override def onCompletion(): Unit              = calls += "completion"
     val client = DefaultHttpAsyncClient(HttpClientConfig(), channel)
-    runWithThrowingHandler(client.sendSSE(Request.get("http://x/").withEventHandler(handler)))
+    val stream = client.sendSSE(Request.get("http://x/").withEventHandler(handler))
+    runWithThrowingHandler(stream)
     calls.result() shouldBe Seq("event", "error")
+    // Another run of the same stream starts over
+    RxRunner.runContinuously(stream)(_ => ())
+    calls.result() shouldBe Seq("event", "error", "event", "completion")
   }
 
 end StreamEndReportTest

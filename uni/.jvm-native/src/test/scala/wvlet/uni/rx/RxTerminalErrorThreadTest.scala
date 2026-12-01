@@ -285,4 +285,24 @@ class RxTerminalErrorThreadTest extends UniTest:
     events.size shouldBe 0
   }
 
+  test("timeout: an input sequence stops when the timeout wakes its nested reader") {
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val q                          = RxBlockingQueue[Int]()
+    val calls                      = ConcurrentLinkedQueue[Int]()
+    val t                          = daemon {
+      val input = Rx
+        .fromSeq(Seq(1, 2, 3))
+        .flatMap { x =>
+          calls.add(x)
+          q
+        }
+      RxRunner.run(input.timeout(100))(_ => ())
+    }
+    waitUntilBlocked(t)
+    time.advance(100)
+    t.join(5000)
+    t.isAlive shouldBe false
+    calls.asScala.toSeq shouldBe Seq(1)
+  }
+
 end RxTerminalErrorThreadTest

@@ -245,17 +245,19 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
       onConnect: HttpResponse => Unit
   ): Rx[ServerSentEvent] =
     val handler = request.eventHandler
+    // An error does not end the stream, so its completion may follow. It was reported already
+    val failed = AtomicBoolean(false)
     // Not retried: a stream that has started cannot be replayed without sending the request again.
     // UTF-8 is used per the SSE specification.
     val chunks = channel.sendStreaming(
       request,
       config,
       response =>
+        // The stream may be run again
+        failed.set(false)
         onConnect(response)
         handler.onConnect(response)
     )
-    // An error does not end the stream, so its completion may follow. It was reported already
-    val failed = AtomicBoolean(false)
     ServerSentEventParser
       .parseStream(chunks)
       .tap(handler.onEvent)

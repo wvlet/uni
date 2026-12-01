@@ -82,7 +82,8 @@ To get there one operator at a time, step 2 adds an internal marker and changes 
   thread goes out at once. An exception of a handler that comes after the end was accepted is
   reported as unhandled, since no event can carry it.
 - Amended 2026-12-01: `timeout` cancels an `RxSource` that blocks while being subscribed, through a
-  child runner that knows the sources subscribed before the first event. `RxBlockingQueue` wakes the
+  child runner that knows the sources subscribed before the first event. `Rx.fromSeq` stops its
+  loop the same way. `RxBlockingQueue` wakes the
   cancelled reader without adding an event to the queue, which another reader could take.
 - `RxSource.cancelNext` of other sources adds an `OnError` only to wake a blocked reader, after the
   subscription was cancelled, and once per subscription. Remaining limits:

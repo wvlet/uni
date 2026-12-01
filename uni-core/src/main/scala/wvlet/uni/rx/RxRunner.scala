@@ -39,7 +39,7 @@ object RxResult:
 object RxRunner extends LogSupport:
 
   // One runner for every entry point: OnError passes, and OnCompletion or OnFailure ends a stream
-  private val runner = new RxRunner()
+  private val runner = RxRunner()
 
   /**
     * Run until the first error or the end. The effect receives each value, then the end: an error
@@ -180,7 +180,13 @@ object RxRunner extends LogSupport:
         sources = Nil
         cs
       }
-      toCancel.foreach(_.cancel)
+      toCancel.foreach { c =>
+        try
+          c.cancel
+        catch
+          case NonFatal(e) =>
+            reportUnhandled(e)
+      }
 
   end EarlySources
 
@@ -655,7 +661,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
               finally effect(OnFailure(Rx.TimeoutException(duration, unit)))
           }
         inputCancelable =
-          new RxRunner(sources).run(in) { ev =>
+          RxRunner(sources).run(in) { ev =>
             // Cancel the timeout on the first event, but continue processing
             if state.compareAndSet(0, 1) then
               timeoutCancelable.cancel
@@ -783,11 +789,15 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
         val ended                        = AtomicBoolean(false)
         def fail(e: Throwable): RxResult =
           ended.set(true)
-          val downstream = effect(OnNext(Result.Failure(e)))
-          if downstream.toContinue then
-            effect(OnCompletion)
-          else
-            downstream
+          Try(effect(OnNext(Result.Failure(e)))) match
+            case Success(r) =>
+              if r.toContinue then
+                effect(OnCompletion)
+              else
+                r
+            case Failure(e2) =>
+              // Nothing from the input is sent any more, so complete here
+              failOnly(e2, effect)
         run(in) {
           case _ if ended.get() =>
             RxResult.Stop
@@ -1125,15 +1135,17 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
               case head :: tail =>
                 if effect(OnNext(head)).toContinue then
                   loop(tail)
+        val subscription = Cancelable(() => cancelled.set(true))
+        // A timeout must be able to stop the loop before this returns
+        if early != null then
+          early.add(subscription)
         Try(inputList.eval.toList) match
           case Success(lst) =>
             loop(lst)
           case Failure(e) =>
             // A failed source ends with OnFailure
             effect(OnFailure(e))
-        Cancelable { () =>
-          cancelled.set(true)
-        }
+        subscription
       case source: RxSource[?] =>
         val cancelled = AtomicBoolean(false)
         // Set by OnCompletion, or by a downstream Stop: nothing more is read
@@ -1734,6 +1746,14 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     }
 
     /**
+      * The current nested stream is being replaced: it cannot end any more, and the input's
+      * completion waits for the next one
+      */
+    def replaceNested(): Unit = synchronized {
+      generation += 1
+    }
+
+    /**
       * True unless the nested stream `current` was replaced or dropped
       */
     def isCurrent(current: Int): Boolean = synchronized {
@@ -1798,6 +1818,10 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     @volatile
     private var ended = false
 
+    // Thrown by the downstream on the end
+    @volatile
+    private var thrownOnEnd: Throwable = null
+
     // The fields below are guarded by this. The end that waits for other threads
     private var waiting: OnEnd = null
     private var cancelled      = false
@@ -1847,8 +1871,26 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
             now
           }
           if now then
-            result = effect(ev)
+            try
+              result = effect(ev)
+            catch
+              case NonFatal(e) =>
+                thrownOnEnd = e
+                throw e
         result
+
+    /**
+      * True if the event is an exception of the downstream on the end, which a source caught and
+      * sends back. It cannot be delivered, so it is reported here
+      */
+    def isThrownOnEnd(ev: RxEvent): Boolean =
+      ev match
+        case OnError(e) if e eq thrownOnEnd =>
+          thrownOnEnd = null
+          RxRunner.reportUnhandled(e)
+          true
+        case _ =>
+          false
 
     /**
       * Drop the end that waits. A downstream Stop does not: `concat` needs the end for its cleanup
@@ -1929,6 +1971,8 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
     def emit(ev: RxEvent): RxResult = gate.emit(ev)
 
     def cancelNested(): Unit =
+      // A cancel may make the stream fail, which must not end the operator
+      tracker.replaceNested()
       val c = nested
       nested = Cancelable.empty
       c.cancel
@@ -1952,7 +1996,8 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
       val c       =
         tracker.subscribing(current) {
           run(rx) {
-            case _ if gate.isEnded =>
+            case ev if gate.isEnded =>
+              gate.isThrownOnEnd(ev)
               RxResult.Stop
             case OnCompletion =>
               if tracker.endNested(current) then
@@ -1983,7 +2028,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
       input =
         run(in) { ev =>
           if gate.isEnded || inputEnded then
-            if gate.isEnded && !ev.isInstanceOf[OnEnd] then
+            if gate.isEnded && !ev.isInstanceOf[OnEnd] && !gate.isThrownOnEnd(ev) then
               inputCancelled = true
               input.cancel
             RxResult.Stop
