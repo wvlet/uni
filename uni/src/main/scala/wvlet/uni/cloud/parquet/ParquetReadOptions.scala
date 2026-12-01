@@ -36,6 +36,11 @@ package wvlet.uni.cloud.parquet
   *   entry, while the raw `offsets` and `data` hold an empty value for such rows. For consumers
   *   that group or compare by entry and need each distinct value once. Columns a [[filter]] reads
   *   are read as usual.
+  * @param verifyChecksums
+  *   check the CRC of every page that is read and carries one, and fail with a [[ParquetException]]
+  *   that names the column when it doesn't match the page's bytes. Pages without a CRC are
+  *   accepted, and pages that are skipped are not checked. Off by default, since it costs decode
+  *   time.
   */
 case class ParquetReadOptions(
     columns: Option[Seq[String]] = None,
@@ -45,7 +50,8 @@ case class ParquetReadOptions(
     batchSize: Option[Int] = None,
     filter: Option[ParquetFilter] = None,
     int32DecimalAsLong: Boolean = false,
-    dictionaryCodesOnly: Set[String] = Set.empty
+    dictionaryCodesOnly: Set[String] = Set.empty,
+    verifyChecksums: Boolean = false
 ):
   def withColumns(names: String*): ParquetReadOptions          = copy(columns = Some(names))
   def noColumns(): ParquetReadOptions                          = copy(columns = None)
@@ -70,6 +76,9 @@ case class ParquetReadOptions(
   )
 
   def noDictionaryCodesOnly(): ParquetReadOptions = copy(dictionaryCodesOnly = Set.empty)
+
+  /** Check the CRC of every page read that carries one (see the class doc) */
+  def withVerifyChecksums(enabled: Boolean): ParquetReadOptions = copy(verifyChecksums = enabled)
 
   def withBatchSize(rows: Int): ParquetReadOptions =
     require(rows > 0, s"batch size must be positive: ${rows}")

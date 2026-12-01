@@ -565,7 +565,8 @@ class ParquetFile private[parquet] (val source: AsyncByteSource, val metadata: F
       soft,
       batchHardLimit,
       int32AsLong = asLong.contains(c.field.columnIndex),
-      dictionaryCodesOnly = codesOnly.contains(c.field.columnIndex)
+      dictionaryCodesOnly = codesOnly.contains(c.field.columnIndex),
+      verifyChecksums = options.verifyChecksums
     )
     val batchSize =
       if whole then
@@ -617,7 +618,8 @@ class ParquetFile private[parquet] (val source: AsyncByteSource, val metadata: F
           c.meta,
           inputs(p.columnIndex),
           int32AsLong = asLong.contains(p.columnIndex),
-          dictionaryCodesOnly = codesOnly.contains(p.columnIndex)
+          dictionaryCodesOnly = codesOnly.contains(p.columnIndex),
+          verifyChecksums = options.verifyChecksums
         )
         selective(p.columnIndex) = s
         s.decodedBound <= batchSoftLimit

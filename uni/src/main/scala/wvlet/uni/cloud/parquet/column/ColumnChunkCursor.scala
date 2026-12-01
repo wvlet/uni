@@ -50,7 +50,8 @@ private[parquet] final class ColumnChunkCursor(
     softLimit: Long,
     hardLimit: Long,
     int32AsLong: Boolean = false,
-    dictionaryCodesOnly: Boolean = false
+    dictionaryCodesOnly: Boolean = false,
+    verifyChecksums: Boolean = false
 ):
   private val total: Long = meta.numValues
   if total < 0 then
@@ -617,6 +618,9 @@ private[parquet] final class ColumnChunkCursor(
       val chunk     = input.bytes(pos, size)
       val pageStart = input.offset
       pos += size
+      // Index pages are not used by readers
+      if verifyChecksums && header.pageType != PageType.INDEX_PAGE then
+        PageChecksum.verify(field, header, chunk, pageStart)
       header.pageType match
         case PageType.DICTIONARY_PAGE =>
           val d = header

@@ -36,6 +36,9 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
   *   writers take, and every row group's last pages when it closes. On the JVM the default is the
   *   available processors, up to 8; Scala.js and Scala Native write on one thread. 1 writes on the
   *   calling thread only. The output is the same for every setting.
+  * @param writeChecksums
+  *   store a CRC of each page's bytes in its header, so readers can detect damaged pages (see
+  *   [[ParquetReadOptions.verifyChecksums]])
   */
 case class ParquetWriteOptions(
     compression: CompressionCodec = CompressionCodec.SNAPPY,
@@ -48,7 +51,8 @@ case class ParquetWriteOptions(
     decimalScale: Int = 18,
     decimalColumns: Map[String, (Int, Int)] = Map.empty,
     keyValueMetadata: Map[String, String] = Map.empty,
-    parallelism: Int = WriteParallelism.default
+    parallelism: Int = WriteParallelism.default,
+    writeChecksums: Boolean = true
 ):
   def withCompression(codec: CompressionCodec): ParquetWriteOptions = copy(compression = codec)
   def noCompression(): ParquetWriteOptions = copy(compression = CompressionCodec.UNCOMPRESSED)
@@ -105,6 +109,9 @@ case class ParquetWriteOptions(
   def withParallelism(threads: Int): ParquetWriteOptions =
     require(threads >= 1, s"parallelism must be at least 1: ${threads}")
     copy(parallelism = threads)
+
+  /** Sets whether each page header stores a CRC of the page's bytes */
+  def withWriteChecksums(enabled: Boolean): ParquetWriteOptions = copy(writeChecksums = enabled)
 
 end ParquetWriteOptions
 
