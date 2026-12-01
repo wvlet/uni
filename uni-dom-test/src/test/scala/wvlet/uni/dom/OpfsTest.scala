@@ -203,8 +203,9 @@ object OpfsCases extends OpfsCaseList:
           withFailingWrites(failure(Opfs.writeString(s"${d}/${name}", "new")))
         }
       for
-        (locked, tries) <- failed("a", "NoModificationAllowedError")
+        // First, as the second one takes long enough for the browser to unlock both files
         (other, once)   <- failed("b", "InvalidStateError")
+        (locked, tries) <- failed("a", "NoModificationAllowedError")
       yield
         // The write's error is the one reported
         Seq(locked, other).foreach { e =>
