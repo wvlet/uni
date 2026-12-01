@@ -232,6 +232,7 @@ const moduleGroups = [
     items: [
       { text: 'IO', link: '/core/io' },
       { text: 'FileSystem', link: '/core/filesystem' },
+      { text: 'Compression', link: '/core/compression' },
       { text: 'Canvas (Off-Heap Memory)', link: '/core/canvas' }
     ]
   },

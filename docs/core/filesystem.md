@@ -274,46 +274,9 @@ val exists: Future[Boolean] = IO.existsAsync("file.txt")
 `IOPath` and `FileInfo` are the underlying types — import them when you need
 explicit type annotations.
 
-## Gzip Compression
+## Compression
 
-Cross-platform gzip utilities for compressing and decompressing data.
-
-```scala
-import wvlet.uni.io.{IO, Gzip}
-
-// In-memory compression
-val data = "hello world".getBytes("UTF-8")
-val compressed = Gzip.compress(data)
-val decompressed = Gzip.decompress(compressed)
-
-// File-based compression (streaming)
-Gzip.compressFile("large.txt", "large.txt.gz")
-Gzip.decompressFile("large.txt.gz", "large.txt")
-```
-
-## Zstandard Compression
-
-`Zstd` compresses in pure Scala on every platform, including browsers (byte arrays only there).
-
-```scala
-import wvlet.uni.io.Zstd
-
-// In-memory compression, with an optional level from 1 (fastest) to 22 (default: 3)
-val zstdData = Zstd.compress(data, level = 9)
-val restored = Zstd.decompress(zstdData)
-
-// Set the largest decompressed size to accept (default: 256 MiB)
-val limited = Zstd.decompress(zstdData, maxSize = 64 * 1024 * 1024)
-
-// Files readable and writable with the zstd command. Whole files are held in memory
-Zstd.compressFile("data.json", "data.json.zst")
-Zstd.decompressFile("data.json.zst", "data.json")
-```
-
-Levels 10 to 22 are accepted and compress as level 9. Decompression reads all frames of the input
-and verifies their checksums; `compress` writes no checksum. Data over `maxSize` fails with
-`ZstdSizeLimitException`. Malformed data and frames that need a dictionary fail with its parent
-`ZstdException`, an `IOException`.
+`Gzip` and `Zstd` compress byte arrays and files. See [Compression](./compression).
 
 ## Cross-Platform Support
 
@@ -324,9 +287,6 @@ and verifies their checksums; `compress` writes no checksum. Data over `maxSize`
 | Directory operations | Yes | Yes | No | Yes |
 | File metadata | Yes | Yes | No | Yes |
 | Temporary files | Yes | Yes | No | Yes |
-| Gzip | Yes | Yes | No | Yes |
-| Zstd (byte arrays) | Yes | Yes | Yes | Yes |
-| Zstd (files) | Yes | Yes | No | Yes |
 
 Sync operations throw `UnsupportedOperationException` in browser environments. Use async operations for cross-platform code that needs to run in browsers.
 

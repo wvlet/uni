@@ -37,6 +37,7 @@ available unless a row says otherwise.
 |------|-------------|
 | [IO](./core/io) | One entry point for file operations and subprocesses |
 | [FileSystem](./core/filesystem) | Cross-platform file I/O with `IOPath` |
+| [Compression](./core/compression) | Zstandard and gzip for bytes and files, and the codecs of each data format |
 | [Canvas (Off-Heap Memory)](./core/canvas) | Memory buffers larger than 2 GB, addressed by `Long` offsets |
 
 ## Cloud Data

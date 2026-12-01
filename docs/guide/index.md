@@ -113,6 +113,7 @@ own. The groups match the cards on the [home page](/); [All Modules](/modules) l
 | [JSON](/core/json) and [MessagePack](/core/msgpack) | Pure-Scala parsers, value trees, and a JSON query DSL |
 | [YAML](/text/yaml), [Markdown](/text/markdown), [CSV](/text/csv), and [Cron](/text/cron) | Text formats, with Weaver decoding for YAML and CSV |
 | [IO](/core/io) and [FileSystem](/core/filesystem) | Cross-platform file I/O with `IOPath`, and subprocesses |
+| [Compression](/core/compression) | Zstandard and gzip for bytes and files |
 | [Canvas](/core/canvas) | Off-heap memory buffers larger than 2 GB |
 
 #### Rx & Control Flow
