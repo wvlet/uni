@@ -15,7 +15,17 @@ package wvlet.uni.dom
 
 import org.scalajs.dom
 import org.scalajs.dom.{MutationObserver, MutationObserverInit}
-import wvlet.uni.rx.{Cancelable, OnError, OnNext, Rx, RxOps, RxRunner, RxVar}
+import wvlet.uni.rx.{
+  Cancelable,
+  OnCompletion,
+  OnError,
+  OnFailure,
+  OnNext,
+  Rx,
+  RxOps,
+  RxRunner,
+  RxVar
+}
 import wvlet.uni.log.LogSupport
 
 import scala.scalajs.js
@@ -239,7 +249,9 @@ object DomRenderer extends LogSupport:
           update(values.asInstanceOf[Seq[Any]])
         case OnError(e) =>
           warn(s"Error while rendering a keyed list: ${e.getMessage}", e)
-        case _ =>
+        case OnFailure(e) =>
+          warn(s"Error while rendering a keyed list: ${e.getMessage}", e)
+        case OnCompletion =>
       }
     Cancelable { () =>
       cancelled = true
@@ -337,8 +349,13 @@ object DomRenderer extends LogSupport:
           // An enclosing section or keyed item that re-renders on the same update can cancel this
           // one and remove its markers before the update reaches it. An RxVar skips a cancelled
           // subscriber, but other sources may not
-          var cancelled = false
-          val c2        =
+          var cancelled                = false
+          def fail(e: Throwable): Unit =
+            node.clearMountSection(start, end)
+            c1.cancel
+            warn(s"Error while rendering ${rx}: ${e.getMessage}", e)
+            c1 = Cancelable.empty
+          val c2 =
             RxRunner.runContinuously(rx) {
               case _ if cancelled =>
               case OnNext(value)  =>
@@ -348,12 +365,12 @@ object DomRenderer extends LogSupport:
                 c1 = traverse(value, Some(start), ctx)
                 ctx.onFinish()
               case OnError(e) =>
-                node.clearMountSection(start, end)
-                c1.cancel
-                warn(s"Error while rendering ${rx}: ${e.getMessage}", e)
-                c1 = Cancelable.empty
-              case _ =>
-              // OnCompletion (e.g., after Rx.const) keeps the last rendered value
+                fail(e)
+              case OnFailure(e) =>
+                // The stream ended, so nothing replaces what it rendered last
+                fail(e)
+              case OnCompletion =>
+              // It (e.g., after Rx.const) keeps the last rendered value
             }
           // c1 is replaced on each update, so read it at cancel time
           Cancelable { () =>
@@ -548,18 +565,23 @@ object DomRenderer extends LogSupport:
         case Some(x) =>
           traverse(x)
         case rx: RxOps[?] =>
-          var c1 = Cancelable.empty
+          var c1                       = Cancelable.empty
+          def fail(e: Throwable): Unit =
+            c1.cancel
+            warn(s"Error while rendering ${rx}: ${e.getMessage}", e)
+            c1 = Cancelable.empty
           val c2 =
             RxRunner.runContinuously(rx) {
               case OnNext(value) =>
                 c1.cancel
                 c1 = traverse(value)
               case OnError(e) =>
-                c1.cancel
-                warn(s"Error while rendering ${rx}: ${e.getMessage}", e)
-                c1 = Cancelable.empty
-              case _ =>
-              // OnCompletion (e.g., after Rx.const) keeps the last attribute value
+                fail(e)
+              case OnFailure(e) =>
+                // The stream ended, so nothing replaces what it rendered last
+                fail(e)
+              case OnCompletion =>
+              // It (e.g., after Rx.const) keeps the last attribute value
             }
           // c1 is replaced on each update, so read it at cancel time
           Cancelable { () =>

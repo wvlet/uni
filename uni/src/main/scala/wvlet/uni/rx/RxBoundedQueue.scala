@@ -149,7 +149,8 @@ object RxBoundedQueue:
       case Failure(_: QueueCompleted) =>
         OnCompletion
       case Failure(e) =>
-        OnError(e)
+        // A failed queue has ended. After an OnError, its reader would read the failure again
+        OnFailure(e)
     }
 
     // Cancelling the take already unregisters the waiter; adding an error would complete the queue
