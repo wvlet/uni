@@ -113,13 +113,21 @@ class StorageVar[A] private (
     }
 
   override def update(updater: A => A, force: Boolean = false): Unit =
-    super.update(updater, force)
-    backend.write(key, codec.encode(get))
+    val before = get
+    var done   = false
+    try
+      super.update(updater, force)
+      done = true
+    finally
+      // A subscribed Rx.computed that misuses state throws here after the value was set
+      if done || before != get then
+        backend.write(key, codec.encode(get))
 
   /**
     * Remove the key from storage and reset to default value.
     */
   def clear(): Unit =
+    checkWrite()
     backend.remove(key)
     super.update(_ => default, force = true)
 

@@ -15,6 +15,7 @@ package wvlet.uni.util.settings
 
 import wvlet.uni.io.{FileSystem, IOPath}
 import wvlet.uni.json.JSON.{JSONObject, JSONString, JSONValue}
+import wvlet.uni.rx.{Rx, RxStateException}
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
@@ -52,6 +53,29 @@ class SettingStoreTest extends UniTest:
     settings.update(_.copy(theme = "dark"))
     settings := AppSettings(theme = "dark")
     writes shouldBe 1
+  }
+
+  test("save the value when a subscribed computed misuses state, and refuse a clear inside one") {
+    val backend  = InMemoryStoreBackend()
+    val settings = memoryConfig(backend).load()
+    val other    = Rx.variable(1)
+    Rx.computed(settings) { s =>
+        if s.theme == "dark" then
+          other.get
+        else
+          0
+      }
+      .subscribe(_ => ())
+    intercept[RxStateException](settings.update(_.copy(theme = "dark")))
+    memoryConfig(backend).load().get.theme shouldBe "dark"
+
+    val clearing =
+      Rx.computed(other) { _ =>
+        settings.clear()
+        0
+      }
+    intercept[RxStateException](clearing.get)
+    memoryConfig(backend).load().get.theme shouldBe "dark"
   }
 
   test("notify subscribers on change") {

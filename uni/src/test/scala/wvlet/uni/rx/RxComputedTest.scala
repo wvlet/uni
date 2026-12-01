@@ -158,6 +158,65 @@ class RxComputedTest extends UniTest:
     b := 2
   }
 
+  test("misuse reaches the writer through a nested subscription") {
+    val a   = Rx.variable(1)
+    val b   = Rx.variable(1)
+    val bad =
+      Rx.computed(a)(x =>
+        if x == 2 then
+          b.get
+        else
+          x
+      )
+    val out = record(a.flatMap(_ => bad))
+    intercept[RxStateException](a := 2)
+    a := 3
+    out.toList shouldBe List(1, 3)
+  }
+
+  test("misuse doesn't keep the ends of other state from arriving") {
+    for batched <- Seq(true, false) do
+      val a   = Rx.variable(1)
+      val b   = Rx.variable(1)
+      val z   = Rx.variable(1)
+      val bad = record(
+        Rx.computed(a)(x =>
+          if x == 2 then
+            b.get
+          else
+            x
+        )
+      )
+      val o2 = record(Rx.computed(a)(_ * 10))
+      val o3 = record(z)
+      if batched then
+        intercept[RxStateException] {
+          Rx.batch {
+            a := 2
+            a.stop()
+            z.stop()
+          }
+        }
+      else
+        intercept[RxStateException](a := 2)
+        intercept[RxStateException](a.stop())
+        z.stop()
+      bad.toList shouldBe List(1, "done")
+      o2.toList shouldBe List(10, 20, "done")
+      o3.toList shouldBe List(1, "done")
+  }
+
+  test("an input's lasting error is emitted once") {
+    val a   = Rx.variable(0)
+    val b   = Rx.variable(0)
+    val out = record(Rx.computed(Rx.computed(a)(100 / _), b)(_ + _))
+    b := 1
+    b := 2
+    out.size shouldBe 1
+    a := 100
+    out.last shouldBe 3
+  }
+
   test("an exception in a batch keeps the writes") {
     val a   = Rx.variable(1)
     val out = record(a)

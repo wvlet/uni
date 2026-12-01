@@ -88,14 +88,16 @@ final class RxComputed[+A] private[rx] (inputs: Seq[RxState[?]], f: Seq[Any] => 
     // Register first: a write from here on is seen either by the first delivery or by its writer
     node.roots.foreach(_.addComputed(s))
     try
-      s.deliver()
-      node
-        .roots
-        .foreach { r =>
-          val t = r.terminal
-          if t != null then
-            s.end(r, t)
-        }
+      delivering {
+        s.deliver()
+        node
+          .roots
+          .foreach { r =>
+            val t = r.terminal
+            if t != null then
+              s.end(r, t)
+          }
+      }
     catch
       case e: Throwable =>
         s.cancel()
@@ -112,7 +114,8 @@ private[rx] object RxState:
     */
   final class Cell(val value: Any, val error: Throwable = null):
     def sameOutcome(other: Cell): Boolean =
-      error == null && other.error == null && value == other.value
+      // A computed passes on the error of its input as the same instance
+      (error eq other.error) && value == other.value
 
     def event: RxEvent =
       if error == null then
@@ -166,6 +169,8 @@ private[rx] object RxState:
       try
         effect(e)
       catch
+        case e: RxStateException =>
+          report(e)
         case NonFatal(e) =>
           // A subscriber's handler threw: report it to that subscriber as an error. If it throws
           // again, log it, so the other subscribers still receive the event
@@ -200,12 +205,17 @@ private[rx] object RxState:
       // Read before the value: the end follows every value written before it
       val end = terminalRef.get()
       if !cancelled then
-        val cell = source.current
-        val last = lastCell
-        if cell ne last then
-          lastCell = cell
-          if last == null || !cell.sameOutcome(last) then
-            send(cell.event)
+        try
+          val cell = source.current
+          val last = lastCell
+          if cell ne last then
+            lastCell = cell
+            if last == null || !cell.sameOutcome(last) then
+              send(cell.event)
+        catch
+          // Misuse, or a throwing `equals`. Go on, as an end or another thread's request may follow
+          case NonFatal(e) =>
+            report(e)
       if end != null && !cancelled then
         cancel()
         send(end)
@@ -290,6 +300,9 @@ private[rx] object RxState:
   private class Context:
     var computing: ComputedNode = null
     var inBatch: Boolean        = false
+    // The depth of nested deliveries, and the first error to throw when the outermost one ends
+    var deliveries: Int   = 0
+    var failed: Throwable = null
     // Variables written in the batch, and whether a write was forced
     val written = mutable.LinkedHashMap.empty[RootNode, Boolean]
     val ended   = mutable.ListBuffer.empty[(RootNode, RxEvent)]
@@ -298,6 +311,22 @@ private[rx] object RxState:
   private val context: ThreadLocal[Context] =
     new ThreadLocal[Context]:
       override def initialValue(): Context = Context()
+
+  /** Throw `e` to the caller of the outermost delivery, once every subscriber was served */
+  private def report(e: Throwable): Unit =
+    val ctx = context.get()
+    if ctx.failed == null then
+      ctx.failed = e
+
+  def delivering(body: => Unit): Unit =
+    val ctx = context.get()
+    ctx.deliveries += 1
+    try body
+    finally ctx.deliveries -= 1
+    if ctx.deliveries == 0 && ctx.failed != null then
+      val e = ctx.failed
+      ctx.failed = null
+      throw e
 
   def checkRead(n: Node): Unit =
     val c = context.get().computing
@@ -344,8 +373,10 @@ private[rx] object RxState:
       ctx.written.clear()
       ctx.ended.clear()
       try
-        try flush(written)
-        finally ended.foreach((n, e) => n.propagateEnd(e))
+        delivering {
+          flush(written)
+          ended.foreach((n, e) => n.propagateEnd(e))
+        }
       catch
         case e: Throwable if result.isLeft =>
           result.left.foreach(_.addSuppressed(e))
@@ -366,19 +397,11 @@ private[rx] object RxState:
       .flatMap((n, _) => n.computedSubscribers)
       .distinct
       .map(s => s -> (() => s.deliver()))
-    var misuse: RxStateException = null
     (own ++ computed)
       .sortBy(_._1.id)
       .foreach { (s, deliver) =>
         if !s.cancelled then
-          try
-            deliver()
-          catch
-            case e: RxStateException =>
-              if misuse == null then
-                misuse = e
+          deliver()
       }
-    if misuse != null then
-      throw misuse
 
 end RxState

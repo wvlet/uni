@@ -95,10 +95,12 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
       cell = c
       RxState.written()
       if !RxState.deferWrite(node, force) then
-        if node.computedSubscribers.isEmpty then
-          propagateEvent(c.event, c)
-        else
-          RxState.flush(Seq(node -> force))
+        RxState.delivering {
+          if node.computedSubscribers.isEmpty then
+            propagateEvent(c.event, c)
+          else
+            RxState.flush(Seq(node -> force))
+        }
 
   /**
     * Stop updating this variable and send an `OnCompletion` event to the downstream subscribers.
@@ -107,10 +109,13 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
     */
   override def stop(): Unit = end(OnCompletion)
 
+  /** Throws when called in the function of `Rx.computed`, which must not write state */
+  private[uni] def checkWrite(): Unit = RxState.checkWrite()
+
   private def end(e: RxEvent): Unit =
     RxState.checkWrite()
     if !RxState.deferEnd(node, e) then
-      node.propagateEnd(e)
+      RxState.delivering(node.propagateEnd(e))
 
   private def propagateEvent(e: RxEvent, c: RxState.Cell): Unit =
     // Wrap with a synchrnoized block to avoid concurrent modification of subscribers

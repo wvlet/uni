@@ -82,6 +82,36 @@ class RxComputedThreadTest extends UniTest:
     d.get shouldBe 9000
   }
 
+  test("misuse on one thread doesn't drop another thread's delivery") {
+    for _ <- 0 until 500 do
+      val a   = Rx.variable(0)
+      val b   = Rx.variable(0)
+      val bad =
+        Rx.computed(a, b)((x, y) =>
+          if x == 1 && y == 0 then
+            Rx.variable(0).get
+          else
+            x + y
+        )
+      @volatile
+      var last = -1
+      bad.runContinuously(last = _)
+      race(
+        () =>
+          try
+            a := 1
+          catch
+            case _: RxStateException =>
+        ,
+        () =>
+          try
+            b := 5
+          catch
+            case _: RxStateException =>
+      )
+      last shouldBe 6
+  }
+
   test("a subscriber that joins during a write ends on the last value") {
     for i <- 0 until 500 do
       val a = Rx.variable(0)
