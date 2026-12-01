@@ -234,7 +234,7 @@ jobs:
       - name: Arrow IPC check with pyarrow
         run: |
           ./sbt "uniJVM/Test/runMain wvlet.uni.cloud.arrow.WriteArrowSamples target/arrow-samples"
-          uv run --no-project --with pyarrow==26.0.1 --with pandas python uni/src/test/resources/arrow/check_with_pyarrow.py target/arrow-samples
+          uv run --no-project --with pyarrow==26.0.1 --with pandas==3.1.2 python uni/src/test/resources/arrow/check_with_pyarrow.py target/arrow-samples
       - name: Parquet check with DuckDB
         run: uv run --no-project --with duckdb-cli==2.0.1 uni/scripts/check-writer-with-duckdb.sh
       # Reads the samples the DuckDB step wrote
