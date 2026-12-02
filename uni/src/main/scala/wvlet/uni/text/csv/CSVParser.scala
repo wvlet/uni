@@ -226,11 +226,11 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   private def isTerminator(c: Int): Boolean = c == delimiter || c == '\n' || c == '\r' || c == -1
 
   private def readUnquotedField(): Int =
-    val checkQuote = style == CSVEscapeStyle.Quoted
+    val checkQuote = style == CSVEscapeStyle.Quoted && !lenient
     fieldHadContent = false
     var c = peek
     while !isTerminator(c) do
-      if checkQuote && c == quote && !lenient then
+      if checkQuote && c == quote then
         error(
           s"A quote (${quote}) inside an unquoted field. Quote the whole field and double the quotes inside it, or use withLenient to read it as text"
         )

@@ -55,7 +55,7 @@ Lane: Standard. It adds a public option on `CSVFormat` that changes parse result
     - they never throw
     - they agree with strict mode whenever strict mode parses the input
     - written records read back the same
-- Docs: `docs/text/csv.md` gets a table row and a paragraph under Errors, and the CSV ADR (`adr/2026-11-23-csv-tsv.md`) gets a decision bullet.
+- Docs: `docs/text/csv.md` gets a table row and a paragraph under Errors. The reasons go in the PR description; the merged CSV ADR stays as it is.
 
 ## Alternatives and Why Not?
 
