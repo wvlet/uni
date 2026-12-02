@@ -1,7 +1,18 @@
-# Build and platforms
+# Build and compiler
 
-This page owns how Uni's modules are laid out across the JVM, Scala.js, and Scala Native, and the settings a new module needs. Which dependencies a module may take is recorded in [the minimal-dependencies ADR](../adr/2026-12-01-minimal-dependencies.md).
+This page owns how Uni's modules are laid out, the settings a new module needs, and the Scala 3 compiler traps that only show in some builds. Which dependencies a module may take is recorded in [the minimal-dependencies ADR](../adr/2026-12-01-minimal-dependencies.md). Platform-specific traps are in [Platforms](platforms.md).
+
+## Modules
 
 - Platform `<Area>Compat` objects only provide values (`val` or `def`) that shared code reads. Never have a Compat object's class initialization write into a shared object: the Scala.js linker may drop the code that triggers it, or reorder the init cycle.
 - A new cross-built module with a published JVM artifact adds `minimizeJavadoc` to its `.jsSettings` and `.nativeSettings`, to stay within Maven Central's size limit per organization. A JS-only or Native-only module keeps its full Scaladoc.
 - Code in `wvlet.uni.ui` adds no `@JSExportTopLevel`, so applications that don't use the components link none of them.
+
+## Compiler traps
+
+- Scala compiles `VarHandle.get(arr, i)` with an `Object` result, so every load boxes, even with `.asInstanceOf[Long]`. Keep `VarHandle` access in a small Java class with exact signatures, as `uni/.jvm/src/main/java/wvlet/uni/io/codec/Word8.java` does.
+- An `inline def` must not call that Java `Word8` directly: the backend crashes with "Unknown name while collecting nested classes: ...Word8$". Call it from a plain `def`; C2 inlines it anyway.
+- An `inline def` must not construct a case class (or call a companion `apply`) from another package: it compiles, then fails at run time with `NoClassDefFoundError` naming the package. Route the call through a plain `def`.
+- After editing a macro, clean the project that uses it: incremental compilation keeps the old expansion in its callers.
+- In a macro, splicing a tree into a quote re-owns lambdas inside it and crashes LambdaLift (`Dependencies$NoPath`); build the call with reflection (`Ref(module).select(method).appliedToArgs(...)`). `x.isInstanceOf[T]` on an abstract `quotes.reflect` type is always true; match with its extractor.
+- Moving sources between modules can crash scalac only in a full compile, which incremental builds and sbt 2's disk cache hide. Verify a move from a fresh clone with an empty cache: `./sbt 'set Global / localCacheDirectory := file("<new dir>")' "<project>/compile"`. `scalafmtAll` skips `build.sbt`; also run `scalafmtSbtCheck`.

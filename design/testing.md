@@ -1,0 +1,53 @@
+# Testing
+
+This page owns what belongs in uni-test, how to run the integration tests that need a server, and how to tell a CI flake from a real failure. Writing tests is covered in [`.github/instructions/unitest.instructions.md`](../.github/instructions/unitest.instructions.md); the Lean specs in [`spec/lean/README.md`](../spec/lean/README.md).
+
+## What goes in uni-test
+
+- A utility joins uni-test only when Uni's own tests use it. Query oracles (TLP, NoREC, optimizer ablation) live in Wvlet.
+
+## Running tests
+
+- sbt 2 can replay test results from its disk cache: a full run that reports `cached N` equal to the total ran nothing. After changing shared code, run the affected suites with `testOnly` and check that `cached` is 0.
+- In a full `projectJVM/test` run, `MiniReplTest` can fail with `NoClassDefFoundError` for a Scala library class and stop the run. Run it alone to confirm, then run the remaining projects separately.
+
+## Object store integration tests
+
+Each suite runs only when its environment variables are set; CI's JVM job starts the servers with pinned, checksum-verified downloads (`.github/workflows/test.yml`).
+
+| Store | Server | Variables |
+| --- | --- | --- |
+| S3 | Versity S3 Gateway (`versitygw ... posix <dir>`, a subdirectory per bucket; it verifies SigV4) | `UNI_S3_TEST_ENDPOINT`, `_ACCESS_KEY`, `_SECRET_KEY`, `_BUCKET` |
+| GCS | fake-gcs-server (`-scheme http -backend memory`; checks no credentials) | `UNI_GCS_TEST_ENDPOINT`, `UNI_GCS_TEST_BUCKET` |
+| Azure | Azurite (checks Shared Key and SAS; OAuth needs HTTPS, so Entra ID is unit-tested only) | `UNI_AZURE_TEST_CONNECTION_STRING=UseDevelopmentStorage=true`, `UNI_AZURE_TEST_CONTAINER` (default `uni-test`) |
+
+- MinIO no longer publishes binaries or official images; use versitygw for S3.
+- Azurite runs without Docker: install the pinned `azurite` npm package with `--ignore-scripts` and run `node node_modules/azurite/dist/src/blob/main.js --blobHost 127.0.0.1 --blobPort 10000 --location <dir>`.
+- Uni's HTTP client retries 499 by default, and GCS answers 499 for a cancelled upload: send a request whose expected answer is retryable through `noRetry`.
+
+## Browser tests
+
+- `RxElement.onMount` runs from a MutationObserver after insertion. Wait before interacting with anything that `onMount` sets.
+- Wait for the event the code depends on, such as `waitFrame()` for frame operators, never a fixed delay: CI runners can take over 100 ms to draw a frame.
+- Tests load no app CSS such as `gallery.css`, so geometry that depends on it differs from the real page.
+- Headless Chromium uses overlay scrollbars, so a scrollbar strip that users see is invisible there. Assert computed styles (`scrollbar-width`) instead of headless geometry, and check scroll layouts with real scrollbars (launch with `ignoreDefaultArgs: ['--hide-scrollbars']`).
+- To check ui-gallery docs embeds, run `./sbt exampleUiGallery/galleryDocs` before `pnpm docs:build` (otherwise the build fails on a dead `/gallery/index` link), and restart `pnpm docs:preview` after a rebuild (the old server answers 404 for new asset hashes).
+
+## The HTTP reader mutants
+
+- `spec/lean/mutants/mutate_http_reader.py` plants bugs into `SocketHttpProtocol.scala` by exact text, and CI doesn't run it. After editing the HTTP reader, check that every mutant's `old` text still occurs exactly once, retarget broken ones in the same PR, and run `python3 -I spec/lean/mutants/mutate_http_reader.py` (every mutant should be killed). With `--fuzz` it scores `HttpReaderFuzzTest`, whose expected baseline is 8 of 18.
+
+## Flakes and real failures
+
+Rerun the failed job (`gh run rerun <id> --failed`) only when the log matches an infrastructure flake:
+
+- HTTP 429 from repo1.maven.org while sbt or a plugin downloads; `Unresolved dependencies` for Uni's own sbt plugins at startup.
+- `sbt server did not start within 300 seconds` in a scripted test job; `hashFiles(...) failed` in the setup-sbt cache step.
+- `RunTerminatedException` in a Scala.js job after the tests passed, when Playwright's browser died or the page navigated.
+- Drag-autoscroll tests (`CollectionTest`, `BehaviorTest`) on slow runners; a fresh push is a more reliable retry than a rerun. `UUIDv7Test`'s 50 ms window.
+
+Investigate instead of rerunning:
+
+- A scripted test whose log contains `Cause of test exception`: the first `[error]` lines are sbt launcher warnings.
+- `SocketServerStabilityTest` thread counts and `OpfsTest` writes: their flakiness was fixed, so a failure is a real leak or race.
+- `gh pr checks --required` lists nothing on this repository; watch all checks and the PR's `mergeStateStatus`.

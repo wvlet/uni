@@ -6,7 +6,12 @@ Add a page when an area first needs one, and give it a row here.
 
 | Reference | Owns |
 | --- | --- |
-| [Build and platforms](build.md) | Platform `Compat` objects, settings a new module needs, what the Scala.js linker must be able to drop |
-| [Rx](rx.md) | The shape of Rx's public API |
-| [uni-ui](ui.md) | CSS classes, tokens, and attributes as public API |
-| [Testing](test.md) | What belongs in uni-test |
+| [Build and compiler](build.md) | Module settings, Compat objects, Scala 3 compiler traps |
+| [Platforms](platforms.md) | Shared code that fails only on Scala.js or Scala Native, and the CI jobs that catch it |
+| [Testing](testing.md) | What belongs in uni-test, object-store test servers, browser-test traps, flakes vs real failures |
+| [Releasing](releasing.md) | Release channels and how publishing workflows are scoped |
+| [Performance](performance.md) | How to measure a change, and costs that profiles hide |
+| [Rx](rx.md) | Rx API shape, delivery model, and concurrency tests |
+| [uni-ui](ui.md) | CSS classes, tokens, and attributes as public API; combining Rx inputs |
+| [Data formats](data-formats.md) | Rules shared by readers and writers, and how fixtures are made |
+| [Agent docs](agent-docs.md) | `for-ai-agents.md`, the `uni` skill, and their snippet checks |

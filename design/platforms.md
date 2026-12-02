@@ -1,0 +1,25 @@
+# Platforms: Scala.js and Scala Native
+
+This page owns the traps of shared code that compiles everywhere but fails on one platform, and the CI jobs that catch them. Module layout is in [Build and compiler](build.md).
+
+## Scala.js
+
+- Numbers are JS numbers: `(0: Any) match { case f: Float => }` matches an `Int`, and an integral `Double` matches `case i: Int`. When a value is stored as `Any`, branch on a type you already know (a Parquet `PhysicalType`, a schema, a Weaver), not on its runtime class.
+- scalajs-java-time has no `LocalTime.parse`. Shared code that calls it fails at link time, in unrelated suites. Use `PrimitiveWeaver.parseLocalTime`, and run a Scala.js `testOnly` before using any other `java.time` parse method in shared code.
+- `System.arraycopy` on `Array[Byte]` allocates a typed-array view per call. In per-value hot paths, copy runs of up to 32 bytes with a loop, or read the buffer in place.
+- Cold code has the smallest stack: a recursive decoder that passes warm can overflow on its first call. Test a depth limit with one first call in a fresh process on every platform. A limit on depth alone does not bound offset-based formats whose children share bytes; also charge a byte budget.
+
+## Scala Native
+
+- The C shims under `uni/.native/src/main/resources/scala-native/` compile as strict C99 on Linux, so POSIX extras that need a feature macro (`clock_gettime`, `CLOCK_MONOTONIC`) are undeclared. macOS accepts them. Keep clocks in Scala; check with `clang -std=c99 -Werror=implicit-function-declaration -fsyntax-only <file>`.
+- javalib has no `SecureRandom`, so `UUID.randomUUID()` in shared code fails the Native link only. Use `scala.util.Random` for names that need not be cryptographic.
+- `java.time` and `java.util.Formatter` are far slower than on the JVM. In hot paths, format dates directly; profile Native with macOS `sample <pid>`, since JVM profiles don't show this.
+- A `Ptr[Long]` load assumes 8-byte alignment. For an unaligned word read, load the two aligned words and shift them together with `runtime.Intrinsics`, as Native `Word8` does.
+- On Windows, Scala Native quotes an argument containing `"` as `\"`, which `cmd.exe` rejects. Pass a command line through an environment variable that `cmd /C %VAR%` expands, as `AwsProfiles` does for `credential_process`.
+- `IOPath.isWindows` and `IOPath.separator` are set by the platform `FileSystem` on its first use. Code that branches on them must touch `FileSystem` first (`ParquetDataset.isWindows` does).
+- Tests that throw from several threads at once use exceptions without stack traces: a 0xc0000374 crash on Windows Native was traced to concurrent stack-trace symbol lookup (suspected, not proven).
+
+## CI jobs
+
+- PRs run the Windows Native job only when `.native` sources, C files, or `test.yml` change (the `native` filter in `.github/workflows/test.yml`). For shared code that shells out, handles paths, or does anything Windows-specific, dispatch it on the branch: `gh workflow run test.yml --ref <branch>`.
+- The Native test binary is a slow debug build, and the JVM job already runs shared checks in full. Trim them on Native with `isScalaNative` (fewer samples, or skip) rather than splitting the Native job, since every split job would compile `uni` again.

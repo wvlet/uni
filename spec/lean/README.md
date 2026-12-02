@@ -89,6 +89,10 @@ reuse.
 - When a theorem no longer holds, the rule it states changed: update the docs page that states it as well.
 - Write encoders as if-chains with one proof step per branch: a `first | ...` that tries the wrong
   lemma can hit maximum recursion unfolding `be k n`, which `first` doesn't catch.
+- Refactor overlapping list-literal matches (`'\r' :: '\n' :: r | _ :: _ :: _ | _`) into an `if`-based helper, as `crlf` in `HttpReader.lean` is, so one lemma covers it.
+- `simp` rewrites `decide (x ≠ c)` into `!decide (x = c)`, after which hypotheses stop matching; use `unfold`, `rw`, or `exact` near such predicates.
+- Pass fuel arguments explicitly in recursive lemmas: `_` isn't inferred before `simp`'s side goals run.
+- `lake build --wfail` fails on unused `simp` arguments and deprecated names.
 - The Rx models leave out concurrency. Only the live-var models (`RxLive.lean`,
   `RxLiveFanIn.lean`) model cancellation. `RxRunner` has one semantics: the R3 cases check it
   through `runContinuously` and through `run`, whose sink ends at the first error or end. The
