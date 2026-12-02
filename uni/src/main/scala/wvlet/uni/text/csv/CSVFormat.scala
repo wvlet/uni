@@ -49,7 +49,8 @@ enum CSVEscapeStyle:
   *   CSV.write(Seq(Person("Alice", 30)))                      // "name,age\nAlice,30\n"
   * }}}
   *
-  * Parse errors throw [[wvlet.uni.text.parser.TextParseException]] with the line and column.
+  * Parse errors throw [[wvlet.uni.text.parser.TextParseException]] with the line and column. Use
+  * [[withLenient]] to read malformed quotes as text instead.
   *
   * @param delimiter
   *   the field separator
@@ -68,6 +69,11 @@ enum CSVEscapeStyle:
   * @param raggedRows
   *   accept rows whose field count differs from the first row. Missing fields are treated as null
   *   and extra fields are ignored.
+  * @param lenient
+  *   read malformed quoting as text instead of failing, as DuckDB does. A quote inside an unquoted
+  *   field is kept. A quoted field that has text after its closing quote, or no closing quote, is
+  *   read again from its opening quote as unquoted text. With backslash escapes, a backslash at the
+  *   end of input is kept. Well-formed input reads the same as without it.
   * @param formulaEscape
   *   prefix written fields that start with `=`, `+`, `-`, `@`, a tab, or a carriage return with
   *   `'`, so spreadsheets don't run them as formulas. Numbers like `-5` are left as they are.
@@ -80,6 +86,7 @@ class CSVFormat(
     val columns: Seq[String] = Seq.empty,
     val nullString: Option[String] = Some(""),
     val raggedRows: Boolean = false,
+    val lenient: Boolean = false,
     val formulaEscape: Boolean = false
 ):
   require(delimiter != '\n' && delimiter != '\r', "The delimiter can't be a line break")
@@ -101,6 +108,7 @@ class CSVFormat(
       columns: Seq[String] = columns,
       nullString: Option[String] = nullString,
       raggedRows: Boolean = raggedRows,
+      lenient: Boolean = lenient,
       formulaEscape: Boolean = formulaEscape
   ): CSVFormat = CSVFormat(
     delimiter,
@@ -110,6 +118,7 @@ class CSVFormat(
     columns,
     nullString,
     raggedRows,
+    lenient,
     formulaEscape
   )
 
@@ -145,6 +154,13 @@ class CSVFormat(
 
   def withRaggedRows(enabled: Boolean = true): CSVFormat = copy(raggedRows = enabled)
   def noRaggedRows(): CSVFormat                          = copy(raggedRows = false)
+
+  /**
+    * Read malformed quotes and escapes as text instead of failing. Combine it with
+    * [[withRaggedRows]] to also accept rows of other lengths.
+    */
+  def withLenient(enabled: Boolean = true): CSVFormat = copy(lenient = enabled)
+  def noLenient(): CSVFormat                          = copy(lenient = false)
 
   def withFormulaEscape(enabled: Boolean = true): CSVFormat = copy(formulaEscape = enabled)
   def noFormulaEscape(): CSVFormat                          = copy(formulaEscape = false)

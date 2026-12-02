@@ -59,13 +59,15 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   private val delimiter = format.delimiter
   private val quote     = format.quote
   private val style     = format.escapeStyle
+  private val lenient   = format.lenient
 
-  private var chunk: String = ""
-  private var idx: Int      = 0
-  private var offset: Long  = 0L
-  private var line: Int     = 1
-  private var column: Int   = 1
-  private var started       = false
+  private var chunk: String                     = ""
+  private var idx: Int                          = 0
+  private var resumeChunks: List[(String, Int)] = Nil
+  private var offset: Long                      = 0L
+  private var line: Int                         = 1
+  private var column: Int                       = 1
+  private var started                           = false
 
   // The field count every record must have, set by the first record (or the columns)
   private var expectedFields: Int =
@@ -74,10 +76,11 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     else
       -1
 
-  private val value  = StringBuilder()
-  private val raw    = StringBuilder()
-  private val values = ArrayBuffer.empty[String]
-  private val nulls  = ArrayBuffer.empty[Boolean]
+  private val value     = StringBuilder()
+  private val raw       = StringBuilder()
+  private val quotedRaw = StringBuilder()
+  private val values    = ArrayBuffer.empty[String]
+  private val nulls     = ArrayBuffer.empty[Boolean]
 
   // Whether the last field read any characters, to tell a blank line from an empty field
   private var fieldHadContent = false
@@ -87,10 +90,25 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   import CSVParser.EOF
 
   private def fill(): Boolean =
-    while idx >= chunk.length && chunks.hasNext do
-      chunk = chunks.next()
-      idx = 0
+    while idx >= chunk.length && (resumeChunks.nonEmpty || chunks.hasNext) do
+      if resumeChunks.nonEmpty then
+        val (c, i) = resumeChunks.head
+        resumeChunks = resumeChunks.tail
+        chunk = c
+        idx = i
+      else
+        chunk = chunks.next()
+        idx = 0
     idx < chunk.length
+
+  private def pushBack(text: String, atLine: Int, atColumn: Int, atOffset: Long): Unit =
+    if idx < chunk.length then
+      resumeChunks = (chunk, idx) :: resumeChunks
+    chunk = text
+    idx = 0
+    line = atLine
+    column = atColumn
+    offset = atOffset
 
   private def peek: Int =
     if fill() then
@@ -208,13 +226,13 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   private def isTerminator(c: Int): Boolean = c == delimiter || c == '\n' || c == '\r' || c == -1
 
   private def readUnquotedField(): Int =
-    val checkQuote = style == CSVEscapeStyle.Quoted
+    val checkQuote = style == CSVEscapeStyle.Quoted && !lenient
     fieldHadContent = false
     var c = peek
     while !isTerminator(c) do
       if checkQuote && c == quote then
         error(
-          s"A quote (${quote}) inside an unquoted field. Quote the whole field and double the quotes inside it"
+          s"A quote (${quote}) inside an unquoted field. Quote the whole field and double the quotes inside it, or use withLenient to read it as text"
         )
       value += c.toChar
       fieldHadContent = true
@@ -228,25 +246,46 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     val qColumn = column
     val qOffset = offset
     fieldHadContent = true
+    if lenient then
+      quotedRaw.clear()
+      quotedRaw += quote
     advance()
     var closed = false
-    while !closed do
+    var eof    = false
+    while !closed && !eof do
       val c = advance()
       if c == -1 then
-        error("Unclosed quote", qLine, qColumn, qOffset)
-      else if c == quote then
-        if peek == quote then
-          advance()
-          value += quote
-        else
-          closed = true
+        if !lenient then
+          error("Unclosed quote. Use withLenient to read it as text", qLine, qColumn, qOffset)
+        eof = true
       else
-        value += c.toChar
+        if lenient then
+          quotedRaw += c.toChar
+        if c == quote then
+          if peek == quote then
+            if lenient then
+              quotedRaw += quote
+            advance()
+            value += quote
+          else
+            closed = true
+        else
+          value += c.toChar
     val next = peek
-    if !isTerminator(next) then
-      error("Expected a delimiter or a line break after the closing quote")
-    endField(false)
-    terminator(next)
+    if eof || !isTerminator(next) then
+      if !lenient then
+        error(
+          "Expected a delimiter or a line break after the closing quote. Use withLenient to read the field as text"
+        )
+      value.clear()
+      pushBack(quotedRaw.toString, qLine, qColumn, qOffset)
+      quotedRaw.clear()
+      readUnquotedField()
+    else
+      endField(false)
+      terminator(next)
+
+  end readQuotedField
 
   private def readBackslashField(): Int =
     raw.clear()
@@ -257,9 +296,12 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
       if c == '\\' then
         val e = advance()
         if e == -1 then
-          error("A backslash at the end of input")
-        raw += e.toChar
-        value += CSVParser.unescape(e.toChar)
+          if !lenient then
+            error("A backslash at the end of input. Use withLenient to read it as text")
+          value += '\\'
+        else
+          raw += e.toChar
+          value += CSVParser.unescape(e.toChar)
       else
         value += c.toChar
       c = peek

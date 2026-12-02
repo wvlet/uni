@@ -82,6 +82,7 @@ Every setting has a `withXXX` method, and an optional one has a `noXXX` method t
 | `withColumns("a", "b")` | from the header | Names the columns, replacing the header line if there is one |
 | `withNullString("NA")` / `noNullString()` | unquoted empty | The text of a missing value |
 | `withRaggedRows()` | off | Accepts rows with too few fields (treated as missing) or too many (ignored) |
+| `withLenient()` / `noLenient()` | off | Reads malformed quotes as text instead of failing; see [Errors](#errors) |
 | `withFormulaEscape()` | off | Escapes spreadsheet formulas on write |
 
 The reader also accepts CRLF line endings, a leading byte order mark, and a file with no final line break, and it skips blank lines. In a one-column file, an empty line is a missing value instead.
@@ -91,11 +92,26 @@ The reader also accepts CRLF line endings, a leading byte order mark, and a file
 Malformed input throws `TextParseException`, with the line and column in the message:
 
 ```text
-Unclosed quote (line 2, column 3)
+Unclosed quote. Use withLenient to read it as text (line 2, column 3)
 Expected 2 fields, but found 3. Use withRaggedRows to accept rows of different lengths (line 2, column 1)
 ```
 
 A row that can't be decoded into the target type is reported with its line too.
+
+To read files with stray quotes, as DuckDB and spreadsheets do, turn on `withLenient()`. Well-formed fields read as before, and malformed ones are kept as text:
+
+- A quote inside an unquoted field stays in the value: `1"2"3` reads as `1"2"3`.
+- A quoted field with text after its closing quote, or with no closing quote, is read again from its opening quote as an unquoted field. `"x"y` reads as `"x"y`. An unclosed `"open,1` reads as `"open` and `1`, and the next line is a new row.
+- With backslash escapes, a backslash at the end of input is kept.
+
+Add `withRaggedRows()` to accept rows of other lengths too:
+
+```scala
+CSV.withLenient().withRaggedRows().parse("a,b\n\"open,1\n1\"2\"3\n")
+// Seq(Vector(a, b), Vector("open, 1), Vector(1"2"3))
+```
+
+When a stray quote never closes, the reader holds the rest of the input in memory before it reads it again.
 
 ## Other CSV Libraries
 
