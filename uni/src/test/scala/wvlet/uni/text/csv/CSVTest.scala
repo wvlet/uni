@@ -135,7 +135,6 @@ class CSVTest extends UniTest:
   test("read an unclosed quote as text and keep reading the next rows") {
     val lenient = CSV.withLenient()
     lenient.parse("\"open,1\n2,3\n") shouldBe Seq(IndexedSeq("\"open", "1"), IndexedSeq("2", "3"))
-    // A later quote closes the stray one; the field is still read again from its opening quote
     lenient.parse("\"open,1\n\"b\",2\n") shouldBe
       Seq(IndexedSeq("\"open", "1"), IndexedSeq("b", "2"))
     lenient.parse("a,\"") shouldBe Seq(IndexedSeq("a", "\""))

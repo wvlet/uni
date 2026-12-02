@@ -96,8 +96,6 @@ class TextFormatFuzzTest extends UniTest:
     csvRoundTrip("tsv-parse", TSV, "name\tage\nAlice\t30\n", "a\\tb\t\\N\tc\\\\d\n\t\n")
   }
 
-  // Lenient mode with ragged rows reads any input, agrees with strict mode where strict mode reads
-  // it, and its records write and read back the same
   private def csvLenient(target: String, strict: CSVFormat, seeds: String*): Unit =
     val lenient = strict.withLenient().withRaggedRows()
     fuzzString(target)

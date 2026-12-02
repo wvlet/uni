@@ -61,14 +61,13 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   private val style     = format.escapeStyle
   private val lenient   = format.lenient
 
-  private var chunk: String = ""
-  private var idx: Int      = 0
-  // Text pushed back in front of the current chunk: the chunks to go back to, and their positions
-  private var resume: List[(String, Int)] = Nil
-  private var offset: Long                = 0L
-  private var line: Int                   = 1
-  private var column: Int                 = 1
-  private var started                     = false
+  private var chunk: String                     = ""
+  private var idx: Int                          = 0
+  private var resumeChunks: List[(String, Int)] = Nil
+  private var offset: Long                      = 0L
+  private var line: Int                         = 1
+  private var column: Int                       = 1
+  private var started                           = false
 
   // The field count every record must have, set by the first record (or the columns)
   private var expectedFields: Int =
@@ -77,12 +76,11 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     else
       -1
 
-  private val value = StringBuilder()
-  private val raw   = StringBuilder()
-  // In lenient mode, the raw text of the open quoted field, to read it again as unquoted text
-  private val quoted = StringBuilder()
-  private val values = ArrayBuffer.empty[String]
-  private val nulls  = ArrayBuffer.empty[Boolean]
+  private val value     = StringBuilder()
+  private val raw       = StringBuilder()
+  private val quotedRaw = StringBuilder()
+  private val values    = ArrayBuffer.empty[String]
+  private val nulls     = ArrayBuffer.empty[Boolean]
 
   // Whether the last field read any characters, to tell a blank line from an empty field
   private var fieldHadContent = false
@@ -92,10 +90,10 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   import CSVParser.EOF
 
   private def fill(): Boolean =
-    while idx >= chunk.length && (resume.nonEmpty || chunks.hasNext) do
-      if resume.nonEmpty then
-        val (c, i) = resume.head
-        resume = resume.tail
+    while idx >= chunk.length && (resumeChunks.nonEmpty || chunks.hasNext) do
+      if resumeChunks.nonEmpty then
+        val (c, i) = resumeChunks.head
+        resumeChunks = resumeChunks.tail
         chunk = c
         idx = i
       else
@@ -103,12 +101,9 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
         idx = 0
     idx < chunk.length
 
-  /**
-    * Read `text` again before the rest of the input, from the given position
-    */
   private def pushBack(text: String, atLine: Int, atColumn: Int, atOffset: Long): Unit =
     if idx < chunk.length then
-      resume = (chunk, idx) :: resume
+      resumeChunks = (chunk, idx) :: resumeChunks
     chunk = text
     idx = 0
     line = atLine
@@ -252,8 +247,8 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     val qOffset = offset
     fieldHadContent = true
     if lenient then
-      quoted.clear()
-      quoted += quote
+      quotedRaw.clear()
+      quotedRaw += quote
     advance()
     var closed = false
     var eof    = false
@@ -265,11 +260,11 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
         eof = true
       else
         if lenient then
-          quoted += c.toChar
+          quotedRaw += c.toChar
         if c == quote then
           if peek == quote then
             if lenient then
-              quoted += quote
+              quotedRaw += quote
             advance()
             value += quote
           else
@@ -282,10 +277,9 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
         error(
           "Expected a delimiter or a line break after the closing quote. Use withLenient to read the field as text"
         )
-      // Read the field again from its opening quote, with the quote as text
       value.clear()
-      pushBack(quoted.toString, qLine, qColumn, qOffset)
-      quoted.clear()
+      pushBack(quotedRaw.toString, qLine, qColumn, qOffset)
+      quotedRaw.clear()
       readUnquotedField()
     else
       endField(false)
