@@ -17,7 +17,7 @@
  *
  * Why posix_spawn rather than forkpty. forkpty lives in libutil on glibc before 2.34, and Scala
  * Native compiles this file into every downstream binary, so it would add a linker flag to all of
- * them (see adr/2026-07-06-curl-shim-weak-linking.md). fork() in the multithreaded Scala Native
+ * them (see the header of uni_curl_shim.c). fork() in the multithreaded Scala Native
  * runtime would also leave the child running in a copy of every thread's state. posix_spawn with
  * POSIX_SPAWN_SETSID starts the child in a new session; the file action that opens the slave then
  * makes it the controlling terminal (Linux and macOS both do so when a session leader without one

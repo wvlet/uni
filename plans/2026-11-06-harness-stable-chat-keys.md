@@ -9,7 +9,7 @@
 
 - `ChatStore.send` shows the prompt as a draft (`draft-N`), then replaces it with the stored prompt (server id) and the reply, and renames the conversation in the same step.
 - The thread keys bubbles by `_.id`, so the id swap removes the draft bubble and mounts a new one: the entrance replays.
-- `KeyedList` also re-renders an item whose value changes (`!=`, see `adr/2026-11-05-keyed-list-rendering.md`), so a stable key alone is not enough: the confirmed prompt differs from the draft in `id` and `createdAt`.
+- `KeyedList` also re-renders an item whose value changes (`!=`, see PR #866), so a stable key alone is not enough: the confirmed prompt differs from the draft in `id` and `createdAt`.
 - `ChatList` renders `Rx.join(conversations, selected).map(...)`, which rebuilds both day groups and all rows on any change.
 
 ## Design

@@ -9,7 +9,7 @@
 
 - Each platform has its own entry point today: `NettyServer` (uni-netty, JVM), `NativeServer` (uni, Native), `NodeServer` (uni, Scala.js). All produce an `HttpServer` from a shared `HttpServerConfig` trait, but the trait has no builder methods.
 - `plans/2026-06-18-cross-platform-http-server.md` left out a unified `Http.server`: uni-netty depends on uni, so uni's JVM code cannot name Netty at compile time.
-- `Http.client` already picks a backend per platform through `HttpCompat` (`adr/2026-05-15-cross-platform-init-handoff.md`).
+- `Http.client` already picks a backend per platform through `HttpCompat` (PR #549).
 
 ## Design
 

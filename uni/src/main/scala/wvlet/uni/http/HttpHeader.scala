@@ -110,7 +110,8 @@ object HttpHeader:
   val XRequestId: String     = "X-Request-Id"
   val XCorrelationId: String = "X-Correlation-Id"
 
-  // RPC headers
+  // RPC headers. Every server sends X-RPC-Status; it keeps its RPC name so older Uni and Airframe RPC
+  // peers interoperate
   val XRPCStatus: String = "X-RPC-Status"
 
   /**

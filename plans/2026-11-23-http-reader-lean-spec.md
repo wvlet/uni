@@ -9,7 +9,7 @@
 3, 5, 8, 13, 64 and 65536 bytes. uni-netty does not replay them; `NettyMalformedRequestTest` checks a
 few of the same statuses by hand.
 The `Lean spec` CI job runs `lake build` and checks that the generated cases are up to date. See
-`adr/2026-11-18-lean-specs.md` and `adr/2026-11-18-socket-server-netty-parity.md`.
+PR #945 and PR #963.
 
 Today's theorems are local facts: lines and heads split the input, a framed body never exceeds the
 limit, `Transfer-Encoding` beats `Content-Length`, a request framed both ways closes the
@@ -186,7 +186,7 @@ script runs on demand, not in CI, because each mutant recompiles `uni`.
 ## Docs
 
 - Update `spec/lean/README.md`: the gate, the new model file, and the mutant script.
-- Add an entry to `adr/2026-11-18-lean-specs.md` (or a new ADR) for the smuggling theorem and what
+- Add an entry to PR #945 (or a new ADR) for the smuggling theorem and what
   the family leaves out.
 
 ## Open questions

@@ -14,14 +14,14 @@
 - `uni-jsenv-playwright` runs the linked test JS in a page. `JsBridge` installs a shim that
   buffers console output, errors and `scalajsCom` messages. `PlaywrightEngine` polls the shim
   every 100ms with `page.evaluate(fetch)` on a single worker thread, because Playwright is not
-  thread-safe (see `adr/2026-06-26-uni-jsenv-playwright.md`).
+  thread-safe (see PR #613).
 - The channel only carries the Scala.js test-protocol messages. There is no path from test code
   to the `Page`, so the only screenshot is the one taken after an uncaught JS error.
 - Java Playwright has no `toHaveScreenshot`. That assertion exists only in `@playwright/test`
   (Node), so visual comparison has to be our own.
 - Release coupling: the main build loads `uni-jsenv-playwright` in its metabuild at the
   **released** `UNI_PLUGIN_VERSION`, compiled with sbt's metabuild Scala (3.8.x, see
-  `adr/2026-09-03-sbt-uni-in-process-uni-pin.md`). `uni-dom-test` cannot use a new JSEnv
+  PR #689). `uni-dom-test` cannot use a new JSEnv
   feature until the next release bumps that pin.
 - UniTest already supports async tests: a test body may return a `Future`, which is required
   because every bridge call is a round trip through the poll loop.

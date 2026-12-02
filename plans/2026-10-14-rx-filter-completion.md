@@ -39,7 +39,7 @@ Recommended: fix `FilterOp`, the root cause, and make `runOnce` deliver at most 
 6. **Workaround cleanup:** replace `firstValue` and `withNodeServer` in `NodeServerTest` with `startAndAwait`, since the fix should make it work on Node.
 7. **Previously vacuous tests:** run `uniJS/test` (`NodeServerTest`, `NodeWebSocketTest`, `JSWebSocketClientTest`, …) plus the JVM and Native suites. Fix small failures in this PR and list larger ones in the PR description.
 7a. **Surfaced failures fixed:** `NodeWebSocket` ignored the half-open `'end'` event, so `onClose` never fired when a client sent FIN without a close frame. The Node 404 test expected a 404 `Response`, but the client raises `HttpException` for a 404.
-8. **ADR:** rewrite the "Known gap" section of `adr/2026-10-14-http-server-secure-defaults.md` as resolved, and point it to this change.
+8. **ADR:** rewrite the "Known gap" section of PR #709 as resolved, and point it to this change.
 
 Breaking change: code that relied on filter-rejection producing `OnCompletion` changes behavior. The likely example is a `runOnce` or `await` over a filtered `RxVar`, which used to resolve to `()` and now waits for a matching value or a real completion.
 

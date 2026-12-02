@@ -14,7 +14,7 @@
 - uni-dom already has `Portal.toBody`, `ClickOutside`, and `Focus.trap`/`Focus.saveAndRestore`.
 - uni-dom's `FocusTrap` attaches its Tab handler with an `onkeydown` attribute, which an app's own
   `onkeydown` on the same element replaces. That breaks the rule of
-  `adr/2026-11-04-uni-dom-helper-listeners.md`.
+  PR #853.
 - `ClickOutside` treats a click on the trigger as "outside" once the content is portaled, so a
   toggle button would close and then reopen the overlay on the same click.
 - The harness uses `data-tip` on 6 icon buttons (rail, pane headers, terminal). Its Theme button

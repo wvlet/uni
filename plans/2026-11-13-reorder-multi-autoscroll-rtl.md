@@ -2,7 +2,7 @@
 
 ## Goals
 
-- Close the three limitations #901 left open in `Reorder` (see `adr/2026-11-13-uni-ui-reorder.md`, Consequences):
+- Close the three limitations #901 left open in `Reorder` (see PR #901, Consequences):
   - Moving five selected files means five separate drags today. Dragging or pressing Alt+Arrow on a selected item should move every selected item.
   - A long list can't be reordered by drag past its visible edge. Holding the pointer near the edge should scroll it.
   - In an RTL layout, Alt+ArrowLeft moves a tab toward the *end* of the list, which looks like moving right. The keys should follow what the user sees.

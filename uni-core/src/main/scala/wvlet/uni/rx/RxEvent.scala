@@ -40,6 +40,9 @@ sealed trait OnEnd extends RxEvent
 /**
   * The stream completed. It carries no value: values arrive only as [[OnNext]] (use `lastOption`
   * for the last one).
+  *
+  * Keep this a case object: as a case class, an old `case OnCompletion =>` still compiles (with
+  * only a warning) and never matches.
   */
 case object OnCompletion extends OnEnd
 

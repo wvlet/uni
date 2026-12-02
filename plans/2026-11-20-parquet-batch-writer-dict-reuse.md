@@ -2,7 +2,7 @@
 
 Follow-up to `ParquetBatchWriter` (#1037), inside
 [2026-11-20-parquet-read-write-performance-and-batch-api.md](2026-11-20-parquet-read-write-performance-and-batch-api.md)
-and [adr/2026-11-20-parquet-batch-writer.md](../adr/2026-11-20-parquet-batch-writer.md).
+and [PR #1037](https://github.com/wvlet/uni/pull/1037).
 
 ## Goals
 

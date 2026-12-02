@@ -96,24 +96,24 @@ mode-dependent rules. Do it in steps:
    relies on today's behavior.
 2. Mark operator errors internally, with no visible change. Done: an internal `ResumableError`
    (a subclass of `OnError`) that every public entry point delivers as a plain `OnError`. See
-   `adr/2026-11-21-rx-resumable-error.md`. The public name was changed from R3's
+   PR #1068. The public name was changed from R3's
    `OnErrorResume`, because event names say what happened, not what to do next.
 3. Move to the target events: `OnError` never ends a stream, and `OnCompletion(result: Result)`
    is the only end.
    - 3a. Done: `OnCompletion(result)`, and `run`/`runOnce` deliver the first error as a failed
-     completion with a `RxRunEvent` handler type (`adr/2026-11-21-rx-oncompletion-result.md`).
+     completion with a `RxRunEvent` handler type (PR #1071).
    - 3b. Sources end with a failed completion and `OnError` no longer ends a stream inside
      `RxRunner`, one operator at a time, with the Lean models and spec cases updated first.
      First part done: continuous mode ends at `OnCompletion`, `take` passes errors, `recover`
      handles a failed end, replayed from `GenRxR3Cases.lean`
-     (`adr/2026-11-21-rx-continuous-r3.md`).
+     (PR #1071).
      Second part done: failed sources end with a failed `OnCompletion`, and the operators that
-     react to errors handle it (`adr/2026-11-21-rx-source-failure.md`).
+     react to errors handle it (PR #1077).
      Third part done: generated cases for `flatMap` and `recoverWith`, which fixed their
-     continuous-mode ends (`adr/2026-11-21-rx-continuous-r3.md`, amended). `zip`, `join`,
+     continuous-mode ends (PR #1071, amended). `zip`, `join`,
      `merge`, and `parFlatMap` are covered by `RxLive.lean`/`RxLiveFanIn.lean`, which pass.
    - 3c. Drop continuous mode. First part done: `run` and `runOnce` use the R3 runner
-     (`adr/2026-11-21-rx-run-on-r3.md`). Second part done: `RxRunner` has no `continuous` flag and
-     `RxLive.lean` has one mode (`adr/2026-11-21-rx-single-mode.md`).
+     (PR #1096). Second part done: `RxRunner` has no `continuous` flag and
+     `RxLive.lean` has one mode (PR #1100).
    - Follow-up done: sinks answer `Continue` to an error, so operators honor a downstream `Stop`
-     again (`adr/2026-11-21-rx-sink-continue.md`).
+     again (PR #1104).

@@ -29,4 +29,6 @@ Write an ADR only when all three hold:
 
 ## Older records
 
-Records written before this test stay until a PR makes one obsolete. That PR moves any reason that still holds to its home above, and deletes the file along with links to it. Git history keeps it: find a deleted record with `git log --diff-filter=D --name-only -- adr/`.
+Records that predate this test were checked against it on 2026-12-01: all of them failed and were deleted, with the reasons that still held moved to their homes above. Find one with `git log --diff-filter=D --name-only -- adr/`, or through the PR that a code comment names.
+
+When a PR makes a remaining record obsolete, do the same: move any reason that still holds, and delete the file along with links to it. Git history keeps it.

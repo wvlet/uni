@@ -8,7 +8,7 @@
 ## Background
 
 - `UiAgent` runs in the renderer, because it walks the DOM. An MCP client can only reach the main process (Node), so main has to call the renderer.
-- Today's Electron IPC (adr/2026-06-24-electron-ipc-transport.md) only goes renderer→main: `ipcRenderer.invoke` plus a stream channel.
+- Today's Electron IPC (PR #610) only goes renderer→main: `ipcRenderer.invoke` plus a stream channel.
 - `UiAgentApi` (in `uni`) is the JSON-text wire trait. Its `snapshot`, `query`, and `changes` return a plain `String`, which a main-process forwarder cannot produce synchronously over IPC.
 
 ## Design

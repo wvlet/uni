@@ -103,7 +103,7 @@ Lane: Standard. The user picked "Ship the new loop" on 2026-11-24.
 - JVM only: `SnappyLoop.run` (Java, `uni/.jvm`) is the fast loop: `j14` plus valid rare copies and literals decoded inside the loop.
 - `Snappy.decompressInto` calls it and decodes each tag it stops at with the shared `checkedTag`. Scala.js and Scala Native keep their loop; `SnappyLoop.enabled` is false there.
 - Integrated result, MB/s: lineitem 2302, orders 2206, partsupp 2637, customer 2485, part 2341 (+27% to +47% over today).
-- Recorded in `adr/2026-11-24-snappy-jvm-window-loop.md`.
+- Recorded in PR #1187.
 
 ## Alternatives and Why Not?
 

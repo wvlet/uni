@@ -1220,6 +1220,8 @@ object Rx extends LogSupport:
     * returns false if the run was cancelled (or already completed) and the result was not
     * delivered, so the caller can hand back what it acquired. `register` returns a Cancelable that
     * unregisters the waiting callback when the run is cancelled.
+    *
+    * A waiting primitive must return an AsyncOp: RxRunner has no case for an anonymous Rx.
     */
   private[uni] case class AsyncOp[A](register: (Try[A] => Boolean) => Cancelable, name: String)
       extends Rx[A]:

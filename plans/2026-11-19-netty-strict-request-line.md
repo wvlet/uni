@@ -30,7 +30,7 @@ Lane: Standard — a security boundary (request smuggling), and the codec layout
 - The failed request reaches `DecodeFailureHandler` like any other decode failure, so pipelining, bodies, and the pending-response count need no changes there.
 - Netty's WebSocket handshake looks up `HttpRequestDecoder` and `HttpResponseEncoder` in the pipeline. It finds both with the two-handler layout, so upgrades keep working.
 - Set `HttpDecoderConfig.setUseRfc9112TransferEncoding(true)` and `setStrictLineParsing(true)` explicitly. A JVM system property can no longer turn them off.
-- ADR: update `adr/2026-11-18-socket-server-netty-parity.md`, which names `HttpServerCodec`, and add the request-line separator rule to its strict-parsing list.
+- ADR: update PR #963, which names `HttpServerCodec`, and add the request-line separator rule to its strict-parsing list.
 - Garden: no new `known-differences.yml` entry. The finding goes away.
 - Tests: raw-socket tests for HTAB, VT, FF, bare CR, and double SP in each separator position, including behind a pipelined valid request with a body; and regression tests that `HEAD`, pipelining, and a WebSocket upgrade still work.
 

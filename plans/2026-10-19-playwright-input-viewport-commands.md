@@ -15,7 +15,7 @@
 
 - #714 added `globalThis.__uniPlaywright.call(cmd, args)`. The engine drains commands in its
   100ms poll, runs them in `PageCommands.run` on its single worker thread, and settles the JS
-  Promises (see `adr/2026-10-19-playwright-page-commands.md`). The ADR already names trusted
+  Promises (see PR #714). The ADR already names trusted
   input and viewport as the next commands.
 - One JSEnv run uses **one page** (`BrowserSession.launch`) for every test class in that run,
   with the viewport pinned to 1280×720 so screenshots are reproducible. A viewport change

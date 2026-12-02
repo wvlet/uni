@@ -45,7 +45,7 @@ Implementation in `BackgroundTaskImpl`, reusing `wvlet.uni.rx.{Rx, RxVar}` (uni-
 
 No new platform files. `control` → `rx` is a fine dependency (no cycle; `rx` is in uni-core).
 
-### 2. ADR — `adr/2026-06-20-background-task.md`
+### 2. ADR — PR #589
 
 Capture, with the #588 merge SHA `2a44dfc1`:
 - **Context/decision**: the primitive, package choice (`control`, the non-Rx twin of `RxFiber`),
@@ -54,7 +54,7 @@ Capture, with the #588 merge SHA `2a44dfc1`:
   inline + no-op gate).
 - **Non-obvious points a future reader would reverse-engineer**:
   - Node `worker_threads` run a separate JS realm (can't host an arbitrary Scala closure — links to
-    `adr/2026-05-14-nodejs-sync-http.md`) and Scala.js is single-threaded ⇒ **JS runs the body inline
+    PR #546) and Scala.js is single-threaded ⇒ **JS runs the body inline
     during `start()`**: identical API, no concurrency, `cancel()` post-completion is a no-op.
   - **Cooperative cancel only** (no forced interrupt); the `onCancel` hook is the escape hatch for an
     in-flight FFI call (e.g. `duckdb_interrupt`).
@@ -72,7 +72,7 @@ Capture, with the #588 merge SHA `2a44dfc1`:
 | Action | Path |
 |---|---|
 | Edit | `uni/src/main/scala/wvlet/uni/control/BackgroundTask.scala` (add `progressStream` + `RxVar` channel) |
-| Add  | `adr/2026-06-20-background-task.md` |
+| Add  | PR #589 |
 | Edit | `CLAUDE.md` (link the new ADR) |
 | Edit | `uni/.jvm/src/test/.../control/BackgroundTaskConcurrencyTest.scala` (+ `.native` copy) — stream test |
 

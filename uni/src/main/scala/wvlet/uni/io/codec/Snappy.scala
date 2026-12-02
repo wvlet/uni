@@ -14,7 +14,7 @@ private[uni] object Snappy:
     *
     * On the JVM, when the application has snappy-java on its classpath and its native library
     * loads, the native decoder does the work: it is about 1.5x faster than [[decodeInto]], which C2
-    * can't match on one stream (adr/2026-11-24-snappy-jvm-window-loop.md).
+    * can't match on one stream (PR #1187).
     */
   def decompressInto(
       src: Array[Byte],

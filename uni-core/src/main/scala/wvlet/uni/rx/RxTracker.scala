@@ -44,6 +44,7 @@ case class RxSubscription(id: Long, rx: RxOps[?], mode: String, stackTrace: Seq[
 end RxSubscription
 
 object RxSubscription:
+  // Classes, not the package: user code and tests may live in wvlet.uni.rx
   private val entryFrame =
     """(java\.lang\.Throwable|java\.lang\.Exception|wvlet\.uni\.rx\.(RxTracker|RxRunner|RxOps|Rx|RxVar|RxVarOps|RxOption|RxOptionOps|RxStream|compat))([$.].*)?"""
       .r

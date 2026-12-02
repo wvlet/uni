@@ -11,8 +11,7 @@ observes. Sources are synchronous, as the pre-filled `Rx.queue`s in `RxNestedSpe
 - `flatMap` runs each nested stream to its end, or until it goes quiet, before the next input event;
 - `concat` subscribes the second stream only when the first completes.
 
-The theorems state the completion rules of `adr/2026-10-14-rx-completion-semantics.md` (`flatMap`)
-and `adr/2026-10-27-rx-merge-parflatmap.md` (`merge`). `merge_ending_perm` shows the ending of
+The theorems state the completion rules of `flatMap` and `merge` in `docs/rx/events.md`. `merge_ending_perm` shows the ending of
 `merge` does not depend on subscription order, so the rule holds for asynchronous interleavings too.
 -/
 

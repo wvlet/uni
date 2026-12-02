@@ -15,7 +15,7 @@
   - The Code format job runs `scalafmtCheckAll` in each of the four directories: 4 sbt starts.
   - Each of the four scripted jobs starts its own build. `sbt-uni` also runs `./sbt` twice in the root first, to publish uni locally and to read uni's version.
   - Release staging runs 4 plugin `publishSigned` calls in parallel with the root's.
-- Why they were separate: when they were added, the root build was still on sbt 1.x, and the plugins had to build with sbt 2.x (`adr/2026-06-26-uni-jsenv-playwright.md`). The root moved to sbt 2.1.0 (`adr/2026-06-30-sbt2-main-build-migration.md`), so that reason is gone.
+- Why they were separate: when they were added, the root build was still on sbt 1.x, and the plugins had to build with sbt 2.x (PR #613). The root moved to sbt 2.1.0 (PR #628), so that reason is gone.
   - The main build consumes the plugins at the released `UNI_PLUGIN_VERSION`, not from source, so building them in the same build creates no bootstrapping cycle.
 - Constraints that carry over:
   - The plugin projects set no `scalaVersion`, so they compile with sbt's own Scala (3.9.0 for sbt 2.1.0, the same as the root `SCALA_3`). `uni-jsenv-playwright` pins 3.8.2.

@@ -8,7 +8,7 @@
 
 ## Background
 
-- Follow-up (b) of #1220 (read-only result grids; ADR `adr/2026-11-27-uni-ui-read-only-result-grids.md`). Its feedback settled that result grids are compact, with no empty strip below the last row.
+- Follow-up (b) of #1220 (read-only result grids; ADR PR #1220). Its feedback settled that result grids are compact, with no empty strip below the last row.
 - `ListCore` windows rows by the container's `clientHeight` minus the header (the spacer's `offsetTop`), and re-measures on resize. A table with no height grows to all its rows and renders every one; apps set `height` (or `max-height`, as the gallery's results story does) to get scrolling.
 - Apps style the table through its root, the scroll container (`DataTable(...)(styleAttr += "height: 200px")`), so that root must stay the scroller.
 - The playground shows 10 rows (sorting still orders all rows), and its footer is a button: "+N more rows" expands to all rows, scrolling past 30, and "Show fewer rows" folds back. It sizes the box as `rows × rowHeight + headerHeight + 2` px.

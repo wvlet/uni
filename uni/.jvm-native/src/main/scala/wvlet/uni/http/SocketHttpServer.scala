@@ -894,7 +894,7 @@ abstract class SocketHttpServer private[http] (
       catch
         case NonFatal(e) =>
           debug(s"Error closing server socket: ${e.getMessage}")
-    // As the Netty backend does (ADR 2026-10-27): close idle connections now and let busy ones
+    // As the Netty backend does (PR #807): close idle connections now and let busy ones
     // close after their last response, then force-close whatever is left at the deadline. The
     // poller closes the idle connections it holds; a worker that would park one after this closes
     // it itself, since the reader sees the server stopping.

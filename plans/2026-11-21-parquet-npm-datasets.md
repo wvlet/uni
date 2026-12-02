@@ -9,7 +9,7 @@
 
 ## Background
 
-- `@wvlet/uni/parquet` exposes `openParquet` and `writeParquet` for single files only ([npm ADR](../adr/2026-11-20-npm-package.md)). Values follow a JS mapping (`bigint`, `Date`, typed arrays), results are Promises and AsyncIterables, and `parquet.d.ts` is hand-written and checked by `tsc` in CI.
+- `@wvlet/uni/parquet` exposes `openParquet` and `writeParquet` for single files only ([npm ADR](https://github.com/wvlet/uni/pull/1024)). Values follow a JS mapping (`bigint`, `Date`, typed arrays), results are Promises and AsyncIterables, and `parquet.d.ts` is hand-written and checked by `tsc` in CI.
 - Browsers can do only async I/O. `datasetAsync` (root and glob) and the async dataset writers from #1070 make no sync calls on object stores. A file-list dataset does no I/O when it is built, so its async reads also work in browsers.
 - Store configs (`S3Config`, `GcsConfig`, `AzureConfig`) resolve credentials through sync providers. In Node.js the default chains read environment variables and profile files, and some sources (web identity, container, EC2 metadata, Azure managed identity, Google token exchange) make sync HTTP calls that block the event loop. Browsers have no environment or files and no sync HTTP.
 - `datasetAsync(root)` and the async writers' URI overloads build a store from the scheme's default config. The `(store, root)` and `(store, paths)` overloads take a store and leave it open.

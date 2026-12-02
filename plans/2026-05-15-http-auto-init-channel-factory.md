@@ -117,7 +117,7 @@ Existing callers that *do* call `Http.setDefaultChannelFactory` explicitly (e.g.
   loads `JSHttpChannelFactory`, which is already what the previous callback flow did.
   `JSHttpChannelFactory.newChannel` defers its `worker_threads` load until a sync HTTP
   call (`process.getBuiltinModule` is not invoked at class-init — see
-  `adr/2026-05-14-nodejs-sync-http.md`), so this change does not regress browser
+  PR #546), so this change does not regress browser
   bundling.
 
 ## Scala.js framework quirk

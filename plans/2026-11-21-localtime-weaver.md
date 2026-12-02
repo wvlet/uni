@@ -27,7 +27,7 @@
 - Both writers accept TIME (MILLIS on INT32, MICROS or NANOS on INT64) from an ISO string or an integer as nanoseconds of the day (same rule as the Weaver); `Map` rows also take a `LocalTime`. Precision finer than the column's unit is truncated, as `timestamp` does.
 - TIME stays out of partition columns (STRING, INT32, INT64, DATE today) and out of `RowGroupFilter` literals; both can follow if needed.
 - Docs: `docs/core/weaver.md`; `docs/text/parquet.md` (case-class read and write type tables, record-writer accepted forms, `ParquetType` constants, plus a compiled example); `for-ai-agents.md` (the Weaver and Parquet rows); and the `uni` skill (`SKILL.md`, `references/parquet.md`). Bump `plugin.json` from origin/main.
-- Update `adr/2026-11-21-localdate-weaver.md` and its `adr/README.md` entry to cover `LocalTime` too (rewriting the "still lack a shared weaver" consequence), rather than adding a near-duplicate ADR, and fix the now-stale `LocalTime` example in the fromSurfaceOpt ADR and the `Weaver.fromSurfaceOpt` scaladoc.
+- Update PR #1063 and its `adr/README.md` entry to cover `LocalTime` too (rewriting the "still lack a shared weaver" consequence), rather than adding a near-duplicate ADR, and fix the now-stale `LocalTime` example in the fromSurfaceOpt ADR and the `Weaver.fromSurfaceOpt` scaladoc.
 - Tests: Weaver round-trips on all three platforms (`derives`, `fromSurface`, JSON, nano-of-day input, a bad string giving an error); Parquet case-class write and read with a `LocalTime` field (schema shows TIME(MICROS, local)); record-writer TIME in each unit, with values at the column's precision.
 
 ## Alternatives and Why Not?

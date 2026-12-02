@@ -93,7 +93,7 @@ val UNI_SCALA_VERSION: String =
 // metabuild Scala (3.8); uni itself now compiles with 3.9, whose TASTy that metabuild cannot read.
 // Unlike UNI_PLUGIN_VERSION in the root project/plugin.sbt, this must not advance to a 3.9-built
 // release. Revert to UNI_VERSION once sbt's metabuild moves to Scala 3.9.
-// See adr/2026-09-03-sbt-uni-in-process-uni-pin.md
+// See PR #689
 // scala-steward:off
 val UNI_IN_PROCESS_VERSION = "2026.1.21"
 // scala-steward:on

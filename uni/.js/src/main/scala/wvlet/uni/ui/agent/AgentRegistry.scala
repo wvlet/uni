@@ -225,6 +225,8 @@ private[ui] object AgentRegistry:
     */
   def own(owner: StateOwner): DomNode = RefBinding(Hook(owner, None))
 
+  // A DomRef, not onMount: onMount fires a tick later, so a snapshot right after an action would
+  // miss new components
   private class Hook(owner: StateOwner, binding: Option[AgentBinding]) extends DomRef[dom.Element]:
     private var mounted: Option[Owner] = None
 

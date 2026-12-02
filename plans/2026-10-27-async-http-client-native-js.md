@@ -11,7 +11,7 @@
 - #766 added `Rx.AsyncOp` so `RxDeferred` runs under `RxRunner`; that repaired the JVM async client, and `uni/.jvm/.../HttpAsyncClientTest.scala` now covers it.
 - Native's `CurlAsyncChannel` wraps the blocking `CurlChannel` in `Rx.single`; retries go through `RetryContext.runAsyncWithContext`, which waits with `Rx.delay`. Nothing runs this path on Native today.
 - JS `NodeServerTest` already drives the Fetch client against `NodeServer` for success and a 413 (with `noRetry`), but no test covers a 4xx failure on the default client or the 5xx retry loop (`Rx.delay` on the JS event loop).
-- `Rx.await` is unsupported on Scala.js, so JS tests return the `Rx` (UniTest awaits it; it must emit a value, per `adr/2026-10-19-unitest-rx-empty-completion.md`).
+- `Rx.await` is unsupported on Scala.js, so JS tests return the `Rx` (UniTest awaits it; it must emit a value, per PR #718).
 
 ## Design
 

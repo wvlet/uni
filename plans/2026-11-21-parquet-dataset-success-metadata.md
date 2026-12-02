@@ -8,7 +8,7 @@
 
 ## Background
 
-- The reader declares partitions STRING unless the caller sets `withPartitionType`, on purpose: Spark and DuckDB guess types from folder values, so one odd folder silently changes a type (adr/2026-11-21-parquet-datasets.md). A type the writer recorded is a declaration, not a guess, so it keeps that guarantee.
+- The reader declares partitions STRING unless the caller sets `withPartitionType`, on purpose: Spark and DuckDB guess types from folder values, so one odd folder silently changes a type (PR #1053). A type the writer recorded is a declaration, not a guess, so it keeps that guarantee.
 - Discovery already skips every file or folder whose name starts with `_` or `.`, and so do Spark, Hive, Trino, and DuckDB. New `_` files are invisible as data to all of them.
 - The dataset writer's overwrite modes delete only reader-visible files, so `_` files at the root survive between writes. The writer must rewrite them itself.
 - uni-parquet already writes and reads Parquet key-value metadata (`ParquetWriteOptions.withKeyValueMetadata`, `ParquetFile.keyValueMetadata`).

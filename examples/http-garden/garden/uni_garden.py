@@ -32,7 +32,7 @@ UNI_SERVERS: dict[str, int] = {
 
 # How Uni's servers differ from a plain echo in ways that never matter for smuggling
 UNI_QUIRKS = {
-    # Uni allows a missing Host header (adr/2026-10-14-http-server-secure-defaults.md)
+    # Uni allows a missing Host header (PR #709)
     "allows-missing-host-header": True,
     # Uni's Request has no HTTP version field
     "doesnt-support-version": True,

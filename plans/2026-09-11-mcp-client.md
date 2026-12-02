@@ -14,7 +14,7 @@ Date: 2026-09-11 · Status: Accepted · PR: #697
 
 ## Background
 
-- Server side: `wvlet.uni.mcp` in `uni` (see `adr/2026-07-20-mcp-stdio-server.md`, PRs #659/#660):
+- Server side: `wvlet.uni.mcp` in `uni` (see PR #659, PRs #659/#660):
   tools-only, protocol `2025-06-18` (also accepts `2025-03-26`), strict Origin check, stateless
   (no `Mcp-Session-Id`). Docs: `docs/mcp/index.md`.
 - An MCP client appears nowhere in the ADR's deferred list or the docs' roadmap — genuinely new

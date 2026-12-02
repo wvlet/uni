@@ -2,7 +2,7 @@
 
 ## Goals
 
-- Close the two known gaps in `adr/2026-10-28-yaml-lossless-tree.md` ("Not supported"), so tools that edit YAML in place lose nothing they didn't touch:
+- Close the two known gaps in PR #817 ("Not supported"), so tools that edit YAML in place lose nothing they didn't touch:
   1. An edit inside a flow collection (`[a, b]`, `{k: v}`) drops the comments and line breaks in that collection, and a multi-line flow collection collapses to one line.
   2. Multi-document (`---`-separated) files such as Kubernetes manifests can't be edited: `YAML.parseDocument` rejects them, like `YAML.parse`.
 

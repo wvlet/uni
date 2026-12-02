@@ -31,7 +31,8 @@ import scala.collection.mutable
   * }}}
   *
   * The provider is captured when the operator is built, so code that builds its own `Rx.interval`
-  * outside the scope of the given keeps the system clock.
+  * outside the scope of the given keeps the system clock. There is no global current provider: it
+  * would be shared by test suites running in parallel.
   */
 trait RxTimeProvider extends Ticker:
 

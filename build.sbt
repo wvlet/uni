@@ -204,6 +204,9 @@ lazy val projectJS = project.settings(noPublish).aggregate(jsProjects*)
 
 lazy val projectNative = project.settings(noPublish).aggregate(nativeProjects*)
 
+// Read adr/2026-12-01-minimal-dependencies.md before adding a dependency to uni-core, uni, or
+// uni-test, or a module that holds no outside dependency
+
 // Core library with logging and reactive streams
 lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
@@ -255,7 +258,7 @@ lazy val npmPackage = taskKey[File]("Stage the @wvlet/uni npm package under targ
 // @wvlet/uni on npm: a JS-shaped facade over Uni (Parquet first), linked as one ES
 // module set so every subpath shares one Scala runtime. Not published to Maven. The package
 // itself is staged by `npm/npmPackage` and published by .github/workflows/release-npm.yml
-// (adr/2026-11-20-npm-package.md).
+// (PR #1024).
 lazy val npm = project
   .in(file("uni-npm"))
   .enablePlugins(ScalaJSPlugin)
@@ -495,7 +498,7 @@ lazy val exampleRpcNative = crossProject(JVMPlatform, NativePlatform)
             .withLTO(scala.scalanative.build.LTO.full)
       release
         // Immix, Scala Native's default. 0.5.13 fixed the concurrent-allocation corruption
-        // (scala-native#5046, #5160) that kept this example on Boehm (adr/2026-10-30). Set
+        // (scala-native#5046, #5160) that kept this example on Boehm (PR #835). Set
         // UNI_NATIVE_GC=boehm (or commix) to benchmark another collector, as rpc-bench.yml does.
         .withGC(scala.scalanative.build.GC(sys.env.getOrElse("UNI_NATIVE_GC", "immix")))
         // Cap the heap, as docs/http/server.md recommends: uncapped, Immix grew to 266 MB RSS on
@@ -605,7 +608,7 @@ lazy val exampleHttpGarden = crossProject(JVMPlatform, NativePlatform)
     nativeConfig ~= { c =>
       c.withLinkingOptions(c.linkingOptions.filterNot(Set("-lcurl")))
     },
-    // Compile-only in the Native CI job (adr/2026-10-27-in-build-examples.md)
+    // Compile-only in the Native CI job
     Test / loadedTestFrameworks := Def.uncached(Map.empty)
   )
   .jvmSettings(

@@ -19,7 +19,7 @@
   - Native: `NativeWebSocketClient` has the same race. It starts its connect thread before `Rx.future`.
   - JS doesn't race: the promise settles on a later tick.
 - The "denied" upstream needs a full HTTP round trip, which is why it never loses its 4502.
-- `adr/2026-10-14-rx-completion-semantics.md` already says that a failed `Rx.future` emits `OnError` and no `OnCompletion`. Only delivery to late subscribers is broken.
+- PR #711 already says that a failed `Rx.future` emits `OnError` and no `OnCompletion`. Only delivery to late subscribers is broken.
 - Ruled out: a connect timeout to the test's freed ephemeral port. 300 local iterations per backend each finished in 1–2 ms. A parallel suite reusing that port would mostly produce a different error, not this silent wait.
 
 ### 2. Upstream frames are counted after they are forwarded
@@ -45,7 +45,7 @@ Lane: Standard. This changes what core `Rx` primitives deliver and how uni-test 
 - **Callers that see new behaviour.** When the future has already failed, a later subscriber of `Rx.future`, `Rx.fromFuture`, or `Future.toRx` now sees the error instead of waiting forever. For example, `DomRenderer` clears the section and logs a warning, instead of showing "loading" forever. (`Rx.fromFuture` returns an `RxOption`, so callers reach the variable only through `RxRunner`.)
 - **The relay counts an upstream frame before forwarding it, and subtracts it when the send throws.** The stats then cover the frame before the client can see it, and a failed send still isn't billed.
 - **A log record from a thread with no suite reaches every class-loader copy's captures.** After the outer router offers the record to its own captures, it also offers it to the routers it wraps, through a JDK-typed interface that works across class loaders. The record is printed only when no capture took it.
-- **ADR:** amend `adr/2026-10-14-rx-completion-semantics.md` with the replay rule. The Lean models don't cover `Rx.future`, so no new Lean case is needed.
+- **ADR:** amend PR #711 with the replay rule. The Lean models don't cover `Rx.future`, so no new Lean case is needed.
 - **Tests:**
   - A shared `Rx` test: a future that fails or succeeds before subscription reaches `runOnce` and `foreach`, on all platforms.
   - A relay test whose upstream client returns `Rx.future` of a future that has already failed, so the 4502 path no longer depends on timing.

@@ -23,4 +23,4 @@
 - `uni-netty`: `Netty.server`, removal of the `NettyServer` object (the file becomes `NettyServerConfig.scala`), a test that starts `Netty.server`.
 - Docs: `docs/http/server.md` gets a "JVM-only apps" section on when to pick `Netty.server` vs `Http.server`. `docs/guide/for-ai-agents.md` lists `Netty.server`.
 - Skill: `plugins/uni/skills/uni/` (SKILL.md and references/http-server.md) mention `Netty.server`; bump plugin version.
-- ADR: update `adr/2026-10-31-http-server-entry-point.md` (the decision that the per-backend entry points are deprecated now has a JVM-only exception).
+- ADR: update PR #838 (the decision that the per-backend entry points are deprecated now has a JVM-only exception).

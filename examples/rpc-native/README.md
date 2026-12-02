@@ -112,7 +112,7 @@ The example builds with Immix, Scala Native's default. Until Scala Native 0.5.13
 could free or overwrite objects still in use when several threads allocated at once
 ([scala-native#5046](https://github.com/scala-native/scala-native/issues/5046),
 [#5160](https://github.com/scala-native/scala-native/issues/5160)), so the example used Boehm
-([ADR 2026-10-30](../../adr/2026-10-30-native-server-boehm-gc.md)). With 0.5.13,
+([PR #835](https://github.com/wvlet/uni/pull/835)). With 0.5.13,
 [`rpc-bench`](bench/) (50 items, 16 connections, two server cores) served every request on both
 collectors, and Immix was faster:
 

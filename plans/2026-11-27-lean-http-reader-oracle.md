@@ -5,7 +5,7 @@
 - `HttpReaderFuzzTest` compares the reader's full outcomes with `spec/lean/UniSpec/HttpReader.lean` on every mutated input, not only on the checked-in `HttpReaderSpecCases`.
 - Success measure: `python3 spec/lean/mutants/mutate_http_reader.py --fuzz` kills the 10 mutants that survive today (four limit off-by-ones, chunked-twice, chunked-on-http10, chunk-data-without-crlf, bare-cr-before-request-line, obs-fold, trailing-ws-kept), when the oracle is built.
 - The fuzz seeds are the generated cases, so the model check on the seeds alone repeats `HttpReaderSpecTest`. The PR also reports the score of a one-off run seeded with a few plain requests only, to show what new inputs add.
-- Lean stays dev-only (`adr/2026-11-18-lean-specs.md`): no sbt project, artifact, or required CI job needs Lean.
+- Lean stays dev-only (PR #945): no sbt project, artifact, or required CI job needs Lean.
 
 ## Background
 

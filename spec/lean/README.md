@@ -2,8 +2,7 @@
 
 This Lake project states parts of Uni's semantics in [Lean 4](https://lean-lang.org/), proves their
 properties, and generates test cases that Uni's own UniTest suites replay. Lean is a spec and a test
-oracle here, never a dependency: no published artifact and no sbt project uses it. See
-[`adr/2026-11-18-lean-specs.md`](../../adr/2026-11-18-lean-specs.md).
+oracle here, never a dependency: no published artifact and no sbt project uses it.
 
 | Model | Covers | Generated cases | Replayed by |
 | --- | --- | --- | --- |
@@ -87,7 +86,9 @@ reuse.
 - When `RxRunner` or `OffsetPacker` behaviour changes on purpose, change the model first, re-prove
   the theorems, and regenerate. A failing spec test then shows where the Scala code disagrees with
   the new rule.
-- When a theorem no longer holds, the rule it states changed: update the matching ADR as well.
+- When a theorem no longer holds, the rule it states changed: update the docs page that states it as well.
+- Write encoders as if-chains with one proof step per branch: a `first | ...` that tries the wrong
+  lemma can hit maximum recursion unfolding `be k n`, which `first` doesn't catch.
 - The Rx models leave out concurrency. Only the live-var models (`RxLive.lean`,
   `RxLiveFanIn.lean`) model cancellation. `RxRunner` has one semantics: the R3 cases check it
   through `runContinuously` and through `run`, whose sink ends at the first error or end. The

@@ -13,7 +13,7 @@
 - STS answers in XML (the private `S3Xml` reader handles it); the SSO portal and SSO-OIDC answer in JSON. The SigV4 signer is in place (needed for `AssumeRole`). `wvlet.uni.http.Sha1` is `private[http]`; it widens to `private[uni]` for SSO cache file names.
 - The chain swallows each provider's exception at `debug` and reports only the provider names, so today a present-but-broken source gives no hint of the fix.
 - `IO.call` puts the full command line and stderr into `NonZeroExitCodeException`; a credential command can carry secrets.
-- On Node.js an in-process `Http.server` can't answer a sync client in the same thread (`Atomics.wait` blocks the event loop, see `adr/2026-05-14-nodejs-sync-http.md`).
+- On Node.js an in-process `Http.server` can't answer a sync client in the same thread (`Atomics.wait` blocks the event loop, see PR #546).
 - `Cached` already refreshes 5 minutes before `expirationMillis`; every new source returns temporary credentials with an expiration, so caching needs no new mechanism.
 
 ## Design

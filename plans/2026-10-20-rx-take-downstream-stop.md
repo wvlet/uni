@@ -7,7 +7,7 @@
 
 ## Background
 
-- `take(n)` (`RxRunner` `case TakeOp`) already sets `done` and cancels its upstream after the nth value, on upstream `OnError`/`OnCompletion`, and drops late events (#721, `adr/2026-10-19-rx-take-completion.md`).
+- `take(n)` (`RxRunner` `case TakeOp`) already sets `done` and cancels its upstream after the nth value, on upstream `OnError`/`OnCompletion`, and drops late events (#721, PR #721).
 - The `Stop` protocol is advisory: operators pass the downstream's `RxResult` upstream and sources such as `SeqOp` and `IntervalOp` honour it, but `RxVar` ignores it. No other operator cancels its upstream on a downstream `Stop`.
 - `RxRunner.runOnce` returns `Stop` on the first event and is documented *not* to cancel the upstream, so a source's own completion still drives `concat` cleanup (for example `startAndAwait { ... }.concat(cleanup)` stopping the server; see `plans/2026-10-14-rx-filter-completion.md`). UniTest Rx bodies, `RxFiber` and `RxParallel` run through `runOnce`.
 

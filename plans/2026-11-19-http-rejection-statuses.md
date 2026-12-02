@@ -32,7 +32,7 @@ Lane: Standard — I chose the scope, and the change alters statuses that client
   - an `HTTP` version other than 1.0 or 1.1 gets 505;
   - both close the connection.
 - **Lean model** (`spec/lean/UniSpec/HttpReader.lean`) gets the same check order and the overflow rule, and its generated cases cover them.
-- **ADR:** `adr/2026-11-18-socket-server-netty-parity.md` records the 413/501/505 rules, so it's updated to the new order and the overflow rule.
+- **ADR:** PR #963 records the 413/501/505 rules, so it's updated to the new order and the overflow rule.
 - **Garden report:** done on this branch (`report.json` lists each status-only difference, and the summary tables them by status). Remaining: split the count into unknown-method 501s and everything else, so the table shows only the second kind. Status-only differences still don't fail the run.
 - **`./sbt` launcher:** done on this branch. The download retries transient failures, and a jar that fails its checksum is deleted, so a later run can't use it unchecked.
 - Tests: raw-socket tests for each changed status on the built-in server and uni-netty. The Garden run on this PR confirms the four groups are gone.

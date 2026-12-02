@@ -11,7 +11,7 @@
 - **Native**: the TCP connect is blocking with no timeout (the OS default, often about 75 s, for a blackholed host). The handshake read waits 30 s per `poll`, then fails with `connectionFailed`, so a silent upstream already ends in 4502 after 30 s. The wait restarts on every chunk, so a server that drips bytes can stretch it far past 30 s.
 - **JS**: the global `WebSocket` has no timeout option; a silent server waits forever.
 - `HttpClientConfig.connectTimeoutMillis` already defaults to 30 s for HTTP requests, and the Native client's handshake already uses 30 s. `HttpErrorCode.ConnectionTimeout` exists for exactly this failure.
-- The relay closes the client with 4502 on an upstream failure; the reason is `upstream status N` or `upstream connect failed` (`adr/2026-11-18-websocket-readable-rejections-and-relay.md`). 4502 follows the readable-rejection rule of 4000 + HTTP status (502 Bad Gateway).
+- The relay closes the client with 4502 on an upstream failure; the reason is `upstream status N` or `upstream connect failed` (PR #970). 4502 follows the readable-rejection rule of 4000 + HTTP status (502 Bad Gateway).
 
 ## Design
 

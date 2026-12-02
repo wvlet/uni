@@ -38,6 +38,7 @@ private[uni] object HttpServerSecurity:
     e match
       case se: ServiceException =>
         se.toResponse(detailedErrors)
+      // HttpException is not mapped: it may carry an upstream response, which must not be echoed
       case _ if detailedErrors =>
         Response.internalServerError(String.valueOf(e.getMessage))
       case _ =>

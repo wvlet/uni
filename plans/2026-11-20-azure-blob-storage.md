@@ -8,7 +8,7 @@
 
 ## Background
 
-- #1025 added `wvlet.uni.storage` with `S3ObjectStore`. The ADR (`adr/2026-11-20-s3-object-storage.md`) expected Azure to be "another `ObjectStore` with its own signer (SharedKey or SAS)".
+- #1025 added `wvlet.uni.storage` with `S3ObjectStore`. The ADR (PR #1025) expected Azure to be "another `ObjectStore` with its own signer (SharedKey or SAS)".
 - Reusable pieces: pure-Scala `Sha256.hmac` (Azure SharedKey and SAS are HMAC-SHA256 with a Base64 key), `wvlet.uni.util.Base64`, the private `S3Xml` reader, the error unwrapping, and the Node.js chunked-range logic.
 - Azure addresses objects as account, then container, then blob. The account sits in the host name (`<account>.blob.core.windows.net`); Azurite and other emulators put it in the path (`http://127.0.0.1:10000/devstoreaccount1`).
 - Azure's listing XML marks names that are not valid XML with an `Encoded="true"` attribute. `S3Xml` drops attributes, so it cannot see that marker.

@@ -3,7 +3,7 @@ name: Release
 # Every v* tag publishes to the wvlet Maven repository (https://repo.wvlet.org/maven2, Cloudflare R2).
 # Maven Central caps how much an organization may publish each month, so only some releases go there:
 # run this workflow by hand with `central_version` to copy a version that is already in the wvlet repo
-# to Central. See adr/2026-11-18-wvlet-maven-repo.md.
+# to Central. See PR #957.
 
 on:
   push:

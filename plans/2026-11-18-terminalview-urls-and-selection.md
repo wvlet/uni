@@ -47,7 +47,7 @@ Decisions, selection:
 
 Tests and docs:
 - Unit tests cover the URL matcher (trimming, brackets, wrapped lines, OSC 8 precedence) and the DOM view (detected link markup, selection kept across a cursor-row redraw).
-- Update `adr/2026-11-04-terminal-emulator.md`: it accepted losing the selection on redraw and covers only OSC 8 links.
+- Update PR #856: it accepted losing the selection on redraw and covers only OSC 8 links.
 - Update `docs/guide/for-ai-agents.md`, the `uni` skill digest, and bump the plugin version.
 - Prototype check in uni-harness: run `echo https://github.com/wvlet/uni`, a long wrapping URL, and a selection on the prompt row while a background loop prints.
 

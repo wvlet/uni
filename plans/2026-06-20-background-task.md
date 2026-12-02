@@ -16,7 +16,7 @@ cooperative cancel + a non-blocking progress snapshot + block-to-completion — 
 ### Key constraint (drove the JS decision)
 
 Node `worker_threads` run a **separate JS realm** fed a pre-written JS string + `SharedArrayBuffer`
-(see `adr/2026-05-14-nodejs-sync-http.md`); an arbitrary Scala.js closure can't run on one, and
+(see PR #546); an arbitrary Scala.js closure can't run on one, and
 Scala.js is single-threaded. So a *true* background worker exists only on **JVM and Native** (the
 DuckDB targets). Decision: the API is identical on all three platforms, but **JS runs the body inline
 on the event loop during `start()`** (completes immediately; `await`/`poll` return the result;
@@ -119,7 +119,7 @@ JVM/Native is a possible later enhancement.
 
 Reuses: `wvlet.uni.util.Result` (`Success`/`Failure`), `wvlet.uni.util.ThreadUtil`
 (`newDaemonThreadFactory`, `sleep`). Follows the established `Area`/`AreaCompat` value-handoff split
-(`adr/2026-05-15-cross-platform-init-handoff.md`).
+(PR #549).
 
 ## Verification
 

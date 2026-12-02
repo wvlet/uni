@@ -37,7 +37,7 @@ Decisions:
 - **Conversion happens in `toOutput`**: a file's vector is rebuilt only where its field differs from the dataset field — leaves are widened, struct children are reordered by name with null vectors of the struct vector's own size (inside a list, the element count) for missing fields, and list or map children are converted in place. Files that match the dataset schema pass through without copying.
 - **Errors name the path and the file that set each conflicting type**, e.g. `Column user.age has different types in a.parquet (INT64) and b.parquet (BYTE_ARRAY STRING)`.
 - **Tests** cover struct field widening, struct evolution (added field, reordered fields, in both file orders), list element and map value widening, lists from different writers (`element` vs `item` vs 2-level), a list of evolving structs with a missing field, `readAs` into a case class with an `Option` field, and the remaining errors (incompatible leaf, REPEATED vs not).
-- **Docs**: the "Not covered" and "Everything else must still match exactly" notes in `adr/2026-11-21-parquet-datasets.md`, the "Columns across files" text in `docs/text/parquet.md`, `docs/guide/for-ai-agents.md` if it lists the rules, the skill reference, a plugin version bump, and an ADR with its index entry.
+- **Docs**: the "Not covered" and "Everything else must still match exactly" notes in PR #1053, the "Columns across files" text in `docs/text/parquet.md`, `docs/guide/for-ai-agents.md` if it lists the rules, the skill reference, a plugin version bump, and an ADR with its index entry.
 
 ## Alternatives and Why Not?
 

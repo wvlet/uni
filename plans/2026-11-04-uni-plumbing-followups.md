@@ -12,7 +12,7 @@
 - `ElectronRenderer.install()` throws when `window.uniRPC` is missing, so a renderer shared by Electron and the browser has to probe `js.typeOf(window.uniRPC)` first.
 - The harness's `StaticFiles` is Node-only (`fs` through `js.Dynamic`). It checks traversal with `path.resolve`, but follows symlinks, serves dotfiles, and sends no `nosniff`.
 - uni-core's `FileSystem` already runs on the JVM, Node, and Native, and its `info` uses `lstat` on all three. Static serving can therefore be written once, in shared code, with no new dependency.
-- `adr/2026-10-14-http-server-secure-defaults.md`: secure by default, with explicit opt-outs. `adr/2026-10-31-http-server-entry-point.md`: a feature joins `Http.server` only when it works on every backend.
+- PR #709: secure by default, with explicit opt-outs. PR #838: a feature joins `Http.server` only when it works on every backend.
 
 ## Design
 
