@@ -81,7 +81,7 @@ examples/electron-app/
 ### Docs
 
 - `docs/guide/electron.md` — how the transport works + how to build/package.
-- ADR `adr/2026-06-24-electron-ipc-transport.md`.
+- ADR PR #610.
 
 ## Verification
 

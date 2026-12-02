@@ -237,10 +237,9 @@ end RxRunner
 
 /**
   * Runs Rx operator chains with one semantics: `OnError` reports an error the stream continues
-  * past, and `OnCompletion` or `OnFailure` ends the stream (see `adr/2026-11-21-rx-single-mode.md`
-  * and `adr/2026-11-21-rx-onfailure.md`). A downstream `Stop` means the downstream wants nothing
-  * more: `runContinuously` answers `Continue` to an error, and `run` / `runOnce` answer `Stop` to
-  * the event that ends their run (`adr/2026-11-21-rx-sink-continue.md`).
+  * past, and `OnCompletion` or `OnFailure` ends the stream (see `docs/rx/events.md`). A downstream
+  * `Stop` means the downstream wants nothing more: `runContinuously` answers `Continue` to an
+  * error, and `run` / `runOnce` answer `Stop` to the event that ends their run.
   *
   * @param early
   *   the `timeout`s that must reach a source which blocks while it is being subscribed, or null
@@ -690,6 +689,8 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
       case DebounceOp(in, quietTime, unit, time) =>
         debounce(in, TimeUnit.MILLISECONDS.convert(quietTime, unit).max(1), time)(effect)
       case TimeoutOp(in, duration, unit, time) =>
+        // Cancels its sources but never interrupts a thread blocked in user code (such as
+        // Rx.single(Thread.sleep(...))): the interrupt could hit unrelated work on that thread
         val timeoutMillis = TimeUnit.MILLISECONDS.convert(duration, unit).max(1)
         // 0: waiting for the first event, 1: it arrived in time, 2: timed out. Nothing follows the
         // timeout

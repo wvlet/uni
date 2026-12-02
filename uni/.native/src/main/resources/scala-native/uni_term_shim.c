@@ -20,7 +20,7 @@
  * and `cfmakeraw` and `TIOCGWINSZ` are not in Scala Native's posixlib. Keeping the struct on the C
  * side lets one Scala binding serve every unix. Scala Native compiles this file into every
  * downstream binary, so it uses libc only and needs no linker flag (see
- * adr/2026-07-06-curl-shim-weak-linking.md for that trap). On Windows the functions are stubs, and
+ * the header of uni_curl_shim.c for that trap). On Windows the functions are stubs, and
  * TerminalIO reads input line by line.
  *
  * SIGINT. A signal handler must not run Scala code (it may allocate or hit a GC safepoint), so the

@@ -56,7 +56,7 @@ class NodeSyncHttpChannel extends HttpChannel:
           config.readTimeoutMillis
         else
           config.connectTimeoutMillis
-      ).toInt
+      ).toInt // A Scala.js Long is an object, not a JS number: raw, the timeouts below do nothing
 
     val requestData = js
       .Dynamic

@@ -35,7 +35,7 @@ Lane: Standard — new public uni-test API (`Reduce.lines`, `Reduce.tokens`, `Re
   - The report keeps `value:` (what the saved bytes replay), the crash_id, and the `.report` tied to the saved bytes. It adds `shrunk value:` and the shrunk value's exception on their own lines.
   - The crash file stays the bytes: a `Gen` has no inverse, so a shrunk value has no byte form.
 - **One step budget for all passes.** `FuzzCheck.fail` counts calls to the predicate and hands each pass what remains of `maxReduceSteps`, so the cap of 30 steps for slow inputs covers the total.
-- **ADR**: add an "Update: text and tree reduction" section to `adr/2026-11-26-fuzz-testing-in-unitest.md` (why byte reduction cannot hoist a subtree, so `fuzzGen` now accepts a `Shrink`), and update its index entry.
+- **ADR**: add an "Update: text and tree reduction" section to PR #1199 (why byte reduction cannot hoist a subtree, so `fuzzGen` now accepts a `Shrink`), and update its index entry.
 - **Tests**:
   - Lines and tokens reduce a planted failure in a long query text to the one bad token.
   - A failing subtree nested under several ancestors (`Add(List(Neg(Neg(Add(...)))))`): byte reduction keeps the ancestors, and `Shrink.tree` hoists them away.

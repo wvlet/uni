@@ -2,7 +2,7 @@
 
 ## Goals
 
-- Close two gaps in `adr/2026-10-28-yaml-lossless-tree.md` ("Not supported"), so an edit never changes a value it didn't touch and `writeStream` output is valid for strict readers.
+- Close two gaps in PR #817 ("Not supported"), so an edit never changes a value it didn't touch and `writeStream` output is valid for strict readers.
   1. A block scalar (`|`, `>`, `|+`) can lose the line breaks at its end when it's rewritten.
   2. A document with a `%YAML` or `%TAG` directive, moved after a document that doesn't end with `...`, is written as is. A strict reader rejects it.
 

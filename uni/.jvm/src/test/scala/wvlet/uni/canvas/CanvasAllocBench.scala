@@ -14,8 +14,7 @@
 package wvlet.uni.canvas
 
 /**
-  * Compares the cost of getting a buffer and of first touching it, for the numbers in
-  * adr/2026-11-27-canvas-malloc-allocation.md:
+  * Compares the cost of getting a buffer and of first touching it, for the numbers in PR #1219:
   *
   * {{{
   * ./sbt "uniJVM/Test/runMain wvlet.uni.canvas.CanvasAllocBench"

@@ -23,7 +23,8 @@ import scala.util.control.NonFatal
 /**
   * Handles page commands issued by test code through `globalThis.__uniPlaywright.call(cmd, args)`
   * (see [[JsBridge]]). [[PlaywrightEngine]] drains them each poll cycle and runs them here on its
-  * worker thread, so every Playwright call stays on one thread.
+  * worker thread, so every Playwright call stays on one thread. (Not `page.exposeFunction`: its
+  * callback runs inside a Playwright dispatch, where `page.screenshot` would be reentrant.)
   *
   * Input commands (`click`, `hover`, `fill`, `type`, `press`) go through Playwright, so the page
   * sees trusted events (`isTrusted`) with their default actions, unlike `dispatchEvent`.

@@ -4,7 +4,7 @@ name: Release npm
 # no npm token is stored, and npm records provenance for this workflow run. It is a separate
 # workflow from release.yml so that npm trusts only this file, the Maven jobs and their secrets
 # never get an id-token, and a failed npm publish can be re-run on its own. To publish a tag again
-# by hand, run this workflow with `tag`. See adr/2026-11-20-npm-package.md.
+# by hand, run this workflow with `tag`. See PR #1024.
 
 on:
   push:

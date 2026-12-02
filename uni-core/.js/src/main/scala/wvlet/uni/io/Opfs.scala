@@ -54,7 +54,11 @@ import scala.util.Success
 object Opfs:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
 
-  /** Reads and writes share this lock; deletes hold it alone, so nothing vanishes under them */
+  /**
+    * Reads and writes share this lock; deletes hold it alone, so nothing vanishes under them. Lock
+    * names are shared with tabs running other Uni versions: renaming one lets old and new code
+    * write a file at once.
+    */
   private val TreeLock = "wvlet.uni.io.opfs"
 
   /** The last delay between attempts to remove a locked file. The delays double from 1. */

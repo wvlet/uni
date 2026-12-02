@@ -38,7 +38,7 @@
  * sidesteps the struct: POSIX `struct pollfd.fd` is an `int`, while Windows `WSAPOLLFD.fd` is a
  * `SOCKET` (a 64-bit UINT_PTR on Win64), so one Scala binding could not describe both layouts.
  *
- * See adr/2026-07-08-native-socket-shim.md before changing any of this.
+ * See PR #641 before changing any of this.
  */
 
 #if defined(_WIN32)
@@ -294,7 +294,7 @@ int uni_socket_connect_timeout(int fd, const void *addr, int addrlen, int timeou
 
 /*
  * The idle-connection poller: NativeHttpServer parks keep-alive connections here between requests,
- * so an idle connection holds no worker thread (adr/2026-11-19-native-server-idle-poller.md).
+ * so an idle connection holds no worker thread (PR #975).
  *
  *   uni_poller_create(wake)   a poller fd, plus a non-blocking wake pipe in wake[0] (read) and
  *                             wake[1] (write), registered under token 0. -1 where unsupported.

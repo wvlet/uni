@@ -7,9 +7,9 @@
 
 ## Background
 
-- `adr/2026-11-05-uni-ui-css-components.md` kept `uni-ui` out of `uni.js` for three reasons: unwanted component code, an unwanted CSS file, and shared release terms. They already released together then, so the third was weak; the Parquet precedent and the measurements below answer the other two.
-- `adr/2026-11-22-parquet-in-uni.md` moved about 23k lines into `uni`, because modules split only to isolate a dependency and the linker drops unused code. `uni-ui` is about 13.7k lines and depends only on `uni.js`.
-- `wvlet.uni.ui.agent` already spans both artifacts, by the choice in `adr/2026-11-21-package-layout.md`: `UiAgentApi` is in `uni`.
+- PR #866 kept `uni-ui` out of `uni.js` for three reasons: unwanted component code, an unwanted CSS file, and shared release terms. They already released together then, so the third was weak; the Parquet precedent and the measurements below answer the other two.
+- PR #1110 moved about 23k lines into `uni`, because modules split only to isolate a dependency and the linker drops unused code. `uni-ui` is about 13.7k lines and depends only on `uni.js`.
+- `wvlet.uni.ui.agent` already spans both artifacts, by the choice in PR #1106: `UiAgentApi` is in `uni`.
 - Link size, measured by moving the sources in a throwaway clone of 69b8a928 and rerunning `fullLinkJS`. Each output file has the same SHA-1 before and after:
 
 | App | Uses | Before (raw / gzip) | After |
@@ -33,7 +33,7 @@ Lane: Standard. It removes a published artifact and changes packaging, which is 
 - `uni-ui/` becomes `uni-ui-test/`, an unpublished project with the browser tests and screenshot goldens, like `uni-dom-test`. `uni.js` keeps its Node test environment.
 - `uniUiCss` copies only when the app sets `uniUiCssFile`. The setting keeps its type and loses its default, so `uniUiCssFile := ...` still works. Apps relying on `target/uni-ui.css` must set it.
 - Release notes tell users to remove `uni-ui`: an old jar left beside a new `uni` puts two copies of the same classes on the classpath.
-- uni-ui's full Scaladoc is no longer published, as for `wvlet.uni.dom`; the guides and gallery document it. This amends `adr/2026-11-16-minimize-js-native-javadoc.md`.
+- uni-ui's full Scaladoc is no longer published, as for `wvlet.uni.dom`; the guides and gallery document it. This amends PR #926.
 - Workflow filters and hard-coded paths follow the move, so a component change still rebuilds the gallery docs.
 - Docs and the `uni` skill stop listing a second artifact, and "uni-ui" stays as the name of the component library. A new ADR supersedes the artifact decision in the 2026-11-05 ADR and keeps its CSS decisions.
 - Tests cover the moved browser suites and goldens, the gallery and harness, the doc snippets, and scripted `ui-css` cases for set and unset `uniUiCssFile`.

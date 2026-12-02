@@ -4,7 +4,7 @@
 
 - Add a CORS filter to uni, so a browser app on another origin can call a uni server. The filter handles preflight `OPTIONS` and adds `Access-Control-*` headers to responses.
 - Unblock apps migrating from Airframe: a CORS config is often their last use of airframe-http's `wvlet.airframe.http.filter.Cors`. The proxy should need only a policy value, not its own preflight wrapper.
-- Keep uni's secure defaults ([ADR: HTTP server secure defaults](../adr/2026-10-14-http-server-secure-defaults.md)): no origin is allowed unless configured, and credentials are never paired with a `*` origin.
+- Keep uni's secure defaults ([ADR: HTTP server secure defaults](https://github.com/wvlet/uni/pull/709)): no origin is allowed unless configured, and credentials are never paired with a `*` origin.
 
 ## Background
 
@@ -13,7 +13,7 @@
   - `RxHttpFilter` (`RxHttpHandler.scala:40`).
   - `HttpServerConfig.withFilter` (`HttpServerConfig.scala:72`). Netty, Node.js, and Native all pass `config.filters` on to the handler (`NettyServerProvider.scala:36`, `.js`/`.native` `HttpCompat.scala`), so a filter in `uni/src/main` works on all three.
   - `HttpServerSecurity.normalizeOrigin` (`HttpServerSecurity.scala:143`), used by the WebSocket origin check.
-- The [scoped router filters ADR](../adr/2026-10-22-scoped-router-filters.md) already plans for this case: a router-wide filter runs before route matching, so it sees a preflight to any path.
+- The [scoped router filters ADR](https://github.com/wvlet/uni/pull/753) already plans for this case: a router-wide filter runs before route matching, so it sees a preflight to any path.
 - Netty runs the host check before any filter (`NettyRequestHandler.scala:102`). WebSocket upgrades skip server filters (`NettyRequestHandler.scala:134`) and use `withAllowedOrigins` instead, which is right: CORS does not apply to WebSockets.
 - What the proxy does with Airframe today:
   - It allows origins by regex: TD domains over HTTPS, and localhost.

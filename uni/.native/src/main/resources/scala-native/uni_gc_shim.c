@@ -18,14 +18,14 @@
  * Boehm starts one marker thread per core (15 on 18 cores). A uni server keeps little live data,
  * so its heap stays a few MB and Boehm collects often; each collection then stops every worker
  * while 15 markers hand around under 1 MB of marking work. With one marker, the rpc-native
- * benchmark serves 77k-89k req/s instead of 24k-32k (ADR 2026-10-30).
+ * benchmark serves 77k-89k req/s instead of 24k-32k (PR #835).
  *
  * GC_set_markers_count takes effect only before GC_init, which Scala Native calls from its startup
  * code, after C constructors such as this one run. The GC_MARKERS environment variable still
  * wins, since Boehm reads it at GC_init (GC_NPROCS does not: Boehm uses it only when no marker
  * count is set). The symbol is looked up with dlsym rather
  * than linked, so builds with Immix, Commix, or no GC (no libgc) link and run unchanged, as the
- * curl shim does with libcurl (ADR 2026-07-06). A libgc linked statically without exporting its
+ * curl shim does with libcurl (PR #636). A libgc linked statically without exporting its
  * symbols isn't found, nor is the function in libgc before bdwgc 8.2; both keep Boehm's default.
  */
 #if !defined(_WIN32)
@@ -68,7 +68,7 @@ int uni_gc_marker_count(void) {
  * Grow Boehm's heap to at least `target` bytes, for a server about to take load; returns the heap
  * size afterwards, or -1 without Boehm. A server keeps little live data, so Boehm's heap stays a
  * few MB and it collects every few hundred KB of allocation; a 16 MB heap made the rpc-native
- * benchmark serve ~45% more on a 3.4 KB response (ADR 2026-10-30). Does nothing when
+ * benchmark serve ~45% more on a 3.4 KB response (PR #835). Does nothing when
  * GC_INITIAL_HEAP_SIZE is set: the app chose its heap.
  */
 long long uni_gc_expand_heap_to(long long target) {

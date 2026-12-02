@@ -407,7 +407,8 @@ class TerminalEmulator(config: TerminalConfig = TerminalConfig()):
         case "133" =>
           promptMark(arg)
         case _ =>
-          // OSC 52 (clipboard) and others are ignored
+          // OSC 52 (clipboard) and others are ignored: program output must not write the user's
+          // clipboard
           ()
 
     end osc

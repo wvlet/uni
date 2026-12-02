@@ -4,7 +4,7 @@
 #
 # Scala Native compiles that file into every downstream binary, whether or not the project uses
 # CurlBindings. If its object names `curl_easy_setopt`, a project that never links libcurl fails to
-# link (issue #622, adr/2026-07-06-curl-shim-weak-linking.md).
+# link (issue #622; see the header of uni_curl_shim.c).
 #
 # No Scala Native job in this repo can catch that, on any OS: build.sbt passes -lcurl unconditionally,
 # so every uni native binary resolves those symbols and links happily. Only a consumer without -lcurl
@@ -27,8 +27,8 @@ if grep -qi 'curl_easy' "${obj}.undefined"; then
   echo
   echo "ERROR: the shim object references libcurl symbols. Downstream Scala Native projects that do"
   echo "not use CurlBindings never link -lcurl, so their build fails with 'undefined reference to"
-  echo "curl_easy_setopt'. Resolve the symbols at runtime instead — see issue #622 and"
-  echo "adr/2026-07-06-curl-shim-weak-linking.md."
+  echo "curl_easy_setopt'. Resolve the symbols at runtime instead — see issue #622 and the"
+  echo "header of uni_curl_shim.c."
   exit 1
 fi
 

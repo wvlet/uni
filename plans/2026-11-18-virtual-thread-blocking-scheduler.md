@@ -11,7 +11,7 @@
 - `RxScheduler.default` (a `ForkJoinPool` sized to the CPU count) runs CPU work. Virtual threads don't help there, so it stays as it is.
 - Uni already picks features by JVM version at runtime with `Runtime.version().feature()` (`PosixPtyCompat`, `TerminalIOCompat`, `CanvasCompat`). The build sets no `-release` flag, so code can call the JDK 21+ API directly behind such a check.
 - CI runs JDK 23 in every test job, so a JDK 24+-only path would not run there unless tests build it directly.
-- JDK 21–23 *pin* a virtual thread to its carrier while it blocks inside `synchronized` (JEP 491 fixed this in JDK 24). Uni's main sources have about 110 `synchronized` sites, and user code run with `evalOnBlocking` can have more. Once every carrier (one per CPU) is pinned, all other virtual threads stop, which can starve or deadlock the process. `adr/2026-10-27-unitest-suite-thread.md` already turned down virtual threads for this reason.
+- JDK 21–23 *pin* a virtual thread to its carrier while it blocks inside `synchronized` (JEP 491 fixed this in JDK 24). Uni's main sources have about 110 `synchronized` sites, and user code run with `evalOnBlocking` can have more. Once every carrier (one per CPU) is pinned, all other virtual threads stop, which can starve or deadlock the process. PR #782 already turned down virtual threads for this reason.
 - Even on JDK 24+, a virtual thread still pins while blocked in a native (JNI) frame or during class initialization. Blocking JNI calls stay a case to avoid on `RxScheduler.blocking`.
 
 ## Design

@@ -207,6 +207,9 @@ object ChangeCause:
     * The cause of the uni-ui action or change being handled, such as a click on a button or Escape
     * on a dialog. Outside one it is `imperative` with the `Programmatic` source (or the source that
     * [[ChangeSource.withSource]] sets).
+    *
+    * Callbacks read the cause here rather than through overloads that pass it: with overloads,
+    * Scala 3 stops adapting non-Unit lambdas such as `onRun { () => future }`.
     */
   def current: ChangeCause = ambientOr(imperative)
 

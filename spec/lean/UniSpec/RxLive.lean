@@ -20,7 +20,7 @@ stopped or failed gets no further actions, as `RxVar`'s contract leaves later up
 the generated scripts respect this.
 
 The sink records every event it receives and answers `Stop` to a non-value event. `RxRunner` has
-one semantics (`adr/2026-11-21-rx-single-mode.md`): an error raised by an operator (a throwing
+one semantics (see `docs/rx/events.md`): an error raised by an operator (a throwing
 function) passes and the stream continues, a `Stop` after it is transient, and a var's failure
 (`setException`) is an `OnFailure`, the end of that var. `RxVar` ignores `Stop`, so the
 model, like `RxRunner`, can deliver events after a terminal one where an operator does not guard

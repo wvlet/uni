@@ -9,7 +9,7 @@
 ## Background
 
 - #766 added `private[rx] Rx.AsyncOp(register: (Try[A] => Unit) => Unit, name)` in `uni-core`. `RxRunner` calls `register` with a callback guarded by an `AtomicBoolean`: at most one delivery, none after cancel. The run's `Cancelable` only flips that flag.
-- `adr/2026-10-27-rx-async-callback-sources.md` records the leak as a known limitation.
+- PR #766 records the leak as a known limitation.
 - Cancellation reaches an `AsyncOp` through the run's `Cancelable`: `TimeoutOp` cancels its input on timeout, and `RxParallel.race` cancels losing fibers (`RxFiber.cancel` → the fiber's run `Cancelable`). Both start working for waiters once `AsyncOp` cancellation unregisters.
 
 ## Design

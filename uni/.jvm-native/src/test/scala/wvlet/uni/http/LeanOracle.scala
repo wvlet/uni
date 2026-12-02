@@ -22,8 +22,8 @@ import java.nio.charset.StandardCharsets
 /**
   * A Lean model in `spec/lean` run as a fuzz oracle: one process, sent one hex-encoded input per
   * line, answering one line per input with hex-encoded fields separated by spaces (see
-  * `spec/lean/HttpReaderOracle.lean`). Lean stays a dev-only tool (`adr/2026-11-18-lean-specs.md`),
-  * so a test asks [[LeanOracle.find]] for one and skips the model check when it gets none.
+  * `spec/lean/HttpReaderOracle.lean`). Lean stays a dev-only tool (`spec/lean/README.md`), so a
+  * test asks [[LeanOracle.find]] for one and skips the model check when it gets none.
   */
 class LeanOracle(command: Seq[String]) extends AutoCloseable:
   private val process = ProcessBuilder(command*)

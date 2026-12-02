@@ -199,9 +199,7 @@ up codecs without compile-time type information.
 For types that aren't directly supported, `fromSurface` falls back to a lossy
 empty-object weaver. Use `Weaver.fromSurfaceOpt(surface)`, which returns `None`
 when the resulting weaver tree contains that fallback at any position, if you
-want to detect the gap and choose a different encoding. See the
-[ADR](https://github.com/wvlet/uni/blob/main/adr/2026-05-04-fromsurfaceopt-and-innerweavers.md)
-for the rationale.
+want to detect the gap and choose a different encoding.
 
 ## Custom Weavers
 

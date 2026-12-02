@@ -7,7 +7,7 @@
 
 ## Background
 
-- Behaviors are a pure model plus a binding modifier; writes to app state go through `ChangeGate` so `onChange` sees reason and source and can cancel (`adr/2026-11-13-uni-ui-behaviors.md`).
+- Behaviors are a pure model plus a binding modifier; writes to app state go through `ChangeGate` so `onChange` sees reason and source and can cancel (PR #899).
 - The Dock already drags tabs, but its drag is two-dimensional: drop into another group's strip, onto a group's center, or onto an edge to split. Its tab-strip drop math (insert before the first tab whose middle is past the pointer) and `DockModel.move`'s "removing first shifts later items by one" are exactly what a one-list reorder needs.
 - uni-dom's `DragDrop` uses native HTML5 drag-and-drop, which has no touch support and a ghost image we can't style; `PointerDrag` is the pointer-events primitive the Dock and splitters use.
 - uni-harness's conversation list is grouped by date (Today / Earlier); a manual order would conflict with that grouping and would need a new persisted field on the server.

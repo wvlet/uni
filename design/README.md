@@ -6,3 +6,7 @@ Add a page when an area first needs one, and give it a row here.
 
 | Reference | Owns |
 | --- | --- |
+| [Build and platforms](build.md) | Platform `Compat` objects, settings a new module needs, what the Scala.js linker must be able to drop |
+| [Rx](rx.md) | The shape of Rx's public API |
+| [uni-ui](ui.md) | CSS classes, tokens, and attributes as public API |
+| [Testing](test.md) | What belongs in uni-test |

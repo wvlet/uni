@@ -5,7 +5,7 @@ A stream is modeled as the list of events a downstream observes. The downstream 
 so the model leaves out `RxResult.Stop`, continuous mode, cancellation, and concurrency.
 
 Each operator is a function from the input trace to the output trace. The theorems state the rules
-of `adr/2026-10-14-rx-completion-semantics.md` and `adr/2026-10-19-rx-take-completion.md`.
+of `docs/rx/events.md` (completion and `take`).
 `GenRxCases.lean` evaluates these functions to generate the cases that `RxSpecTest` replays
 through `RxRunner`.
 -/

@@ -15,6 +15,9 @@ import scala.quoted.*
   *
   * Story `def`s are `inline`, so the macro sees their code. The code panel drops that modifier
   * (project/StoryRegions.scala), so the code readers copy is a plain method.
+  *
+  * After editing this macro, run `./sbt exampleUiGallery/clean`: incremental compilation does not
+  * recompile the stories.
   */
 object SourceTag:
   /** A component the story's code creates, and on which line. */

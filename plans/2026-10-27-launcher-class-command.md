@@ -7,7 +7,7 @@
 ## Background
 
 - `Launcher.newCommandLauncherFromSurface` looks for `@command` on the first constructor parameter, then on a `<init>` method surface. Both were workarounds from before Surface recorded class annotations; neither sees a class annotation.
-- Since `adr/2026-10-21-surface-class-annotations.md`, `Surface.annotations` / `findAnnotation` hold class-level annotations for classes with a public constructor, on JVM, JS, and Native (the macro fills it, so no platform split).
+- Since PR #746, `Surface.annotations` / `findAnnotation` hold class-level annotations for classes with a public constructor, on JVM, JS, and Native (the macro fills it, so no platform split).
 
 ## Design
 

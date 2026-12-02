@@ -37,6 +37,9 @@ import java.util.concurrent.{ScheduledFuture, TimeUnit}
   * on the built-in server: a connection waiting for its next request closes after
   * `idleTimeoutMillis`, and the request clock (`timeoutMillis`, 0 for none) starts when the first
   * bytes arrive, as [[arrivalProbe]] reports from in front of the codec.
+  *
+  * Not Netty's `IdleStateHandler`: an all-idle timeout would also close slow handlers and quiet SSE
+  * streams.
   */
 class RequestReadTimeoutHandler(timeoutMillis: Long, idleTimeoutMillis: Long = 0)
     extends ChannelDuplexHandler

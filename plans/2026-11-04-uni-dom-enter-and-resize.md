@@ -11,7 +11,7 @@
 - The harness Composer reads `isComposing` through `js.Dynamic` (Chat.scala:304). scalajs-dom 2.8 already exposes `KeyboardEvent.isComposing`, so the library needs no dynamic access.
 - `Keyboard.scoped("enter" -> ...)` exists but ignores composition, so it sends on IME Enter: a real bug for CJK users of every scoped shortcut, not just Enter.
 - The harness `ResizeHandle` mixes three things: the pointer-drag mechanics (window listeners, body cursor, cleanup), the size math (direction, clamp, double-click reset), and Tailwind look (grip line, hover opacity). `FoldablePane` is pure app layout and styling.
-- Code in `wvlet.uni.dom` lives in uni-core/.js and must not import from `uni` (adr/2026-11-04-uni-dom-in-uni-core.md). Neither helper needs anything outside uni-core.
+- Code in `wvlet.uni.dom` lives in uni-core/.js and must not import from `uni` (PR #850). Neither helper needs anything outside uni-core.
 
 ## Design
 

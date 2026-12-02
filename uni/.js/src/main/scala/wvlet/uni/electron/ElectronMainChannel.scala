@@ -244,6 +244,7 @@ object ElectronMain:
         override def newChannel: HttpChannel =
           throw NotImplementedError("Use ElectronMain.newAsyncClient for main→renderer calls")
         override def newAsyncChannel: HttpAsyncChannel = channel
+    // noRetry: a call cut off by a reload must not run again on the new page
     Http.client.withChannelFactory(factory).noRetry.newAsyncClient
 
 end ElectronMain

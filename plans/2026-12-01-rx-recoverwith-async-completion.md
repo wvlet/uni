@@ -62,5 +62,5 @@ says not to merge, so the PR is held.
 - **No nested `OnError` ends a nested stream.** It is the target rule, but a timed-out nested
   stream reports only a plain `OnError`, so `flatMap` over it would never complete. Changing those
   sources to `OnFailure` is a separate breaking change.
-- **End the input at a recovered `OnError`.** `adr/2026-11-21-rx-single-mode.md` decided that the
+- **End the input at a recovered `OnError`.** PR #1100 decided that the
   input continues.

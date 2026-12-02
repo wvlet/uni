@@ -2,7 +2,7 @@
 
 ## Goals
 
-- Cover the four "Next candidates" in `adr/2026-11-18-lean-specs.md` with Lean models whose generated cases UniTest replays on JVM, JS, and Native.
+- Cover the four "Next candidates" in PR #945 with Lean models whose generated cases UniTest replays on JVM, JS, and Native.
 - Find places where `RxRunner` and `OffsetPacker`/`OffsetUnpacker` disagree with their stated rules, as `RxRecover` and `RxLive` did, and fix the small ones.
 
 ## Background
@@ -10,7 +10,7 @@
 - `RxLive.lean` drives live `RxVar`s with a script of `set`/`stop`/`fail`/`cancel` actions. `RxVar` delivers synchronously, so a script gives one event order on every platform. It covers only default mode.
 - `recoverWith` (`RecoverWithOp`): on an input error that `f` accepts, it cancels the previous recovery stream and subscribes to `f(e)`, forwarding all of its events. It has no completion tracker, unlike `transformRx`.
   - It never cancels the input. An error that does not end the input (`var.map(parse)` throwing on one value) leaves the var live, so later input values interleave with the recovery stream's, and the sink can get two `OnCompletion`s.
-  - RPC server streaming relies on `recoverWith` ending a stream after an `rpc-error` event (`adr/2026-11-06-rpc-server-streaming.md`), so a completion rule here must keep that working.
+  - RPC server streaming relies on `recoverWith` ending a stream after an `rpc-error` event (PR #882), so a completion rule here must keep that working.
 - Continuous mode (`runContinuously`, used by DOM rendering): `FanIn` (merge, parFlatMap) treats errors and `Stop` as transient there. `RxRecover.lean` covers continuous mode only for map/filter/take/recover.
 - `parFlatMap` (`ParFlatMapOp` over `FanIn`): at most `parallelism` nested streams run; further input values wait in a FIFO queue, and a nested stream that ends hands its permit to the next waiting value.
   - Its event order depends on thread scheduling only when nested streams emit from other threads. With nested `RxVar`s, everything runs on the test thread, so the permit queue is deterministic.

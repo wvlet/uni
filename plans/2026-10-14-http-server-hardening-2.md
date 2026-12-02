@@ -8,7 +8,7 @@
 
 ## Background
 
-- #709 (see `adr/2026-10-14-http-server-secure-defaults.md`) made servers bind to `127.0.0.1` by default. Loopback alone does not stop a browser: a page on `evil.example` can rebind its hostname to `127.0.0.1` and then send same-origin requests to the local server. The browser sends `Host: evil.example:PORT`. The ADR records this as a known gap. `HttpServerSecurity.isSameOrigin` compares `Origin` with this client-supplied `Host`, so the WebSocket origin check also passes for a rebinding page.
+- #709 (see PR #709) made servers bind to `127.0.0.1` by default. Loopback alone does not stop a browser: a page on `evil.example` can rebind its hostname to `127.0.0.1` and then send same-origin requests to the local server. The browser sends `Host: evil.example:PORT`. The ADR records this as a known gap. `HttpServerSecurity.isSameOrigin` compares `Origin` with this client-supplied `Host`, so the WebSocket origin check also passes for a rebinding page.
 - Plain HTTP/RPC has no Origin check at all, so after rebinding any route is readable (an MCP server, an Electron helper, or a dev tool with no auth).
 - `ElectronRPCServer.serve` registers `ipcMain.handle(channel, (_event, payload) => ...)` and ignores the sender. Any frame in any renderer can call every RPC method, including an embedded third-party iframe or a page the app navigated to by mistake. Electron's security checklist asks apps to validate `event.senderFrame`.
 - `RPCRouter.of[T]` uses `Surface.methodsOf[T]`. `localMethodsOf` collects every public, non-Java method of `T` and its base traits. Only `Object`/`Any` are excluded. A service trait that mixes in a helper trait (e.g. a uni trait with public helpers, or a shared base with concrete utility methods) exposes those methods as RPC endpoints. `RPCClient` applies the same filter, so any change must stay symmetric.
@@ -60,7 +60,7 @@ Priority, all in this PR:
 
 ### Docs and ADR
 
-- Update `adr/2026-10-14-http-server-secure-defaults.md` (resolve the "DNS rebinding" known gap) or add a new ADR for host allowlist, IPC sender, and RPC method exposure. Update the HTTP/RPC/Electron docs pages.
+- Update PR #709 (resolve the "DNS rebinding" known gap) or add a new ADR for host allowlist, IPC sender, and RPC method exposure. Update the HTTP/RPC/Electron docs pages.
 
 ## Alternatives and Why Not?
 

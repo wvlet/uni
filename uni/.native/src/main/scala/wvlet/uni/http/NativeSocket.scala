@@ -28,7 +28,7 @@ import scala.scalanative.unsigned.*
   * readable-wait (`poll` vs `WSAPoll`), a timed connect, and closing a socket (`close` vs
   * `closesocket`). Scala Native's posixlib builds `poll.c` only on unix/Apple, so referencing
   * `scalanative.posix.poll` here would break every Windows Native build reaching this object. See
-  * `adr/2026-07-08-native-socket-shim.md`.
+  * `uni_socket_shim.c`.
   */
 @extern
 private[http] object SocketShim:

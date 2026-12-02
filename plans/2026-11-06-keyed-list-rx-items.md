@@ -7,7 +7,7 @@
 
 ## Background
 
-- `each(items)(key)(render)` renders an item again when its value changes under the same key (`!=`), per adr/2026-11-05-keyed-list-rendering.md. That's right for plain rows, but wrong when a row owns state (an entrance animation, a typing reply).
+- `each(items)(key)(render)` renders an item again when its value changes under the same key (`!=`), per PR #866. That's right for plain rows, but wrong when a row owns state (an entrance animation, a typing reply).
 - The harness chat had to key over plain strings and look each message up again, so a confirmed prompt (draft → stored) only updates its "Sending…" label.
 - `RxVar.set` already skips equal values, so a per-item `RxVar` emits only on a real change.
 - `each` is called with a 2-arg lambda over tuple items (`each(cs)(_._1.id)((c, active) => …)` in the harness Shell). An `each` overload whose render takes 2 parameters would capture that call and break it.

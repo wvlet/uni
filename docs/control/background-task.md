@@ -151,5 +151,5 @@ On Scala.js the API is identical, but because the body runs inline:
 
 For the full rationale (why JS can't host a true worker thread, the
 catch-`Throwable`-and-signal contract that keeps `await` from hanging, and the
-`progressStream` design), see the
-[ADR](https://github.com/wvlet/uni/blob/main/adr/2026-06-20-background-task.md).
+`progressStream` design), see
+[PR #589](https://github.com/wvlet/uni/pull/589).

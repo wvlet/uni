@@ -37,8 +37,8 @@ code is platform-agnostic. A few platform constraints are worth knowing:
   only under Node.js (it uses `worker_threads` + `Atomics.wait` on a
   `SharedArrayBuffer`). In a browser, calling it throws `NotImplementedError` —
   use `newAsyncClient`, which returns `Rx[HttpResponse]`, instead. For the
-  background on the Node sync implementation, see the
-  [ADR](https://github.com/wvlet/uni/blob/main/adr/2026-05-14-nodejs-sync-http.md).
+  background on the Node sync implementation, see
+  [PR #546](https://github.com/wvlet/uni/pull/546).
 - **Scala Native requires libcurl**, both to link and at runtime; the factory
   initializes it globally the first time a client is created. See
   [Linking libcurl on Scala Native](#linking-libcurl-on-scala-native) below.
@@ -78,7 +78,7 @@ links but aborts on its first request with `uni_curl_shim: libcurl symbol
 'curl_easy_setopt' not found in this process`. Use the shared library.
 
 Why the lookup happens at runtime rather than through an ordinary `extern` is the
-subject of [this ADR](https://github.com/wvlet/uni/blob/main/adr/2026-07-06-curl-shim-weak-linking.md)
+subject of [PR #636](https://github.com/wvlet/uni/pull/636)
 — in short, it is what lets curl-free Native projects link at all.
 :::
 

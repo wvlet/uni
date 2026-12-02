@@ -15,9 +15,9 @@ package wvlet.uni.control
 
 /**
   * Scala.js worker: there are no threads (and Node `worker_threads` run a separate JS realm that
-  * can't host an arbitrary Scala closure — see adr/2026-05-14-nodejs-sync-http.md), so the body
-  * runs inline and completes before `start` returns. The gate is therefore a no-op: by the time the
-  * caller can call `await`, the task is already done.
+  * can't host an arbitrary Scala closure), so the body runs inline and completes before `start`
+  * returns. The gate is therefore a no-op: by the time the caller can call `await`, the task is
+  * already done.
   */
 private[control] object BackgroundTaskCompat:
   def runWorker(body: () => Unit): Unit = body()

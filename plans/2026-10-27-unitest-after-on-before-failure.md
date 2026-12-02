@@ -23,7 +23,7 @@ Gap 1: `after` runs even when `before` throws.
 - For the sbt runner, `after` runs synchronously (no body Future to wait on), before the event is reported.
 - Doc updates:
   - `docs/core/unitest.md`, `before` row: "The test fails and its body does not run; `after` still runs". `after` row: "after each test ..., also when the test or `before` fails".
-  - The ADR `adr/2026-10-27-unitest-design-integration.md`: amend the Decision bullet in place (the ADR is from the same unreleased cycle), and add a Consequences note.
+  - The ADR PR #784: amend the Decision bullet in place (the ADR is from the same unreleased cycle), and add a Consequences note.
   - The skill: no change, because it doesn't describe this. No plugin version bump.
 - Tests: change `BeforeFails` in `DesignLifecycleTest` to record that `after` ran for the failed test (an `after` event in the `EventLog`), with no session events for it. Also check the JUnit engine on the same suite. Add a case where both `before` and `after` throw: the result is the `before` error, with the `after` error suppressed (checked through the JUnit `TestExecutionResult` throwable, and through the sbt event's throwable).
 

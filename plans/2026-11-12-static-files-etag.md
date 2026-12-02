@@ -7,7 +7,7 @@
 
 ## Background
 
-- `StaticFiles` (#854, `adr/2026-11-04-static-files.md`) reads each file whole and sends no validator or cache header. Every reload re-transfers the full bundle.
+- `StaticFiles` (#854, PR #854) reads each file whole and sends no validator or cache header. Every reload re-transfers the full bundle.
 - The sibling item (Range requests and streaming) will stop reading the whole file into memory. `If-Range` there needs a strong validator, and a streamed response must not require reading the file first.
 - Every platform's lstat already returns size and mtime (`FileInfo` on JVM/Native, `fs.lstatSync` on Node).
 

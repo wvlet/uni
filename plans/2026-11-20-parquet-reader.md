@@ -225,7 +225,7 @@ Notes:
 - On Windows, Scala Native's javalib truncates zlib calls over 65,535 bytes. `Gzip` on Native
   must feed zlib in chunks of 8 KiB or less. Check this before using it for large pages.
 - Later option: on Native, use `libzstd` through weak linking (as done for curl in
-  `adr/2026-07-06-curl-shim-weak-linking.md`) when it's available, falling back to the pure
+  PR #636) when it's available, falling back to the pure
   decoder.
 
 ## Platform concerns
@@ -239,10 +239,10 @@ Notes:
   they help.
 - **Memory.** Read one column chunk at a time and release it before the next row group. Expose
   `withMaxBufferedBytes` for range merging. The off-heap work in
-  `adr/2026-11-15-canvas-off-heap-memory.md` is not needed in v1.
+  PR #918 is not needed in v1.
 - **Async on JS.** `readBatches` and `readAs` return an Rx on JS, built with
   `Rx` + `CloseableIterator` the way the HTTP client handles sync and async per platform (see
-  `adr/2026-05-14-nodejs-sync-http.md`). Node.js local files can use the synchronous path.
+  PR #546). Node.js local files can use the synchronous path.
 
 ## Phases
 

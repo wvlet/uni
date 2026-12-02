@@ -17,7 +17,7 @@ Main thread blocks in `Atomics.wait`; a worker runs `await fetch(...)`, writes t
 response into the shared buffer, and `Atomics.notify`s the parent. Works on Node.js,
 Bun, and Deno; browsers continue to throw with a message pointing at the async client.
 
-See `adr/2026-05-14-nodejs-sync-http.md` for the design rationale and the non-obvious
+See PR #546 for the design rationale and the non-obvious
 points (they are the bulk of the value here).
 
 ## Files

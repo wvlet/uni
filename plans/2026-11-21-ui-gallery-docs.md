@@ -44,7 +44,7 @@ Uni components already expose what a gallery needs:
 ## Proposed design
 
 - **`examples/ui-gallery`**: a Scala.js app in the root build (same pattern as `exampleWebUi`, see
-  `adr/2026-10-27-in-build-examples.md`). Its layout follows uni-harness: a `Tree` sidebar grouped
+  PR #773). Its layout follows uni-harness: a `Tree` sidebar grouped
   by the catalog pages (Controls, Overlays, Collections, Layout & Dock), a canvas, a `Dock` with
   Code / Anatomy / Agent / Controls tabs, and a `CommandPalette` (⌘K) to jump to a story.
 - **Stories**: `case class Story(id: String, title: String, render: StoryCtx => RxElement)`, one
@@ -93,7 +93,7 @@ Controls, Overlays, Collections, and Layout pages, and theme switches by `postMe
 embedded story keeps its state. Phase 3's source-position macro would make the chip-to-line
 mapping exact instead of by name.
 
-Phase 3 (2026-11-21): the `SourceTag` macro (`adr/2026-11-21-ui-gallery-source-tags.md`) tags
+Phase 3 (2026-11-21): the `SourceTag` macro (PR #1067) tags
 each component with its source line, which drives exact two-way links: hover a line to outline
 what it creates (with name, line, slot, and state), turn on Inspect and hover the preview to mark
 the line, and chips from the macro's tag list. `Story.playground` adds controls for Button and

@@ -103,4 +103,4 @@ Out of scope:
 ## Design gate
 
 - 2026-11-18: the user approved this note on the Standard direction card ("Approve"), which covered the whole note and stated that it changes the WebSocket upgrade's auth boundary, and chose "Two PRs".
-- PR 1 (#967) shipped the primitives. PR 2 ships `WebSocketRelay` and readable rejections under the same approval, without deviating from the decisions above. Implementation choices: the route option is `WebSocketRoute.withCloseOnRejection()`; the Native client now connects on its own thread so a relay's pre-open queue applies there; Native sockets no longer raise SIGPIPE. See `adr/2026-11-18-websocket-readable-rejections-and-relay.md`.
+- PR 1 (#967) shipped the primitives. PR 2 ships `WebSocketRelay` and readable rejections under the same approval, without deviating from the decisions above. Implementation choices: the route option is `WebSocketRoute.withCloseOnRejection()`; the Native client now connects on its own thread so a relay's pre-open queue applies there; Native sockets no longer raise SIGPIPE. See PR #970.

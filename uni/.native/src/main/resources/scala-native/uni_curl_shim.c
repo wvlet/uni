@@ -43,7 +43,7 @@
  *   run-once POSIX:   pthread_once.
  *            Windows: InitOnceExecuteOnce.
  *
- * Read adr/2026-07-06-curl-shim-weak-linking.md before changing any of this.
+ * Read issue #622 and PR #636 before changing any of this.
  */
 
 #if defined(_WIN32)
@@ -117,6 +117,8 @@ static void *uni_curl_shim_lookup(const char *name) {
 
 #else
 
+/* RTLD_DEFAULT, not dlopen("libcurl..."): the handles from Scala's @link("curl") must reach the
+ * same libcurl copy. */
 static void *uni_curl_shim_lookup(const char *name) { return dlsym(RTLD_DEFAULT, name); }
 
 #endif
@@ -200,7 +202,7 @@ int uni_curl_easy_getinfo_long(void *handle, int info, long *value) {
  *
  * Blocking SIGPIPE in this thread's mask instead turns such a write into an EPIPE error and leaves the
  * signal pending on this thread alone; uni_curl_sigpipe_unblock discards it before unblocking. This
- * references only libc and pthread, never libcurl (see adr/2026-07-06-curl-shim-weak-linking.md).
+ * references only libc and pthread, never libcurl (see the header above).
  *
  * uni_curl_sigpipe_block returns whether SIGPIPE was already blocked; pass that to
  * uni_curl_sigpipe_unblock, which then leaves the mask and any pending SIGPIPE to the caller.

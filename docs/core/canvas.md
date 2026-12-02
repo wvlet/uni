@@ -78,7 +78,7 @@ Write before you read, or call `fill(0)`.
 On the JVM, calling `malloc` needs native access, so Uni uses it only when the JVM runs with
 `--enable-native-access=ALL-UNNAMED` (or the module that holds Uni). Without the flag it zero-fills
 and prints no warning. On a 64 MB canvas, skipping zero-filling cuts allocation from about 1 ms to
-about 20 µs. The [ADR](https://github.com/wvlet/uni/blob/main/adr/2026-11-27-canvas-malloc-allocation.md)
+about 20 µs. [PR #1219](https://github.com/wvlet/uni/pull/1219)
 has the numbers. `-Dwvlet.uni.canvas.useMalloc=false` turns `malloc` off.
 
 Closing an off-heap canvas on the JVM takes about 20 µs whatever its size, because other threads

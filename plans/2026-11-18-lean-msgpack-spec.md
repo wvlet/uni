@@ -2,7 +2,7 @@
 
 ## Goals
 
-- Extend the Lean spec pilot (#945, `adr/2026-11-18-lean-specs.md`) to MessagePack, as the ADR's listed follow-up.
+- Extend the Lean spec pilot (#945, PR #945) to MessagePack, as the ADR's listed follow-up.
 - Pin the exact bytes `OffsetPacker` writes for integers and for str/bin/array/map/ext headers. Today `RoundTripTest` checks round-trips only, so a wrong but self-consistent format choice (e.g. `uint16` where `uint8` fits) would pass.
 
 ## Background
