@@ -91,4 +91,4 @@ Names a snippet uses without defining (`token`, a generated client) go in stubs 
 
 ## Architecture decisions
 
-ADRs and comments: none by default. Reasons, alternatives, and measurements go in the PR description, and behaviors users rely on in the `docs/` reference pages. Add a one- or two-line comment only when an editor would otherwise make a specific mistake that a name, type, or test can't prevent. Write an ADR only for a decision that passes the test in [`adr/README.md`](adr/README.md), and don't edit it after merge. Before changing code that links to an ADR, read it.
+ADRs and comments: none by default. Reasons, alternatives, and measurements go in the PR description, and contracts and gates of an area in [`design/<area>.md`](design/README.md), not in the public `docs/` pages. Add a one- or two-line comment only when an editor would otherwise make a specific mistake that a name, type, or test can't prevent. Write an ADR only for a decision that passes the test in [`adr/README.md`](adr/README.md), and don't edit it after merge. Before changing code that links to an ADR, read it.
