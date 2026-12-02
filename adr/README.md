@@ -10,7 +10,7 @@ Most PRs need no ADR and no new comment. Keep each reason in one place:
 | --- | --- |
 | A constraint that a name, type, or test can carry | That name, type, or test |
 | A trap they can't carry, where an editor would make a specific mistake | A one- or two-line comment at that code |
-| A behavior that users rely on | The reference page under [`docs/`](../docs/) |
+| A contract or gate of an area | [`design/<area>.md`](../design/README.md) |
 | Other reasons, alternatives, measurements, and rollout | The PR description, which the squash commit keeps |
 | A decision that passes the test below | An ADR |
 
