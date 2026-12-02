@@ -73,4 +73,28 @@ class StreamChunksTest extends UniTest:
     }
   }
 
+  test("should stop reading an endless body that no one reads") {
+    val reads   = java.util.concurrent.atomic.AtomicInteger(0)
+    val endless =
+      new InputStream:
+        override def read(): Int                                   = 'a'
+        override def read(b: Array[Byte], off: Int, len: Int): Int =
+          reads.incrementAndGet()
+          java.util.Arrays.fill(b, off, off + len, 'a'.toByte)
+          len
+    val first = CountDownLatch(1)
+    val c     =
+      RxRunner.run(JavaHttpChannelHelper.streamChunks(_ => endless).take(1)) {
+        case OnNext(_) =>
+          first.countDown()
+        case _ =>
+      }
+    try
+      first.await(10, TimeUnit.SECONDS) shouldBe true
+      Thread.sleep(200)
+      (reads.get <= 100) shouldBe true
+    finally
+      c.cancel
+  }
+
 end StreamChunksTest

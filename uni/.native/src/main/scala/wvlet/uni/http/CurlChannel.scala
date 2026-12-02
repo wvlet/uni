@@ -16,6 +16,8 @@ package wvlet.uni.http
 import wvlet.uni.rx.{OnFailure, Rx, RxScheduler}
 
 import java.io.IOException
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import scala.scalanative.unsafe.*
 
@@ -338,7 +340,9 @@ end CurlChannel
   * cancelling the subscription closes the connection.
   */
 class CurlAsyncChannel extends HttpAsyncChannel:
-  private val syncChannel = CurlChannel()
+  // How many chunks of a streamed body may wait for its subscriber
+  private val MaxQueuedChunks = 64
+  private val syncChannel     = CurlChannel()
 
   override def send(request: HttpRequest, config: HttpClientConfig): Rx[HttpResponse] = Rx.single(
     syncChannel.send(request, config)
@@ -365,6 +369,14 @@ class CurlAsyncChannel extends HttpAsyncChannel:
         // Queued, so no chunk is lost however late the subscriber reads it
         val source    = Rx.queue[Array[Byte]]()
         val cancelled = AtomicBoolean(false)
+        val permits   = Semaphore(MaxQueuedChunks)
+
+        def offer(chunk: Array[Byte]): Unit =
+          while !cancelled.get() && !permits.tryAcquire(20, TimeUnit.MILLISECONDS) do
+            (
+          )
+          if !cancelled.get() then
+            source.put(chunk)
 
         def run(): Unit =
           try
@@ -374,7 +386,7 @@ class CurlAsyncChannel extends HttpAsyncChannel:
               () => cancelled.get(),
               onResponse,
               failOnError,
-              chunk => source.put(chunk)
+              offer
             )
             if !cancelled.get() then
               source.stop()
@@ -385,7 +397,7 @@ class CurlAsyncChannel extends HttpAsyncChannel:
               source.add(OnFailure(e))
 
         RxScheduler.blocking.execute(() => run())
-        source.onCancel(cancelled.set(true))
+        source.onCancel(cancelled.set(true)).tap(_ => permits.release())
       }
 
   end streamResponse

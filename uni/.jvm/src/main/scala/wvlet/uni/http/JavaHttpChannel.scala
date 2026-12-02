@@ -21,7 +21,12 @@ import java.net.http.HttpClient.Redirect
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
 import java.net.http.HttpClient
-import java.util.concurrent.{CancellationException, CompletableFuture, ExecutionException}
+import java.util.concurrent.{
+  CancellationException,
+  CompletableFuture,
+  ExecutionException,
+  Semaphore
+}
 import java.util.function.Consumer
 import java.util.zip.{GZIPInputStream, InflaterInputStream}
 import scala.jdk.CollectionConverters.*
@@ -105,15 +110,19 @@ private[http] object JavaHttpChannelHelper:
   /**
     * Stream chunks read from the input stream returned by `open`. Each subscription calls `open` on
     * the blocking scheduler, and one subscription's request is independent of another's. Chunks are
-    * queued, so none is lost however late the subscriber reads them. An exception thrown by `open`
-    * fails the stream. Cancelling the subscription before the body ends aborts the transfer through
-    * the given [[StreamTransfer]].
+    * queued, so none is lost however late the subscriber reads them, and the reader waits while 64
+    * of them are unread. An exception thrown by `open` fails the stream. Cancelling the
+    * subscription before the body ends aborts the transfer through the given [[StreamTransfer]].
     */
+  /** How many chunks of a streamed body may wait for its subscriber */
+  private val MaxQueuedChunks = 64
+
   def streamChunks(open: StreamTransfer => InputStream): Rx[Array[Byte]] = Rx
     .single(())
     .flatMap { _ =>
       val source   = Rx.queue[Array[Byte]]()
       val transfer = StreamTransfer()
+      val permits  = Semaphore(MaxQueuedChunks)
 
       def readAll(): Unit =
         try
@@ -124,6 +133,8 @@ private[http] object JavaHttpChannelHelper:
             var len    = stream.read(buffer)
             while len != -1 do
               if len > 0 then
+                // Interrupted by a cancel
+                permits.acquire()
                 source.put(java.util.Arrays.copyOf(buffer, len))
               len = stream.read(buffer)
             source.stop()
@@ -138,7 +149,7 @@ private[http] object JavaHttpChannelHelper:
           transfer.leave()
 
       RxScheduler.blocking.execute(() => readAll())
-      source.onCancel(transfer.cancel())
+      source.onCancel(transfer.cancel()).tap(_ => permits.release())
     }
 
   end streamChunks
