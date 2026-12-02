@@ -98,7 +98,8 @@ class CSVTest extends UniTest:
     val unclosed = intercept[TextParseException] {
       CSV.parse("a,b\n1,\"open\n2,3\n")
     }
-    unclosed.getMessage shouldContain "Unclosed quote (line 2, column 3)"
+    unclosed.getMessage shouldContain
+      "Unclosed quote. Use withLenient to read it as text (line 2, column 3)"
 
     val stray = intercept[TextParseException] {
       CSV.parse("a,b\n1,x\"y\n")
@@ -108,7 +109,82 @@ class CSVTest extends UniTest:
     val after = intercept[TextParseException] {
       CSV.parse("a,b\n\"x\"y,1\n")
     }
-    after.getMessage shouldContain "after the closing quote (line 2, column 4)"
+    after.getMessage shouldContain "Use withLenient to read the field as text (line 2, column 4)"
+  }
+
+  test("name withLenient in quote errors") {
+    val e = intercept[TextParseException] {
+      CSV.parse("a\n1\"2\n")
+    }
+    e.getMessage shouldContain "withLenient"
+  }
+
+  test("keep a quote inside an unquoted field in lenient mode") {
+    CSV.withLenient().parse("a,b\n1\"2\"3,x\n\"q\",y\n") shouldBe
+      Seq(IndexedSeq("a", "b"), IndexedSeq("1\"2\"3", "x"), IndexedSeq("q", "y"))
+  }
+
+  test("read a quoted field with text after its closing quote as unquoted text") {
+    val lenient = CSV.withLenient()
+    lenient.parse("\"x\"y,1\n") shouldBe Seq(IndexedSeq("\"x\"y", "1"))
+    lenient.parse("\"a\"\"b\"c,1\n") shouldBe Seq(IndexedSeq("\"a\"\"b\"c", "1"))
+    lenient.parse("\"a,b\"c,1\n") shouldBe Seq(IndexedSeq("\"a", "b\"c", "1"))
+    lenient.parse("\"\"x\n") shouldBe Seq(IndexedSeq("\"\"x"))
+  }
+
+  test("read an unclosed quote as text and keep reading the next rows") {
+    val lenient = CSV.withLenient()
+    lenient.parse("\"open,1\n2,3\n") shouldBe Seq(IndexedSeq("\"open", "1"), IndexedSeq("2", "3"))
+    // A later quote closes the stray one; the field is still read again from its opening quote
+    lenient.parse("\"open,1\n\"b\",2\n") shouldBe
+      Seq(IndexedSeq("\"open", "1"), IndexedSeq("b", "2"))
+    lenient.parse("a,\"") shouldBe Seq(IndexedSeq("a", "\""))
+    lenient.read[CSVRow]("a,b\n\"x,\"\"y\n") shouldBe Seq(CSVRow("\"x", Some("\"\"y")))
+  }
+
+  test("report the right line after a field is read again") {
+    val e = intercept[TextParseException] {
+      CSV.withLenient().parse("a\n\"x\ny\"z\n1,2\n")
+    }
+    // The re-read splits line 2 at its line break, so `y"z` is line 3 and the long row is line 4
+    e.getMessage shouldContain "(line 4, column 1)"
+    CSV.withLenient().withRaggedRows().parse("a,b\n\"x\ny\"z,1\n1,2,3\n") shouldBe
+      Seq(
+        IndexedSeq("a", "b"),
+        IndexedSeq("\"x"),
+        IndexedSeq("y\"z", "1"),
+        IndexedSeq("1", "2", "3")
+      )
+  }
+
+  test("read lenient fields that span chunks") {
+    val text     = "a,b\n\"x\"\"y\"z,1\n\"open,2\n\"q\"\r\n3,\"u\n"
+    val lenient  = CSV.withLenient().withRaggedRows()
+    val expected = lenient.parse(text)
+    expected shouldBe
+      Seq(
+        IndexedSeq("a", "b"),
+        IndexedSeq("\"x\"\"y\"z", "1"),
+        IndexedSeq("\"open", "2"),
+        IndexedSeq("q"),
+        IndexedSeq("3", "\"u")
+      )
+    (1 until text.length).foreach { i =>
+      lenient.recordReader(text.grouped(i)).toSeq shouldBe expected
+      lenient.recordReader(Iterator(text.substring(0, i), "", text.substring(i))).toSeq shouldBe
+        expected
+    }
+  }
+
+  test("keep a backslash at the end of TSV input in lenient mode") {
+    TSV.withLenient().parse("a\tb\\") shouldBe Seq(IndexedSeq("a", "b\\"))
+  }
+
+  test("read well-formed input the same in lenient mode") {
+    val text = "name,age,email\n\"Al\"\"ice\",30,\"a\r\nb\"\r\nBob,25,\n"
+    CSV.withLenient().parse(text) shouldBe CSV.parse(text)
+    CSV.withLenient().read[CSVPerson](text) shouldBe CSV.read[CSVPerson](text)
+    CSV.withLenient().noLenient().lenient shouldBe false
   }
 
   test("reject rows of a different length unless ragged rows are allowed") {

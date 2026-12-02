@@ -96,6 +96,44 @@ class TextFormatFuzzTest extends UniTest:
     csvRoundTrip("tsv-parse", TSV, "name\tage\nAlice\t30\n", "a\\tb\t\\N\tc\\\\d\n\t\n")
   }
 
+  // Lenient mode with ragged rows reads any input, agrees with strict mode where strict mode reads
+  // it, and its records write and read back the same
+  private def csvLenient(target: String, strict: CSVFormat, seeds: String*): Unit =
+    val lenient = strict.withLenient().withRaggedRows()
+    fuzzString(target)
+      .withSeeds(seeds*)
+      .withDictionary(",", "\t", "\"", "\"\"", "\\", "\\N", "\n", "\r\n") { s =>
+        val records =
+          try
+            lenient.parse(s)
+          catch
+            case e: TextParseException =>
+              throw AssertionError(s"Lenient mode failed: ${e.getMessage}", e)
+        val strictRecords =
+          try
+            Some(strict.withRaggedRows().parse(s))
+          catch
+            case _: TextParseException =>
+              None
+        strictRecords.foreach(_ shouldBe records)
+        lenient.parse(lenient.writeRecords(records)) shouldBe records
+      }
+
+  test("lenient CSV reads any input, and the same as strict CSV where that reads it") {
+    csvLenient(
+      "csv-lenient-parse",
+      CSV,
+      "a,b\n1\"2\"3,x\n",
+      "\"open,1\n\"b\",2\n",
+      "\"x\"y,1\n\"a\"\"b\"c\n",
+      "a,\"b,c\",\"d\"\"e\"\r\n,,\n\"multi\nline\",x\n"
+    )
+  }
+
+  test("lenient TSV reads any input, and the same as strict TSV where that reads it") {
+    csvLenient("tsv-lenient-parse", TSV, "a\tb\\", "a\\tb\t\\N\tc\\\\d\n\t\n")
+  }
+
   test("cron parses or rejects input, and the next time it fires matches the schedule") {
     val after = Instant.ofEpochSecond(1_700_000_000L)
     fuzzString("cron-parse")
