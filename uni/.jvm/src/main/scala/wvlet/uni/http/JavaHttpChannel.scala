@@ -13,7 +13,7 @@
  */
 package wvlet.uni.http
 
-import wvlet.uni.rx.{Rx, RxDeferred, RxScheduler}
+import wvlet.uni.rx.{OnFailure, Rx, RxDeferred, RxScheduler}
 
 import java.io.InputStream
 import java.net.URI
@@ -21,8 +21,12 @@ import java.net.http.HttpClient.Redirect
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
 import java.net.http.HttpClient
-import java.util.concurrent.{CancellationException, CompletableFuture, ExecutionException}
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.{
+  CancellationException,
+  CompletableFuture,
+  ExecutionException,
+  Semaphore
+}
 import java.util.function.Consumer
 import java.util.zip.{GZIPInputStream, InflaterInputStream}
 import scala.jdk.CollectionConverters.*
@@ -105,17 +109,20 @@ private[http] object JavaHttpChannelHelper:
 
   /**
     * Stream chunks read from the input stream returned by `open`. Each subscription calls `open` on
-    * the blocking scheduler once it is subscribed, so no chunk is emitted before the subscriber is
-    * ready, and one subscription's request is independent of another's. An exception thrown by
-    * `open` fails the stream. Cancelling the subscription before the body ends aborts the transfer
-    * through the given [[StreamTransfer]].
+    * the blocking scheduler, and one subscription's request is independent of another's. Chunks are
+    * queued, so none is lost however late the subscriber reads them, and the reader waits while 64
+    * of them are unread. An exception thrown by `open` fails the stream. Cancelling the
+    * subscription before the body ends aborts the transfer through the given [[StreamTransfer]].
     */
+  /** How many chunks of a streamed body may wait for its subscriber */
+  private val MaxQueuedChunks = 64
+
   def streamChunks(open: StreamTransfer => InputStream): Rx[Array[Byte]] = Rx
     .single(())
     .flatMap { _ =>
-      val source   = Rx.variable[Option[Array[Byte]]](None)
+      val source   = Rx.queue[Array[Byte]]()
       val transfer = StreamTransfer()
-      val started  = AtomicBoolean(false)
+      val permits  = Semaphore(MaxQueuedChunks)
 
       def readAll(): Unit =
         try
@@ -126,7 +133,9 @@ private[http] object JavaHttpChannelHelper:
             var len    = stream.read(buffer)
             while len != -1 do
               if len > 0 then
-                source.set(Some(java.util.Arrays.copyOf(buffer, len)))
+                // Interrupted by a cancel
+                permits.acquire()
+                source.put(java.util.Arrays.copyOf(buffer, len))
               len = stream.read(buffer)
             source.stop()
           finally
@@ -135,19 +144,12 @@ private[http] object JavaHttpChannelHelper:
           case _: Throwable if transfer.isCancelled =>
           // Cancelled: the abort's error has no one to report to
           case e: Throwable =>
-            source.setException(e)
+            source.add(OnFailure(e))
         finally
           transfer.leave()
 
-      source
-        .tap { chunk =>
-          // RxVar emits its current value (None) right after registering a subscriber
-          if chunk.isEmpty && started.compareAndSet(false, true) then
-            RxScheduler.blocking.execute(() => readAll())
-        }
-        .onCancel(transfer.cancel())
-        .filter(_.isDefined)
-        .map(_.get)
+      RxScheduler.blocking.execute(() => readAll())
+      source.onCancel(transfer.cancel()).tap(_ => permits.release())
     }
 
   end streamChunks
