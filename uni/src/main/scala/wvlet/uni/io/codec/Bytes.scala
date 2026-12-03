@@ -1,7 +1,8 @@
 package wvlet.uni.io.codec
 
 /**
-  * Fixed-width integer reads from a byte array, shared by the Parquet reader and the Arrow writer
+  * Fixed-width integer reads and writes in byte arrays, shared by the Parquet reader and the Arrow
+  * writer
   */
 private[uni] object Bytes:
   inline def intLE(b: Array[Byte], i: Int): Int =
@@ -9,6 +10,16 @@ private[uni] object Bytes:
 
   inline def longLE(b: Array[Byte], i: Int): Long =
     (intLE(b, i).toLong & 0xffffffffL) | (intLE(b, i + 4).toLong << 32)
+
+  inline def putIntLE(b: Array[Byte], i: Int, v: Int): Unit =
+    b(i) = v.toByte
+    b(i + 1) = (v >>> 8).toByte
+    b(i + 2) = (v >>> 16).toByte
+    b(i + 3) = (v >>> 24).toByte
+
+  inline def putLongLE(b: Array[Byte], i: Int, v: Long): Unit =
+    putIntLE(b, i, v.toInt)
+    putIntLE(b, i + 4, (v >>> 32).toInt)
 
   inline def longBE(b: Array[Byte], i: Int): Long =
     var v = 0L
