@@ -11,6 +11,7 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 
 ## Fixtures and cross-checks
 
+- pyarrow shows Arrow buffer alignment only through `pa.memory_map`: `ipc.open_stream` on a Python file copies the buffers into its own memory, so their addresses say nothing about the bytes Uni wrote.
 - CI reads Uni-written Parquet back with DuckDB and pyarrow (`uni/scripts/check-writer-with-*`). Known reader limits: pyarrow hides INTERVAL and geo min/max, DuckDB crashes on INTERVAL bounds and can't open BSON columns, and pyarrow reads FLBA(12) TIMESTAMP only when it fits 64 bits.
 - Variant and geometry fixtures come from `uni/src/test/resources/parquet/duckdb/make_variant_geometry.sql`. DuckDB writes the GEOMETRY annotation only with `GEOPARQUET_VERSION 'V2'`, has no GEOGRAPHY type (edit the Iceberg metadata instead), and shreds VARIANT by default.
 - Iceberg v3 fixtures come from `uni/src/test/resources/parquet/iceberg/make_iceberg_v3.py`: DuckDB writes Iceberg only through a REST catalog, so the script runs Iceberg's `RESTCatalogServer` test fixture on JDK 21 (JDK 25 fails in HadoopFileIO), and pre-creates each table's `metadata/` folder. pyiceberg can't write v3. Equality deletes are added by hand after DuckDB's commits.
