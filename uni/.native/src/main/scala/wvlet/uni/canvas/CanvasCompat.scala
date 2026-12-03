@@ -88,93 +88,88 @@ private[canvas] final class NativeCanvas(
     if length > 0 then
       string.memcpy(p, src.at(srcOffset), length.toUSize)
 
+  // memcpy `count` values of `width` bytes between this canvas at `offset` and an array
+  private inline def copyOut(
+      offset: Long,
+      arrayLength: Int,
+      arrayOffset: Int,
+      count: Int,
+      width: Int
+  )(inline dest: => Ptr[?]): Unit =
+    Canvas.checkArrayRange(arrayLength, arrayOffset, count)
+    val p = at(offset, count.toLong * width)
+    if count > 0 then
+      string.memcpy(dest, p, (count.toLong * width).toUSize)
+
+  private inline def copyIn(
+      offset: Long,
+      arrayLength: Int,
+      arrayOffset: Int,
+      count: Int,
+      width: Int
+  )(inline src: => Ptr[?]): Unit =
+    Canvas.checkArrayRange(arrayLength, arrayOffset, count)
+    val p = at(offset, count.toLong * width)
+    if count > 0 then
+      string.memcpy(p, src, (count.toLong * width).toUSize)
+
   override def readShorts(offset: Long, dest: Array[Short], destOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(dest.length, destOffset, length)
-      val p = at(offset, length.toLong * 2)
-      if length > 0 then
-        string.memcpy(dest.at(destOffset), p, (length.toLong * 2).toUSize)
+      copyOut(offset, dest.length, destOffset, length, 2)(dest.at(destOffset))
     else
       super.readShorts(offset, dest, destOffset, length)
 
   override def writeShorts(offset: Long, src: Array[Short], srcOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(src.length, srcOffset, length)
-      val p = at(offset, length.toLong * 2)
-      if length > 0 then
-        string.memcpy(p, src.at(srcOffset), (length.toLong * 2).toUSize)
+      copyIn(offset, src.length, srcOffset, length, 2)(src.at(srcOffset))
     else
       super.writeShorts(offset, src, srcOffset, length)
 
   override def readInts(offset: Long, dest: Array[Int], destOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(dest.length, destOffset, length)
-      val p = at(offset, length.toLong * 4)
-      if length > 0 then
-        string.memcpy(dest.at(destOffset), p, (length.toLong * 4).toUSize)
+      copyOut(offset, dest.length, destOffset, length, 4)(dest.at(destOffset))
     else
       super.readInts(offset, dest, destOffset, length)
 
   override def writeInts(offset: Long, src: Array[Int], srcOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(src.length, srcOffset, length)
-      val p = at(offset, length.toLong * 4)
-      if length > 0 then
-        string.memcpy(p, src.at(srcOffset), (length.toLong * 4).toUSize)
+      copyIn(offset, src.length, srcOffset, length, 4)(src.at(srcOffset))
     else
       super.writeInts(offset, src, srcOffset, length)
 
   override def readLongs(offset: Long, dest: Array[Long], destOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(dest.length, destOffset, length)
-      val p = at(offset, length.toLong * 8)
-      if length > 0 then
-        string.memcpy(dest.at(destOffset), p, (length.toLong * 8).toUSize)
+      copyOut(offset, dest.length, destOffset, length, 8)(dest.at(destOffset))
     else
       super.readLongs(offset, dest, destOffset, length)
 
   override def writeLongs(offset: Long, src: Array[Long], srcOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(src.length, srcOffset, length)
-      val p = at(offset, length.toLong * 8)
-      if length > 0 then
-        string.memcpy(p, src.at(srcOffset), (length.toLong * 8).toUSize)
+      copyIn(offset, src.length, srcOffset, length, 8)(src.at(srcOffset))
     else
       super.writeLongs(offset, src, srcOffset, length)
 
   override def readFloats(offset: Long, dest: Array[Float], destOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(dest.length, destOffset, length)
-      val p = at(offset, length.toLong * 4)
-      if length > 0 then
-        string.memcpy(dest.at(destOffset), p, (length.toLong * 4).toUSize)
+      copyOut(offset, dest.length, destOffset, length, 4)(dest.at(destOffset))
     else
       super.readFloats(offset, dest, destOffset, length)
 
   override def writeFloats(offset: Long, src: Array[Float], srcOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(src.length, srcOffset, length)
-      val p = at(offset, length.toLong * 4)
-      if length > 0 then
-        string.memcpy(p, src.at(srcOffset), (length.toLong * 4).toUSize)
+      copyIn(offset, src.length, srcOffset, length, 4)(src.at(srcOffset))
     else
       super.writeFloats(offset, src, srcOffset, length)
 
   override def readDoubles(offset: Long, dest: Array[Double], destOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(dest.length, destOffset, length)
-      val p = at(offset, length.toLong * 8)
-      if length > 0 then
-        string.memcpy(dest.at(destOffset), p, (length.toLong * 8).toUSize)
+      copyOut(offset, dest.length, destOffset, length, 8)(dest.at(destOffset))
     else
       super.readDoubles(offset, dest, destOffset, length)
 
   override def writeDoubles(offset: Long, src: Array[Double], srcOffset: Int, length: Int): Unit =
     if isLittleEndian then
-      Canvas.checkArrayRange(src.length, srcOffset, length)
-      val p = at(offset, length.toLong * 8)
-      if length > 0 then
-        string.memcpy(p, src.at(srcOffset), (length.toLong * 8).toUSize)
+      copyIn(offset, src.length, srcOffset, length, 8)(src.at(srcOffset))
     else
       super.writeDoubles(offset, src, srcOffset, length)
 

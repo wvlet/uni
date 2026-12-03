@@ -18,29 +18,7 @@ package wvlet.uni.canvas
   * reads whole values through VarHandles). Callers check the ranges.
   */
 private[canvas] object HeapBytes:
-  inline def getShort(b: Array[Byte], i: Int): Short = (u(b, i) | (u(b, i + 1) << 8)).toShort
-
-  inline def getInt(b: Array[Byte], i: Int): Int =
-    u(b, i) | (u(b, i + 1) << 8) | (u(b, i + 2) << 16) | (u(b, i + 3) << 24)
-
-  inline def getLong(b: Array[Byte], i: Int): Long =
-    (getInt(b, i + 4).toLong << 32) | (getInt(b, i).toLong & 0xffffffffL)
-
-  inline def putShort(b: Array[Byte], i: Int, v: Short): Unit =
-    b(i) = v.toByte
-    b(i + 1) = (v >> 8).toByte
-
-  inline def putInt(b: Array[Byte], i: Int, v: Int): Unit =
-    b(i) = v.toByte
-    b(i + 1) = (v >> 8).toByte
-    b(i + 2) = (v >> 16).toByte
-    b(i + 3) = (v >> 24).toByte
-
-  inline def putLong(b: Array[Byte], i: Int, v: Long): Unit =
-    putInt(b, i, v.toInt)
-    putInt(b, i + 4, (v >>> 32).toInt)
-
-  private inline def u(b: Array[Byte], i: Int): Int = b(i) & 0xff
+  export LittleEndianBytes.{getShort, getInt, getLong, putShort, putInt, putLong}
 
   def getShorts(b: Array[Byte], i: Int, dst: Array[Short], dstOff: Int, n: Int): Unit =
     var k = 0

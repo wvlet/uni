@@ -46,7 +46,8 @@ view frees the memory for all of them.
   copies a whole canvas (up to 2 GB).
 - `readShorts`, `readInts`, `readLongs`, `readFloats`, `readDoubles`, and the matching `write*`
   methods copy a run of little-endian values to and from a primitive array in one call. Use them
-  to move a column of values: they copy memory instead of reading one value at a time.
+  to move a column of values: on the JVM and Scala Native they copy memory instead of reading one
+  value at a time.
 - `fill(offset, length, value)` sets a range to one byte value, and `fill(value)` sets the whole
   canvas. Use `fill(0)` when you need zeros.
 - Every access checks its range and throws `IndexOutOfBoundsException` when it falls outside the
