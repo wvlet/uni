@@ -68,6 +68,56 @@ abstract class Canvas extends AutoCloseable:
         Canvas.copyInChunks(this, offset, dest, destOffset, length)
 
   /**
+    * Copy `length` little-endian short values at `offset` into `dest` starting at `destOffset`
+    */
+  def readShorts(offset: Long, dest: Array[Short], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 2)
+    var k = 0
+    while k < length do
+      dest(destOffset + k) = readShort(offset + k.toLong * 2)
+      k += 1
+
+  /**
+    * Copy `length` little-endian int values at `offset` into `dest` starting at `destOffset`
+    */
+  def readInts(offset: Long, dest: Array[Int], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 4)
+    var k = 0
+    while k < length do
+      dest(destOffset + k) = readInt(offset + k.toLong * 4)
+      k += 1
+
+  /**
+    * Copy `length` little-endian long values at `offset` into `dest` starting at `destOffset`
+    */
+  def readLongs(offset: Long, dest: Array[Long], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 8)
+    var k = 0
+    while k < length do
+      dest(destOffset + k) = readLong(offset + k.toLong * 8)
+      k += 1
+
+  /**
+    * Copy `length` little-endian float values at `offset` into `dest` starting at `destOffset`
+    */
+  def readFloats(offset: Long, dest: Array[Float], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 4)
+    var k = 0
+    while k < length do
+      dest(destOffset + k) = readFloat(offset + k.toLong * 4)
+      k += 1
+
+  /**
+    * Copy `length` little-endian double values at `offset` into `dest` starting at `destOffset`
+    */
+  def readDoubles(offset: Long, dest: Array[Double], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 8)
+    var k = 0
+    while k < length do
+      dest(destOffset + k) = readDouble(offset + k.toLong * 8)
+      k += 1
+
+  /**
     * Return a new byte array holding `length` bytes at `offset`
     */
   def readBytes(offset: Long, length: Long): Array[Byte] =
@@ -124,6 +174,61 @@ abstract class Canvas extends AutoCloseable:
   )
 
   /**
+    * Write `length` short values of `src` starting at `srcOffset` to `offset` in little-endian byte
+    * order
+    */
+  def writeShorts(offset: Long, src: Array[Short], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 2)
+    var k = 0
+    while k < length do
+      writeShort(offset + k.toLong * 2, src(srcOffset + k))
+      k += 1
+
+  /**
+    * Write `length` int values of `src` starting at `srcOffset` to `offset` in little-endian byte
+    * order
+    */
+  def writeInts(offset: Long, src: Array[Int], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 4)
+    var k = 0
+    while k < length do
+      writeInt(offset + k.toLong * 4, src(srcOffset + k))
+      k += 1
+
+  /**
+    * Write `length` long values of `src` starting at `srcOffset` to `offset` in little-endian byte
+    * order
+    */
+  def writeLongs(offset: Long, src: Array[Long], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 8)
+    var k = 0
+    while k < length do
+      writeLong(offset + k.toLong * 8, src(srcOffset + k))
+      k += 1
+
+  /**
+    * Write `length` float values of `src` starting at `srcOffset` to `offset` in little-endian byte
+    * order
+    */
+  def writeFloats(offset: Long, src: Array[Float], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 4)
+    var k = 0
+    while k < length do
+      writeFloat(offset + k.toLong * 4, src(srcOffset + k))
+      k += 1
+
+  /**
+    * Write `length` double values of `src` starting at `srcOffset` to `offset` in little-endian
+    * byte order
+    */
+  def writeDoubles(offset: Long, src: Array[Double], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 8)
+    var k = 0
+    while k < length do
+      writeDouble(offset + k.toLong * 8, src(srcOffset + k))
+      k += 1
+
+  /**
     * Set `length` bytes at `offset` to `value`. Use it to clear memory that a reused or freshly
     * allocated off-heap canvas may still hold.
     */
@@ -165,6 +270,20 @@ abstract class Canvas extends AutoCloseable:
       throw IndexOutOfBoundsException(
         s"Range [${offset}, ${offset} + ${length}) is outside the canvas of size ${size}"
       )
+
+  /**
+    * Check a bulk copy of `count` values of `width` bytes between `offset` of this canvas and
+    * `arrayOffset` of an array of `arrayLength` values
+    */
+  protected[canvas] final def checkValues(
+      offset: Long,
+      arrayLength: Int,
+      arrayOffset: Int,
+      count: Int,
+      width: Int
+  ): Unit =
+    Canvas.checkArrayRange(arrayLength, arrayOffset, count)
+    checkRange(offset, count.toLong * width)
 
 end Canvas
 
@@ -217,9 +336,12 @@ object Canvas:
     * Throw `IndexOutOfBoundsException` unless `[offset, offset + length)` is inside `arr`
     */
   private[canvas] def checkArrayRange(arr: Array[Byte], offset: Int, length: Int): Unit =
-    if offset < 0 || length < 0 || offset > arr.length - length then
+    checkArrayRange(arr.length, offset, length)
+
+  private[canvas] def checkArrayRange(arrayLength: Int, offset: Int, length: Int): Unit =
+    if offset < 0 || length < 0 || offset > arrayLength - length then
       throw IndexOutOfBoundsException(
-        s"Range [${offset}, ${offset} + ${length}) is outside the array of size ${arr.length}"
+        s"Range [${offset}, ${offset} + ${length}) is outside the array of size ${arrayLength}"
       )
 
   /**

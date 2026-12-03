@@ -64,6 +64,36 @@ private[canvas] final class FfmCanvas(
   override def writeBytes(offset: Long, src: Array[Byte], srcOffset: Int, length: Int): Unit =
     keepAlive(MemorySegment.copy(src, srcOffset, segment, Byte_, offset, length))
 
+  override def readShorts(offset: Long, dest: Array[Short], destOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(segment, Short_, offset, dest, destOffset, length))
+
+  override def writeShorts(offset: Long, src: Array[Short], srcOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(src, srcOffset, segment, Short_, offset, length))
+
+  override def readInts(offset: Long, dest: Array[Int], destOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(segment, Int_, offset, dest, destOffset, length))
+
+  override def writeInts(offset: Long, src: Array[Int], srcOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(src, srcOffset, segment, Int_, offset, length))
+
+  override def readLongs(offset: Long, dest: Array[Long], destOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(segment, Long_, offset, dest, destOffset, length))
+
+  override def writeLongs(offset: Long, src: Array[Long], srcOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(src, srcOffset, segment, Long_, offset, length))
+
+  override def readFloats(offset: Long, dest: Array[Float], destOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(segment, Float_, offset, dest, destOffset, length))
+
+  override def writeFloats(offset: Long, src: Array[Float], srcOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(src, srcOffset, segment, Float_, offset, length))
+
+  override def readDoubles(offset: Long, dest: Array[Double], destOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(segment, Double_, offset, dest, destOffset, length))
+
+  override def writeDoubles(offset: Long, src: Array[Double], srcOffset: Int, length: Int): Unit =
+    keepAlive(MemorySegment.copy(src, srcOffset, segment, Double_, offset, length))
+
   override def fill(offset: Long, length: Long, value: Byte): Unit =
     checkRange(offset, length)
     keepAlive(segment.asSlice(offset, length).fill(value))
@@ -89,6 +119,14 @@ private[canvas] object FfmCanvas:
 
   private val Long_ : ValueLayout.OfLong = ValueLayout
     .JAVA_LONG_UNALIGNED
+    .withOrder(ByteOrder.LITTLE_ENDIAN)
+
+  private val Float_ : ValueLayout.OfFloat = ValueLayout
+    .JAVA_FLOAT_UNALIGNED
+    .withOrder(ByteOrder.LITTLE_ENDIAN)
+
+  private val Double_ : ValueLayout.OfDouble = ValueLayout
+    .JAVA_DOUBLE_UNALIGNED
     .withOrder(ByteOrder.LITTLE_ENDIAN)
 
   // Frees the memory of canvases that become unreachable without close()

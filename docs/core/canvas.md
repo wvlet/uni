@@ -16,6 +16,11 @@ Control.withResource(Canvas.newOffHeapCanvas(1024)) { c =>
   c.writeLongBigEndian(8, 1234L)
   c.readInt(0)           // 10
   c.readLongBigEndian(8) // 1234
+
+  // Copy a column of values in one call
+  c.writeLongs(16, Array(1L, 2L, 3L), 0, 3)
+  val values = Array.ofDim[Long](3)
+  c.readLongs(16, values, 0, 3) // values: 1, 2, 3
 }
 ```
 
@@ -39,6 +44,10 @@ view frees the memory for all of them.
   `writeLongBigEndian`, and the other `*BigEndian` methods use network byte order.
 - `readBytes` and `writeBytes` copy to and from byte arrays and other canvases. `toByteArray`
   copies a whole canvas (up to 2 GB).
+- `readShorts`, `readInts`, `readLongs`, `readFloats`, `readDoubles`, and the matching `write*`
+  methods copy a run of little-endian values to and from a primitive array in one call. Use them
+  to move a column of values: on the JVM and Scala Native they copy memory instead of reading one
+  value at a time.
 - `fill(offset, length, value)` sets a range to one byte value, and `fill(value)` sets the whole
   canvas. Use `fill(0)` when you need zeros.
 - Every access checks its range and throws `IndexOutOfBoundsException` when it falls outside the

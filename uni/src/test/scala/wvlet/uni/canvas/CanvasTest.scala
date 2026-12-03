@@ -88,6 +88,68 @@ class CanvasTest extends UniTest:
     }
   }
 
+  test("copy primitive arrays in bulk") {
+    // An odd offset and a slice check unaligned access and the base index of heap canvases
+    withCanvases(128) { whole =>
+      val c = whole.slice(3, 120)
+      c.writeShorts(1, Array[Short](9, Short.MinValue, -1, Short.MaxValue, 9), 1, 3)
+      c.readShort(1) shouldBe Short.MinValue
+      c.readShort(5) shouldBe Short.MaxValue
+      val shorts = Array.ofDim[Short](5)
+      c.readShorts(1, shorts, 1, 3)
+      shorts.toSeq shouldBe Seq[Short](0, Short.MinValue, -1, Short.MaxValue, 0)
+
+      val ints = Array(Int.MinValue, -1, 0, 0x12345678, Int.MaxValue)
+      c.writeInts(9, ints, 0, ints.length)
+      c.readBytes(9 + 12, 4).toSeq shouldBe Seq[Byte](0x78, 0x56, 0x34, 0x12)
+      val ints2 = Array.ofDim[Int](5)
+      c.readInts(9, ints2, 0, 5)
+      ints2.toSeq shouldBe ints.toSeq
+
+      val longs = Array(Long.MinValue, -1L, 0x123456789abcdef0L, Long.MaxValue)
+      c.writeLongs(29, longs, 0, longs.length)
+      c.readLong(29 + 16) shouldBe 0x123456789abcdef0L
+      val longs2 = Array.ofDim[Long](4)
+      c.readLongs(29, longs2, 0, 4)
+      longs2.toSeq shouldBe longs.toSeq
+
+      val floats = Array(Float.MinValue, -1.5f, 3.14f)
+      c.writeFloats(61, floats, 0, 3)
+      val floats2 = Array.ofDim[Float](3)
+      c.readFloats(61, floats2, 0, 3)
+      floats2.toSeq shouldBe floats.toSeq
+
+      val doubles = Array(Double.MinValue, -1.5, 3.14)
+      c.writeDoubles(73, doubles, 0, 3)
+      c.readDouble(81) shouldBe -1.5
+      val doubles2 = Array.ofDim[Double](3)
+      c.readDoubles(73, doubles2, 0, 3)
+      doubles2.toSeq shouldBe doubles.toSeq
+
+      // Zero values touch nothing, even at the end of the canvas
+      c.readLongs(c.size, longs2, 4, 0)
+      c.writeInts(c.size, ints, 5, 0)
+    }
+  }
+
+  test("check the ranges of bulk copies") {
+    withCanvases(16) { c =>
+      val longs = Array.ofDim[Long](4)
+      intercept[IndexOutOfBoundsException] {
+        c.readLongs(8, longs, 0, 2)
+      }
+      intercept[IndexOutOfBoundsException] {
+        c.writeLongs(0, longs, 3, 2)
+      }
+      intercept[IndexOutOfBoundsException] {
+        c.readInts(-1, Array.ofDim[Int](1), 0, 1)
+      }
+      intercept[IndexOutOfBoundsException] {
+        c.writeShorts(0, Array.ofDim[Short](1), 0, -1)
+      }
+    }
+  }
+
   test("wrap a byte array without copying") {
     val arr = Array.ofDim[Byte](8)
     val c   = Canvas.wrap(arr, 2, 4)
@@ -253,13 +315,19 @@ class CanvasTest extends UniTest:
     arr.toSeq shouldBe Seq[Byte](1, 1, 0, 0, 0, 0, 1, 1)
   }
 
-  test("reject fill after close") {
+  test("reject fill and bulk copies after close") {
     if !Canvas.isOffHeapSupported then
       skip("Off-heap canvases need Java 22 or later on the JVM")
     val c = Canvas.newOffHeapCanvas(16)
     c.close()
     intercept[IllegalStateException] {
       c.fill(0)
+    }
+    intercept[IllegalStateException] {
+      c.readLongs(0, Array.ofDim[Long](2), 0, 2)
+    }
+    intercept[IllegalStateException] {
+      c.writeInts(0, Array.ofDim[Int](2), 0, 2)
     }
   }
 

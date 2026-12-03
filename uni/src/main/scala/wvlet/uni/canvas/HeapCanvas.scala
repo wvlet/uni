@@ -15,7 +15,7 @@ package wvlet.uni.canvas
 
 /**
   * A canvas over `size` bytes of a heap byte array starting at `base`. Values are encoded in
-  * little-endian byte order in pure Scala, so this works the same way on every platform.
+  * little-endian byte order through the platform's [[HeapBytes]].
   */
 final class HeapCanvas private[canvas] (
     private[canvas] val array: Array[Byte],
@@ -34,23 +34,10 @@ final class HeapCanvas private[canvas] (
     checkRange(offset, length)
     arrayIndex(offset)
 
-  private inline def b(i: Int): Int = array(i) & 0xff
-
-  override def readByte(offset: Long): Byte = array(at(offset, 1))
-
-  override def readShort(offset: Long): Short =
-    val i = at(offset, 2)
-    (b(i) | (b(i + 1) << 8)).toShort
-
-  override def readInt(offset: Long): Int =
-    val i = at(offset, 4)
-    b(i) | (b(i + 1) << 8) | (b(i + 2) << 16) | (b(i + 3) << 24)
-
-  override def readLong(offset: Long): Long =
-    val i  = at(offset, 8)
-    val lo = b(i) | (b(i + 1) << 8) | (b(i + 2) << 16) | (b(i + 3) << 24)
-    val hi = b(i + 4) | (b(i + 5) << 8) | (b(i + 6) << 16) | (b(i + 7) << 24)
-    (hi.toLong << 32) | (lo.toLong & 0xffffffffL)
+  override def readByte(offset: Long): Byte   = array(at(offset, 1))
+  override def readShort(offset: Long): Short = HeapBytes.getShort(array, at(offset, 2))
+  override def readInt(offset: Long): Int     = HeapBytes.getInt(array, at(offset, 4))
+  override def readLong(offset: Long): Long   = HeapBytes.getLong(array, at(offset, 8))
 
   override def readBytes(offset: Long, dest: Array[Byte], destOffset: Int, length: Int): Unit =
     Canvas.checkArrayRange(dest, destOffset, length)
@@ -63,29 +50,59 @@ final class HeapCanvas private[canvas] (
 
   override def writeByte(offset: Long, v: Byte): Unit = array(at(offset, 1)) = v
 
-  override def writeShort(offset: Long, v: Short): Unit =
-    val i = at(offset, 2)
-    array(i) = v.toByte
-    array(i + 1) = (v >> 8).toByte
+  override def writeShort(offset: Long, v: Short): Unit = HeapBytes.putShort(
+    array,
+    at(offset, 2),
+    v
+  )
 
-  override def writeInt(offset: Long, v: Int): Unit =
-    val i = at(offset, 4)
-    array(i) = v.toByte
-    array(i + 1) = (v >> 8).toByte
-    array(i + 2) = (v >> 16).toByte
-    array(i + 3) = (v >> 24).toByte
-
-  override def writeLong(offset: Long, v: Long): Unit =
-    val i = at(offset, 8)
-    var k = 0
-    while k < 8 do
-      array(i + k) = (v >> (8 * k)).toByte
-      k += 1
+  override def writeInt(offset: Long, v: Int): Unit   = HeapBytes.putInt(array, at(offset, 4), v)
+  override def writeLong(offset: Long, v: Long): Unit = HeapBytes.putLong(array, at(offset, 8), v)
 
   override def writeBytes(offset: Long, src: Array[Byte], srcOffset: Int, length: Int): Unit =
     Canvas.checkArrayRange(src, srcOffset, length)
     val i = at(offset, length)
     System.arraycopy(src, srcOffset, array, i, length)
+
+  override def readShorts(offset: Long, dest: Array[Short], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 2)
+    HeapBytes.getShorts(array, arrayIndex(offset), dest, destOffset, length)
+
+  override def writeShorts(offset: Long, src: Array[Short], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 2)
+    HeapBytes.putShorts(array, arrayIndex(offset), src, srcOffset, length)
+
+  override def readInts(offset: Long, dest: Array[Int], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 4)
+    HeapBytes.getInts(array, arrayIndex(offset), dest, destOffset, length)
+
+  override def writeInts(offset: Long, src: Array[Int], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 4)
+    HeapBytes.putInts(array, arrayIndex(offset), src, srcOffset, length)
+
+  override def readLongs(offset: Long, dest: Array[Long], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 8)
+    HeapBytes.getLongs(array, arrayIndex(offset), dest, destOffset, length)
+
+  override def writeLongs(offset: Long, src: Array[Long], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 8)
+    HeapBytes.putLongs(array, arrayIndex(offset), src, srcOffset, length)
+
+  override def readFloats(offset: Long, dest: Array[Float], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 4)
+    HeapBytes.getFloats(array, arrayIndex(offset), dest, destOffset, length)
+
+  override def writeFloats(offset: Long, src: Array[Float], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 4)
+    HeapBytes.putFloats(array, arrayIndex(offset), src, srcOffset, length)
+
+  override def readDoubles(offset: Long, dest: Array[Double], destOffset: Int, length: Int): Unit =
+    checkValues(offset, dest.length, destOffset, length, 8)
+    HeapBytes.getDoubles(array, arrayIndex(offset), dest, destOffset, length)
+
+  override def writeDoubles(offset: Long, src: Array[Double], srcOffset: Int, length: Int): Unit =
+    checkValues(offset, src.length, srcOffset, length, 8)
+    HeapBytes.putDoubles(array, arrayIndex(offset), src, srcOffset, length)
 
   override def fill(offset: Long, length: Long, value: Byte): Unit =
     checkRange(offset, length)
