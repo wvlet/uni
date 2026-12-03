@@ -40,8 +40,19 @@ object WriteArrowSamples:
     write("rows-zstd.arrows", Arrow.toStreamBytes(parquet.schema, batches(), zstd), file = false)
     write("rows-lz4.arrow", Arrow.toFileBytes(parquet.schema, batches(), lz4), file = true)
     write("types.arrows", Arrow.toStreamBytes(typesSchema, Seq(typesBatch)), file = false)
+    write(
+      "engine-aligned.arrows",
+      Arrow.toStreamBytes(
+        ArrowSchemaSamples.schema,
+        Seq(ArrowSchemaSamples.batch()),
+        ArrowWriteOptions.default.withAlignment(64)
+      ),
+      file = false
+    )
     write("empty.arrows", Arrow.toStreamBytes(parquet.schema, Seq.empty), file = false)
     println(s"Wrote Arrow samples to ${dir}")
+
+  end main
 
   private def rowsJson(rows: Seq[Map[String, Any]]): String = rows
     .map(r => toJson(r))

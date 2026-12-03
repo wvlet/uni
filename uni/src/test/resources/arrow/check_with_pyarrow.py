@@ -86,7 +86,13 @@ def types(table):
     return {f.name: str(f.type) for f in table.schema}
 
 
-for name in ["rows.arrows", "rows-zstd.arrows", "empty.arrows", "types.arrows"]:
+for name in [
+    "rows.arrows",
+    "rows-zstd.arrows",
+    "empty.arrows",
+    "types.arrows",
+    "engine-aligned.arrows",
+]:
     with ipc.open_stream(open(f"{d}/{name}", "rb")) as r:
         check(name, r.read_all())
 for name in ["rows.arrow", "rows-lz4.arrow"]:
@@ -113,6 +119,22 @@ assert t["local_ts"] == "timestamp[ns]", t["local_ts"]
 assert t["unknown"] == "null", t["unknown"]
 assert t["ival"] == "month_day_nano_interval", t["ival"]
 assert t["tm"] == "time32[ms]", t["tm"]
+
+# Written from an Arrow schema with 64-byte alignment, as an engine sends batches to a GPU reader
+engine = ipc.open_stream(open(f"{d}/engine-aligned.arrows", "rb")).read_all()
+t = types(engine)
+assert t["ts"] == "timestamp[us, tz=Asia/Tokyo]", t["ts"]
+assert t["ts_s"] == "timestamp[s]" and t["t_s"] == "time32[s]", t
+assert t["wide"] == "decimal256(18, 0)" and t["big"] == "decimal128(30, 4)", t
+assert t["tags"] == "list<item: string>", t["tags"]
+assert engine.schema.metadata == {b"source": b"wvlet"}, engine.schema.metadata
+assert engine.schema.field("id").metadata == {b"origin": b"engine"}
+# A memory-mapped read uses the buffers in place, so their addresses show the alignment
+mapped = ipc.open_stream(pa.memory_map(f"{d}/engine-aligned.arrows")).read_all()
+for col in mapped.columns:
+    for chunk in col.chunks:
+        for buf in chunk.buffers():
+            assert buf is None or buf.address % 64 == 0, f"{col}: buffer not 64-byte aligned"
 
 # pandas and polars read the same stream, when installed
 try:

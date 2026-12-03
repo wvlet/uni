@@ -529,7 +529,42 @@ def streamArrow(path: String, out: java.io.OutputStream): Unit =
   ends between batches.
 - `ArrowWriteOptions`: `withCompression(ArrowCompression.ZSTD or LZ4_FRAME)` (NONE by default;
   `withCompression(ArrowCompression.ZSTD, 9)` for a level), `withBinaryAsString(true)` for
-  unannotated strings, `withMetadata(map)` for schema metadata.
+  unannotated strings, `withMetadata(map)` for schema metadata, `withAlignment(64)` for 64-byte
+  buffers (8 by default) for SIMD and GPU readers.
+
+An engine with its own column arrays writes an `ArrowSchema` as given (names, metadata, time
+zones kept). `arrowSchema.toParquet.fields` gives the field of each column's `ColumnVector`; the
+vectors wrap the arrays without copying. GPU engines such as cuDF read the stream directly.
+
+```scala
+import wvlet.uni.cloud.arrow.{ArrowField, ArrowSchema, ArrowType}
+import wvlet.uni.cloud.parquet.{ColumnBatch, ColumnVector}
+
+val engineSchema = ArrowSchema(
+  IndexedSeq(
+    ArrowField("id", ArrowType.Int(64, true), nullable = false),
+    ArrowField("score", ArrowType.FloatingPoint(64), nullable = true)
+  )
+)
+val engineFields = engineSchema.toParquet.fields
+
+def engineBatch(ids: Array[Long], scores: Array[Double], nulls: Array[Boolean]): Array[Byte] =
+  val batch = ColumnBatch(
+    ids.length,
+    IndexedSeq(
+      ColumnVector.LongColumn(engineFields(0), ids, null),
+      ColumnVector.DoubleColumn(engineFields(1), scores, nulls)
+    )
+  )
+  Arrow.toStreamBytes(engineSchema, Seq(batch), ArrowWriteOptions.default.withAlignment(64))
+```
+
+- Vectors by Arrow type: `IntColumn` for int8-32, uint8-32, date32, time32; `LongColumn` for
+  int64, uint64, timestamps, time64, and decimals up to precision 18 (unscaled); `BinaryColumn`
+  for utf8, binary, fixed_size_binary, float16, and wider decimals (big-endian unscaled);
+  `IntColumn` with every row null for `null`; `ListColumn`/`MapColumn`/`StructColumn` for nested.
+- `interval(month_day_nano)`, empty structs, and nullable map keys throw `ArrowException` at
+  writer creation.
 
 ## Writer options
 
