@@ -81,47 +81,51 @@ private[uni] final class ByteBuf(initialCapacity: Int = 256):
   // Bulk little-endian writes of src(off) to src(off + n - 1), with one capacity check
 
   def writeIntsLE(src: Array[Int], off: Int, n: Int): Unit = setIntsLE(
-    reserve(bulkBytes(src.length, off, n, 4)),
+    reserve(grow(srcBytes(src.length, off, n, 4))),
     src,
     off,
     n
   )
 
   def writeLongsLE(src: Array[Long], off: Int, n: Int): Unit = setLongsLE(
-    reserve(bulkBytes(src.length, off, n, 8)),
+    reserve(grow(srcBytes(src.length, off, n, 8))),
     src,
     off,
     n
   )
 
   def writeFloatsLE(src: Array[Float], off: Int, n: Int): Unit =
-    val pos = reserve(bulkBytes(src.length, off, n, 4))
+    val pos = reserve(grow(srcBytes(src.length, off, n, 4)))
     LittleEndian.putFloats(buf, pos, src, off, n)
 
   def writeDoublesLE(src: Array[Double], off: Int, n: Int): Unit =
-    val pos = reserve(bulkBytes(src.length, off, n, 8))
+    val pos = reserve(grow(srcBytes(src.length, off, n, 8)))
     LittleEndian.putDoubles(buf, pos, src, off, n)
 
   /** Overwrites bytes from `pos`, inside [[size]], with src(off) to src(off + n - 1) */
   def setIntsLE(pos: Int, src: Array[Int], off: Int, n: Int): Unit =
-    checkSet(pos, bulkBytes(src.length, off, n, 4))
+    checkSet(pos, srcBytes(src.length, off, n, 4))
     LittleEndian.putInts(buf, pos, src, off, n)
 
   def setLongsLE(pos: Int, src: Array[Long], off: Int, n: Int): Unit =
-    checkSet(pos, bulkBytes(src.length, off, n, 8))
+    checkSet(pos, srcBytes(src.length, off, n, 8))
     LittleEndian.putLongs(buf, pos, src, off, n)
 
-  /** Scala Native's copies don't check bounds, so every platform checks them here */
-  private def bulkBytes(srcLength: Int, off: Int, n: Int, width: Int): Int =
+  // Scala Native's copies don't check bounds, so every platform checks them here
+
+  /** The byte length of n values of `width` bytes at src(off), which must be inside src */
+  private def srcBytes(srcLength: Int, off: Int, n: Int, width: Int): Long =
     if n < 0 || off < 0 || off.toLong + n > srcLength then
       throw IndexOutOfBoundsException(s"writing ${n} values at ${off} of ${srcLength}")
-    val bytes = n.toLong * width
+    n.toLong * width
+
+  private def grow(bytes: Long): Int =
     if len + bytes > Int.MaxValue then
       throw CodecException("a buffer grew beyond 2 GiB")
     bytes.toInt
 
-  private def checkSet(pos: Int, bytes: Int): Unit =
-    if pos < 0 || pos.toLong + bytes > len then
+  private def checkSet(pos: Int, bytes: Long): Unit =
+    if pos < 0 || pos + bytes > len then
       throw IndexOutOfBoundsException(s"setting ${bytes} bytes at ${pos} of ${len}")
 
   def writeUnsignedVarInt(v: Int): Unit =

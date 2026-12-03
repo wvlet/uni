@@ -8,9 +8,9 @@ import java.nio.ByteOrder;
 /**
  * Bulk reads and writes of little-endian values in byte arrays, for PLAIN Parquet pages and Arrow
  * buffers. The same-width copies go through a little-endian ByteBuffer view, whose bulk get and put
- * copy memory when the platform is little-endian; widening ints to longs goes through a byte-array view VarHandle.
- * Written in Java for the same reason as {@link Word8}: Scala boxes VarHandle.get. Callers check
- * the ranges.
+ * copy memory when the platform is little-endian; widening ints to longs goes through a
+ * byte-array view VarHandle. Written in Java for the same reason as {@link Word8}: Scala boxes
+ * VarHandle.get. Callers check the ranges.
  */
 final class LittleEndian {
   private static final VarHandle INTS =

@@ -38,35 +38,25 @@ private[uni] object LittleEndian:
   def putInts(dst: Array[Byte], off: Int, src: Array[Int], srcOff: Int, n: Int): Unit =
     var i = 0
     while i < n do
-      putInt(dst, off + i * 4, src(srcOff + i))
+      Bytes.putIntLE(dst, off + i * 4, src(srcOff + i))
       i += 1
 
   def putLongs(dst: Array[Byte], off: Int, src: Array[Long], srcOff: Int, n: Int): Unit =
     var i = 0
     while i < n do
-      putLong(dst, off + i * 8, src(srcOff + i))
+      Bytes.putLongLE(dst, off + i * 8, src(srcOff + i))
       i += 1
 
   def putFloats(dst: Array[Byte], off: Int, src: Array[Float], srcOff: Int, n: Int): Unit =
     var i = 0
     while i < n do
-      putInt(dst, off + i * 4, java.lang.Float.floatToRawIntBits(src(srcOff + i)))
+      Bytes.putIntLE(dst, off + i * 4, java.lang.Float.floatToRawIntBits(src(srcOff + i)))
       i += 1
 
   def putDoubles(dst: Array[Byte], off: Int, src: Array[Double], srcOff: Int, n: Int): Unit =
     var i = 0
     while i < n do
-      putLong(dst, off + i * 8, java.lang.Double.doubleToRawLongBits(src(srcOff + i)))
+      Bytes.putLongLE(dst, off + i * 8, java.lang.Double.doubleToRawLongBits(src(srcOff + i)))
       i += 1
-
-  private inline def putInt(b: Array[Byte], i: Int, v: Int): Unit =
-    b(i) = v.toByte
-    b(i + 1) = (v >>> 8).toByte
-    b(i + 2) = (v >>> 16).toByte
-    b(i + 3) = (v >>> 24).toByte
-
-  private inline def putLong(b: Array[Byte], i: Int, v: Long): Unit =
-    putInt(b, i, v.toInt)
-    putInt(b, i + 4, (v >>> 32).toInt)
 
 end LittleEndian
