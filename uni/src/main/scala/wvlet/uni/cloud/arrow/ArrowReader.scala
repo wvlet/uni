@@ -173,8 +173,10 @@ class ArrowFileReader private[arrow] (source: ByteSource) extends AutoCloseable:
       val offset     = root.readLong(p)
       val metaLength = root.readInt(p + 8)
       val bodyLength = root.readLong(p + 16)
+      val end        = size - 10
       if offset < 8 || metaLength < 8 || bodyLength < 0 || bodyLength > MaxBodyLength ||
-        metaLength > MaxMetadataLength || offset + metaLength + bodyLength > size - 10
+        metaLength > MaxMetadataLength || offset > end || metaLength > end - offset ||
+        bodyLength > end - offset - metaLength
       then
         corrupt(s"record batch block ${i} at ${offset} is outside the file")
       Block(offset, metaLength, bodyLength)
@@ -233,6 +235,9 @@ private[arrow] object ArrowReading:
   final val InitialBodyBuffer = 1 << 20
   final val MaxDepth          = 64
   final val MaxNullRows       = 1 << 26
+  final val MaxFields         = 1 << 16
+  // Writers may pad a buffer past what its rows need
+  final val BufferSlack = 4096L
 
   val Magic: Array[Byte] = "ARROW1".getBytes(java.nio.charset.StandardCharsets.US_ASCII)
 
@@ -275,7 +280,8 @@ private[arrow] object ArrowReading:
   def readSchema(t: FlatBufferTable): (ReadSchema, BatchDecoder) =
     if t.short(0, 0) != 0 then
       throw ArrowException("Big-endian Arrow data is not supported")
-    val fields = t.tables(1).map(f => readField(f, "", 0))
+    val count  = Array(0)
+    val fields = t.tables(1).map(f => readField(f, "", 0, count))
     val schema = ArrowSchema(fields.map(_.arrow), keyValues(t, 2))
     val pq     = schema.toParquet
     (ReadSchema(schema, fields), BatchDecoder(fields, pq.fields))
@@ -293,7 +299,15 @@ private[arrow] object ArrowReading:
   private def unsupported(path: String, what: String): Nothing =
     throw ArrowException(s"Cannot read Arrow column ${path}: ${what} is not supported")
 
-  private def readField(f: FlatBufferTable, parent: String, depth: Int): ReadField =
+  private def readField(
+      f: FlatBufferTable,
+      parent: String,
+      depth: Int,
+      count: Array[Int]
+  ): ReadField =
+    count(0) += 1
+    if count(0) > MaxFields then
+      corrupt(s"the schema has over ${MaxFields} fields")
     val name = Option(f.string(0)).getOrElse("")
     val path =
       if parent.isEmpty then
@@ -378,7 +392,7 @@ private[arrow] object ArrowReading:
           T.Utf8
         case other =>
           unsupported(path, typeName(other))
-    val children = f.tables(5).map(c => readField(c, path, depth + 1))
+    val children = f.tables(5).map(c => readField(c, path, depth + 1, count))
     ReadField(
       ArrowField(name, tpe, f.bool(1, false), children.map(_.arrow), keyValues(f, 6)),
       large,
@@ -440,8 +454,9 @@ private[arrow] final class BatchDecoder(
             c
           case other =>
             throw ArrowException(s"Arrow compression codec ${other} is not supported")
-    var node = 0
-    var buf  = 0
+    var node     = 0
+    var buf      = 0
+    var nullRows = 0L
 
     def nextNode(): (Int, Int) =
       if node >= numNodes then
@@ -454,14 +469,15 @@ private[arrow] final class BatchDecoder(
         corrupt(s"a field node of ${n} rows and ${nulls} nulls")
       (n.toInt, nulls.toInt)
 
-    def nextBuffer(): Buf =
+    /** The next buffer; a compressed one must not claim more than `limit` bytes (plus padding) */
+    def nextBuffer(limit: Long): Buf =
       if buf >= numBufs then
         corrupt("the record batch has too few buffers")
       val p = bufStart + 16 * buf
       buf += 1
       val off = rb.readLong(p)
       val len = rb.readLong(p + 8)
-      if off < 0 || len < 0 || off + len > bodyLength then
+      if off < 0 || len < 0 || off > bodyLength || len > bodyLength - off then
         corrupt(s"a buffer of ${len} bytes at ${off} is outside the ${bodyLength}-byte body")
       val start = bodyStart + off.toInt
       if codec < 0 || len == 0 then
@@ -472,8 +488,10 @@ private[arrow] final class BatchDecoder(
         val size = int64(body, start)
         if size == -1L then
           Buf(body, start + 8, len.toInt - 8)
-        else if size < 0 || size > ArrowReading.MaxBodyLength then
-          corrupt(s"a buffer that decompresses to ${size} bytes")
+        else if size < 0 || size > ArrowReading.MaxBodyLength ||
+          size > limit + ArrowReading.BufferSlack
+        then
+          corrupt(s"a buffer that decompresses to ${size} bytes, over the ${limit} it needs")
         else
           val out =
             try
@@ -561,14 +579,15 @@ private[arrow] final class BatchDecoder(
       f.arrow.tpe match
         case T.Null =>
           // No buffer bounds the rows of a null column, so a corrupt length must not allocate
-          if n > ArrowReading.MaxNullRows then
-            corrupt(s"null column ${path} has ${n} rows")
+          nullRows += n
+          if nullRows > ArrowReading.MaxNullRows then
+            corrupt(s"null columns hold over ${ArrowReading.MaxNullRows} rows in one batch")
           IntColumn(pf, new Array[Int](n), Array.fill(n)(true))
         case tpe =>
-          val nulls = validity(nextBuffer(), n, nullCount, path)
+          val nulls = validity(nextBuffer((n + 7L) / 8), n, nullCount, path)
           tpe match
             case T.Bool =>
-              val d = nextBuffer()
+              val d = nextBuffer((n + 7L) / 8)
               need(d, (n + 7L) / 8, s"the values of ${path}")
               BooleanColumn(
                 pf,
@@ -576,7 +595,7 @@ private[arrow] final class BatchDecoder(
                 nulls
               )
             case T.Int(w, signed) =>
-              val d = nextBuffer()
+              val d = nextBuffer(n.toLong * (w / 8))
               need(d, n.toLong * (w / 8), s"the values of ${path}")
               val o = d.off
               w match
@@ -608,15 +627,11 @@ private[arrow] final class BatchDecoder(
                 case _ =>
                   LongColumn(pf, Array.tabulate(n)(i => int64(d.a, o + 8 * i)), nulls)
             case T.FloatingPoint(16) =>
-              val d = nextBuffer()
-              BinaryColumn(
-                pf,
-                Array.tabulate(n + 1)(_ * 2),
-                copy(d, 0, sizeOf(n, 2, path), s"the values of ${path}"),
-                nulls
-              )
+              val d    = nextBuffer(n * 2L)
+              val data = copy(d, 0, sizeOf(n, 2, path), s"the values of ${path}")
+              BinaryColumn(pf, Array.tabulate(n + 1)(_ * 2), data, nulls)
             case T.FloatingPoint(32) =>
-              val d = nextBuffer()
+              val d = nextBuffer(n * 4L)
               need(d, n * 4L, s"the values of ${path}")
               FloatColumn(
                 pf,
@@ -624,7 +639,7 @@ private[arrow] final class BatchDecoder(
                 nulls
               )
             case T.FloatingPoint(_) =>
-              val d = nextBuffer()
+              val d = nextBuffer(n * 8L)
               need(d, n * 8L, s"the values of ${path}")
               DoubleColumn(
                 pf,
@@ -634,29 +649,29 @@ private[arrow] final class BatchDecoder(
                 nulls
               )
             case T.Utf8 | T.Binary =>
-              val (o, first) = offsets(nextBuffer(), n, f.large, path)
-              val data       = copy(nextBuffer(), first, o(n), s"the values of ${path}")
+              val w =
+                if f.large then
+                  8L
+                else
+                  4L
+              val (o, first) = offsets(nextBuffer((n + 1L) * w), n, f.large, path)
+              val data       = copy(nextBuffer(first + o(n)), first, o(n), s"the values of ${path}")
               BinaryColumn(pf, o, data, nulls)
             case T.FixedSizeBinary(w) =>
-              val d    = nextBuffer()
-              val size = sizeOf(n, w, path)
-              BinaryColumn(
-                pf,
-                Array.tabulate(n + 1)(_ * w),
-                copy(d, 0, size, s"the values of ${path}"),
-                nulls
-              )
+              val d    = nextBuffer(n.toLong * w)
+              val data = copy(d, 0, sizeOf(n, w, path), s"the values of ${path}")
+              BinaryColumn(pf, Array.tabulate(n + 1)(_ * w), data, nulls)
             case T.Date32 | T.Time(ArrowTimeUnit.SECOND) | T.Time(ArrowTimeUnit.MILLISECOND) =>
-              val d = nextBuffer()
+              val d = nextBuffer(n * 4L)
               need(d, n * 4L, s"the values of ${path}")
               IntColumn(pf, Array.tabulate(n)(i => int32(d.a, d.off + 4 * i)), nulls)
             case T.Time(_) | T.Timestamp(_, _) =>
-              val d = nextBuffer()
+              val d = nextBuffer(n * 8L)
               need(d, n * 8L, s"the values of ${path}")
               LongColumn(pf, Array.tabulate(n)(i => int64(d.a, d.off + 8 * i)), nulls)
             case T.Decimal(precision, _, w) =>
-              val d     = nextBuffer()
               val bytes = w / 8
+              val d     = nextBuffer(n.toLong * bytes)
               need(d, n.toLong * bytes, s"the values of ${path}")
               if precision <= 18 then
                 LongColumn(pf, Array.tabulate(n)(i => decimalLong(d, i, bytes, nulls, path)), nulls)
@@ -671,18 +686,18 @@ private[arrow] final class BatchDecoder(
                   i += 1
                 BinaryColumn(pf, Array.tabulate(n + 1)(_ * bytes), data, nulls)
             case T.List =>
-              val (o, first) = offsets(nextBuffer(), n, large = false, path)
+              val (o, first) = offsets(nextBuffer((n + 1L) * 4), n, large = false, path)
               val elem       = group(group(pf).children(0)).children(0)
               val child      = col(f.children(0), elem, s"${path}.${f.children(0).arrow.name}")
               if first + o(n) > child.size then
                 corrupt(s"the offsets of ${path} reach past its ${child.size} elements")
               ListColumn(pf, o, slice(child, first.toInt, first.toInt + o(n)), nulls)
             case T.Map(_) =>
-              val (o, first) = offsets(nextBuffer(), n, large = false, path)
+              val (o, first) = offsets(nextBuffer((n + 1L) * 4), n, large = false, path)
               val entries    = f.children(0)
               val kv         = group(group(pf).children(0))
               val (m, _)     = nextNode()
-              nextBuffer() // the entries struct's validity: entries are never null
+              nextBuffer((m + 7L) / 8) // the entries struct's validity: entries are never null
               val keys   = col(entries.children(0), kv.children(0), s"${path}.key")
               val values = col(entries.children(1), kv.children(1), s"${path}.value")
               if keys.size < m || values.size < m || first + o(n) > m then

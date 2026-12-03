@@ -514,13 +514,13 @@ private[arrow] object BatchEncoder:
   def writeDecimal(b: ByteBuf, v: Long, bytes: Int): Unit =
     if bytes == 4 then
       b.writeIntLE(v.toInt)
-      return
-    b.writeLongLE(v)
-    val sign = v >> 63
-    var k    = 8
-    while k < bytes do
-      b.writeLongLE(sign)
-      k += 8
+    else
+      b.writeLongLE(v)
+      val sign = v >> 63
+      var k    = 8
+      while k < bytes do
+        b.writeLongLE(sign)
+        k += 8
 
   /**
     * Whether a big-endian value fits in `bytes` bytes: any extra leading bytes only extend the sign

@@ -1,6 +1,7 @@
 package wvlet.uni.cloud.arrow.format
 
 import wvlet.uni.cloud.arrow.ArrowException
+import wvlet.uni.io.codec.Bytes
 
 import java.nio.charset.StandardCharsets
 
@@ -132,14 +133,12 @@ private[arrow] object FlatBufferTable:
     if p < start || size < 0 || p + size > end then
       corrupt(s"${size} bytes at ${p} are outside the metadata [${start}, ${end})")
 
-  def int32(b: Array[Byte], i: Int): Int =
-    (b(i) & 0xff) | ((b(i + 1) & 0xff) << 8) | ((b(i + 2) & 0xff) << 16) | ((b(i + 3) & 0xff) << 24)
+  def int32(b: Array[Byte], i: Int): Int = Bytes.intLE(b, i)
 
   def int16(b: Array[Byte], i: Int): Int = ((b(i) & 0xff) | ((b(i + 1) & 0xff) << 8)).toShort
 
   def uint16(b: Array[Byte], i: Int): Int = (b(i) & 0xff) | ((b(i + 1) & 0xff) << 8)
 
-  def int64(b: Array[Byte], i: Int): Long =
-    (int32(b, i) & 0xffffffffL) | (int32(b, i + 4).toLong << 32)
+  def int64(b: Array[Byte], i: Int): Long = Bytes.longLE(b, i)
 
 end FlatBufferTable
