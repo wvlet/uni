@@ -1,5 +1,5 @@
 ---
-description: Uni's cloud data modules in pure Scala — S3, R2, MinIO, Google Cloud Storage, and Azure Blob objects, Apache Parquet files and datasets, Apache Iceberg and Delta Lake tables, and Arrow IPC output — with no Hadoop, iceberg-java, or cloud SDK, on the JVM, Scala.js, and Scala Native.
+description: Uni's cloud data modules in pure Scala — S3, R2, MinIO, Google Cloud Storage, and Azure Blob objects, Apache Parquet files and datasets, Apache Iceberg and Delta Lake tables, and Arrow IPC streams and files — with no Hadoop, iceberg-java, or cloud SDK, on the JVM, Scala.js, and Scala Native.
 ---
 
 # Cloud Data
@@ -16,7 +16,7 @@ with the same code.
 | [Parquet](./parquet) | `wvlet.uni.cloud.parquet` | Read and write Parquet files and partitioned datasets, from and to case classes, maps, JSON, or column batches, with filters that skip files and row groups |
 | [Iceberg Tables](./iceberg) | `wvlet.uni.cloud.iceberg` | Read, create, append to, delete and update rows in, compact, and alter Apache Iceberg tables (format versions 1 to 3) |
 | [Delta Lake Tables](./delta) | `wvlet.uni.cloud.parquet` | Read Delta Lake tables, with time travel and typed partitions |
-| [Arrow IPC](./arrow) | `wvlet.uni.cloud.arrow` | Send column batches to pyarrow, pandas, polars, Arrow JS, and ADBC clients as Arrow streams or files |
+| [Arrow IPC](./arrow) | `wvlet.uni.cloud.arrow` | Exchange column batches with pyarrow, pandas, polars, Arrow JS, ADBC clients, and cuDF as Arrow streams or files |
 | [MPC1 Files](./plazma) | `wvlet.uni.cloud.plazma` | Read and write MPC1 files, the column-oriented MessagePack format of PlazmaDB partitions, with column projection over range reads |
 
 ## A Table in S3, End to End
@@ -66,7 +66,7 @@ same way with Google and Azure credentials (see [Object Storage](./storage)).
 | Iceberg reads, creates, appends, overwrites | ✓ | ✓ | ✓ | ✓ (async) |
 | Iceberg deletes, updates, compaction, schema changes | ✓ | ✓ | ✓ | — |
 | Delta Lake reads | ✓ | ✓ | ✓ | ✓ (async) |
-| Arrow IPC writes | ✓ | ✓ | ✓ | ✓ |
+| Arrow IPC writes and reads | ✓ | ✓ | ✓ | ✓ |
 
 From TypeScript or JavaScript, the npm package `@wvlet/uni` reads and writes Parquet files and
 datasets (see [Parquet from TypeScript](./parquet#from-typescript)).
@@ -90,4 +90,5 @@ Know the current limits before you choose:
 - **Delta Lake** is read-only, and tables with deletion vectors or column mapping fail by name.
 - **Encrypted** Iceberg tables and Parquet files aren't read, since they need a key management
   service.
-- **Arrow** is written, not read.
+- **Arrow** reads cover the types Uni writes; date64, duration, dictionary-encoded, and view
+  columns fail by name.

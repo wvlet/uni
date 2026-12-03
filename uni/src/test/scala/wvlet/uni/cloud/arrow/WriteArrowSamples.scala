@@ -62,7 +62,7 @@ object WriteArrowSamples:
     * Values in the form check_with_pyarrow.py normalizes pyarrow values to: integers (also
     * decimals, as unscaled values, and temporal types) as strings, binaries as `0x` hex
     */
-  private def toJson(v: Any): String =
+  private[arrow] def toJson(v: Any): String =
     v match
       case null =>
         "null"

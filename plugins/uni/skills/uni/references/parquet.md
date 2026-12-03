@@ -482,7 +482,7 @@ def copyColumns(from: String, to: String): Unit =
 
 `wvlet.uni.cloud.arrow.Arrow` writes the same `ColumnBatch`es as Apache Arrow IPC, so Python (pyarrow,
 pandas, polars), Arrow JS, and ADBC clients load columns without decoding rows. Pure Scala on every
-platform, no dependencies; writing only (no Arrow reader yet).
+platform, no dependencies; `Arrow.openStream` / `Arrow.openFile` read streams and files back.
 
 ```scala
 import wvlet.uni.cloud.arrow.{Arrow, ArrowCompression, ArrowWriteOptions}
@@ -565,6 +565,22 @@ def engineBatch(ids: Array[Long], scores: Array[Double], nulls: Array[Boolean]):
   `IntColumn` with every row null for `null`; `ListColumn`/`MapColumn`/`StructColumn` for nested.
 - `interval(month_day_nano)`, empty structs, and nullable map keys throw `ArrowException` at
   writer creation.
+
+Read Arrow from pyarrow, polars, cuDF, or Uni itself as the same vectors:
+
+```scala
+def readArrow(in: java.io.InputStream): Seq[ColumnBatch] =
+  val r = Arrow.openStream(in) // r.schema: ArrowSchema, read now
+  try r.readBatches().toList   // vectors typed by r.schema.toParquet
+  finally r.close()
+```
+
+- `Arrow.openFile(path or bytes or ByteSource)` reads `.arrow` files: `numBatches`,
+  `readBatch(i)`, `readBatches()`. `reader.sawEndOfStream` is false for a stream cut between batches.
+- Types: what the writer writes, plus large_utf8/large_binary (read as utf8/binary under 2 GB) and
+  decimal32/64. date64, duration, dictionary, view, and union columns throw `ArrowException` naming
+  the column; corrupt data throws `ArrowException`.
+- cuDF exports decimals at precision 18 or 38; reapply the column's own precision.
 
 ## Writer options
 

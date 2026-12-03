@@ -272,7 +272,7 @@ object ColumnVector:
         VectorMap.from(children.map(c => c.name -> c.getValue(i)))
 
   /** The given rows of a vector, in order, at any depth */
-  private[parquet] def take(v: ColumnVector, rows: Array[Int]): ColumnVector =
+  private[cloud] def take(v: ColumnVector, rows: Array[Int]): ColumnVector =
     val n     = rows.length
     val nulls =
       if v.nulls == null then
