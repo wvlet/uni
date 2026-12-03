@@ -1,16 +1,17 @@
 ---
-description: Write Apache Arrow IPC streams and files in pure Scala on the JVM, Scala.js, and Scala Native, to deliver column batches to pyarrow, pandas, polars, Arrow JS, and ADBC clients without converting rows.
+description: Write and read Apache Arrow IPC streams and files in pure Scala on the JVM, Scala.js, and Scala Native, to exchange column batches with pyarrow, pandas, polars, Arrow JS, ADBC clients, and GPU engines such as cuDF without converting rows.
 ---
 
 # Arrow IPC
 
-`wvlet.uni.cloud.arrow` writes [Apache Arrow IPC](https://arrow.apache.org/docs/format/Columnar.html#serialization-and-interprocess-communication-ipc)
+`wvlet.uni.cloud.arrow` writes and reads [Apache Arrow IPC](https://arrow.apache.org/docs/format/Columnar.html#serialization-and-interprocess-communication-ipc)
 streams and files from the column batches that [Parquet](./parquet) reads. A server can then send
 query results to Python (pyarrow, pandas, polars), Node.js (Arrow JS), and ADBC clients. Those clients load the columns
 directly instead of decoding JSON rows. Like the rest of Uni, it is pure Scala with no dependencies,
 so the same code runs on the JVM, Scala.js, and Scala Native.
 
-Arrow in Uni is for handing results to end users. Uni writes Arrow but does not read it yet.
+Query engines use it the same way to exchange batches with GPU engines such as cuDF: write batches
+for the GPU to load, and read its results back.
 
 ## Write a stream
 
@@ -113,13 +114,44 @@ each Arrow type:
 | int64, uint64, timestamp (any unit), time64 | `LongColumn` |
 | float32, float64 | `FloatColumn`, `DoubleColumn` |
 | utf8, binary, fixed_size_binary, float16 | `BinaryColumn` |
-| decimal of precision up to 18 | `LongColumn` of unscaled values |
+| decimal of precision up to 18, decimal32, decimal64 | `LongColumn` of unscaled values |
 | decimal above precision 18 | `BinaryColumn` of big-endian unscaled values |
 | null | `IntColumn` with every row null |
 | list, map, struct | `ListColumn`, `MapColumn`, `StructColumn` |
 
 `interval(month_day_nano)` and fields that Arrow or Parquet does not allow (a struct with no
 fields, a map with a nullable key) throw `ArrowException` when the writer is created.
+
+## Read a stream or a file
+
+`Arrow.openStream(in)` reads the schema when it opens. Then `readBatches()` gives one `ColumnBatch`
+per record batch, as the bytes arrive:
+
+```scala
+import wvlet.uni.cloud.arrow.ArrowStreamReader
+
+def totalRows(in: java.io.InputStream): Long =
+  val r: ArrowStreamReader = Arrow.openStream(in)
+  try r.readBatches().map(_.numRows.toLong).sum
+  finally r.close()
+```
+
+`Arrow.openFile(path)` reads a `.arrow` file through its footer. It also takes bytes or any
+`ByteSource`, as `Parquet.open` does, and gives `numBatches` and `readBatch(i)` for random access.
+
+- The batches hold the vectors `reader.schema.toParquet` describes, as in
+  [Write from your own vectors](#write-from-your-own-vectors). `getValue` gives Scala values (a
+  `BigDecimal` for a decimal, an `Instant` for a UTC timestamp), and engines read the arrays
+  directly.
+- ZSTD and LZ4 bodies are decompressed. large_utf8 and large_binary read as utf8 and binary when a
+  batch's values fit in 2 GB.
+- The supported types are the ones the writer writes. A column of another type (date64, duration,
+  dictionary-encoded, string views, fixed_size_list, unions, intervals) throws `ArrowException`
+  naming the column when the reader opens.
+- Corrupt data throws `ArrowException`, never reads out of bounds. A stream that ends between
+  batches reads as the batches it holds. Check `sawEndOfStream` when a complete result matters.
+- cuDF exports decimals at a fixed precision (18 or 38), not the column's own one, so reapply your
+  precision after reading.
 
 ## Types
 

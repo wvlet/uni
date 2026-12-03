@@ -45,7 +45,7 @@ enum ArrowType:
   /** Months, days, and nanoseconds, each counted separately */
   case IntervalMonthDayNano
 
-  /** A two's complement unscaled value of 128 or 256 bits */
+  /** A two's complement unscaled value of 32, 64, 128, or 256 bits */
   case Decimal(precision: scala.Int, scale: scala.Int, bitWidth: scala.Int)
   case List
   case Struct
@@ -208,7 +208,7 @@ object ArrowSchema:
     ArrowSchema(schema.fields.map(f => ArrowPlan.of(f, binaryAsString).arrow))
 
   private def fail(path: String, msg: String): Nothing =
-    throw ArrowException(s"Cannot write column ${path} as Arrow: ${msg}")
+    throw ArrowException(s"Unsupported Arrow column ${path}: ${msg}")
 
   // The null type has no validity bitmap: every row is null
   private def isOptional(f: ArrowField): Boolean = f.nullable || f.tpe == ArrowType.Null
@@ -295,13 +295,18 @@ object ArrowSchema:
       case T.IntervalMonthDayNano =>
         fail(path, "interval(month_day_nano) is not supported")
       case T.Decimal(p, s, w) =>
-        if w != 128 && w != 256 then
-          fail(path, s"decimal bit width ${w} is not 128 or 256")
         val maxPrecision =
-          if w == 128 then
-            38
-          else
-            76
+          w match
+            case 32 =>
+              9
+            case 64 =>
+              18
+            case 128 =>
+              38
+            case 256 =>
+              76
+            case _ =>
+              fail(path, s"decimal bit width ${w} is not 32, 64, 128, or 256")
         if p < 1 || p > maxPrecision then
           fail(path, s"decimal${w} precision must be 1 to ${maxPrecision}: ${p}")
         if s < 0 || s > p then

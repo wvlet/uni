@@ -1,0 +1,108 @@
+[
+ {
+  "attrs": {
+   "k": "1"
+  },
+  "deep": [
+   [
+    "1"
+   ],
+   [
+    "2",
+    "3"
+   ]
+  ],
+  "ints": [
+   "1",
+   null,
+   "3"
+  ],
+  "items": [
+   {
+    "a": "1",
+    "b": "x"
+   }
+  ],
+  "point": {
+   "tags": [
+    "p"
+   ],
+   "x": 0.5
+  }
+ },
+ {
+  "attrs": {},
+  "deep": [
+   []
+  ],
+  "ints": null,
+  "items": [],
+  "point": null
+ },
+ {
+  "attrs": null,
+  "deep": null,
+  "ints": [],
+  "items": null,
+  "point": {
+   "tags": null,
+   "x": -1.0
+  }
+ },
+ {
+  "attrs": {
+   "a": null,
+   "b": "2"
+  },
+  "deep": [
+   null,
+   [
+    "4"
+   ]
+  ],
+  "ints": [
+   "4"
+  ],
+  "items": [
+   {
+    "a": null,
+    "b": null
+   },
+   {
+    "a": "3",
+    "b": "z"
+   }
+  ],
+  "point": {
+   "tags": [],
+   "x": 2.0
+  }
+ },
+ {
+  "attrs": {
+   "c": "3"
+  },
+  "deep": [
+   [
+    "5"
+   ]
+  ],
+  "ints": [
+   "5",
+   "6"
+  ],
+  "items": [
+   {
+    "a": "4",
+    "b": ""
+   }
+  ],
+  "point": {
+   "tags": [
+    "q",
+    "r"
+   ],
+   "x": 3.0
+  }
+ }
+]

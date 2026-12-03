@@ -469,6 +469,12 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
           }
         case Leaf.DecimalFromLong(bytes) =>
           val values = v.asInstanceOf[LongColumn].values
+          if bytes == 4 then
+            var i = 0
+            while i < n do
+              if !isNull(i) && values(i).toInt != values(i) then
+                fail(p, s"row ${i} holds ${values(i)}, which does not fit in ${p.arrow.tpe}")
+              i += 1
           buffer { b =>
             var i = 0
             while i < n do
@@ -506,6 +512,9 @@ private[arrow] object BatchEncoder:
 
   /** A sign-extended little-endian value of `bytes` bytes */
   def writeDecimal(b: ByteBuf, v: Long, bytes: Int): Unit =
+    if bytes == 4 then
+      b.writeIntLE(v.toInt)
+      return
     b.writeLongLE(v)
     val sign = v >> 63
     var k    = 8

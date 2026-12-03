@@ -1,9 +1,13 @@
 package wvlet.uni.cloud.arrow
 
+import wvlet.uni.cloud.parquet.ByteSource
 import wvlet.uni.cloud.parquet.ColumnBatch
 import wvlet.uni.cloud.parquet.ParquetSchema
 
+import wvlet.uni.io.IOPath
+
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 
 /** Body compression of Arrow record batches */
@@ -122,6 +126,35 @@ object Arrow:
       batches: IterableOnce[ColumnBatch],
       options: ArrowWriteOptions = ArrowWriteOptions.default
   ): Array[Byte] = toBytes(schema, batches, options, fileFormat = true)
+
+  /**
+    * Reads a stream: the schema now, then the record batches with
+    * [[ArrowStreamReader.readBatches]]. Throws [[ArrowException]] for a type the reader does not
+    * support or corrupt data.
+    */
+  def openStream(in: InputStream): ArrowStreamReader =
+    try
+      ArrowStreamReader(in)
+    catch
+      case e: Throwable =>
+        in.close()
+        throw e
+
+  /** Opens a local `.arrow` file (JVM, Scala Native, and Node.js) */
+  def openFile(path: IOPath): ArrowFileReader = openFile(ByteSource.ofFile(path))
+  def openFile(path: String): ArrowFileReader = openFile(IOPath.parse(path))
+
+  /** Opens a file held in memory */
+  def openFile(bytes: Array[Byte]): ArrowFileReader = openFile(ByteSource.ofBytes(bytes))
+
+  /** Opens a file from any source that reads byte ranges, such as an object store */
+  def openFile(source: ByteSource): ArrowFileReader =
+    try
+      ArrowFileReader(source)
+    catch
+      case e: Throwable =>
+        source.close()
+        throw e
 
   private def toBytes(
       schema: ParquetSchema | ArrowSchema,
