@@ -284,6 +284,24 @@ class ArrowSchemaWriterTest extends UniTest:
     )
   }
 
+  test("write null-typed list elements declared non-nullable") {
+    val s = ArrowSchema(IndexedSeq(field("l", T.List, children = IndexedSeq(field("e", T.Null)))))
+    val f = s.toParquet.fields(0)
+    val elem  = f.asInstanceOf[ParquetField.Group].children(0).asInstanceOf[ParquetField.Group]
+    val batch = ColumnBatch(
+      1,
+      IndexedSeq(
+        ListColumn(
+          f,
+          Array(0, 2),
+          IntColumn(elem.children(0), new Array[Int](2), Array(true, true)),
+          null
+        )
+      )
+    )
+    readStream(Arrow.toStreamBytes(s, Seq(batch))).rows shouldBe Seq(Map("l" -> Seq(null, null)))
+  }
+
   test("reject duplicate column names") {
     val e = intercept[ArrowException] {
       ArrowSchema(IndexedSeq(field("a", T.Bool), field("a", T.Utf8))).toParquet

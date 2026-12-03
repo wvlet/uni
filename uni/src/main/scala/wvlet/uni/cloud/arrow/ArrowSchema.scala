@@ -210,9 +210,11 @@ object ArrowSchema:
   private def fail(path: String, msg: String): Nothing =
     throw ArrowException(s"Cannot write column ${path} as Arrow: ${msg}")
 
+  // The null type has no validity bitmap: every row is null
+  private def isOptional(f: ArrowField): Boolean = f.nullable || f.tpe == ArrowType.Null
+
   private def parquetColumn(f: ArrowField, path: String): ParquetColumn =
-    // The null type has no validity bitmap: every row is null
-    if f.nullable || f.tpe == ArrowType.Null then
+    if isOptional(f) then
       ParquetColumn.optional(f.name, parquetType(f, path))
     else
       ParquetColumn.required(f.name, parquetType(f, path))
@@ -313,7 +315,7 @@ object ArrowSchema:
       case T.List =>
         children(1)
         val e = f.children(0)
-        list(parquetType(e, s"${path}.${e.name}"), optionalElements = e.nullable)
+        list(parquetType(e, s"${path}.${e.name}"), optionalElements = isOptional(e))
       case T.Map(_) =>
         children(1)
         val entries = f.children(0)
@@ -326,7 +328,7 @@ object ArrowSchema:
         val key = parquetType(k, s"${path}.${k.name}")
         if !key.isInstanceOf[Primitive] then
           fail(path, s"map key type ${k.tpe} is not supported")
-        map(key, parquetType(v, s"${path}.${v.name}"), optionalValues = v.nullable)
+        map(key, parquetType(v, s"${path}.${v.name}"), optionalValues = isOptional(v))
       case T.Struct =>
         if f.children.isEmpty then
           fail(path, "a struct needs at least one field")
