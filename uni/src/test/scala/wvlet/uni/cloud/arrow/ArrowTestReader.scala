@@ -76,7 +76,8 @@ object ArrowTestReader:
 
   end Col
 
-  case class Batch(length: Int, columns: IndexedSeq[Col]):
+  /** `bufferStarts` holds each buffer's position in the bytes read, to check alignment */
+  case class Batch(length: Int, columns: IndexedSeq[Col], bufferStarts: IndexedSeq[Int]):
     def column(name: String): Col          = columns.find(_.field.name == name).get
     def rows: IndexedSeq[Map[String, Any]] = (0 until length).map(i =>
       columns.map(c => c.field.name -> c.value(i)).toMap
@@ -352,6 +353,7 @@ object ArrowTestReader:
         comp.byte(0, 0)
     var node                   = 0
     var buf                    = 0
+    val starts                 = IndexedSeq.newBuilder[Int]
     def nextNode(): (Int, Int) =
       if node >= nn then
         fail("too few field nodes")
@@ -369,6 +371,7 @@ object ArrowTestReader:
       if off % 8 != 0 then
         fail(s"buffer ${buf - 1} at ${off} is not 8-byte aligned")
       val start = body + off
+      starts += start
       if codec < 0 || len == 0 then
         b.slice(start, start + len)
       else
@@ -505,7 +508,7 @@ object ArrowTestReader:
     val columns = fields.map(col)
     if node != nn || buf != nb then
       fail(s"used ${node} of ${nn} field nodes and ${buf} of ${nb} buffers")
-    Batch(length, columns)
+    Batch(length, columns, starts.result())
 
   end recordBatch
 

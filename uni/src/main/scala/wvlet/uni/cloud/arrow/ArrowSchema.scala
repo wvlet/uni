@@ -1,7 +1,9 @@
 package wvlet.uni.cloud.arrow
 
+import wvlet.uni.cloud.parquet.ParquetColumn
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.ParquetSchema
+import wvlet.uni.cloud.parquet.ParquetType
 import wvlet.uni.cloud.parquet.column.Assembly
 import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
@@ -128,6 +130,38 @@ case class ArrowField(
 case class ArrowSchema(fields: IndexedSeq[ArrowField], metadata: Map[String, String] = Map.empty):
   def field(name: String): Option[ArrowField] = fields.find(_.name == name)
 
+  /**
+    * The Parquet schema whose [[wvlet.uni.cloud.parquet.ColumnVector]]s a writer of this schema
+    * takes. Build each column's vector with its field, for example
+    * `IntColumn(parquet.fields(0), values, nulls)`; the vector's arrays are used as they are.
+    *
+    * | Arrow type                             | vector                                     |
+    * |:---------------------------------------|:-------------------------------------------|
+    * | bool                                   | BooleanColumn                              |
+    * | int8 to int32, uint8 to uint32, date32 | IntColumn                                  |
+    * | int64, uint64, timestamp (any unit)    | LongColumn                                 |
+    * | time32 (s, ms)                         | IntColumn                                  |
+    * | time64 (us, ns)                        | LongColumn                                 |
+    * | float32, float64                       | FloatColumn, DoubleColumn                  |
+    * | float16                                | BinaryColumn of 2-byte values              |
+    * | utf8, binary, fixed_size_binary(n)     | BinaryColumn                               |
+    * | decimal of precision up to 18          | LongColumn of unscaled values              |
+    * | decimal of precision above 18          | BinaryColumn of big-endian unscaled values |
+    * | null                                   | IntColumn with every row null              |
+    * | list, map, struct                      | ListColumn, MapColumn, StructColumn        |
+    *
+    * Throws [[ArrowException]] for interval(month_day_nano), which no vector holds, and for fields
+    * Arrow or Parquet does not allow, such as a struct with no fields or a map with a nullable key.
+    */
+  def toParquet: ParquetSchema =
+    val columns = fields.map(f => ArrowSchema.parquetColumn(f, f.name))
+    try
+      ParquetSchema.fromColumns("schema", columns)
+    catch
+      // Empty or duplicate names
+      case e: IllegalArgumentException =>
+        throw ArrowException(e.getMessage, e)
+
   override def toString: String =
     val sb = StringBuilder("schema {")
     fields.foreach { f =>
@@ -136,6 +170,8 @@ case class ArrowSchema(fields: IndexedSeq[ArrowField], metadata: Map[String, Str
     }
     sb.append("\n}")
     sb.result()
+
+end ArrowSchema
 
 object ArrowSchema:
   /**
@@ -171,6 +207,134 @@ object ArrowSchema:
     */
   def fromParquet(schema: ParquetSchema, binaryAsString: Boolean = false): ArrowSchema =
     ArrowSchema(schema.fields.map(f => ArrowPlan.of(f, binaryAsString).arrow))
+
+  private def fail(path: String, msg: String): Nothing =
+    throw ArrowException(s"Cannot write column ${path} as Arrow: ${msg}")
+
+  private def parquetColumn(f: ArrowField, path: String): ParquetColumn =
+    // The null type has no validity bitmap: every row is null
+    if f.nullable || f.tpe == ArrowType.Null then
+      ParquetColumn.optional(f.name, parquetType(f, path))
+    else
+      ParquetColumn.required(f.name, parquetType(f, path))
+
+  private def parquetType(f: ArrowField, path: String): ParquetType =
+    import ArrowType as T
+    import ParquetType.*
+    def prim(pt: PhysicalType, lt: LogicalType, len: Int = 0): Primitive = Primitive(
+      pt,
+      Some(lt),
+      len
+    )
+    def children(n: Int): Unit =
+      if f.children.size != n then
+        fail(path, s"${f.tpe} needs ${n} child fields, but has ${f.children.size}")
+    f.tpe match
+      case T.List | T.Map(_) | T.Struct =>
+      case _                            =>
+        if f.children.nonEmpty then
+          fail(path, s"${f.tpe} has no child fields")
+    f.tpe match
+      case T.Null =>
+        prim(PhysicalType.INT32, LogicalType.Unknown)
+      case T.Bool =>
+        BOOLEAN
+      case T.Int(w, signed) =>
+        w match
+          case 8 | 16 =>
+            prim(PhysicalType.INT32, LogicalType.Integer(w, signed))
+          case 32 if signed =>
+            INT32
+          case 64 if signed =>
+            INT64
+          case 32 =>
+            prim(PhysicalType.INT32, LogicalType.Integer(32, false))
+          case 64 =>
+            prim(PhysicalType.INT64, LogicalType.Integer(64, false))
+          case _ =>
+            fail(path, s"int bit width ${w} is not 8, 16, 32, or 64")
+      case T.FloatingPoint(16) =>
+        prim(PhysicalType.FIXED_LEN_BYTE_ARRAY, LogicalType.Float16, 2)
+      case T.FloatingPoint(32) =>
+        FLOAT
+      case T.FloatingPoint(64) =>
+        DOUBLE
+      case T.FloatingPoint(w) =>
+        fail(path, s"float bit width ${w} is not 16, 32, or 64")
+      case T.Utf8 =>
+        STRING
+      case T.Binary =>
+        BINARY
+      case T.FixedSizeBinary(w) =>
+        if w <= 0 then
+          fail(path, s"fixed_size_binary width must be positive: ${w}")
+        fixed(w)
+      case T.Date32 =>
+        DATE
+      case T.Time(ArrowTimeUnit.SECOND) =>
+        INT32
+      case T.Time(ArrowTimeUnit.MILLISECOND) =>
+        TIME_MILLIS
+      case T.Time(ArrowTimeUnit.MICROSECOND) =>
+        TIME_MICROS
+      case T.Time(ArrowTimeUnit.NANOSECOND) =>
+        TIME_NANOS
+      case T.Timestamp(ArrowTimeUnit.SECOND, _) =>
+        INT64
+      case T.Timestamp(u, tz) =>
+        val unit =
+          u match
+            case ArrowTimeUnit.MILLISECOND =>
+              TimeUnit.MILLIS
+            case ArrowTimeUnit.MICROSECOND =>
+              TimeUnit.MICROS
+            case _ =>
+              TimeUnit.NANOS
+        prim(PhysicalType.INT64, LogicalType.Timestamp(tz.isDefined, unit))
+      case T.IntervalMonthDayNano =>
+        fail(path, "interval(month_day_nano) is not supported")
+      case T.Decimal(p, s, w) =>
+        if w != 128 && w != 256 then
+          fail(path, s"decimal bit width ${w} is not 128 or 256")
+        val maxPrecision =
+          if w == 128 then
+            38
+          else
+            76
+        if p < 1 || p > maxPrecision then
+          fail(path, s"decimal${w} precision must be 1 to ${maxPrecision}: ${p}")
+        if s < 0 || s > p then
+          fail(path, s"decimal scale must be 0 to ${p}: ${s}")
+        val physical =
+          if p <= 18 then
+            PhysicalType.INT64
+          else
+            PhysicalType.BYTE_ARRAY
+        prim(physical, LogicalType.Decimal(s, p))
+      case T.List =>
+        children(1)
+        val e = f.children(0)
+        list(parquetType(e, s"${path}.${e.name}"), optionalElements = e.nullable)
+      case T.Map(_) =>
+        children(1)
+        val entries = f.children(0)
+        if entries.tpe != T.Struct || entries.children.size != 2 then
+          fail(path, "a map needs one struct child of a key and a value")
+        val k = entries.children(0)
+        val v = entries.children(1)
+        if k.nullable then
+          fail(path, "map keys must not be nullable")
+        val key = parquetType(k, s"${path}.${k.name}")
+        if !key.isInstanceOf[Primitive] then
+          fail(path, s"map key type ${k.tpe} is not supported")
+        map(key, parquetType(v, s"${path}.${v.name}"), optionalValues = v.nullable)
+      case T.Struct =>
+        if f.children.isEmpty then
+          fail(path, "a struct needs at least one field")
+        struct(f.children.map(c => parquetColumn(c, s"${path}.${c.name}"))*)
+    end match
+
+  end parquetType
 
 end ArrowSchema
 
@@ -238,6 +402,40 @@ private[arrow] object ArrowPlan:
 
   private def fail(f: ParquetField, msg: String): Nothing =
     throw ArrowException(s"Cannot write column ${f.pathString} as Arrow: ${msg}")
+
+  /**
+    * The plan with the caller's Arrow fields, for a Parquet field from [[ArrowSchema.toParquet]]:
+    * the Parquet field still says how to read the vectors, while the output keeps the caller's
+    * names, metadata, time zones, and decimal widths.
+    */
+  def withArrow(p: ArrowPlan, a: ArrowField): ArrowPlan =
+    p match
+      case l: LeafPlan =>
+        val leaf =
+          (l.leaf, a.tpe) match
+            case (Leaf.DecimalFromLong(_), T.Decimal(_, _, w)) =>
+              Leaf.DecimalFromLong(w / 8)
+            case (Leaf.DecimalFromBinary(_), T.Decimal(_, _, w)) =>
+              Leaf.DecimalFromBinary(w / 8)
+            case (other, _) =>
+              other
+        LeafPlan(l.parquet.asInstanceOf[ParquetField.Primitive], a, leaf)
+      case l: ListPlan =>
+        ListPlan(l.parquet, a, withArrow(l.element, a.children(0)))
+      case m: MapPlan =>
+        val entries = a.children(0)
+        MapPlan(
+          m.parquet.asInstanceOf[ParquetField.Group],
+          a,
+          withArrow(m.key, entries.children(0)),
+          withArrow(m.value, entries.children(1))
+        )
+      case s: StructPlan =>
+        StructPlan(
+          s.parquet.asInstanceOf[ParquetField.Group],
+          a,
+          s.children.zip(a.children).map(withArrow)
+        )
 
   def of(f: ParquetField, binaryAsString: Boolean): ArrowPlan =
     val nullable = f.repetition == Repetition.OPTIONAL

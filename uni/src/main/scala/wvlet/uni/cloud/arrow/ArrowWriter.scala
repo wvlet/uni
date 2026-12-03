@@ -34,15 +34,23 @@ import scala.collection.mutable.ArrayBuffer
 class ArrowWriter private[arrow] (
     out: OutputStream,
     parquetSchema: ParquetSchema,
+    arrowSchema: Option[ArrowSchema],
     options: ArrowWriteOptions,
     fileFormat: Boolean
 ) extends AutoCloseable:
-  private val plans: IndexedSeq[ArrowPlan] = parquetSchema
-    .fields
-    .map(ArrowPlan.of(_, options.binaryAsString))
+  private val plans: IndexedSeq[ArrowPlan] =
+    val fromParquet = parquetSchema.fields.map(ArrowPlan.of(_, options.binaryAsString))
+    arrowSchema match
+      case Some(a) =>
+        fromParquet.zip(a.fields).map(ArrowPlan.withArrow)
+      case None =>
+        fromParquet
 
   /** The Arrow schema of the output */
-  val schema: ArrowSchema = ArrowSchema(plans.map(_.arrow), options.metadata)
+  val schema: ArrowSchema = ArrowSchema(
+    plans.map(_.arrow),
+    arrowSchema.map(_.metadata).getOrElse(Map.empty) ++ options.metadata
+  )
 
   private val checker  = BatchShredder(parquetSchema, allowInt96 = true)
   private val encoder  = BatchEncoder(options)
@@ -106,10 +114,15 @@ class ArrowWriter private[arrow] (
         writeBytes(ArrowWriter.Zeros, 2)
       writeMessage(ArrowMessages.schemaMessage(schema), null)
 
-  /** Encapsulated message: continuation marker, metadata length, metadata, padding, body */
+  /**
+    * Encapsulated message: continuation marker, metadata length, metadata, padding, body. The
+    * padding puts the body on an alignment boundary of the output.
+    */
   private def writeMessage(meta: Array[Byte], body: ByteBuf): Unit =
-    val padded = ((meta.length + 8 + 7) & ~7) - 8
+    val a      = options.alignment
     val offset = position
+    val end    = (offset + 8 + meta.length + a - 1) & ~(a - 1).toLong
+    val padded = (end - offset - 8).toInt
     writeInt(-1)
     writeInt(padded)
     writeBytes(meta, meta.length)
@@ -140,14 +153,15 @@ end ArrowWriter
 
 private[arrow] object ArrowWriter:
   val Magic: Array[Byte] = "ARROW1".getBytes(java.nio.charset.StandardCharsets.US_ASCII)
-  val Zeros: Array[Byte] = new Array[Byte](8)
+  val Zeros: Array[Byte] = new Array[Byte](64)
 
 /** Turns checked vectors into a RecordBatch message and its body */
 private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
-  private val body    = ByteBuf(64 * 1024)
-  private val scratch = ByteBuf(64 * 1024)
-  private val nodes   = ArrayBuffer.empty[FieldNode]
-  private val buffers = ArrayBuffer.empty[BufferRef]
+  private val alignMask = options.alignment - 1
+  private val body      = ByteBuf(64 * 1024)
+  private val scratch   = ByteBuf(64 * 1024)
+  private val nodes     = ArrayBuffer.empty[FieldNode]
+  private val buffers   = ArrayBuffer.empty[BufferRef]
 
   private val codec =
     options.compression match
@@ -180,7 +194,7 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
   // Buffers
 
   private def pad(): Unit =
-    while (body.size & 7) != 0 do
+    while (body.size & alignMask) != 0 do
       body.writeByte(0)
 
   private def emptyBuffer(): Unit = buffers += BufferRef(body.size, 0)

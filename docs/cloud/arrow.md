@@ -70,6 +70,57 @@ would look like a complete, shorter result.
 (`.arrow`, also called Feather v2). It is the stream with a footer that lists every batch, so
 readers can seek to any batch: `pyarrow.ipc.open_file(path)`, `polars.read_ipc(path)`.
 
+## Write from your own vectors
+
+A query engine with its own column arrays can describe its output as an `ArrowSchema` and write
+it as given, without going through Parquet types. `schema.toParquet` gives the field each column's
+`ColumnVector` takes; the vector uses your arrays without copying them:
+
+```scala
+import wvlet.uni.cloud.arrow.{ArrowField, ArrowSchema, ArrowTimeUnit, ArrowType}
+import wvlet.uni.cloud.parquet.ColumnBatch
+import wvlet.uni.cloud.parquet.ColumnVector.{DoubleColumn, LongColumn}
+
+val schema = ArrowSchema(
+  IndexedSeq(
+    ArrowField("id", ArrowType.Int(64, true), nullable = false),
+    ArrowField("ts", ArrowType.Timestamp(ArrowTimeUnit.MICROSECOND, Some("UTC")), nullable = false),
+    ArrowField("score", ArrowType.FloatingPoint(64), nullable = true)
+  )
+)
+val fields = schema.toParquet.fields
+
+def toArrow(ids: Array[Long], ts: Array[Long], scores: Array[Double], nulls: Array[Boolean]) =
+  val batch = ColumnBatch(
+    ids.length,
+    IndexedSeq(
+      LongColumn(fields(0), ids, null),
+      LongColumn(fields(1), ts, null),
+      DoubleColumn(fields(2), scores, nulls) // true marks a null row; null means none
+    )
+  )
+  Arrow.toStreamBytes(schema, Seq(batch), ArrowWriteOptions.default.withAlignment(64))
+```
+
+The output keeps your names, nullability, field and schema metadata, and time zones. GPU engines
+read the stream directly, for example cuDF with `Table.readArrowIPCChunked`. Which vector holds
+each Arrow type:
+
+| Arrow type | Vector |
+|:-----------|:-------|
+| bool | `BooleanColumn` |
+| int8 to int32, uint8 to uint32, date32, time32 | `IntColumn` |
+| int64, uint64, timestamp (any unit), time64 | `LongColumn` |
+| float32, float64 | `FloatColumn`, `DoubleColumn` |
+| utf8, binary, fixed_size_binary, float16 | `BinaryColumn` |
+| decimal of precision up to 18 | `LongColumn` of unscaled values |
+| decimal above precision 18 | `BinaryColumn` of big-endian unscaled values |
+| null | `IntColumn` with every row null |
+| list, map, struct | `ListColumn`, `MapColumn`, `StructColumn` |
+
+`interval(month_day_nano)` and fields that Arrow or Parquet does not allow (a struct with no
+fields, a map with a nullable key) throw `ArrowException` when the writer is created.
+
 ## Types
 
 `ArrowSchema.fromParquet(schema)` returns the Arrow schema a writer writes:
@@ -113,6 +164,6 @@ copy.
 | `withCompression(ArrowCompression.LZ4_FRAME)` | LZ4 frame buffers |
 | `withBinaryAsString(true)` | BYTE_ARRAY columns without a logical type as utf8, for files from Hive or Impala |
 | `withMetadata(map)` | Custom metadata of the schema |
+| `withAlignment(64)` | Starts every message body and buffer on a 64-byte boundary, as the Arrow spec recommends for SIMD and GPU readers (8 by default) |
 
-A buffer that does not shrink is stored uncompressed, as the format allows. Buffers are padded to
-8 bytes.
+A buffer that does not shrink is stored uncompressed, as the format allows.
