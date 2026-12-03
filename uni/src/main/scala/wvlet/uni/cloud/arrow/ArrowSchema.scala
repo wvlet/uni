@@ -158,7 +158,6 @@ case class ArrowSchema(fields: IndexedSeq[ArrowField], metadata: Map[String, Str
     try
       ParquetSchema.fromColumns("schema", columns)
     catch
-      // Empty or duplicate names
       case e: IllegalArgumentException =>
         throw ArrowException(e.getMessage, e)
 
@@ -403,11 +402,7 @@ private[arrow] object ArrowPlan:
   private def fail(f: ParquetField, msg: String): Nothing =
     throw ArrowException(s"Cannot write column ${f.pathString} as Arrow: ${msg}")
 
-  /**
-    * The plan with the caller's Arrow fields, for a Parquet field from [[ArrowSchema.toParquet]]:
-    * the Parquet field still says how to read the vectors, while the output keeps the caller's
-    * names, metadata, time zones, and decimal widths.
-    */
+  /** The plan of a [[ArrowSchema.toParquet]] field, writing the caller's Arrow field as given */
   def withArrow(p: ArrowPlan, a: ArrowField): ArrowPlan =
     p match
       case l: LeafPlan =>
