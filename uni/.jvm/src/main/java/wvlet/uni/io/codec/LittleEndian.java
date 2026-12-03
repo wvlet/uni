@@ -6,11 +6,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Bulk reads of little-endian values from byte arrays, for decoding PLAIN Parquet pages. The
- * same-width reads go through a little-endian ByteBuffer view, whose bulk get copies memory when
- * the platform is little-endian; widening ints to longs goes through a byte-array view VarHandle.
- * Written in Java for the same reason as {@link Word8}: Scala boxes VarHandle.get. Callers check
- * the ranges.
+ * Bulk reads and writes of little-endian values in byte arrays, for PLAIN Parquet pages and Arrow
+ * buffers. The same-width copies go through a little-endian ByteBuffer view, whose bulk get and put
+ * copy memory when the platform is little-endian; widening ints to longs goes through a
+ * byte-array view VarHandle. Written in Java for the same reason as {@link Word8}: Scala boxes
+ * VarHandle.get. Callers check the ranges.
  */
 final class LittleEndian {
   private static final VarHandle INTS =
@@ -42,5 +42,21 @@ final class LittleEndian {
 
   static void doubles(byte[] src, int off, double[] dst, int dstOff, int n) {
     view(src, off, n * 8).asDoubleBuffer().get(dst, dstOff, n);
+  }
+
+  static void putInts(byte[] dst, int off, int[] src, int srcOff, int n) {
+    view(dst, off, n * 4).asIntBuffer().put(src, srcOff, n);
+  }
+
+  static void putLongs(byte[] dst, int off, long[] src, int srcOff, int n) {
+    view(dst, off, n * 8).asLongBuffer().put(src, srcOff, n);
+  }
+
+  static void putFloats(byte[] dst, int off, float[] src, int srcOff, int n) {
+    view(dst, off, n * 4).asFloatBuffer().put(src, srcOff, n);
+  }
+
+  static void putDoubles(byte[] dst, int off, double[] src, int srcOff, int n) {
+    view(dst, off, n * 8).asDoubleBuffer().put(src, srcOff, n);
   }
 }

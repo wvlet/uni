@@ -176,6 +176,41 @@ object ColumnVector:
         dictionary.size
 
     /**
+      * The [[dictionaryIndex]] of every row, as one array of [[size]] codes: -1 for a row that is
+      * null or PLAIN-encoded (in a page written after the dictionary fell back to PLAIN). Null when
+      * the column has no dictionary codes. Lets columnar consumers send the codes and
+      * [[dictionaryEntries]] instead of each row's bytes, with or without
+      * ParquetReadOptions.dictionaryCodesOnly.
+      *
+      * The array is shared with this vector, so callers must not modify it.
+      */
+    def dictionaryCodes: Array[Int] =
+      if dictionary == null then
+        null
+      else
+        dictIndices
+
+    /**
+      * The entries [[dictionaryCodes]] refer to, as a column of [[dictionarySize]] rows with no
+      * nulls: entry k is row k. Null when the column has no dictionary codes. PLAIN-encoded rows
+      * hold their own bytes in `data` and have no entry.
+      *
+      * The entries' `offsets` and `data` are shared with this vector, so callers must not modify
+      * them.
+      */
+    lazy val dictionaryEntries: BinaryColumn =
+      if dictionaryCodes == null then
+        null
+      else
+        val d       = dictionary
+        val offsets =
+          if d.offsets.length == d.size + 1 then
+            d.offsets
+          else
+            java.util.Arrays.copyOf(d.offsets, d.size + 1)
+        BinaryColumn(field, offsets, d.data, null, binaryAsString)
+
+    /**
       * Row i as a UTF-8 string. Values decoded from a dictionary are converted once per dictionary
       * entry, and rows with the same entry share one String.
       */

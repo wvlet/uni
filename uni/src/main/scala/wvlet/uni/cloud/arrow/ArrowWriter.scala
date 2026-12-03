@@ -162,6 +162,9 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
   private val scratch   = ByteBuf(64 * 1024)
   private val nodes     = ArrayBuffer.empty[FieldNode]
   private val buffers   = ArrayBuffer.empty[BufferRef]
+  // Values widened or narrowed here, then copied into the body in bulk
+  private val longChunk = new Array[Long](BatchEncoder.ChunkSize)
+  private val intChunk  = new Array[Int](BatchEncoder.ChunkSize)
 
   private val codec =
     options.compression match
@@ -264,26 +267,53 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
       emptyBuffer()
       null
     else
-      buffer { b =>
-        var i = 0
-        while i < n do
-          var bits = 0
-          var j    = 0
-          while j < 8 && i + j < n do
-            if !nulls(i + j) then
-              bits |= 1 << j
-            j += 1
-          b.writeByte(bits)
-          i += 8
-      }
+      buffer(b => BatchEncoder.bitmap(b, n, i => !nulls(i)))
       nulls
 
   private def offsets(o: Array[Int], n: Int, base: Int): Unit = buffer { b =>
-    var i = 0
-    while i <= n do
-      b.writeIntLE(o(i) - base)
-      i += 1
+    if base == 0 then
+      b.writeIntsLE(o, 0, n + 1)
+    else
+      ints(b, n + 1, o(_) - base)
   }
+
+  /** `count` int32 values, computed into a chunk and copied in bulk */
+  private inline def ints(b: ByteBuf, count: Int, inline value: Int => Int): Unit =
+    var pos = BatchEncoder.reserve(b, count, 4)
+    var i   = 0
+    while i < count do
+      val m = math.min(count - i, intChunk.length)
+      var j = 0
+      while j < m do
+        intChunk(j) = value(i + j)
+        j += 1
+      b.setIntsLE(pos, intChunk, 0, m)
+      pos += m * 4
+      i += m
+
+  /** Sign-extended little-endian values of `bytes` (16 or 32) bytes, copied in bulk by chunks */
+  private inline def decimals(b: ByteBuf, n: Int, bytes: Int, inline value: Int => Long): Unit =
+    val words = bytes / 8
+    var pos   = BatchEncoder.reserve(b, n, bytes)
+    val per   = longChunk.length / words
+    var i     = 0
+    while i < n do
+      val m = math.min(n - i, per)
+      var j = 0
+      var k = 0
+      while j < m do
+        val v = value(i + j)
+        longChunk(k) = v
+        val sign = v >> 63
+        var w    = 1
+        while w < words do
+          longChunk(k + w) = sign
+          w += 1
+        k += words
+        j += 1
+      b.setLongsLE(pos, longChunk, 0, k)
+      pos += k * 8
+      i += m
 
   private def field(p: ArrowPlan, v: ColumnVector, n: Int): Unit =
     p match
@@ -324,34 +354,23 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
         case Leaf.Null =>
         case Leaf.Bool =>
           val values = v.asInstanceOf[BooleanColumn].values
-          buffer { b =>
-            var i = 0
-            while i < n do
-              var bits = 0
-              var j    = 0
-              while j < 8 && i + j < n do
-                if values(i + j) then
-                  bits |= 1 << j
-                j += 1
-              b.writeByte(bits)
-              i += 8
-          }
+          buffer(b => BatchEncoder.bitmap(b, n, values(_)))
         case Leaf.FromInt(bytes, signed) =>
           val values = v.asInstanceOf[IntColumn].values
           if bytes == 4 then
-            buffer { b =>
-              var i = 0
-              while i < n do
-                b.writeIntLE(values(i))
-                i += 1
-            }
+            buffer(_.writeIntsLE(values, 0, n))
           else
-            val bits     = bytes * 8
-            val (lo, hi) =
+            val bits = bytes * 8
+            val lo   =
               if signed then
-                (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
+                -(1 << (bits - 1))
               else
-                (0, (1 << bits) - 1)
+                0
+            val hi =
+              if signed then
+                (1 << (bits - 1)) - 1
+              else
+                (1 << bits) - 1
             var i = 0
             while i < n do
               val x = values(i)
@@ -359,38 +378,32 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
                 fail(p, s"row ${i} holds ${x}, which does not fit in ${p.arrow.tpe}")
               i += 1
             buffer { b =>
-              var i = 0
-              while i < n do
-                val x = values(i)
-                b.writeByte(x)
-                if bytes == 2 then
-                  b.writeByte(x >>> 8)
-                i += 1
+              val start = BatchEncoder.reserve(b, n, bytes)
+              val a     = b.array
+              var i     = 0
+              if bytes == 1 then
+                while i < n do
+                  a(start + i) = values(i).toByte
+                  i += 1
+              else
+                var k = start
+                while i < n do
+                  val x = values(i)
+                  a(k) = x.toByte
+                  a(k + 1) = (x >>> 8).toByte
+                  k += 2
+                  i += 1
             }
+          end if
         case Leaf.FromLong =>
           val values = v.asInstanceOf[LongColumn].values
-          buffer { b =>
-            var i = 0
-            while i < n do
-              b.writeLongLE(values(i))
-              i += 1
-          }
+          buffer(_.writeLongsLE(values, 0, n))
         case Leaf.Float =>
           val values = v.asInstanceOf[FloatColumn].values
-          buffer { b =>
-            var i = 0
-            while i < n do
-              b.writeIntLE(java.lang.Float.floatToRawIntBits(values(i)))
-              i += 1
-          }
+          buffer(_.writeFloatsLE(values, 0, n))
         case Leaf.Double =>
           val values = v.asInstanceOf[DoubleColumn].values
-          buffer { b =>
-            var i = 0
-            while i < n do
-              b.writeLongLE(java.lang.Double.doubleToRawLongBits(values(i)))
-              i += 1
-          }
+          buffer(_.writeDoublesLE(values, 0, n))
         case Leaf.VarBinary =>
           val c    = v.asInstanceOf[BinaryColumn]
           val base = c.offsets(0)
@@ -438,35 +451,31 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
                   fail(p, s"row ${i} is outside the years 1677 to 2262 of timestamp(ns)")
                 case _: ArithmeticException =>
             i += 1
-          buffer { b =>
-            var i = 0
-            while i < n do
-              b.writeLongLE(nanos(i))
-              i += 1
-          }
+          buffer(_.writeLongsLE(nanos, 0, n))
         case Leaf.Interval =>
           val c = v.asInstanceOf[BinaryColumn]
           buffer { b =>
+            var k = BatchEncoder.reserve(b, n, 16)
+            val a = b.array
             var i = 0
             while i < n do
               if c.length(i) == 12 then
                 val off = c.offsets(i)
-                b.writeIntLE(Bytes.intLE(c.data, off))
-                b.writeIntLE(Bytes.intLE(c.data, off + 4))
-                b.writeLongLE((Bytes.intLE(c.data, off + 8) & 0xffffffffL) * 1000000L)
+                Bytes.putIntLE(a, k, Bytes.intLE(c.data, off))
+                Bytes.putIntLE(a, k + 4, Bytes.intLE(c.data, off + 4))
+                Bytes.putLongLE(a, k + 8, (Bytes.intLE(c.data, off + 8) & 0xffffffffL) * 1000000L)
               else
-                b.writeLongLE(0L)
-                b.writeLongLE(0L)
+                Bytes.putLongLE(a, k, 0L)
+                Bytes.putLongLE(a, k + 8, 0L)
+              k += 16
               i += 1
           }
         case Leaf.DecimalFromInt(bytes) =>
           val values = v.asInstanceOf[IntColumn].values
-          buffer { b =>
-            var i = 0
-            while i < n do
-              BatchEncoder.writeDecimal(b, values(i).toLong, bytes)
-              i += 1
-          }
+          if bytes == 4 then
+            buffer(_.writeIntsLE(values, 0, n))
+          else
+            buffer(b => decimals(b, n, bytes, values(_).toLong))
         case Leaf.DecimalFromLong(bytes) =>
           val values = v.asInstanceOf[LongColumn].values
           if bytes == 4 then
@@ -475,12 +484,11 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
               if !isNull(i) && values(i).toInt != values(i) then
                 fail(p, s"row ${i} holds ${values(i)}, which does not fit in ${p.arrow.tpe}")
               i += 1
-          buffer { b =>
-            var i = 0
-            while i < n do
-              BatchEncoder.writeDecimal(b, values(i), bytes)
-              i += 1
-          }
+            buffer(b => ints(b, n, values(_).toInt))
+          else if bytes == 8 then
+            buffer(_.writeLongsLE(values, 0, n))
+          else
+            buffer(b => decimals(b, n, bytes, values(_)))
         case Leaf.DecimalFromBinary(bytes) =>
           val c = v.asInstanceOf[BinaryColumn]
           var i = 0
@@ -490,9 +498,12 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
               fail(p, s"row ${i} has a ${c.length(i)}-byte unscaled value, over ${bytes} bytes")
             i += 1
           buffer { b =>
+            var k = BatchEncoder.reserve(b, n, bytes)
+            val a = b.array
             var i = 0
             while i < n do
-              BatchEncoder.writeBigEndianDecimal(b, c.data, c.offsets(i), c.length(i), bytes)
+              BatchEncoder.putBigEndianDecimal(a, k, c.data, c.offsets(i), c.length(i), bytes)
+              k += bytes
               i += 1
           }
       end match
@@ -502,6 +513,9 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
 end BatchEncoder
 
 private[arrow] object BatchEncoder:
+  /** Values per chunk of widened or narrowed values: 32 KiB of longs */
+  final val ChunkSize = 4096
+
   private val zeroBytes = new Array[Byte](16)
 
   def zeros(n: Int): Array[Byte] =
@@ -510,17 +524,29 @@ private[arrow] object BatchEncoder:
     else
       new Array[Byte](n)
 
-  /** A sign-extended little-endian value of `bytes` bytes */
-  def writeDecimal(b: ByteBuf, v: Long, bytes: Int): Unit =
-    if bytes == 4 then
-      b.writeIntLE(v.toInt)
-    else
-      b.writeLongLE(v)
-      val sign = v >> 63
-      var k    = 8
-      while k < bytes do
-        b.writeLongLE(sign)
-        k += 8
+  /** Appends `count` values of `width` bytes to fill through `b.array`; returns where they start */
+  def reserve(b: ByteBuf, count: Int, width: Int): Int =
+    val bytes = count.toLong * width
+    if bytes > Int.MaxValue then
+      throw ArrowException(s"an Arrow buffer of ${bytes} bytes is over 2 GiB")
+    b.reserve(bytes.toInt)
+
+  /** A bitmap of n bits, least significant bit first */
+  inline def bitmap(b: ByteBuf, n: Int, inline set: Int => Boolean): Unit =
+    var k = b.reserve((n + 7) >>> 3)
+    val a = b.array
+    var i = 0
+    while i < n do
+      val m    = math.min(8, n - i)
+      var bits = 0
+      var j    = 0
+      while j < m do
+        if set(i + j) then
+          bits |= 1 << j
+        j += 1
+      a(k) = bits.toByte
+      k += 1
+      i += 8
 
   /**
     * Whether a big-endian value fits in `bytes` bytes: any extra leading bytes only extend the sign
@@ -542,21 +568,28 @@ private[arrow] object BatchEncoder:
       // The kept top byte must carry the same sign
       (data(off + len - bytes) < 0) == (signByte == -1)
 
-  /** A big-endian two's complement value as `bytes` little-endian bytes, sign-extended */
-  def writeBigEndianDecimal(b: ByteBuf, data: Array[Byte], off: Int, len: Int, bytes: Int): Unit =
+  /** A big-endian two's complement value as `bytes` little-endian bytes at a(k), sign-extended */
+  def putBigEndianDecimal(
+      a: Array[Byte],
+      k: Int,
+      data: Array[Byte],
+      off: Int,
+      len: Int,
+      bytes: Int
+  ): Unit =
     val n    = math.min(len, bytes)
     var i    = 0
     val last = off + len - 1
     while i < n do
-      b.writeByte(data(last - i))
+      a(k + i) = data(last - i)
       i += 1
     val sign =
       if len > 0 && data(off) < 0 then
-        0xff
+        -1.toByte
       else
-        0
+        0.toByte
     while i < bytes do
-      b.writeByte(sign)
+      a(k + i) = sign
       i += 1
 
 end BatchEncoder

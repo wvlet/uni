@@ -1,6 +1,9 @@
 package wvlet.uni.io.codec
 
-/** Bulk reads of little-endian values from byte arrays, for decoding PLAIN Parquet pages */
+/**
+  * Bulk reads and writes of little-endian values in byte arrays, for Parquet pages and Arrow
+  * buffers
+  */
 private[uni] object LittleEndian:
   def ints(src: Array[Byte], off: Int, dst: Array[Int], dstOff: Int, n: Int): Unit =
     var i = 0
@@ -30,6 +33,30 @@ private[uni] object LittleEndian:
     var i = 0
     while i < n do
       dst(dstOff + i) = java.lang.Double.longBitsToDouble(Word8.le64(src, off + i * 8))
+      i += 1
+
+  def putInts(dst: Array[Byte], off: Int, src: Array[Int], srcOff: Int, n: Int): Unit =
+    var i = 0
+    while i < n do
+      Bytes.putIntLE(dst, off + i * 4, src(srcOff + i))
+      i += 1
+
+  def putLongs(dst: Array[Byte], off: Int, src: Array[Long], srcOff: Int, n: Int): Unit =
+    var i = 0
+    while i < n do
+      Bytes.putLongLE(dst, off + i * 8, src(srcOff + i))
+      i += 1
+
+  def putFloats(dst: Array[Byte], off: Int, src: Array[Float], srcOff: Int, n: Int): Unit =
+    var i = 0
+    while i < n do
+      Bytes.putIntLE(dst, off + i * 4, java.lang.Float.floatToRawIntBits(src(srcOff + i)))
+      i += 1
+
+  def putDoubles(dst: Array[Byte], off: Int, src: Array[Double], srcOff: Int, n: Int): Unit =
+    var i = 0
+    while i < n do
+      Bytes.putLongLE(dst, off + i * 8, java.lang.Double.doubleToRawLongBits(src(srcOff + i)))
       i += 1
 
 end LittleEndian
