@@ -22,7 +22,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.nio.file.FileVisitResult
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
@@ -159,18 +158,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
     val parent  = nioPath.getParent
     if parent != null && !Files.exists(parent) then
       Files.createDirectories(parent)
-    val options =
-      mode match
-        case WriteMode.CreateNew =>
-          Array(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        case WriteMode.Create =>
-          Array(
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE
-          )
-        case WriteMode.Append =>
-          Array(StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)
+    val options = NioDurableFiles.openOptions(mode)
     Files.newOutputStream(nioPath, options*)
 
   private def withFileAlreadyExistsHandler[A](body: => A): A =
@@ -187,18 +175,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
     if parent != null && !Files.exists(parent) then
       Files.createDirectories(parent)
 
-    val options =
-      mode match
-        case WriteMode.CreateNew =>
-          Array(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        case WriteMode.Create =>
-          Array(
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE
-          )
-        case WriteMode.Append =>
-          Array(StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)
+    val options = NioDurableFiles.openOptions(mode)
 
     withFileAlreadyExistsHandler {
       Files.writeString(nioPath, content, StandardCharsets.UTF_8, options*)
@@ -211,18 +188,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
     if parent != null && !Files.exists(parent) then
       Files.createDirectories(parent)
 
-    val options =
-      mode match
-        case WriteMode.CreateNew =>
-          Array(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        case WriteMode.Create =>
-          Array(
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE
-          )
-        case WriteMode.Append =>
-          Array(StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)
+    val options = NioDurableFiles.openOptions(mode)
 
     withFileAlreadyExistsHandler {
       Files.write(nioPath, content, options*)
@@ -239,52 +205,81 @@ private[io] object FileSystemJvm extends FileSystemBase:
         else
           1
 
-      val stream = Files.walk(nioPath, maxDepth)
-      try
-        var result = stream
-          .iterator()
-          .asScala
-          .toSeq
-          .filter(_ != nioPath) // Exclude the directory itself
-          .map(fromNioPath)
+      var result = walkTolerant(nioPath, maxDepth).map(fromNioPath)
 
-        // Filter hidden files
-        if !options.includeHidden then
-          result = result.filterNot { p =>
-            try
-              Files.isHidden(toNioPath(p))
-            catch
-              case _: Exception =>
-                false
-          }
+      // Filter hidden files
+      if !options.includeHidden then
+        result = result.filterNot { p =>
+          try
+            Files.isHidden(toNioPath(p))
+          catch
+            case _: Exception =>
+              false
+        }
 
-        // Filter by extension
-        if options.extensions.nonEmpty then
-          val exts = options.extensions.map(_.toLowerCase).toSet
+      // Filter by extension
+      if options.extensions.nonEmpty then
+        val exts = options.extensions.map(_.toLowerCase).toSet
+        result = result.filter { p =>
+          val ext = p.extension.toLowerCase
+          ext.nonEmpty && exts.contains(ext)
+        }
+
+      // Filter by glob pattern
+      options
+        .glob
+        .foreach { pattern =>
+          val regex = ListOptions.globToRegex(pattern)
           result = result.filter { p =>
-            val ext = p.extension.toLowerCase
-            ext.nonEmpty && exts.contains(ext)
+            regex.matches(p.path) || regex.matches(p.fileName)
           }
+        }
 
-        // Filter by glob pattern
-        options
-          .glob
-          .foreach { pattern =>
-            val regex = ListOptions.globToRegex(pattern)
-            result = result.filter { p =>
-              regex.matches(p.path) || regex.matches(p.fileName)
-            }
-          }
-
-        result
-      finally
-        stream.close()
-
-      end try
+      result
 
     end if
 
   end list
+
+  /**
+    * Walks the tree in pre-order like Files.walk, but skips entries deleted concurrently during the
+    * walk instead of failing with NoSuchFileException.
+    */
+  private def walkTolerant(root: Path, maxDepth: Int): Seq[Path] =
+    val result = Seq.newBuilder[Path]
+    Files.walkFileTree(
+      root,
+      java.util.EnumSet.noneOf(classOf[java.nio.file.FileVisitOption]),
+      maxDepth,
+      new SimpleFileVisitor[Path]:
+        override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+          if dir != root then
+            result += dir
+          FileVisitResult.CONTINUE
+
+        override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
+          // With maxDepth = 0, the root itself arrives here
+          if file != root then
+            result += file
+          FileVisitResult.CONTINUE
+
+        override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
+          exc match
+            case _: java.nio.file.NoSuchFileException =>
+              FileVisitResult.CONTINUE
+            case _ =>
+              throw exc
+
+        override def postVisitDirectory(dir: Path, exc: java.io.IOException): FileVisitResult =
+          exc match
+            case null | _: java.nio.file.NoSuchFileException =>
+              FileVisitResult.CONTINUE
+            case _ =>
+              throw exc
+    )
+    result.result()
+
+  end walkTolerant
 
   override def createDirectory(path: IOPath): Unit = Files.createDirectories(toNioPath(path))
 
@@ -367,6 +362,30 @@ private[io] object FileSystemJvm extends FileSystemBase:
         // Fallback to copy-and-delete for cross-filesystem moves
         copy(source, target, CopyOptions(overwrite = overwrite, recursive = true))
         deleteRecursively(source)
+
+  override def writeStream(path: IOPath, options: WriteOptions): OutputStream =
+    if options.sync then
+      NioDurableFiles.openSyncedStream(path, options.mode)
+    else
+      writeStream(path, options.mode)
+
+  override def writeBytes(path: IOPath, content: Array[Byte], options: WriteOptions): Unit =
+    if options.sync then
+      NioDurableFiles.writeBytesSynced(path, content, options.mode)
+    else
+      writeBytes(path, content, options.mode)
+
+  override def moveIfAbsent(source: IOPath, target: IOPath): Boolean = NioDurableFiles.moveIfAbsent(
+    source,
+    target
+  )
+
+  override def atomicReplace(source: IOPath, target: IOPath): Unit = NioDurableFiles.atomicReplace(
+    source,
+    target
+  )
+
+  override def syncDirectory(path: IOPath): Unit = NioDurableFiles.syncDirectory(path)
 
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
     val dir = directory.map(toNioPath).getOrElse(Paths.get(System.getProperty("java.io.tmpdir")))

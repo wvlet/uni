@@ -159,7 +159,7 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def readString(path: IOPath): String =
     if isNodeEnv then
-      NodeFSModule.readFileSync(path.path, "utf8")
+      NodeErrors.wrap(NodeFSModule.readFileSync(path.path, "utf8"))
     else if isBrowserEnv then
       BrowserFileSystem.readString(path)
     else
@@ -167,7 +167,7 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def readBytes(path: IOPath): Array[Byte] =
     if isNodeEnv then
-      val buffer = NodeFSModule.readFileSync(path.path)
+      val buffer = NodeErrors.wrap(NodeFSModule.readFileSync(path.path))
       uint8ArrayToByteArray(buffer)
     else if isBrowserEnv then
       BrowserFileSystem.readBytes(path)
@@ -187,23 +187,101 @@ private[io] object FileSystemJS extends FileSystemBase:
     else
       requireNode("readStream")
 
-  override def writeStream(path: IOPath, mode: WriteMode): OutputStream =
-    if isNodeEnv || isBrowserEnv then
-      FlushToFileOutputStream(path, mode)
+  override def writeStream(path: IOPath, mode: WriteMode): OutputStream = writeStream(
+    path,
+    WriteOptions.default.withMode(mode)
+  )
+
+  override def writeStream(path: IOPath, options: WriteOptions): OutputStream =
+    if isNodeEnv then
+      FlushToFileOutputStream(path, options)
+    else if isBrowserEnv then
+      if options.sync then
+        unsupportedInBrowser("writeStream with sync")
+      FlushToFileOutputStream(path, options)
     else
       requireNode("writeStream")
 
-  private def withEEXISTHandler[A](path: IOPath)(body: => A): A =
-    try
-      body
-    catch
-      case e: js.JavaScriptException if isEEXIST(e) =>
-        throw FileAlreadyExistsException(path.path)
+  private def unsupportedInBrowser(operation: String): Nothing =
+    throw UnsupportedOperationException(
+      s"${operation} is not supported in browser environments: durable and atomic file operations need Node.js, JVM, or Scala Native"
+    )
+
+  override def writeBytes(path: IOPath, content: Array[Byte], options: WriteOptions): Unit =
+    if !options.sync then
+      writeBytes(path, content, options.mode)
+    else if isNodeEnv then
+      NodeErrors.wrap {
+        ensureParentDirectory(path)
+        val flags =
+          options.mode match
+            case WriteMode.CreateNew =>
+              "wx"
+            case WriteMode.Create =>
+              "w"
+            case WriteMode.Append =>
+              "a"
+        val fd = NodeFSModule.openSync(path.path, flags)
+        try
+          val buffer = byteArrayToUint8Array(content)
+          var offset = 0
+          while offset < buffer.length do
+            offset += NodeFSModule.writeSync(fd, buffer, offset, buffer.length - offset)
+          NodeFSModule.fsyncSync(fd)
+        finally
+          NodeFSModule.closeSync(fd)
+      }
+    else if isBrowserEnv then
+      unsupportedInBrowser("writeBytes with sync")
+    else
+      requireNode("writeBytes")
+
+  override def moveIfAbsent(source: IOPath, target: IOPath): Boolean =
+    if isNodeEnv then
+      NodeErrors.wrap {
+        if !NodeFSModule.statSync(source.path).isFile() then
+          throw NoSuchFileException(s"Not a regular file: ${source.path}")
+        ensureParentDirectory(target)
+        val linked =
+          try
+            NodeFSModule.linkSync(source.path, target.path)
+            true
+          catch
+            case e: js.JavaScriptException if NodeErrors.code(e).contains("EEXIST") =>
+              false
+        if linked then
+          NodeFSModule.unlinkSync(source.path)
+        linked
+      }
+    else if isBrowserEnv then
+      unsupportedInBrowser("moveIfAbsent")
+    else
+      requireNode("moveIfAbsent")
+
+  override def atomicReplace(source: IOPath, target: IOPath): Unit =
+    if isNodeEnv then
+      NodeErrors.wrap {
+        ensureParentDirectory(target)
+        NodeFSModule.renameSync(source.path, target.path)
+      }
+    else if isBrowserEnv then
+      unsupportedInBrowser("atomicReplace")
+    else
+      requireNode("atomicReplace")
+
+  override def syncDirectory(path: IOPath): Unit =
+    // Windows cannot fsync a directory handle; browsers have no directory durability to control
+    if isNodeEnv && !IOPath.isWindows then
+      NodeErrors.wrap {
+        val fd = NodeFSModule.openSync(path.path, "r")
+        try NodeFSModule.fsyncSync(fd)
+        finally NodeFSModule.closeSync(fd)
+      }
 
   override def writeString(path: IOPath, content: String, mode: WriteMode): Unit =
     if isNodeEnv then
       ensureParentDirectory(path)
-      withEEXISTHandler(path) {
+      NodeErrors.wrap {
         mode match
           case WriteMode.CreateNew =>
             val options = js.Dynamic.literal(flag = "wx", encoding = "utf8")
@@ -223,7 +301,7 @@ private[io] object FileSystemJS extends FileSystemBase:
     if isNodeEnv then
       ensureParentDirectory(path)
       val buffer = byteArrayToUint8Array(content)
-      withEEXISTHandler(path) {
+      NodeErrors.wrap {
         mode match
           case WriteMode.CreateNew =>
             val options = js.Dynamic.literal(flag = "wx")
@@ -252,7 +330,13 @@ private[io] object FileSystemJS extends FileSystemBase:
         Seq.empty
       else
         val dirOptions = js.Dynamic.literal(withFileTypes = true)
-        val entries    = NodeFSModule.readdirSync(path.path, dirOptions.asInstanceOf[js.Object])
+        val entries    =
+          try
+            NodeErrors.wrap(NodeFSModule.readdirSync(path.path, dirOptions.asInstanceOf[js.Object]))
+          catch
+            case _: NoSuchFileException =>
+              // Deleted after the isDirectory check
+              js.Array[js.Dynamic]()
 
         var result = entries
           .toSeq
@@ -328,7 +412,7 @@ private[io] object FileSystemJS extends FileSystemBase:
   override def createDirectory(path: IOPath): Unit =
     if isNodeEnv then
       val options = js.Dynamic.literal(recursive = true)
-      NodeFSModule.mkdirSync(path.path, options.asInstanceOf[js.Object])
+      NodeErrors.wrap(NodeFSModule.mkdirSync(path.path, options.asInstanceOf[js.Object]))
     else if isBrowserEnv then
       BrowserFileSystem.createDirectory(path)
     else
@@ -371,16 +455,18 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
     if isNodeEnv then
-      ensureParentDirectory(target)
-      if isDirectory(source) && options.recursive then
-        copyDirectoryRecursive(source, target, options)
-      else
-        val mode =
-          if options.overwrite then
-            0
-          else
-            1 // COPYFILE_EXCL = 1
-        NodeFSModule.copyFileSync(source.path, target.path, mode)
+      NodeErrors.wrap {
+        ensureParentDirectory(target)
+        if isDirectory(source) && options.recursive then
+          copyDirectoryRecursive(source, target, options)
+        else
+          val mode =
+            if options.overwrite then
+              0
+            else
+              1 // COPYFILE_EXCL = 1
+          NodeFSModule.copyFileSync(source.path, target.path, mode)
+      }
     else if isBrowserEnv then
       BrowserFileSystem.copy(source, target, options)
     else
@@ -407,8 +493,10 @@ private[io] object FileSystemJS extends FileSystemBase:
     if isNodeEnv then
       if !overwrite && exists(target) then
         throw FileAlreadyExistsException(target.path)
-      ensureParentDirectory(target)
-      NodeFSModule.renameSync(source.path, target.path)
+      NodeErrors.wrap {
+        ensureParentDirectory(target)
+        NodeFSModule.renameSync(source.path, target.path)
+      }
     else if isBrowserEnv then
       BrowserFileSystem.move(source, target, overwrite)
     else
@@ -438,7 +526,7 @@ private[io] object FileSystemJS extends FileSystemBase:
   override def createTempDirectory(prefix: String, directory: Option[IOPath]): IOPath =
     if isNodeEnv then
       val dir = directory.map(_.path).getOrElse(NodeOSModule.tmpdir())
-      IOPath.parse(NodeFSModule.mkdtempSync(s"${dir}/${prefix}"))
+      IOPath.parse(NodeErrors.wrap(NodeFSModule.mkdtempSync(s"${dir}/${prefix}")))
     else if isBrowserEnv then
       BrowserFileSystem.createTempDirectory(prefix, directory)
     else
@@ -604,14 +692,6 @@ private[io] object FileSystemJS extends FileSystemBase:
   // Utility methods
   // ============================================================
 
-  private def isEEXIST(e: js.JavaScriptException): Boolean =
-    try
-      val error = e.exception.asInstanceOf[js.Dynamic]
-      error.code.asInstanceOf[String] == "EEXIST"
-    catch
-      case _: Throwable =>
-        false
-
   private def promiseToFuture[T](promise: js.Promise[T]): Future[T] =
     val p = Promise[T]()
     promise.`then`[Unit](
@@ -620,7 +700,7 @@ private[io] object FileSystemJS extends FileSystemBase:
         ()
       },
       { (error: Any) =>
-        p.failure(js.JavaScriptException(error.asInstanceOf[js.Any]))
+        p.failure(NodeErrors.toThrowable(error))
         ()
       }
     )
@@ -645,17 +725,21 @@ private[io] object FileSystemJS extends FileSystemBase:
   /**
     * An OutputStream that buffers writes in memory and flushes to the file system on close.
     */
-  private class FlushToFileOutputStream(path: IOPath, mode: WriteMode)
+  private class FlushToFileOutputStream(path: IOPath, options: WriteOptions)
       extends ByteArrayOutputStream:
+    private var closed = false
+
     override def close(): Unit =
-      FileSystemJS.writeBytes(path, toByteArray, mode)
+      if !closed then
+        FileSystemJS.writeBytes(path, toByteArray, options)
+        closed = true
       super.close()
 
   end FlushToFileOutputStream
 
   override def createSymlink(link: IOPath, target: IOPath): Unit =
     if isNodeEnv then
-      NodeFSModule.symlinkSync(target.path, link.path)
+      NodeErrors.wrap(NodeFSModule.symlinkSync(target.path, link.path))
     else if isBrowserEnv then
       BrowserFileSystem.createSymlink(link, target)
     else
@@ -663,7 +747,7 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def readSymlink(link: IOPath): IOPath =
     if isNodeEnv then
-      IOPath.parse(NodeFSModule.readlinkSync(link.path))
+      IOPath.parse(NodeErrors.wrap(NodeFSModule.readlinkSync(link.path)))
     else if isBrowserEnv then
       BrowserFileSystem.readSymlink(link)
     else
@@ -671,7 +755,7 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def permissions(path: IOPath): PermSet =
     if isNodeEnv then
-      val stats = NodeFSModule.statSync(path.path)
+      val stats = NodeErrors.wrap(NodeFSModule.statSync(path.path))
       PermSet(stats.mode & PermSet.PermissionMask)
     else
       throw UnsupportedOperationException(
@@ -680,7 +764,7 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def setPermissions(path: IOPath, permissions: PermSet): Unit =
     if isNodeEnv then
-      NodeFSModule.chmodSync(path.path, permissions.bits)
+      NodeErrors.wrap(NodeFSModule.chmodSync(path.path, permissions.bits))
     else
       throw UnsupportedOperationException(
         "POSIX permissions are not supported in browser environment"

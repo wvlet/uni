@@ -43,9 +43,16 @@ private[io] object NodeFSModule extends js.Object:
   def symlinkSync(target: String, path: String): Unit                         = js.native
   def readlinkSync(path: String): String                                      = js.native
   def chmodSync(path: String, mode: Int): Unit                                = js.native
+  def openSync(path: String, flags: String): Int                              = js.native
+  def writeSync(fd: Int, buffer: Uint8Array, offset: Int, length: Int): Int   = js.native
+  def fsyncSync(fd: Int): Unit                                                = js.native
+  def closeSync(fd: Int): Unit                                                = js.native
+  def linkSync(existingPath: String, newPath: String): Unit                   = js.native
 
   // Promises API
   val promises: NodeFSPromises = js.native
+
+end NodeFSModule
 
 @js.native
 private[io] trait NodeFSPromises extends js.Object:
@@ -80,6 +87,61 @@ private[io] trait NodeDirent extends js.Object:
   def isFile(): Boolean         = js.native
   def isDirectory(): Boolean    = js.native
   def isSymbolicLink(): Boolean = js.native
+
+/**
+  * Maps Node.js system errors (those carrying `code` and `syscall`) to uni's cross-platform
+  * exceptions, so callers can catch `java.io.IOException` on every platform.
+  */
+private[io] object NodeErrors:
+
+  /** Returns the Node error code (e.g., "ENOENT") of a system error. */
+  def code(error: Any): Option[String] =
+    error match
+      case e: js.JavaScriptException =>
+        code(e.exception)
+      case e: js.Object =>
+        val d = e.asInstanceOf[js.Dynamic]
+        if js.typeOf(d.code) == "string" && !js.isUndefined(d.syscall) then
+          Some(d.code.asInstanceOf[String])
+        else
+          None
+      case _ =>
+        None
+
+  /** Converts a Node system error to a uni exception; other errors pass through unchanged. */
+  def toThrowable(error: Any): Throwable =
+    val raw =
+      error match
+        case e: js.JavaScriptException =>
+          e.exception
+        case other =>
+          other
+    code(raw) match
+      case Some(c) =>
+        val message = String.valueOf(raw.asInstanceOf[js.Dynamic].message)
+        c match
+          case "ENOENT" =>
+            NoSuchFileException(message)
+          case "EEXIST" =>
+            FileAlreadyExistsException(message)
+          case _ =>
+            IOOperationException(message)
+      case None =>
+        error match
+          case t: Throwable =>
+            t
+          case other =>
+            js.JavaScriptException(other)
+
+  /** Runs a synchronous Node fs call, converting its system errors to uni exceptions. */
+  inline def wrap[A](body: => A): A =
+    try
+      body
+    catch
+      case e: js.JavaScriptException =>
+        throw toThrowable(e)
+
+end NodeErrors
 
 /**
   * Node.js path module facade.

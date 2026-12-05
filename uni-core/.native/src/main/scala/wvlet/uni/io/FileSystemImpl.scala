@@ -346,6 +346,30 @@ private[io] object FileSystemNative extends FileSystemBase:
       copy(source, target, CopyOptions(overwrite = overwrite, recursive = true))
       deleteRecursively(source)
 
+  override def writeStream(path: IOPath, options: WriteOptions): OutputStream =
+    if options.sync then
+      NioDurableFiles.openSyncedStream(path, options.mode)
+    else
+      writeStream(path, options.mode)
+
+  override def writeBytes(path: IOPath, content: Array[Byte], options: WriteOptions): Unit =
+    if options.sync then
+      NioDurableFiles.writeBytesSynced(path, content, options.mode)
+    else
+      writeBytes(path, content, options.mode)
+
+  override def moveIfAbsent(source: IOPath, target: IOPath): Boolean = NioDurableFiles.moveIfAbsent(
+    source,
+    target
+  )
+
+  override def atomicReplace(source: IOPath, target: IOPath): Unit = NioDurableFiles.atomicReplace(
+    source,
+    target
+  )
+
+  override def syncDirectory(path: IOPath): Unit = NioDurableFiles.syncDirectory(path)
+
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
     val dir = directory.map(toJavaFile).getOrElse(File(System.getProperty("java.io.tmpdir")))
     if !dir.exists() then

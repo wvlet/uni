@@ -13,25 +13,28 @@
  */
 package wvlet.uni.io
 
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
 import scala.concurrent.Future
 
 /**
-  * Cross-platform exception for file not found errors.
+  * Cross-platform exception for file not found errors. A subclass of `java.io.IOException`, so
+  * callers can catch every file system failure as an `IOException`.
   */
-class NoSuchFileException(message: String) extends Exception(message)
+class NoSuchFileException(message: String) extends IOException(message)
 
 /**
-  * Cross-platform exception for I/O operation errors.
+  * Cross-platform exception for I/O operation errors. On Node.js, the message starts with the Node
+  * error code (e.g., `EACCES`).
   */
-class IOOperationException(message: String) extends Exception(message)
+class IOOperationException(message: String) extends IOException(message)
 
 /**
   * Cross-platform exception for file already exists errors.
   */
-class FileAlreadyExistsException(message: String) extends Exception(message)
+class FileAlreadyExistsException(message: String) extends IOException(message)
 
 /**
   * Write mode for file operations.
@@ -45,6 +48,25 @@ enum WriteMode:
 
   /** Append to the file, create if it doesn't exist */
   case Append
+
+/**
+  * Options for write operations.
+  */
+case class WriteOptions(
+    /** How to open the file */
+    mode: WriteMode = WriteMode.Create,
+    /**
+      * Flush the written bytes to the storage device (fsync) before the write returns or the stream
+      * closes. To make a new file name durable too, call [[FileSystemBase.syncDirectory]] on its
+      * parent directory.
+      */
+    sync: Boolean = false
+):
+  def withMode(value: WriteMode): WriteOptions = copy(mode = value)
+  def withSync(value: Boolean): WriteOptions   = copy(sync = value)
+
+object WriteOptions:
+  val default: WriteOptions = WriteOptions()
 
 /**
   * Options for listing directory contents.
@@ -266,6 +288,21 @@ trait FileSystemBase:
   /** String-path overload of [[writeStream]] with default write mode. */
   def writeStream(path: String): OutputStream = writeStream(IOPath.parse(path))
 
+  /**
+    * Opens a file for streaming writes with [[WriteOptions]]. With `sync` enabled, `close()`
+    * flushes the data to the storage device before it returns.
+    *
+    * @throws UnsupportedOperationException
+    *   in browser environments when `sync` is enabled
+    */
+  def writeStream(path: IOPath, options: WriteOptions): OutputStream
+
+  /** String-path overload of [[writeStream]] with [[WriteOptions]]. */
+  def writeStream(path: String, options: WriteOptions): OutputStream = writeStream(
+    IOPath.parse(path),
+    options
+  )
+
   // ============================================================
   // Synchronous write operations
   // ============================================================
@@ -288,6 +325,26 @@ trait FileSystemBase:
   def writeString(path: String, content: String): Unit = writeString(IOPath.parse(path), content)
 
   /**
+    * Writes a string to a file (UTF-8 encoding) with [[WriteOptions]]. With `sync` enabled, the
+    * content is on the storage device when this method returns.
+    *
+    * @throws UnsupportedOperationException
+    *   in browser environments when `sync` is enabled
+    */
+  def writeString(path: IOPath, content: String, options: WriteOptions): Unit = writeBytes(
+    path,
+    content.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+    options
+  )
+
+  /** String-path overload of [[writeString]] with [[WriteOptions]]. */
+  def writeString(path: String, content: String, options: WriteOptions): Unit = writeString(
+    IOPath.parse(path),
+    content,
+    options
+  )
+
+  /**
     * Writes a byte array to a file.
     * @throws UnsupportedOperationException
     *   in browser environments
@@ -303,6 +360,26 @@ trait FileSystemBase:
 
   /** String-path overload of [[writeBytes]] with default write mode. */
   def writeBytes(path: String, content: Array[Byte]): Unit = writeBytes(IOPath.parse(path), content)
+
+  /**
+    * Writes a byte array to a file with [[WriteOptions]]. With `sync` enabled, the content is on
+    * the storage device when this method returns.
+    *
+    * {{{
+    * FileSystem.writeBytes(tmp, data, WriteOptions.default.withMode(WriteMode.CreateNew).withSync(true))
+    * }}}
+    *
+    * @throws UnsupportedOperationException
+    *   in browser environments when `sync` is enabled
+    */
+  def writeBytes(path: IOPath, content: Array[Byte], options: WriteOptions): Unit
+
+  /** String-path overload of [[writeBytes]] with [[WriteOptions]]. */
+  def writeBytes(path: String, content: Array[Byte], options: WriteOptions): Unit = writeBytes(
+    IOPath.parse(path),
+    content,
+    options
+  )
 
   /**
     * Appends a string to a file (UTF-8 encoding).
@@ -437,6 +514,11 @@ trait FileSystemBase:
 
   /**
     * Moves (renames) a file or directory.
+    *
+    * This is a best-effort move: it falls back to copy and delete across file systems, and the
+    * `overwrite = false` check is not atomic against concurrent writers. Use [[moveIfAbsent]] or
+    * [[atomicReplace]] when other processes may touch the target.
+    *
     * @throws UnsupportedOperationException
     *   in browser environments
     */
@@ -451,6 +533,59 @@ trait FileSystemBase:
 
   /** String-path overload of [[move]] with default overwrite=false. */
   def move(source: String, target: String): Unit = move(IOPath.parse(source), IOPath.parse(target))
+
+  /**
+    * Atomically publishes the regular file `source` under the name `target`, only if `target` does
+    * not exist. Returns true when `source` now lives at `target` (and `source` is removed), or
+    * false when `target` was already taken, in which case both files are left untouched.
+    *
+    * Of several concurrent callers publishing to the same `target`, exactly one gets true. This
+    * uses a hard link, so `source` and `target` must be on the same file system, and the file
+    * system must support hard links. Missing parent directories of `target` are created.
+    *
+    * @throws NoSuchFileException
+    *   if `source` does not exist
+    * @throws UnsupportedOperationException
+    *   in browser environments
+    */
+  def moveIfAbsent(source: IOPath, target: IOPath): Boolean
+
+  /** String-path overload of [[moveIfAbsent]]. */
+  def moveIfAbsent(source: String, target: String): Boolean = moveIfAbsent(
+    IOPath.parse(source),
+    IOPath.parse(target)
+  )
+
+  /**
+    * Atomically renames `source` to `target`, replacing `target` if it exists. Readers of `target`
+    * see either the old or the new file, never a partial one. Uses a single rename (POSIX) or
+    * `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` (Windows), and throws instead of copying when
+    * `source` and `target` are on different file systems. Missing parent directories of `target`
+    * are created.
+    *
+    * @throws NoSuchFileException
+    *   if `source` does not exist
+    * @throws UnsupportedOperationException
+    *   in browser environments
+    */
+  def atomicReplace(source: IOPath, target: IOPath): Unit
+
+  /** String-path overload of [[atomicReplace]]. */
+  def atomicReplace(source: String, target: String): Unit = atomicReplace(
+    IOPath.parse(source),
+    IOPath.parse(target)
+  )
+
+  /**
+    * Flushes a directory's entries to the storage device (fsync), so files created, renamed, or
+    * deleted in it survive a crash. Call it on the parent directory after [[moveIfAbsent]],
+    * [[atomicReplace]], or a durable write of a new file. A no-op on Windows and in browsers, where
+    * directory metadata cannot be synced this way.
+    */
+  def syncDirectory(path: IOPath): Unit
+
+  /** String-path overload of [[syncDirectory]]. */
+  def syncDirectory(path: String): Unit = syncDirectory(IOPath.parse(path))
 
   // ============================================================
   // Temporary file operations
@@ -699,6 +834,11 @@ object FileSystem extends FileSystemBase:
   override def writeStream(path: IOPath, mode: WriteMode = WriteMode.Create): OutputStream = impl
     .writeStream(path, mode)
 
+  override def writeStream(path: IOPath, options: WriteOptions): OutputStream = impl.writeStream(
+    path,
+    options
+  )
+
   override def writeString(
       path: IOPath,
       content: String,
@@ -710,6 +850,12 @@ object FileSystem extends FileSystemBase:
       content: Array[Byte],
       mode: WriteMode = WriteMode.Create
   ): Unit = impl.writeBytes(path, content, mode)
+
+  override def writeString(path: IOPath, content: String, options: WriteOptions): Unit = impl
+    .writeString(path, content, options)
+
+  override def writeBytes(path: IOPath, content: Array[Byte], options: WriteOptions): Unit = impl
+    .writeBytes(path, content, options)
 
   override def list(path: IOPath, options: ListOptions = ListOptions.default): Seq[IOPath] = impl
     .list(path, options)
@@ -730,6 +876,18 @@ object FileSystem extends FileSystemBase:
     target,
     overwrite
   )
+
+  override def moveIfAbsent(source: IOPath, target: IOPath): Boolean = impl.moveIfAbsent(
+    source,
+    target
+  )
+
+  override def atomicReplace(source: IOPath, target: IOPath): Unit = impl.atomicReplace(
+    source,
+    target
+  )
+
+  override def syncDirectory(path: IOPath): Unit = impl.syncDirectory(path)
 
   override def createTempFile(
       prefix: String = "tmp",
