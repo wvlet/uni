@@ -22,7 +22,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.nio.file.FileVisitResult
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
@@ -159,18 +158,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
     val parent  = nioPath.getParent
     if parent != null && !Files.exists(parent) then
       Files.createDirectories(parent)
-    val options =
-      mode match
-        case WriteMode.CreateNew =>
-          Array(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        case WriteMode.Create =>
-          Array(
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE
-          )
-        case WriteMode.Append =>
-          Array(StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)
+    val options = NioDurableFiles.openOptions(mode)
     Files.newOutputStream(nioPath, options*)
 
   private def withFileAlreadyExistsHandler[A](body: => A): A =
@@ -187,18 +175,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
     if parent != null && !Files.exists(parent) then
       Files.createDirectories(parent)
 
-    val options =
-      mode match
-        case WriteMode.CreateNew =>
-          Array(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        case WriteMode.Create =>
-          Array(
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE
-          )
-        case WriteMode.Append =>
-          Array(StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)
+    val options = NioDurableFiles.openOptions(mode)
 
     withFileAlreadyExistsHandler {
       Files.writeString(nioPath, content, StandardCharsets.UTF_8, options*)
@@ -211,18 +188,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
     if parent != null && !Files.exists(parent) then
       Files.createDirectories(parent)
 
-    val options =
-      mode match
-        case WriteMode.CreateNew =>
-          Array(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-        case WriteMode.Create =>
-          Array(
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE
-          )
-        case WriteMode.Append =>
-          Array(StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)
+    val options = NioDurableFiles.openOptions(mode)
 
     withFileAlreadyExistsHandler {
       Files.write(nioPath, content, options*)
@@ -292,7 +258,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
           FileVisitResult.CONTINUE
 
         override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
-          result += file
+          // With maxDepth = 0, the root itself arrives here
+          if file != root then
+            result += file
           FileVisitResult.CONTINUE
 
         override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =

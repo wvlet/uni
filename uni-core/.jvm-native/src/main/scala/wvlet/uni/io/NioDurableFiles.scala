@@ -31,11 +31,6 @@ import java.nio.file.StandardOpenOption
   */
 private[io] object NioDurableFiles:
 
-  private val isWindows: Boolean = System
-    .getProperty("os.name", "")
-    .toLowerCase
-    .startsWith("windows")
-
   private def toNioPath(path: IOPath): Path = Paths.get(path.path)
 
   /**
@@ -55,7 +50,7 @@ private[io] object NioDurableFiles:
     if parent != null && !Files.isDirectory(parent) then
       Files.createDirectories(parent)
 
-  private def openOptions(mode: WriteMode): Array[OpenOption] =
+  def openOptions(mode: WriteMode): Array[OpenOption] =
     mode match
       case WriteMode.CreateNew =>
         Array(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
@@ -149,7 +144,7 @@ private[io] object NioDurableFiles:
 
   def syncDirectory(path: IOPath): Unit =
     // Windows cannot open a directory as a FileChannel; NTFS journals directory entries itself
-    if !isWindows then
+    if !IOPath.isWindows then
       mapNioErrors {
         val channel = FileChannel.open(toNioPath(path), StandardOpenOption.READ)
         try channel.force(true)

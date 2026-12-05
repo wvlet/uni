@@ -731,8 +731,8 @@ private[io] object FileSystemJS extends FileSystemBase:
 
     override def close(): Unit =
       if !closed then
-        closed = true
         FileSystemJS.writeBytes(path, toByteArray, options)
+        closed = true
       super.close()
 
   end FlushToFileOutputStream
