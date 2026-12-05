@@ -125,7 +125,6 @@ private[io] object NodeErrors:
           case "EEXIST" =>
             FileAlreadyExistsException(message)
           case _ =>
-            // Node messages start with the code, e.g. "EACCES: permission denied, open '...'"
             IOOperationException(message)
       case None =>
         error match

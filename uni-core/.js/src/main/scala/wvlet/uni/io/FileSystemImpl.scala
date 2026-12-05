@@ -262,7 +262,6 @@ private[io] object FileSystemJS extends FileSystemBase:
     if isNodeEnv then
       NodeErrors.wrap {
         ensureParentDirectory(target)
-        // libuv renames with MoveFileExW(MOVEFILE_REPLACE_EXISTING) on Windows
         NodeFSModule.renameSync(source.path, target.path)
       }
     else if isBrowserEnv then
