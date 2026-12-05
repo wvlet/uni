@@ -163,6 +163,17 @@ else
 `move` stays a best-effort operation: it falls back to copy and delete across file systems. Use
 `moveIfAbsent` or `atomicReplace` when other processes may touch the target.
 
+On Node.js, these operations cover the low-level `fs` calls a storage engine would otherwise import
+itself, so Scala.js code can share one implementation with the JVM and Native:
+
+| Node.js `fs` | uni FileSystem |
+|--------------|----------------|
+| `openSync(path, 'wx')` | `WriteMode.CreateNew` |
+| `writeSync` + `fsyncSync` | `WriteOptions.withSync(true)` |
+| `linkSync` + `EEXIST` check | `moveIfAbsent` |
+| `renameSync` | `atomicReplace` |
+| `openSync(dir, 'r')` + `fsyncSync` | `syncDirectory` |
+
 ### Errors
 
 File system failures are `java.io.IOException`s on every platform. uni's `NoSuchFileException`,

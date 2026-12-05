@@ -25,6 +25,7 @@ import wvlet.uni.io.WriteMode
 import wvlet.uni.json.JSON
 import wvlet.uni.log.LogSupport
 import wvlet.uni.util.URLEncoder
+import wvlet.uni.util.UUIDv4
 
 /**
   * IAM Identity Center (SSO) profiles. `aws sso login` caches an access token under
@@ -203,17 +204,11 @@ private[uni] class AwsSso(
     * (without contents) and the refreshed token is still used.
     */
   private def writeCache(file: IOPath, cache: JSON.JSONObject): Unit =
-    // A random suffix, so two refreshes at once never share (or delete) a temp file. Not UUID:
-    // Scala Native has no SecureRandom
+    // A random suffix, so two refreshes at once never share (or delete) a temp file
     val tmp = file
       .parent
       .getOrElse(IOPath.parse("."))
-      .resolve(
-        s".${file.fileName}.${now()}-${java
-            .lang
-            .Long
-            .toHexString(scala.util.Random.nextLong())}.tmp"
-      )
+      .resolve(s".${file.fileName}.${now()}-${UUIDv4.newUUID()}.tmp")
     var created = false
     try
       FileSystem.writeString(tmp, "", WriteMode.CreateNew)
