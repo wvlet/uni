@@ -16,12 +16,9 @@ package wvlet.uni.util
 import java.util.UUID
 
 private[util] object UUIDv4Compat:
-  // Stateless (each call reads the OS CSPRNG), so one instance is safe to share across threads
-  private val random = NativeSecureRandom()
-
   def newUUID(): UUID =
     val b = new Array[Byte](16)
-    random.nextBytes(b)
+    SecureRandom.getInstance.nextBytes(b)
     b(6) = ((b(6) & 0x0f) | 0x40).toByte // version 4
     b(8) = ((b(8) & 0x3f) | 0x80).toByte // IETF variant
     var msb = 0L
