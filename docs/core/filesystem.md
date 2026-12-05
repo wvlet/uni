@@ -129,6 +129,48 @@ IO.appendString("output.txt", "\nnew line")
 | `Create` | Create or truncate the file (default) |
 | `Append` | Append to the file, create if it doesn't exist |
 
+### Durable and Atomic Writes
+
+A storage engine that must survive crashes and concurrent writers combines four operations:
+
+```scala
+import wvlet.uni.io.{IO, WriteMode, WriteOptions}
+
+val dir = IO.path("data/log")
+val tmp = dir / "00000042.tmp"
+
+// 1. Write the payload and fsync it before returning
+IO.writeBytes(tmp, payload, WriteOptions.default.withMode(WriteMode.CreateNew).withSync(true))
+
+// 2. Publish it under its final name only if the name is free
+if IO.moveIfAbsent(tmp, dir / "00000042.log") then
+  // 3. Make the new name itself durable
+  IO.syncDirectory(dir)
+else
+  // Another writer already owns this name
+  IO.delete(tmp)
+```
+
+- `WriteOptions.withSync(true)` flushes the data to the storage device before `writeBytes` or
+  `writeString` returns, or before the stream from `writeStream(path, options)` closes.
+- `moveIfAbsent(source, target)` is a put-if-absent: of several concurrent callers, exactly one
+  gets `true`. It uses a hard link, so both paths must be on the same file system.
+- `atomicReplace(source, target)` renames over an existing file in one step, so readers see the old
+  or the new file and never a partial one. Use it for pointer or manifest files.
+- `syncDirectory(dir)` makes created, renamed, or deleted names in `dir` durable. It does nothing on
+  Windows, where directory handles cannot be synced.
+
+`move` stays a best-effort operation: it falls back to copy and delete across file systems. Use
+`moveIfAbsent` or `atomicReplace` when other processes may touch the target.
+
+### Errors
+
+File system failures are `java.io.IOException`s on every platform. uni's `NoSuchFileException`,
+`FileAlreadyExistsException`, and `IOOperationException` extend it. On Node.js, `ENOENT` becomes
+`NoSuchFileException`, `EEXIST` becomes `FileAlreadyExistsException`, and other errors become
+`IOOperationException` with the Node error code at the start of the message. A recursive `list` skips
+files and folders that are deleted while it walks.
+
 ## Directory Operations
 
 ### Listing Files
@@ -287,6 +329,7 @@ explicit type annotations.
 | Directory operations | Yes | Yes | Yes | In memory | No |
 | File metadata | Yes | Yes | Yes | In memory | No |
 | Temporary files | Yes | Yes | Yes | In memory | No |
+| Durable and atomic writes | Yes | Yes | Yes | No | No |
 
 On a browser page, `IO` keeps files in the page's memory, for both sync and async operations. They are
 lost when the page reloads or closes, and other tabs don't see them. To keep files, use
