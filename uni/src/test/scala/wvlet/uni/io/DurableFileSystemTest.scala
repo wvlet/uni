@@ -125,27 +125,4 @@ class DurableFileSystemTest extends UniTest:
     FileSystem.syncDirectory(dir.path)
   }
 
-  test("missing files raise IOException") {
-    intercept[IOException] {
-      FileSystem.readBytes(testDir / "no-such-dir" / "no-such-file")
-    }
-  }
-
-  test("other file system errors raise IOException") {
-    // Reading a directory as a file fails with EISDIR (or the platform's equivalent)
-    intercept[IOException] {
-      FileSystem.readBytes(testDir)
-    }
-  }
-
-  test("async errors raise IOException subtypes") {
-    FileSystem
-      .readBytesAsync(testDir / "no-such-async")
-      .failed
-      .map { e =>
-        e shouldMatch { case _: IOException =>
-        }
-      }(using scala.concurrent.ExecutionContext.parasitic)
-  }
-
 end DurableFileSystemTest

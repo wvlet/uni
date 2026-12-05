@@ -33,18 +33,6 @@ private[io] object NioDurableFiles:
 
   private def toNioPath(path: IOPath): Path = Paths.get(path.path)
 
-  /**
-    * Maps java.nio's file exceptions to uni's cross-platform ones; other IOExceptions pass through.
-    */
-  def mapNioErrors[A](body: => A): A =
-    try
-      body
-    catch
-      case e: java.nio.file.NoSuchFileException =>
-        throw NoSuchFileException(e.getMessage)
-      case e: java.nio.file.FileAlreadyExistsException =>
-        throw FileAlreadyExistsException(e.getMessage)
-
   private def createParentDirectories(path: Path): Unit =
     val parent = path.toAbsolutePath.getParent
     if parent != null && !Files.isDirectory(parent) then
@@ -63,11 +51,12 @@ private[io] object NioDurableFiles:
       case WriteMode.Append =>
         Array(StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)
 
-  private def openChannel(path: IOPath, mode: WriteMode): FileChannel = mapNioErrors {
-    val nioPath = toNioPath(path)
-    createParentDirectories(nioPath)
-    FileChannel.open(nioPath, openOptions(mode)*)
-  }
+  private def openChannel(path: IOPath, mode: WriteMode): FileChannel =
+    FileErrors.guard(path, forWrite = true) {
+      val nioPath = toNioPath(path)
+      createParentDirectories(nioPath)
+      FileChannel.open(nioPath, openOptions(mode)*)
+    }
 
   private def writeFully(channel: FileChannel, buf: ByteBuffer): Unit =
     while buf.hasRemaining do
@@ -78,18 +67,19 @@ private[io] object NioDurableFiles:
     */
   def writeBytesSynced(path: IOPath, content: Array[Byte], mode: WriteMode): Unit =
     val channel = openChannel(path, mode)
-    try
-      writeFully(channel, ByteBuffer.wrap(content))
-      channel.force(true)
-    finally
-      channel.close()
+    FileErrors.guard(path, forWrite = true) {
+      try
+        writeFully(channel, ByteBuffer.wrap(content))
+        channel.force(true)
+      finally
+        channel.close()
+    }
 
   /**
     * Opens an OutputStream whose close() forces the written bytes to the storage device.
     */
-  def openSyncedStream(path: IOPath, mode: WriteMode): OutputStream = SyncedOutputStream(
-    openChannel(path, mode)
-  )
+  def openSyncedStream(path: IOPath, mode: WriteMode): OutputStream = FileErrors
+    .GuardedOutputStream(SyncedOutputStream(openChannel(path, mode)), path)
 
   private class SyncedOutputStream(channel: FileChannel) extends OutputStream:
     private var closed = false
@@ -112,7 +102,7 @@ private[io] object NioDurableFiles:
   def moveIfAbsent(source: IOPath, target: IOPath): Boolean =
     val src = toNioPath(source)
     val dst = toNioPath(target)
-    mapNioErrors {
+    FileErrors.guard(source) {
       if !Files.isRegularFile(src) then
         throw java.nio.file.NoSuchFileException(source.path)
       createParentDirectories(dst)
@@ -124,20 +114,20 @@ private[io] object NioDurableFiles:
       catch
         case _: java.nio.file.FileAlreadyExistsException =>
           false
-        case e: java.nio.file.NoSuchFileException =>
-          throw NoSuchFileException(e.getMessage)
         case e: IOException if Files.exists(dst) =>
           // Scala Native on Windows reports a CreateHardLinkW failure, including a lost race for
           // the name, as a plain IOException
           false
+        case e: IOException =>
+          throw FileErrors.toUni(e, source, forWrite = true)
     if linked then
-      Files.deleteIfExists(src)
+      FileErrors.guard(source, forWrite = true)(Files.deleteIfExists(src))
     linked
 
   def atomicReplace(source: IOPath, target: IOPath): Unit =
     val src = toNioPath(source)
     val dst = toNioPath(target)
-    mapNioErrors {
+    FileErrors.guard(source, forWrite = true) {
       createParentDirectories(dst)
       Files.move(src, dst, StandardCopyOption.ATOMIC_MOVE)
     }
@@ -145,7 +135,7 @@ private[io] object NioDurableFiles:
   def syncDirectory(path: IOPath): Unit =
     // Windows cannot open a directory as a FileChannel; NTFS journals directory entries itself
     if !IOPath.isWindows then
-      mapNioErrors {
+      FileErrors.guard(path) {
         val channel = FileChannel.open(toNioPath(path), StandardOpenOption.READ)
         try channel.force(true)
         finally channel.close()

@@ -427,18 +427,19 @@ object Opfs:
         val translated =
           errorName(e) match
             case "NotFoundError" =>
-              NoSuchFileException(s"File not found: ${path}")
+              NoSuchFileException(s"File not found: ${path}", e)
             case "TypeMismatchError" =>
               IOOperationException(
-                s"A file is in place of a folder, or a folder of a file: ${path}"
+                s"A file is in place of a folder, or a folder of a file: ${path}",
+                FileErrorCode.NotDirectory,
+                e
               )
             case "NoModificationAllowedError" =>
-              IOOperationException(s"${path}, or a file in it, is open elsewhere")
+              IOOperationException(s"${path}, or a file in it, is open elsewhere", cause = e)
             case "InvalidModificationError" =>
-              IOOperationException(s"Directory not empty: ${path}")
+              IOOperationException(s"Directory not empty: ${path}", FileErrorCode.NotEmpty, e)
             case _ =>
-              IOOperationException(s"Failed to access ${path}: ${e.getMessage}")
-        translated.initCause(e)
+              IOOperationException(s"Failed to access ${path}: ${e.getMessage}", cause = e)
         translated
       case _ =>
         e
@@ -485,7 +486,7 @@ object Opfs:
 
   private def openFile(path: IOPath): Future[dom.File] = find(path).flatMap {
     case Some(handle) if isFolder(handle) =>
-      throw IOOperationException(s"Cannot read directory: ${path}")
+      throw IOOperationException(s"Cannot read directory: ${path}", FileErrorCode.IsDirectory)
     case Some(handle) =>
       await[dom.File](handle.getFile())
     case None =>
@@ -574,7 +575,10 @@ object Opfs:
         if readOnly then
           find(path).flatMap {
             case Some(handle) if isFolder(handle) =>
-              throw IOOperationException(s"Cannot read directory: ${path}")
+              throw IOOperationException(
+                s"Cannot read directory: ${path}",
+                FileErrorCode.IsDirectory
+              )
             case Some(handle) =>
               openHandle(handle, js.Dynamic.literal(mode = "read-only"))
             case None =>
@@ -617,7 +621,7 @@ object Opfs:
       body: js.Dynamic => Future[A]
   ): Future[A] =
     if path.segments.isEmpty then
-      throw IOOperationException(s"Cannot write to a directory: ${path}")
+      throw IOOperationException(s"Cannot write to a directory: ${path}", FileErrorCode.IsDirectory)
     val name = path.fileName
     for
       dir      <- folder(path.segments.init, create = true)

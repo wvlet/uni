@@ -131,7 +131,7 @@ private[io] object BrowserFileSystem:
       case Some(file) if !file.isDirectory =>
         new String(file.content, "UTF-8")
       case Some(_) =>
-        throw IOOperationException(s"Cannot read directory: ${path}")
+        throw IOOperationException(s"Cannot read directory: ${path}", FileErrorCode.IsDirectory)
       case None =>
         throw NoSuchFileException(s"File not found: ${path}")
 
@@ -141,7 +141,7 @@ private[io] object BrowserFileSystem:
       case Some(file) if !file.isDirectory =>
         file.content.clone()
       case Some(_) =>
-        throw IOOperationException(s"Cannot read directory: ${path}")
+        throw IOOperationException(s"Cannot read directory: ${path}", FileErrorCode.IsDirectory)
       case None =>
         throw NoSuchFileException(s"File not found: ${path}")
 
@@ -156,6 +156,7 @@ private[io] object BrowserFileSystem:
     val now = Instant.now()
 
     // Create parent directories
+    requireDirectoryAncestors(path)
     path
       .parent
       .foreach { parent =>
@@ -174,7 +175,10 @@ private[io] object BrowserFileSystem:
           case Some(existing) if !existing.isDirectory =>
             storage(key) = MemoryFile(content.clone(), isDirectory = false, existing.createdAt, now)
           case Some(_) =>
-            throw IOOperationException(s"Cannot write to directory: ${path}")
+            throw IOOperationException(
+              s"Cannot write to directory: ${path}",
+              FileErrorCode.IsDirectory
+            )
           case None =>
             storage(key) = MemoryFile(content.clone(), isDirectory = false, now, now)
 
@@ -184,9 +188,13 @@ private[io] object BrowserFileSystem:
             val newContent = existing.content ++ content
             storage(key) = MemoryFile(newContent, isDirectory = false, existing.createdAt, now)
           case Some(_) =>
-            throw IOOperationException(s"Cannot write to directory: ${path}")
+            throw IOOperationException(
+              s"Cannot write to directory: ${path}",
+              FileErrorCode.IsDirectory
+            )
           case None =>
             storage(key) = MemoryFile(content.clone(), isDirectory = false, now, now)
+    end match
 
   end writeBytes
 
@@ -252,6 +260,7 @@ private[io] object BrowserFileSystem:
     val key = normalizePath(path)
     val now = Instant.now()
 
+    requireDirectoryAncestors(path)
     // Create parent directories first
     path
       .parent
@@ -263,7 +272,17 @@ private[io] object BrowserFileSystem:
     if !storage.contains(key) then
       storage(key) = MemoryFile(Array.emptyByteArray, isDirectory = true, now, now)
     else if !isDirectory(path) then
-      throw IOOperationException(s"Path exists and is not a directory: ${path}")
+      throw FileAlreadyExistsException(s"Path exists and is not a directory: ${path}")
+
+  /** Fails like ENOTDIR when an existing ancestor of `path` is a file. */
+  private def requireDirectoryAncestors(path: IOPath): Unit =
+    var parent = path.parent
+    while parent.isDefined && !exists(parent.get) do
+      parent = parent.get.parent
+    parent.foreach { p =>
+      if !isDirectory(p) then
+        throw IOOperationException(s"Not a directory: ${p}", FileErrorCode.NotDirectory)
+    }
 
   def delete(path: IOPath): Boolean =
     val key = normalizePath(path)
@@ -277,7 +296,7 @@ private[io] object BrowserFileSystem:
             key + "/"
         val hasChildren = storage.keys.exists(k => k.startsWith(prefix) && k != key)
         if hasChildren then
-          throw IOOperationException(s"Directory not empty: ${path}")
+          throw IOOperationException(s"Directory not empty: ${path}", FileErrorCode.NotEmpty)
         storage.remove(key).isDefined
       case Some(_) =>
         storage.remove(key).isDefined

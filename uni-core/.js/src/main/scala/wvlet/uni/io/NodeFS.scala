@@ -119,19 +119,38 @@ private[io] object NodeErrors:
     code(raw) match
       case Some(c) =>
         val message = String.valueOf(raw.asInstanceOf[js.Dynamic].message)
+        val cause   =
+          error match
+            case t: Throwable =>
+              t
+            case other =>
+              js.JavaScriptException(other)
         c match
           case "ENOENT" =>
-            NoSuchFileException(message)
+            NoSuchFileException(message, cause)
           case "EEXIST" =>
-            FileAlreadyExistsException(message)
+            FileAlreadyExistsException(message, cause)
           case _ =>
-            IOOperationException(message)
+            IOOperationException(message, errorCode(c), cause)
       case None =>
         error match
           case t: Throwable =>
             t
           case other =>
             js.JavaScriptException(other)
+
+  private def errorCode(code: String): FileErrorCode =
+    code match
+      case "ENOTDIR" =>
+        FileErrorCode.NotDirectory
+      case "EISDIR" =>
+        FileErrorCode.IsDirectory
+      case "ENOTEMPTY" =>
+        FileErrorCode.NotEmpty
+      case "EACCES" | "EPERM" =>
+        FileErrorCode.PermissionDenied
+      case _ =>
+        FileErrorCode.Other
 
   /** Runs a synchronous Node fs call, converting its system errors to uni exceptions. */
   inline def wrap[A](body: => A): A =

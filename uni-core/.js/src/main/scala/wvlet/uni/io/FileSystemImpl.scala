@@ -422,13 +422,19 @@ private[io] object FileSystemJS extends FileSystemBase:
     if isNodeEnv then
       try
         if isDirectory(path) then
-          val options = js.Dynamic.literal()
-          NodeFSModule.rmdirSync(path.path, options.asInstanceOf[js.Object])
+          try
+            NodeErrors.wrap(
+              NodeFSModule.rmdirSync(path.path, js.Dynamic.literal().asInstanceOf[js.Object])
+            )
+          catch
+            // POSIX lets rmdir report a non-empty folder as EEXIST
+            case e: FileAlreadyExistsException =>
+              throw IOOperationException(e.getMessage, FileErrorCode.NotEmpty, e)
         else
-          NodeFSModule.unlinkSync(path.path)
+          NodeErrors.wrap(NodeFSModule.unlinkSync(path.path))
         true
       catch
-        case _: Throwable =>
+        case _: NoSuchFileException =>
           false
     else if isBrowserEnv then
       BrowserFileSystem.delete(path)
@@ -441,12 +447,13 @@ private[io] object FileSystemJS extends FileSystemBase:
         if isDirectory(path) then
           // fs.rmdir with `recursive` is deprecated (DEP0147); fs.rm replaces it
           val options = js.Dynamic.literal(recursive = true, force = true)
-          NodeFSModule.rmSync(path.path, options.asInstanceOf[js.Object])
+          NodeErrors.wrap(NodeFSModule.rmSync(path.path, options.asInstanceOf[js.Object]))
+          true
         else
-          NodeFSModule.unlinkSync(path.path)
-        true
+          NodeErrors.wrap(NodeFSModule.unlinkSync(path.path))
+          true
       catch
-        case _: Throwable =>
+        case _: NoSuchFileException =>
           false
     else if isBrowserEnv then
       BrowserFileSystem.deleteRecursively(path)
