@@ -51,6 +51,16 @@ val id = gen.newUUIDv7()
 val gen2 = UUIDv7.createGenerator(new scala.util.Random(42))
 ```
 
+## UUIDv4
+
+Random UUIDs from the platform's secure random generator, for IDs that should reveal no creation time or order. Use `UUIDv4.newUUID()` in code that also runs on Scala Native, where `java.util.UUID.randomUUID()` does not link.
+
+```scala
+import wvlet.uni.util.UUIDv4
+
+val id: java.util.UUID = UUIDv4.newUUID()
+```
+
 ## Base62
 
 Sort-order preserving encoding using the `0-9A-Za-z` alphabet (62 characters). Encodes 128-bit values to compact 22-character URL-safe strings. Use `UUIDv7.toBase62` / `UUIDv7.fromBase62` for the common case.
