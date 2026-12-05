@@ -4,6 +4,7 @@ import wvlet.uni.cloud.parquet.*
 
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
+import wvlet.uni.util.UUIDv4
 import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.cloud.parquet.format.Repetition
@@ -1394,20 +1395,14 @@ private[cloud] object IcebergWrite:
   /** The committed snapshot */
   case class Committed(snapshotId: Long, version: Int, metadataPath: String)
 
-  /** A random positive ID; Scala Native has no SecureRandom, so not `UUID.randomUUID` */
-  private def newId(): Long = scala.util.Random.nextLong() & Long.MaxValue
+  /** A random positive ID, derived from a UUID as Iceberg's own snapshot IDs are */
+  private def newId(): Long =
+    val u = UUIDv4.newUUID()
+    (
+      u.getMostSignificantBits ^ u.getLeastSignificantBits
+    ) & Long.MaxValue
 
-  private def newUuid(): String =
-    val r   = scala.util.Random
-    val msb =
-      (
-        r.nextLong() & ~0xf000L
-      ) | 0x4000L
-    val lsb =
-      (
-        r.nextLong() & 0x3fffffffffffffffL
-      ) | Long.MinValue
-    java.util.UUID(msb, lsb).toString
+  private def newUuid(): String = UUIDv4.newUUID().toString
 
   /** The local path or object URI of a file URI the table's metadata records */
   private def resolvePath(layout: Layout, t: Table, uri: String): String =
