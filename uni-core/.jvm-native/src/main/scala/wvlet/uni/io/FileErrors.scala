@@ -27,7 +27,6 @@ import java.io.OutputStream
   */
 private[io] object FileErrors:
 
-  /** Runs `body`, converting its IOExceptions to uni exceptions about `path`. */
   inline def guard[A](path: IOPath, forWrite: Boolean = false)(body: => A): A =
     try
       body
@@ -71,7 +70,6 @@ private[io] object FileErrors:
 
   end toUni
 
-  /** True when some existing ancestor of `file` is not a directory (ENOTDIR). */
   def hasFileAncestor(file: File): Boolean =
     var parent = file.getAbsoluteFile.getParentFile
     var found  = false
@@ -85,7 +83,6 @@ private[io] object FileErrors:
     val parent = file.getAbsoluteFile.getParentFile
     parent != null && parent.isDirectory && !parent.canWrite()
 
-  /** An InputStream whose read failures are uni exceptions. */
   class GuardedInputStream(in: InputStream, path: IOPath) extends InputStream:
     override def read(): Int                                   = guard(path)(in.read())
     override def read(b: Array[Byte], off: Int, len: Int): Int = guard(path)(in.read(b, off, len))
@@ -93,7 +90,6 @@ private[io] object FileErrors:
     override def available(): Int                              = guard(path)(in.available())
     override def close(): Unit                                 = guard(path)(in.close())
 
-  /** An OutputStream whose write failures are uni exceptions. */
   class GuardedOutputStream(out: OutputStream, path: IOPath) extends OutputStream:
     override def write(b: Int): Unit = guard(path, forWrite = true)(out.write(b))
     override def write(b: Array[Byte], off: Int, len: Int): Unit =

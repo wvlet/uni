@@ -274,7 +274,6 @@ private[io] object BrowserFileSystem:
     else if !isDirectory(path) then
       throw FileAlreadyExistsException(s"Path exists and is not a directory: ${path}")
 
-  /** Fails like ENOTDIR when an existing ancestor of `path` is a file. */
   private def requireDirectoryAncestors(path: IOPath): Unit =
     var parent = path.parent
     while parent.isDefined && !exists(parent.get) do

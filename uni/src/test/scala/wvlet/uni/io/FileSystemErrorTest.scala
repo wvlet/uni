@@ -17,9 +17,6 @@ import wvlet.uni.test.UniTest
 
 import scala.concurrent.ExecutionContext
 
-/**
-  * Every platform reports the same uni exception, and the same code, for the same failure.
-  */
 class FileSystemErrorTest extends UniTest:
   FileSystemInit.init()
 

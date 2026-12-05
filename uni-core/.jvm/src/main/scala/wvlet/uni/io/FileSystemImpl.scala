@@ -319,7 +319,6 @@ private[io] object FileSystemJvm extends FileSystemBase:
       case e: java.io.IOException =>
         throw copyError(e, source, target)
 
-  /** Attributes a copy or move failure to the source when it is missing, otherwise to the target */
   private def copyError(
       e: java.io.IOException,
       source: IOPath,
@@ -328,7 +327,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
     e match
       case _: java.nio.file.NoSuchFileException if Files.exists(toNioPath(source)) =>
         FileErrors.toUni(e, target, forWrite = true)
-      case _: java.nio.file.NoSuchFileException | _: NoSuchFileException =>
+      case _: java.nio.file.NoSuchFileException =>
         FileErrors.toUni(e, source, forWrite = false)
       case _ =>
         FileErrors.toUni(e, target, forWrite = true)

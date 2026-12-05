@@ -479,7 +479,6 @@ private[io] object FileSystemNative extends FileSystemBase:
     ._3
     .getOrElse(throw statError(path, s"Failed to get group for: ${path.path}"))
 
-  /** Converts the errno of a failed POSIX call to a uni exception. */
   private def errnoError(message: String): java.io.IOException =
     import scalanative.posix.errno.*
     val err = scalanative.libc.errno.errno
