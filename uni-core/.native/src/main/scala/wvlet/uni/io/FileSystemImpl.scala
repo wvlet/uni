@@ -16,6 +16,7 @@ package wvlet.uni.io
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
@@ -45,6 +46,15 @@ private[io] object FileSystemNative extends FileSystemBase:
   private given ExecutionContext = ExecutionContext.global
 
   private def toJavaFile(path: IOPath): File = File(path.path)
+
+  // On Windows, Scala Native's File.list throws (instead of returning null) when the folder
+  // vanishes between its existence check and the security-descriptor lookup
+  private def listFilesOrEmpty(dir: File): Array[File] =
+    try
+      Option(dir.listFiles()).getOrElse(Array.empty[File])
+    catch
+      case _: IOException if !dir.exists() =>
+        Array.empty[File]
 
   override def currentDirectory: IOPath = IOPath.parse(System.getProperty("user.dir", "."))
 
@@ -212,7 +222,7 @@ private[io] object FileSystemNative extends FileSystemBase:
         if currentDepth > maxDepth then
           Seq.empty
         else
-          val files  = Option(currentDir.listFiles()).getOrElse(Array.empty[File])
+          val files  = listFilesOrEmpty(currentDir)
           var result = files.toSeq.map(f => IOPath.parse(f.getPath))
 
           // Filter hidden files
