@@ -283,7 +283,7 @@ private[io] object FileSystemNative extends FileSystemBase:
 
   private def deleteRecursivelyInternal(file: File): Boolean =
     if file.isDirectory then
-      Option(file.listFiles()).foreach(_.foreach(deleteRecursivelyInternal))
+      listFilesOrEmpty(file).foreach(deleteRecursivelyInternal)
     file.delete()
 
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
