@@ -137,61 +137,61 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
   end info
 
-  override def readString(path: IOPath): String = Files.readString(
-    toNioPath(path),
-    StandardCharsets.UTF_8
-  )
+  override def readString(path: IOPath): String =
+    FileErrors.guard(path) {
+      Files.readString(toNioPath(path), StandardCharsets.UTF_8)
+    }
 
-  override def readBytes(path: IOPath): Array[Byte] = Files.readAllBytes(toNioPath(path))
+  override def readBytes(path: IOPath): Array[Byte] =
+    FileErrors.guard(path) {
+      Files.readAllBytes(toNioPath(path))
+    }
 
   override def readLines(path: IOPath): Seq[String] =
-    Files.readAllLines(toNioPath(path), StandardCharsets.UTF_8).asScala.toSeq
+    FileErrors.guard(path) {
+      Files.readAllLines(toNioPath(path), StandardCharsets.UTF_8).asScala.toSeq
+    }
 
   override def readChunks(path: IOPath, chunkSize: Int): Iterator[Array[Byte]] =
-    val in = Files.newInputStream(toNioPath(path))
-    CloseableChunkIterator(in, chunkSize)
+    val in = readStream(path)
+    // The first chunk is read eagerly, so a failure there must close the stream
+    try
+      CloseableChunkIterator(in, chunkSize)
+    catch
+      case e: Throwable =>
+        in.close()
+        throw e
 
-  override def readStream(path: IOPath): InputStream = Files.newInputStream(toNioPath(path))
+  override def readStream(path: IOPath): InputStream =
+    val in = FileErrors.guard(path)(Files.newInputStream(toNioPath(path)))
+    FileErrors.GuardedInputStream(in, path)
+
+  private def createParentDirectories(path: IOPath): Unit =
+    val parent = toNioPath(path).getParent
+    if parent != null && !Files.exists(parent) then
+      FileErrors.guard(fromNioPath(parent), forWrite = true, opensFile = false)(
+        Files.createDirectories(parent)
+      )
 
   override def writeStream(path: IOPath, mode: WriteMode): OutputStream =
-    val nioPath = toNioPath(path)
-    val parent  = nioPath.getParent
-    if parent != null && !Files.exists(parent) then
-      Files.createDirectories(parent)
+    createParentDirectories(path)
     val options = NioDurableFiles.openOptions(mode)
-    Files.newOutputStream(nioPath, options*)
-
-  private def withFileAlreadyExistsHandler[A](body: => A): A =
-    try
-      body
-    catch
-      case e: java.nio.file.FileAlreadyExistsException =>
-        throw FileAlreadyExistsException(e.getMessage)
+    val out     =
+      FileErrors.guard(path, forWrite = true)(Files.newOutputStream(toNioPath(path), options*))
+    FileErrors.GuardedOutputStream(out, path)
 
   override def writeString(path: IOPath, content: String, mode: WriteMode): Unit =
-    val nioPath = toNioPath(path)
-    // Create parent directories if needed
-    val parent = nioPath.getParent
-    if parent != null && !Files.exists(parent) then
-      Files.createDirectories(parent)
-
+    createParentDirectories(path)
     val options = NioDurableFiles.openOptions(mode)
-
-    withFileAlreadyExistsHandler {
-      Files.writeString(nioPath, content, StandardCharsets.UTF_8, options*)
+    FileErrors.guard(path, forWrite = true) {
+      Files.writeString(toNioPath(path), content, StandardCharsets.UTF_8, options*)
     }
 
   override def writeBytes(path: IOPath, content: Array[Byte], mode: WriteMode): Unit =
-    val nioPath = toNioPath(path)
-    // Create parent directories if needed
-    val parent = nioPath.getParent
-    if parent != null && !Files.exists(parent) then
-      Files.createDirectories(parent)
-
+    createParentDirectories(path)
     val options = NioDurableFiles.openOptions(mode)
-
-    withFileAlreadyExistsHandler {
-      Files.write(nioPath, content, options*)
+    FileErrors.guard(path, forWrite = true) {
+      Files.write(toNioPath(path), content, options*)
     }
 
   override def list(path: IOPath, options: ListOptions): Seq[IOPath] =
@@ -205,7 +205,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
         else
           1
 
-      var result = walkTolerant(nioPath, maxDepth).map(fromNioPath)
+      var result = FileErrors
+        .guard(path, opensFile = false)(walkTolerant(nioPath, maxDepth))
+        .map(fromNioPath)
 
       // Filter hidden files
       if !options.includeHidden then
@@ -281,9 +283,15 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
   end walkTolerant
 
-  override def createDirectory(path: IOPath): Unit = Files.createDirectories(toNioPath(path))
+  override def createDirectory(path: IOPath): Unit =
+    FileErrors.guard(path, forWrite = true, opensFile = false)(
+      Files.createDirectories(toNioPath(path))
+    )
 
-  override def delete(path: IOPath): Boolean = Files.deleteIfExists(toNioPath(path))
+  override def delete(path: IOPath): Boolean =
+    FileErrors.guard(path, forWrite = true, opensFile = false)(
+      Files.deleteIfExists(toNioPath(path))
+    )
 
   override def deleteRecursively(path: IOPath): Boolean =
     val nioPath = toNioPath(path)
@@ -295,19 +303,56 @@ private[io] object FileSystemJvm extends FileSystemBase:
           nioPath,
           new SimpleFileVisitor[Path]:
             override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
-              Files.delete(file)
+              deleteEntry(file)
               FileVisitResult.CONTINUE
+
+            override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
+              exc match
+                case _: java.nio.file.NoSuchFileException =>
+                  FileVisitResult.CONTINUE
+                case _ =>
+                  throw FileErrors.toUni(exc, fromNioPath(file), forWrite = true, opensFile = false)
+
             override def postVisitDirectory(dir: Path, exc: java.io.IOException): FileVisitResult =
-              if exc != null then
-                throw exc
-              Files.delete(dir)
-              FileVisitResult.CONTINUE
+              exc match
+                case null | _: java.nio.file.NoSuchFileException =>
+                  deleteEntry(dir)
+                  FileVisitResult.CONTINUE
+                case _ =>
+                  throw FileErrors.toUni(exc, fromNioPath(dir), forWrite = true, opensFile = false)
         )
       else
-        Files.delete(nioPath)
+        deleteEntry(nioPath)
       true
 
+  end deleteRecursively
+
+  /** Deletes one entry; one deleted concurrently is no error. */
+  private def deleteEntry(p: Path): Unit =
+    FileErrors.guard(fromNioPath(p), forWrite = true, opensFile = false)(Files.deleteIfExists(p))
+
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
+    try
+      copyNio(source, target, options)
+    catch
+      case e: java.io.IOException =>
+        throw copyError(e, source, target)
+
+  private def copyError(
+      e: java.io.IOException,
+      source: IOPath,
+      target: IOPath
+  ): java.io.IOException =
+    val failed =
+      e match
+        case f: java.nio.file.FileSystemException if f.getFile != null =>
+          IOPath.parse(f.getFile)
+        case _ =>
+          target
+    val readsSource = toNioPath(failed).startsWith(toNioPath(source))
+    FileErrors.toUni(e, failed, forWrite = !readsSource)
+
+  private def copyNio(source: IOPath, target: IOPath, options: CopyOptions): Unit =
     val sourcePath = toNioPath(source)
     val targetPath = toNioPath(target)
 
@@ -339,7 +384,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
         Files.createDirectories(parent)
       Files.copy(sourcePath, targetPath, copyOptions.toSeq*)
 
-  end copy
+  end copyNio
 
   override def move(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
     val sourcePath = toNioPath(source)
@@ -350,14 +395,15 @@ private[io] object FileSystemJvm extends FileSystemBase:
       else
         Array.empty[StandardCopyOption]
 
-    // Create parent directories if needed
-    val parent = targetPath.getParent
-    if parent != null && !Files.exists(parent) then
-      Files.createDirectories(parent)
+    createParentDirectories(target)
 
     try
       Files.move(sourcePath, targetPath, options*)
     catch
+      case e: java.nio.file.NoSuchFileException if !Files.exists(sourcePath) =>
+        throw FileErrors.toUni(e, source, forWrite = false)
+      case e: java.nio.file.FileAlreadyExistsException =>
+        throw FileErrors.toUni(e, target, forWrite = true)
       case _: java.nio.file.FileSystemException =>
         // Fallback to copy-and-delete for cross-filesystem moves
         copy(source, target, CopyOptions(overwrite = overwrite, recursive = true))
@@ -389,11 +435,15 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
     val dir = directory.map(toNioPath).getOrElse(Paths.get(System.getProperty("java.io.tmpdir")))
-    fromNioPath(Files.createTempFile(dir, prefix, suffix))
+    FileErrors.guard(fromNioPath(dir), forWrite = true, opensFile = false) {
+      fromNioPath(Files.createTempFile(dir, prefix, suffix))
+    }
 
   override def createTempDirectory(prefix: String, directory: Option[IOPath]): IOPath =
     val dir = directory.map(toNioPath).getOrElse(Paths.get(System.getProperty("java.io.tmpdir")))
-    fromNioPath(Files.createTempDirectory(dir, prefix))
+    FileErrors.guard(fromNioPath(dir), forWrite = true, opensFile = false) {
+      fromNioPath(Files.createTempDirectory(dir, prefix))
+    }
 
   // Async operations (wrap sync operations in Future for JVM)
   override def readStringAsync(path: IOPath): Future[String] = Future(readString(path))
@@ -414,27 +464,35 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
   override def existsAsync(path: IOPath): Future[Boolean] = Future(exists(path))
 
-  override def createSymlink(link: IOPath, target: IOPath): Unit = Files.createSymbolicLink(
-    toNioPath(link),
-    toNioPath(target)
-  )
+  override def createSymlink(link: IOPath, target: IOPath): Unit =
+    FileErrors.guard(link, forWrite = true, opensFile = false) {
+      Files.createSymbolicLink(toNioPath(link), toNioPath(target))
+    }
 
-  override def readSymlink(link: IOPath): IOPath = fromNioPath(
-    Files.readSymbolicLink(toNioPath(link))
-  )
+  override def readSymlink(link: IOPath): IOPath =
+    FileErrors.guard(link, opensFile = false) {
+      fromNioPath(Files.readSymbolicLink(toNioPath(link)))
+    }
 
   override def permissions(path: IOPath): PermSet =
-    val perms = Files.getPosixFilePermissions(toNioPath(path))
-    posixPermsToPermSet(perms)
+    FileErrors.guard(path, opensFile = false) {
+      posixPermsToPermSet(Files.getPosixFilePermissions(toNioPath(path)))
+    }
 
-  override def setPermissions(path: IOPath, permissions: PermSet): Unit = Files
-    .setPosixFilePermissions(toNioPath(path), permSetToPosixPerms(permissions))
+  override def setPermissions(path: IOPath, permissions: PermSet): Unit =
+    FileErrors.guard(path, forWrite = true, opensFile = false) {
+      Files.setPosixFilePermissions(toNioPath(path), permSetToPosixPerms(permissions))
+    }
 
-  override def owner(path: IOPath): String = Files.getOwner(toNioPath(path)).getName
+  override def owner(path: IOPath): String =
+    FileErrors.guard(path, opensFile = false) {
+      Files.getOwner(toNioPath(path)).getName
+    }
 
   override def group(path: IOPath): String =
-    val posixAttrs = Files.readAttributes(toNioPath(path), classOf[PosixFileAttributes])
-    posixAttrs.group().getName
+    FileErrors.guard(path, opensFile = false) {
+      Files.readAttributes(toNioPath(path), classOf[PosixFileAttributes]).group().getName
+    }
 
   // PosixFilePermission ordinals map directly to bit positions: ordinal 0 = bit 8 (OWNER_READ)
   private def posixPermsToPermSet(perms: java.util.Set[PosixFilePermission]): PermSet =

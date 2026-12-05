@@ -136,8 +136,7 @@ private[io] object FileSystemNative extends FileSystemBase:
     new String(readBytes(path), StandardCharsets.UTF_8)
 
   override def readBytes(path: IOPath): Array[Byte] =
-    val file = toJavaFile(path)
-    val fis  = FileInputStream(file)
+    val fis = readStream(path)
     try
       val buffer = ArrayBuffer[Byte]()
       val chunk  = new Array[Byte](8192)
@@ -154,25 +153,43 @@ private[io] object FileSystemNative extends FileSystemBase:
   override def readLines(path: IOPath): Seq[String] = readString(path).split("\n").toSeq
 
   override def readChunks(path: IOPath, chunkSize: Int): Iterator[Array[Byte]] =
-    val in = FileInputStream(toJavaFile(path))
-    CloseableChunkIterator(in, chunkSize)
+    val in = readStream(path)
+    // The first chunk is read eagerly, so a failure there must close the stream
+    try
+      CloseableChunkIterator(in, chunkSize)
+    catch
+      case e: Throwable =>
+        in.close()
+        throw e
 
-  override def readStream(path: IOPath): InputStream = FileInputStream(toJavaFile(path))
+  override def readStream(path: IOPath): InputStream =
+    val in = FileErrors.guard(path)(FileInputStream(toJavaFile(path)))
+    FileErrors.GuardedInputStream(in, path)
 
-  override def writeStream(path: IOPath, mode: WriteMode): OutputStream =
-    val file   = toJavaFile(path)
-    val parent = file.getParentFile
+  private def createParentDirectories(path: IOPath): Unit =
+    val parent = toJavaFile(path).getAbsoluteFile.getParentFile
     if parent != null && !parent.exists() then
-      parent.mkdirs()
-    mode match
-      case WriteMode.CreateNew =>
-        if !file.createNewFile() then
-          throw FileAlreadyExistsException(path.path)
-        FileOutputStream(file, false)
-      case WriteMode.Create =>
-        FileOutputStream(file, false)
-      case WriteMode.Append =>
-        FileOutputStream(file, true)
+      createDirectory(IOPath.parse(parent.getPath))
+
+  private def openOutput(path: IOPath, mode: WriteMode): OutputStream =
+    createParentDirectories(path)
+    val file = toJavaFile(path)
+    val out  =
+      FileErrors.guard(path, forWrite = true) {
+        mode match
+          case WriteMode.CreateNew =>
+            // createNewFile() is an atomic check-and-create
+            if !file.createNewFile() then
+              throw FileAlreadyExistsException(path.path)
+            FileOutputStream(file, false)
+          case WriteMode.Create =>
+            FileOutputStream(file, false)
+          case WriteMode.Append =>
+            FileOutputStream(file, true)
+      }
+    FileErrors.GuardedOutputStream(out, path)
+
+  override def writeStream(path: IOPath, mode: WriteMode): OutputStream = openOutput(path, mode)
 
   override def writeString(path: IOPath, content: String, mode: WriteMode): Unit = writeBytes(
     path,
@@ -181,31 +198,9 @@ private[io] object FileSystemNative extends FileSystemBase:
   )
 
   override def writeBytes(path: IOPath, content: Array[Byte], mode: WriteMode): Unit =
-    val file = toJavaFile(path)
-
-    // Create parent directories if needed
-    val parent = file.getParentFile
-    if parent != null && !parent.exists() then
-      parent.mkdirs()
-
-    mode match
-      case WriteMode.CreateNew =>
-        // Use createNewFile() for atomic check-and-create
-        if !file.createNewFile() then
-          throw FileAlreadyExistsException(path.path)
-        val fos = FileOutputStream(file, false)
-        try fos.write(content)
-        finally fos.close()
-
-      case WriteMode.Create =>
-        val fos = FileOutputStream(file, false)
-        try fos.write(content)
-        finally fos.close()
-
-      case WriteMode.Append =>
-        val fos = FileOutputStream(file, true)
-        try fos.write(content)
-        finally fos.close()
+    val out = openOutput(path, mode)
+    try out.write(content)
+    finally out.close()
 
   override def list(path: IOPath, options: ListOptions): Seq[IOPath] =
     val dir = toJavaFile(path)
@@ -264,15 +259,35 @@ private[io] object FileSystemNative extends FileSystemBase:
 
   override def createDirectory(path: IOPath): Unit =
     val file = toJavaFile(path)
-    if !file.exists() then
-      file.mkdirs()
+    // mkdirs() returns false also when another thread created the folder first
+    if !file.isDirectory && !file.mkdirs() && !file.isDirectory then
+      if file.exists() then
+        throw FileAlreadyExistsException(s"Not a directory: ${path.path}")
+      throw FileErrors.toUni(
+        java.io.IOException(s"Failed to create directory: ${path.path}"),
+        path,
+        forWrite = true
+      )
 
   override def delete(path: IOPath): Boolean =
     val file = toJavaFile(path)
-    if file.exists() then
-      file.delete()
-    else
+    if !file.exists() then
       false
+    else
+      deleteFile(file)
+      true
+
+  /** Deletes one file or empty folder, throwing why when it fails; a vanished path is no error. */
+  private def deleteFile(file: File): Unit =
+    if !file.delete() && file.exists() then
+      val path    = IOPath.parse(file.getPath)
+      val message = s"Failed to delete: ${file.getPath}"
+      if file.isDirectory && listFilesOrEmpty(file).nonEmpty then
+        throw IOOperationException(s"Directory not empty: ${file.getPath}", FileErrorCode.NotEmpty)
+      val parent = file.getAbsoluteFile.getParentFile
+      if parent != null && !parent.canWrite() then
+        throw IOOperationException(message, FileErrorCode.PermissionDenied)
+      throw FileErrors.toUni(java.io.IOException(message), path, forWrite = true, opensFile = false)
 
   override def deleteRecursively(path: IOPath): Boolean =
     val file = toJavaFile(path)
@@ -280,23 +295,21 @@ private[io] object FileSystemNative extends FileSystemBase:
       false
     else
       deleteRecursivelyInternal(file)
+      true
 
-  private def deleteRecursivelyInternal(file: File): Boolean =
+  private def deleteRecursivelyInternal(file: File): Unit =
     if file.isDirectory then
       listFilesOrEmpty(file).foreach(deleteRecursivelyInternal)
-    file.delete()
+    deleteFile(file)
 
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
     val sourceFile = toJavaFile(source)
     val targetFile = toJavaFile(target)
 
     if !sourceFile.exists() then
-      throw java.io.FileNotFoundException(s"Source not found: ${source}")
+      throw NoSuchFileException(s"Source not found: ${source}")
 
-    // Create parent directories
-    val targetParent = targetFile.getParentFile
-    if targetParent != null && !targetParent.exists() then
-      targetParent.mkdirs()
+    createParentDirectories(target)
 
     if sourceFile.isDirectory && options.recursive then
       copyDirectoryRecursive(sourceFile, targetFile, options)
@@ -306,9 +319,9 @@ private[io] object FileSystemNative extends FileSystemBase:
       copyFile(sourceFile, targetFile)
 
   private def copyFile(source: File, target: File): Unit =
-    val fis = FileInputStream(source)
+    val fis = readStream(IOPath.parse(source.getPath))
     try
-      val fos = FileOutputStream(target)
+      val fos = openOutput(IOPath.parse(target.getPath), WriteMode.Create)
       try
         val buffer = new Array[Byte](8192)
         var read   = 0
@@ -323,32 +336,27 @@ private[io] object FileSystemNative extends FileSystemBase:
       fis.close()
 
   private def copyDirectoryRecursive(source: File, target: File, options: CopyOptions): Unit =
-    if !target.exists() then
-      target.mkdirs()
-
-    Option(source.listFiles()).foreach { files =>
-      files.foreach { file =>
-        val targetChild = File(target, file.getName)
-        if file.isDirectory then
-          copyDirectoryRecursive(file, targetChild, options)
-        else
-          if !options.overwrite && targetChild.exists() then
-            throw FileAlreadyExistsException(targetChild.getPath)
-          copyFile(file, targetChild)
-      }
+    createDirectory(IOPath.parse(target.getPath))
+    listFilesOrEmpty(source).foreach { file =>
+      val targetChild = File(target, file.getName)
+      if file.isDirectory then
+        copyDirectoryRecursive(file, targetChild, options)
+      else
+        if !options.overwrite && targetChild.exists() then
+          throw FileAlreadyExistsException(targetChild.getPath)
+        copyFile(file, targetChild)
     }
 
   override def move(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
     val sourceFile = toJavaFile(source)
     val targetFile = toJavaFile(target)
 
+    if !sourceFile.exists() then
+      throw NoSuchFileException(s"Source not found: ${source}")
     if !overwrite && targetFile.exists() then
       throw FileAlreadyExistsException(target.path)
 
-    // Create parent directories
-    val targetParent = targetFile.getParentFile
-    if targetParent != null && !targetParent.exists() then
-      targetParent.mkdirs()
+    createParentDirectories(target)
 
     // Try rename first (atomic on same filesystem)
     if !sourceFile.renameTo(targetFile) then
@@ -381,18 +389,24 @@ private[io] object FileSystemNative extends FileSystemBase:
   override def syncDirectory(path: IOPath): Unit = NioDurableFiles.syncDirectory(path)
 
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
-    val dir = directory.map(toJavaFile).getOrElse(File(System.getProperty("java.io.tmpdir")))
-    if !dir.exists() then
-      dir.mkdirs()
-    val tempFile = File.createTempFile(prefix, suffix, dir)
+    val dir     = directory.map(toJavaFile).getOrElse(File(System.getProperty("java.io.tmpdir")))
+    val dirPath = IOPath.parse(dir.getPath)
+    createDirectory(dirPath)
+    val tempFile =
+      FileErrors.guard(dirPath, forWrite = true, opensFile = false)(
+        File.createTempFile(prefix, suffix, dir)
+      )
     IOPath.parse(tempFile.getPath)
 
   override def createTempDirectory(prefix: String, directory: Option[IOPath]): IOPath =
-    val dir = directory.map(toJavaFile).getOrElse(File(System.getProperty("java.io.tmpdir")))
-    if !dir.exists() then
-      dir.mkdirs()
+    val dir     = directory.map(toJavaFile).getOrElse(File(System.getProperty("java.io.tmpdir")))
+    val dirPath = IOPath.parse(dir.getPath)
+    createDirectory(dirPath)
     // Create temp file and convert to directory
-    val tempDir = File.createTempFile(prefix, "", dir)
+    val tempDir =
+      FileErrors.guard(dirPath, forWrite = true, opensFile = false)(
+        File.createTempFile(prefix, "", dir)
+      )
     tempDir.delete()
     tempDir.mkdir()
     IOPath.parse(tempDir.getPath)
@@ -425,7 +439,7 @@ private[io] object FileSystemNative extends FileSystemBase:
       Zone {
         val ret = unistd.symlink(toCString(target.path), toCString(link.path))
         if ret != 0 then
-          throw java.io.IOException(s"Failed to create symlink: ${link.path} -> ${target.path}")
+          throw errnoError(s"Failed to create symlink: ${link.path} -> ${target.path}")
       }
 
   override def readSymlink(link: IOPath): IOPath =
@@ -440,16 +454,16 @@ private[io] object FileSystemNative extends FileSystemBase:
         val buf     = stackalloc[Byte](bufSize)
         val len     = unistd.readlink(toCString(link.path), buf, (bufSize - 1).toUSize)
         if len < 0 then
-          throw java.io.IOException(s"Failed to read symlink: ${link.path}")
+          throw errnoError(s"Failed to read symlink: ${link.path}")
         if len.toInt == bufSize - 1 then
-          throw java.io.IOException(s"Symlink target too long: ${link.path}")
+          throw IOOperationException(s"Symlink target too long: ${link.path}")
         buf(len.toInt) = 0.toByte
         IOPath.parse(fromCString(buf))
       }
 
   override def permissions(path: IOPath): PermSet = statFileInfo(path)
     ._1
-    .getOrElse(throw java.io.IOException(s"Failed to stat: ${path.path}"))
+    .getOrElse(throw statError(path, s"Failed to stat: ${path.path}"))
 
   override def setPermissions(path: IOPath, permissions: PermSet): Unit =
     if LinktimeInfo.isWindows then
@@ -459,16 +473,43 @@ private[io] object FileSystemNative extends FileSystemBase:
     else
       Zone {
         if statMod.chmod(toCString(path.path), permissions.bits.toUInt) != 0 then
-          throw java.io.IOException(s"Failed to chmod: ${path.path}")
+          throw errnoError(s"Failed to chmod: ${path.path}")
       }
 
   override def owner(path: IOPath): String = statFileInfo(path)
     ._2
-    .getOrElse(throw java.io.IOException(s"Failed to get owner for: ${path.path}"))
+    .getOrElse(throw statError(path, s"Failed to get owner for: ${path.path}"))
 
   override def group(path: IOPath): String = statFileInfo(path)
     ._3
-    .getOrElse(throw java.io.IOException(s"Failed to get group for: ${path.path}"))
+    .getOrElse(throw statError(path, s"Failed to get group for: ${path.path}"))
+
+  private def errnoError(message: String): java.io.IOException =
+    import scalanative.posix.errno.*
+    val err = scalanative.libc.errno.errno
+    val msg = s"${message}: ${fromCString(scalanative.libc.string.strerror(err))}"
+    if err == ENOENT then
+      NoSuchFileException(msg)
+    else if err == EEXIST then
+      FileAlreadyExistsException(msg)
+    else if err == ENOTDIR then
+      IOOperationException(msg, FileErrorCode.NotDirectory)
+    else if err == EISDIR then
+      IOOperationException(msg, FileErrorCode.IsDirectory)
+    else if err == ENOTEMPTY then
+      IOOperationException(msg, FileErrorCode.NotEmpty)
+    else if err == EACCES || err == EPERM then
+      IOOperationException(msg, FileErrorCode.PermissionDenied)
+    else
+      IOOperationException(msg)
+
+  // statFileInfo hides errno (and has no POSIX data on Windows), so classify by path state
+  private def statError(path: IOPath, message: String): java.io.IOException = FileErrors.toUni(
+    java.io.IOException(message),
+    path,
+    forWrite = false,
+    opensFile = false
+  )
 
   private def statFileInfo(path: IOPath): (Option[PermSet], Option[String], Option[String]) =
     doStatFileInfo(path, followLinks = true)

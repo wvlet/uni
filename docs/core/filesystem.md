@@ -176,10 +176,40 @@ itself, so Scala.js code can share one implementation with the JVM and Native:
 
 ### Errors
 
-File system failures are `java.io.IOException`s on every platform. uni's `NoSuchFileException`,
-`FileAlreadyExistsException`, and `IOOperationException` extend it. On Node.js, `ENOENT` becomes
-`NoSuchFileException`, `EEXIST` becomes `FileAlreadyExistsException`, and other errors become
-`IOOperationException` with the Node error code at the start of the message. A recursive `list` skips
+Every operation, sync or async, reports the same failure with the same exception on the JVM, Scala
+Native, Node.js, and in browsers. The exceptions are in `wvlet.uni.io` and extend `java.io.IOException`,
+so shared code can catch them without `java.nio.file` types, which Scala.js doesn't have.
+
+| Failure | Exception |
+|---------|-----------|
+| The path doesn't exist | `NoSuchFileException` |
+| The target exists (`WriteMode.CreateNew`, `copy`/`move` without overwrite, `createDirectory` over a file) | `FileAlreadyExistsException` |
+| Anything else | `IOOperationException`, with a `FileErrorCode` in `code` |
+
+`FileErrorCode` names the common causes: `NotDirectory` (a file sits where a folder is expected),
+`IsDirectory` (reading or writing a folder as a file), `NotEmpty` (deleting a folder with entries),
+`PermissionDenied`, and `Other`. Branch on the code rather than the message, which differs by platform:
+
+```scala
+import wvlet.uni.io.{FileErrorCode, FileSystem, IOOperationException, IOPath, NoSuchFileException}
+import wvlet.uni.log.LogSupport
+
+object Cleanup extends LogSupport:
+  def readIfPresent(path: IOPath): Option[String] =
+    try Some(FileSystem.readString(path))
+    catch
+      case _: NoSuchFileException => None
+
+  def removeIfEmpty(dir: IOPath): Boolean =
+    try FileSystem.delete(dir)
+    catch
+      case e: IOOperationException if e.code == FileErrorCode.NotEmpty =>
+        info(s"Keeping ${dir}: it still has files")
+        false
+```
+
+A missing path is not an error for the checks and cleanup calls: `exists` returns false, `info` returns
+`FileInfo.notFound`, `list` returns an empty list, and `delete` returns false. A recursive `list` skips
 files and folders that are deleted while it walks.
 
 ## Directory Operations

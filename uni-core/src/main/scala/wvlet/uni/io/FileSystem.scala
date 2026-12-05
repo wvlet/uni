@@ -20,21 +20,49 @@ import java.io.OutputStream
 import scala.concurrent.Future
 
 /**
-  * Cross-platform exception for file not found errors. A subclass of `java.io.IOException`, so
-  * callers can catch every file system failure as an `IOException`.
+  * Cross-platform exception for a missing file or directory. A subclass of `java.io.IOException`,
+  * so callers can catch every file system failure as an `IOException`.
   */
-class NoSuchFileException(message: String) extends IOException(message)
+class NoSuchFileException(message: String, cause: Throwable = null)
+    extends IOException(message, cause)
 
 /**
-  * Cross-platform exception for I/O operation errors. On Node.js, the message starts with the Node
-  * error code (e.g., `EACCES`).
+  * Why an [[IOOperationException]] failed. A missing path and an existing target have their own
+  * exceptions, [[NoSuchFileException]] and [[FileAlreadyExistsException]].
   */
-class IOOperationException(message: String) extends IOException(message)
+enum FileErrorCode:
+  /** A path component used as a directory is a file (`ENOTDIR`) */
+  case NotDirectory
+
+  /** The operation needs a file, but the path is a directory (`EISDIR`) */
+  case IsDirectory
+
+  /** The directory to delete still has entries (`ENOTEMPTY`) */
+  case NotEmpty
+
+  /** The process may not read, write, or change the path (`EACCES`, `EPERM`) */
+  case PermissionDenied
+
+  /** Any other failure; the message carries the platform's description */
+  case Other
 
 /**
-  * Cross-platform exception for file already exists errors.
+  * Cross-platform exception for file system failures other than a missing path or an existing
+  * target. Branch on [[code]] instead of the message, which differs by platform; on Node.js the
+  * message starts with the Node error code (e.g., `EACCES`).
   */
-class FileAlreadyExistsException(message: String) extends IOException(message)
+class IOOperationException(
+    message: String,
+    val code: FileErrorCode = FileErrorCode.Other,
+    cause: Throwable = null
+) extends IOException(message, cause)
+
+/**
+  * Cross-platform exception for a target that already exists, e.g. a write with
+  * [[WriteMode.CreateNew]].
+  */
+class FileAlreadyExistsException(message: String, cause: Throwable = null)
+    extends IOException(message, cause)
 
 /**
   * Write mode for file operations.
@@ -133,6 +161,12 @@ object CopyOptions:
   *   - Async operations (e.g., readStringAsync, writeStringAsync) work on all platforms
   *
   * For browser environments, only async operations are available.
+  *
+  * Failures are the same on every platform: a missing path throws [[NoSuchFileException]], an
+  * existing target (e.g., [[WriteMode.CreateNew]], `copy` or `move` without overwrite) throws
+  * [[FileAlreadyExistsException]], and other failures throw [[IOOperationException]] with a
+  * [[FileErrorCode]]. Async operations fail with the same exceptions. `exists`, `info`, and `list`
+  * report a missing path as `false`, [[FileInfo.notFound]], and an empty list instead.
   */
 trait FileSystemBase:
   // ============================================================
@@ -430,9 +464,10 @@ trait FileSystemBase:
   def list(path: String): Seq[IOPath] = list(IOPath.parse(path))
 
   /**
-    * Creates a directory (and parent directories if needed).
-    * @throws UnsupportedOperationException
-    *   in browser environments
+    * Creates a directory (and parent directories if needed). Does nothing if the directory exists.
+    *
+    * @throws FileAlreadyExistsException
+    *   if a file is at the path
     */
   def createDirectory(path: IOPath): Unit
 
@@ -458,9 +493,11 @@ trait FileSystemBase:
   // ============================================================
 
   /**
-    * Deletes a file or empty directory.
-    * @throws UnsupportedOperationException
-    *   in browser environments
+    * Deletes a file or empty directory. Returns false if the path doesn't exist.
+    *
+    * @throws IOOperationException
+    *   with [[FileErrorCode.NotEmpty]] if the directory has entries, or another code if the path
+    *   can't be deleted
     */
   def delete(path: IOPath): Boolean
 
@@ -468,9 +505,10 @@ trait FileSystemBase:
   def delete(path: String): Boolean = delete(IOPath.parse(path))
 
   /**
-    * Deletes a file or directory recursively.
-    * @throws UnsupportedOperationException
-    *   in browser environments
+    * Deletes a file or directory recursively. Returns false if the path doesn't exist.
+    *
+    * @throws IOOperationException
+    *   if an entry can't be deleted
     */
   def deleteRecursively(path: IOPath): Boolean
 
