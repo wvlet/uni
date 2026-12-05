@@ -27,16 +27,28 @@ import java.io.OutputStream
   */
 private[io] object FileErrors:
 
-  inline def guard[A](path: IOPath, forWrite: Boolean = false)(body: => A): A =
+  /**
+    * @param opensFile
+    *   the operation reads or writes the path's content, so a directory there is the cause
+    */
+  inline def guard[A](path: IOPath, forWrite: Boolean = false, opensFile: Boolean = true)(
+      body: => A
+  ): A =
     try
       body
     catch
       case e: IOException =>
-        throw toUni(e, path, forWrite)
+        throw toUni(e, path, forWrite, opensFile)
 
-  def toUni(e: IOException, path: IOPath, forWrite: Boolean): IOException =
+  def toUni(
+      e: IOException,
+      path: IOPath,
+      forWrite: Boolean,
+      opensFile: Boolean = true
+  ): IOException =
     val message = Option(e.getMessage).filter(_.nonEmpty).getOrElse(path.path)
     def op(code: FileErrorCode): IOException = IOOperationException(message, code, e)
+    val denied                               = e.isInstanceOf[java.nio.file.AccessDeniedException]
     e match
       case _: NoSuchFileException | _: FileAlreadyExistsException | _: IOOperationException =>
         e
@@ -50,19 +62,21 @@ private[io] object FileErrors:
         op(FileErrorCode.NotDirectory)
       case _ =>
         val file = File(path.path)
+        // exists() is also false when a parent folder can't be searched
         if !file.exists() then
-          if hasFileAncestor(file) then
-            op(FileErrorCode.NotDirectory)
-          else if forWrite && parentNotWritable(file) then
-            op(FileErrorCode.PermissionDenied)
-          else
-            NoSuchFileException(message, e)
+          nearestExistingAncestor(file) match
+            case Some(a) if !a.isDirectory =>
+              op(FileErrorCode.NotDirectory)
+            case _ if denied =>
+              op(FileErrorCode.PermissionDenied)
+            case Some(a) if (!IOPath.isWindows && !a.canExecute()) || (forWrite && !a.canWrite()) =>
+              op(FileErrorCode.PermissionDenied)
+            case _ =>
+              NoSuchFileException(message, e)
         // Windows reports opening a directory as AccessDeniedException, so check this first
-        else if file.isDirectory then
+        else if opensFile && file.isDirectory then
           op(FileErrorCode.IsDirectory)
-        else if e.isInstanceOf[java.nio.file.AccessDeniedException] then
-          op(FileErrorCode.PermissionDenied)
-        else if (forWrite && !file.canWrite()) || (!forWrite && !file.canRead()) then
+        else if denied || (forWrite && !file.canWrite()) || (!forWrite && !file.canRead()) then
           op(FileErrorCode.PermissionDenied)
         else
           op(FileErrorCode.Other)
@@ -70,18 +84,11 @@ private[io] object FileErrors:
 
   end toUni
 
-  def hasFileAncestor(file: File): Boolean =
+  private def nearestExistingAncestor(file: File): Option[File] =
     var parent = file.getAbsoluteFile.getParentFile
-    var found  = false
-    while parent != null && !found && !parent.isDirectory do
-      if parent.exists() then
-        found = true
+    while parent != null && !parent.exists() do
       parent = parent.getParentFile
-    found
-
-  private def parentNotWritable(file: File): Boolean =
-    val parent = file.getAbsoluteFile.getParentFile
-    parent != null && parent.isDirectory && !parent.canWrite()
+    Option(parent)
 
   class GuardedInputStream(in: InputStream, path: IOPath) extends InputStream:
     override def read(): Int                                   = guard(path)(in.read())

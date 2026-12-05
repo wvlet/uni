@@ -421,7 +421,8 @@ private[io] object FileSystemJS extends FileSystemBase:
   override def delete(path: IOPath): Boolean =
     if isNodeEnv then
       try
-        if isDirectory(path) then
+        // lstat, so a link to a folder is unlinked like a file
+        if NodeErrors.wrap(NodeFSModule.lstatSync(path.path)).isDirectory() then
           try
             NodeErrors.wrap(
               NodeFSModule.rmdirSync(path.path, js.Dynamic.literal().asInstanceOf[js.Object])

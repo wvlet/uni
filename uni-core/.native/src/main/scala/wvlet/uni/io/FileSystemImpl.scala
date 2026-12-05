@@ -287,7 +287,7 @@ private[io] object FileSystemNative extends FileSystemBase:
       val parent = file.getAbsoluteFile.getParentFile
       if parent != null && !parent.canWrite() then
         throw IOOperationException(message, FileErrorCode.PermissionDenied)
-      throw FileErrors.toUni(java.io.IOException(message), path, forWrite = true)
+      throw FileErrors.toUni(java.io.IOException(message), path, forWrite = true, opensFile = false)
 
   override def deleteRecursively(path: IOPath): Boolean =
     val file = toJavaFile(path)
@@ -393,7 +393,9 @@ private[io] object FileSystemNative extends FileSystemBase:
     val dirPath = IOPath.parse(dir.getPath)
     createDirectory(dirPath)
     val tempFile =
-      FileErrors.guard(dirPath, forWrite = true)(File.createTempFile(prefix, suffix, dir))
+      FileErrors.guard(dirPath, forWrite = true, opensFile = false)(
+        File.createTempFile(prefix, suffix, dir)
+      )
     IOPath.parse(tempFile.getPath)
 
   override def createTempDirectory(prefix: String, directory: Option[IOPath]): IOPath =
@@ -401,7 +403,10 @@ private[io] object FileSystemNative extends FileSystemBase:
     val dirPath = IOPath.parse(dir.getPath)
     createDirectory(dirPath)
     // Create temp file and convert to directory
-    val tempDir = FileErrors.guard(dirPath, forWrite = true)(File.createTempFile(prefix, "", dir))
+    val tempDir =
+      FileErrors.guard(dirPath, forWrite = true, opensFile = false)(
+        File.createTempFile(prefix, "", dir)
+      )
     tempDir.delete()
     tempDir.mkdir()
     IOPath.parse(tempDir.getPath)
@@ -502,7 +507,8 @@ private[io] object FileSystemNative extends FileSystemBase:
   private def statError(path: IOPath, message: String): java.io.IOException = FileErrors.toUni(
     java.io.IOException(message),
     path,
-    forWrite = false
+    forWrite = false,
+    opensFile = false
   )
 
   private def statFileInfo(path: IOPath): (Option[PermSet], Option[String], Option[String]) =

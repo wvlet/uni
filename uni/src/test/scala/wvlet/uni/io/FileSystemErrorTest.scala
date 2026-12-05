@@ -189,8 +189,25 @@ class FileSystemErrorTest extends UniTest:
         skip("Running with privileges that ignore file permissions")
       code(FileSystem.readBytes(file)) shouldBe FileErrorCode.PermissionDenied
       code(FileSystem.writeString(file, "y")) shouldBe FileErrorCode.PermissionDenied
+      code(FileSystem.copy(file, testDir / "no-read-copy.txt")) shouldBe
+        FileErrorCode.PermissionDenied
     finally
       FileSystem.setPermissions(file, PermSet("rw-------"))
+  }
+
+  test("a file in a folder that can't be searched throws PermissionDenied, not NoSuchFile") {
+    if IOPath.isWindows then
+      skip("POSIX permissions are not available on Windows")
+    val dir  = newDir("locked")
+    val file = dir / "f.txt"
+    FileSystem.writeString(file, "x")
+    FileSystem.setPermissions(dir, PermSet.empty)
+    try
+      if FileSystem.exists(file) then
+        skip("Running with privileges that ignore file permissions")
+      code(FileSystem.readBytes(file)) shouldBe FileErrorCode.PermissionDenied
+    finally
+      FileSystem.setPermissions(dir, PermSet("rwx------"))
   }
 
   test("the error code survives as a plain IOException") {
