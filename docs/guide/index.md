@@ -17,6 +17,14 @@ Add one dependency ([Installation](./installation)) and you have all of it,
 with no modules to assemble. For tests, add [`uni-test`](/unitest/).
 :::
 
+## Uni in slides
+
+A tour for engineers: RPC and HTTP, cloud data, reactive streams, UI, testing down to Lean
+proofs, and APIs for AI agents. Use the arrows to page through, or
+[open them on their own page](/slides/uni-for-engineers.html){target="_self"}.
+
+<iframe src="/uni/slides/uni-for-engineers.html?embed=1" title="Uni: One Scala 3 library for the whole stack" style="width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--vp-c-divider); border-radius: 12px;" loading="lazy" allow="fullscreen" allowfullscreen></iframe>
+
 ## A quick taste
 
 A Scala trait is the API. `derives Weaver` gives `Order` its JSON codec, `LogSupport`
