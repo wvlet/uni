@@ -1,6 +1,7 @@
 ---
 deck: true
 title: "Uni: One Scala 3 library for the whole stack"
+description: "A tour of Uni for engineers: one Scala 3 library for RPC and HTTP, cloud data, reactive streams, UI, tests down to Lean proofs, and AI agents."
 author: Taro L. Saito
 date: 2026-12-08
 theme: uni

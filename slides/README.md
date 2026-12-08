@@ -13,9 +13,9 @@ Source of the slide decks on the docs site. Each deck is one Markdown file built
 The docs build doesn't build the decks: treasure-deck is not open source, and Mermaid diagrams need Chrome to render. Rebuild locally and commit the page with the source:
 
 ```bash
-cd slides
-npx @treasure-ai/treasure-deck check uni-for-engineers
-npx @treasure-ai/treasure-deck build uni-for-engineers/uni-for-engineers.md -o ../docs/public/slides/uni-for-engineers.html
+slides/build.sh uni-for-engineers
 ```
+
+It checks the deck, builds the page, and adds the Open Graph and Twitter card tags for link previews: the title and `description` from the deck's frontmatter, and `docs/public/slides/<deck>-card.png` as the image (1280×640, a crop of the title slide). Recapture the card when the title slide changes.
 
 `deck editor uni-for-engineers` opens a live preview while editing. Facts on the slides come from the docs and the PRs named in each slide's speaker notes; keep them in sync when the code changes.
