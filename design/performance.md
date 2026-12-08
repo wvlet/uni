@@ -20,6 +20,6 @@ This page owns how to measure a performance change and the JVM, Native, and Scal
 
 - A generic `A => Int` parameter boxes its result on every call (`Function1` is not specialized for `AnyRef` arguments); use a SAM trait.
 - `LittleEndian.view` (behind `Bytes.intsLE` and the like) wraps a `ByteBuffer` on every call. Call the bulk decoders once per page, never per short run, and measure allocation (JFR `jdk.ObjectAllocationSample`) as well as time.
-- C2 limits serial decoders whose next step depends on the current one: the pure Snappy decoder reaches about two thirds of snappy-java, which is why `Snappy` uses snappy-java when it is on the classpath. Interleaving independent streams pays in Huffman decoding (ZSTD), not in Snappy; profile before assuming the limit applies.
+- C2 limits serial decoders whose next step depends on the current one: the pure Snappy decoder reaches about 80–90% of snappy-java on columnar pages, which is why `Snappy` still uses snappy-java when it is on the classpath. Interleaving independent streams pays in Huffman decoding (ZSTD), not in Snappy; profile before assuming the limit applies.
 - For whole-row-group Parquet reads, the value buffers are reserved once per chunk, so their allocation is the cost of the output vectors; reducing it needs caller-owned output arrays.
 - TPC-H and TPC-DS data is written in key order, so page-level min/max prunes nothing in them; simulate pruning with SQL before building page skipping.
