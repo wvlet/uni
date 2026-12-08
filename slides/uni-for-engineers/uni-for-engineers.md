@@ -16,7 +16,7 @@ tags: [uni, scala, engineering]
 library for\
 *the whole stack*
 
-For engineers: every runtime, fast, small, tested, and built for agents{.subtitle}
+A tour for engineers: runtimes, speed, testing, and APIs for AI agents{.subtitle}
 
 **Taro L. Saito**{.meta}
 
@@ -65,7 +65,7 @@ From the "Introducing Uni" blog post. Left: assemble it yourself, from a tangled
 
 --- columns 1:1
 
-# Zero dependencies: nothing for your build to fight
+# No third-party dependencies to align, exclude, or shade
 
 On the JVM, `uni` depends only on the Scala standard library.{.subtitle}
 
@@ -73,26 +73,26 @@ On the JVM, `uni` depends only on the Scala standard library.{.subtitle}
 - **Jackson**, **Hadoop** for Parquet
 - **Cloud SDKs** for object storage
 - **JNI codecs** for compression
-- Each brings its own tree, and most are **JVM-only**
+- Each brings its own dependency tree, and most run **only on the JVM**
 
 === col
 
 ### :feather: Uni
 - **Pure Scala**, from codecs to cloud clients
-- **Nothing to align**, exclude, or shade
-- **Native speedups opt-in**
+- **No version conflicts** with your other libraries
+- **Native codecs** only if you opt in
 - **Same code** on every platform
 
 === row
 
-No dependency hell, and nothing **blocks the browser**.{.takeaway}
+No version conflicts, and the same modules **run in the browser**.{.takeaway}
 
 === notes
 From the minimal-dependencies ADR (2026-12-01). `uni-test` adds only the test-runner interfaces; on Scala.js and Native Uni adds only platform shims (java.time, SecureRandom, DOM) and, on Native, the system's libcurl and zlib. Netty is isolated in the optional `uni-netty` module. The trade-off: Uni maintains its own codecs and clients and cross-checks them against DuckDB, pyarrow, and snappy-java. Keep the tone respectful: Jackson and Hadoop are great libraries; the point is what their transitive trees cost a library that targets three platforms.
 
 --- section {show}
 
-# *Everywhere*
+# JVM, browser, and *native*
 
 --- columns 3:2
 
@@ -112,7 +112,7 @@ flowchart LR
 
 - **One source tree** compiles for the JVM, Scala.js, and Scala Native
 - **Same calls**: `Http.server` picks each platform's server
-- **Pay for what you call**: unused code is removed at link time
+- **Dead code removed**: the linker drops what you don't call
 - **Ordinary Scala**: no ownership or lifetimes
 
 === notes
@@ -120,7 +120,7 @@ Uni ships its own sbt-uni-crossproject plugin; platform-specific code lives in `
 
 --- columns 3:2
 
-# Pure Scala is why a data lake opens in a browser tab
+# Pure Scala lets a browser tab read a data lake
 
 ```scala
 // In the browser: no Hadoop, no SDK
@@ -146,14 +146,14 @@ Browser reads need the server to answer Range requests with 206 and allow them t
 
 --- columns 1:1
 
-# Cross-platform is what makes *Wvlet* possible
+# *Wvlet* builds on Uni to run on every platform
 
 Wvlet is a flow-style query language built on `uni` and `uni-test`.{.lead}
 
 - **Its own engine** on the JVM, Node.js, browsers, or native
 - **Or SQL** for DuckDB, Trino, Snowflake, Hive
 - **One codebase**: compiler, CLI, server, playground
-- **Uni's data stack** underneath
+- **Uni** reads and writes the data files
 
 === col
 
@@ -177,7 +177,7 @@ Source for the runtimes list: wvlet.org ("in-process on the JVM, Node.js, browse
 
 ---
 
-# One trait: an RPC API for Scala, HTTP, and AI agents
+# One trait is an RPC API for Scala, HTTP, and AI agents
 
 ### :file-code: 1 · Define the API
 ```scala
@@ -231,7 +231,7 @@ The same example as the top of wvlet.org/uni. `derives Weaver` gives Order its J
 
 --- columns 1:1
 
-# Call the server like a local method: generated, typed clients
+# Generated clients call the server like a local method
 
 ```scala
 // build.sbt: generate clients from the trait
@@ -271,7 +271,7 @@ Client generation runs at build time via sbt-uni; the generated client is ordina
 
 --- columns 3:2
 
-# Streaming RPC: return an `RxStream`, receive every value
+# Return an `RxStream` to stream every value to the client
 
 ```scala
 trait ChatApi:
@@ -293,14 +293,14 @@ rpc.stream[String]("streamReply", "Uni")
 - **Server-Sent Events**: one event per value
 - **Cancel to stop**: `take(n)` also stops the server
 - **Typed errors** mid-stream
-- **Everywhere**, including Electron IPC
+- **Every transport**, including Electron IPC
 
 === notes
 Model tokens, progress updates, and log lines are the typical use. A plain `call` to the same method returns just the first value. Started streams are not retried, since they can't be replayed.
 
 --- columns 1:1
 
-# REST when you need URLs: `@Endpoint` routes and OpenAPI
+# `@Endpoint` routes give you REST URLs and OpenAPI
 
 ```scala
 class UserApi:
@@ -329,7 +329,7 @@ Combine controllers with Router.of[A].andThen(Router.of[B]). OpenAPI: OpenAPI.of
 
 --- columns 1:1
 
-# One RPC server: top tier in throughput, a fraction of the memory
+# Uni's RPC server is among the fastest, in a fraction of the memory
 
 ```chart {h=300}
 {
@@ -567,7 +567,7 @@ Combine controllers with Router.of[A].andThen(Router.of[B]). OpenAPI: OpenAPI.of
 
 === row
 
-Same code: trade ~20% throughput for a **25× smaller footprint**.{.takeaway}
+On Scala Native, the same code gives up ~20% throughput for a **25× smaller footprint**.{.takeaway}
 
 Same `TodoApi` endpoint, 3.4 KB gzipped response, 16 connections, one machine.{.small .muted}
 
@@ -577,7 +577,7 @@ Uni on the JVM serves the most requests here; the same code built as a native bi
 
 --- columns 3:2
 
-# Built-in telemetry: to Datadog or any OpenTelemetry backend
+# Telemetry goes to Datadog or any OpenTelemetry backend
 
 ```scala
 val telemetry = Telemetry()
@@ -611,18 +611,18 @@ From docs/http/telemetry.md and docs/dom/telemetry.md. The Datadog and OpenTelem
 
 --- section {show}
 
-# Data where it *lives*
+# Cloud *data*
 
 ---
 
-# Cloud-native data: read a lake from a service, a CLI, or a browser
+# Read a data lake from a service, a CLI, or a browser
 
 - :database: **Object storage** S3, GCS, Azure, R2, MinIO
 - :table: **Parquet** Filters skip files and row groups
 - :snowflake: **Iceberg** Read and write, v1–v3
 - :clock: **Delta Lake** Reads with time travel
 - :arrow-left-right: **Arrow IPC** pyarrow, polars, cuDF
-- :package: **No heavy stack** No Hadoop or cloud SDKs
+- :package: **Few dependencies** No Hadoop or cloud SDKs
 {.grid}
 
 === notes
@@ -653,19 +653,19 @@ val large = Parquet.dataset(root)
 - **The case class is the schema**
 - **Append** adds a snapshot
 - **Filters** prune partitions, files, and row groups
-- **Interoperable** with Spark, Trino, DuckDB
+- **Readable** by Spark, Trino, DuckDB
 
 === notes
 Simplified from the Cloud Data page (it closes the dataset with try/finally). `ObjectStore.s3()` finds AWS credentials as the AWS SDK does: env vars, ~/.aws profiles and SSO, and EC2/ECS/EKS metadata. `gs://` and `az://` roots work the same way.
 
 --- columns 2:3
 
-# Iceberg writes in pure Scala keep up with DuckDB
+# Pure-Scala Iceberg writes are faster than DuckDB's
 
 - **1M rows** of TPC-H `lineitem`, already in memory
-- **Faster in every case**: 8 threads vs DuckDB's 18
+- **Faster in every case**: 8 threads against DuckDB's 18
 - **Verified** by DuckDB and pyiceberg reads
-- **Still open**: single-threaded ZSTD
+- **Not yet parallel**: ZSTD compression
 
 === col
 
@@ -709,14 +709,14 @@ x_axis_title: "ZSTD decode, TPC-H lineitem pages, MB/s"
 
 === row
 
-Every codec on every platform, the browser included, with **no JNI**; measured gains closed most of the gap to native.{.takeaway}
+Every codec runs on every platform, the browser included, with **no JNI**.{.takeaway}
 
 === notes
 Chart: lineitem pages written at ZSTD level 3, MB/s of output, best of 25 rounds, median of three JVM runs (PR #1271). From docs/cloud/parquet.md ("What Is Supported") and the decoder PRs: Snappy #1187 and #1291 (two-tag loop, 22-30% faster, ~77-90% of snappy-java), ZSTD #1271 (1.5-1.9x faster, 86-89% of zstd-jni), LZ4 #1270 (2.5-2.8x faster). Apple M5 Pro, JDK 25. On the JVM, adding snappy-java makes SNAPPY pages decode with its native library, about 1.5x faster; set wvlet.uni.snappy.useSnappyJava=false to keep the Scala decoder. GZIP uses zlib on the JVM, Native, and Node.js, so browsers can't write GZIP. ZSTD gives 30-60% smaller files than SNAPPY at its default level 3. Decompressors and protocol readers are fuzzed (#1211, #1214). Not supported: LZO, modular encryption.
 
 ---
 
-# Schema-on-read with Weaver: the reader's type decides
+# With Weaver, the reader's type decides the schema
 
 ```react {h=400}
 export default function WeaverSchemaOnRead() {
@@ -762,78 +762,6 @@ One `derives Weaver`, **the same rules** for JSON, MessagePack, Parquet, RPC, an
 === notes
 Verified in CaseClassWeaver and PrimitiveWeaver: keys match fields by canonical name (user_name, user-name, UserName all fill userName); unknown keys are skipped; missing fields take their default, or None for Option, else "Missing required field". Values convert across types: a numeric string reads as Int/Long/Double, a number reads as String, "true/1/yes/on" and "false/0/no/off" read as Boolean, a whole double reads as Int. Conversions that can't succeed (e.g. "abc" to Int) are errors, and nil for a non-Option field is an error. Parquet's readAs matches columns to fields the same way.
 
----
-
-# Columnar schema-on-read: MPC1 stores rows of any shape
-
-```react {h=430}
-export default function SchemaOnRead() {
-  const warn = '#e0702e';
-  const nil = <span style={{ color: palette.muted, fontStyle: 'italic' }}>nil</span>;
-  const box = { background: palette.card, border: `1px solid ${palette.line}`, borderRadius: 14, padding: '14px 16px' };
-  const head = (n, t) => (
-    <div className="flex items-center gap-2 mb-3" style={{ color: palette.fg, fontWeight: 650, fontSize: 17 }}>
-      <span style={{ background: palette.accent, color: '#fff', borderRadius: 999, width: 24, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13 }}>{n}</span>{t}
-    </div>
-  );
-  const mono = { fontFamily: 'JetBrains Mono, ui-monospace, monospace', fontSize: 14 };
-  const arrow = <div style={{ color: palette.accent, fontSize: 34, alignSelf: 'center' }}>→</div>;
-  const rows = [
-    <>{'{'}time: <b>1700000000</b>, user: "aina"{'}'}</>,
-    <>{'{'}time: <b>1700000060</b>, path: "/docs"{'}'}</>,
-    <>{'{'}time: <b style={{ color: warn }}>"n/a"</b>, user: "leo"{'}'}</>,
-  ];
-  const cols = [
-    ['time', [<b>1700000000</b>, <b>1700000060</b>, <b style={{ color: warn }}>"n/a"</b>]],
-    ['user', ['"aina"', nil, '"leo"']],
-    ['path', [nil, '"/docs"', nil]],
-  ];
-  const out = [<b>1700000000</b>, <b>1700000060</b>, <b style={{ color: warn }}>null</b>];
-  return (
-    <div className="flex gap-3 h-full" style={{ color: palette.fg }}>
-      <div style={{ ...box, flex: 1.15 }}>
-        {head(1, 'Write rows as they come')}
-        {rows.map((r, i) => (
-          <div key={i} style={{ ...mono, padding: '9px 10px', marginBottom: 8, borderRadius: 8, border: `1px dashed ${palette.line}` }}>{r}</div>
-        ))}
-        <div style={{ color: palette.muted, fontSize: 14, marginTop: 6 }}>No schema up front. Keys differ per row.</div>
-      </div>
-      {arrow}
-      <div style={{ ...box, flex: 1.1 }}>
-        {head(2, 'MPC1 stores each key as a column')}
-        <div className="flex gap-2">
-          {cols.map(([name, vals]) => (
-            <div key={name} style={{ flex: 1, borderRadius: 8, overflow: 'hidden', border: `1px solid ${palette.line}` }}>
-              <div style={{ ...mono, background: palette.accent, color: '#fff', padding: '6px 8px', fontWeight: 600 }}>{name}</div>
-              {vals.map((v, i) => (
-                <div key={i} style={{ ...mono, fontSize: 13, padding: '8px', borderTop: i ? `1px solid ${palette.line}` : 'none' }}>{v}</div>
-              ))}
-            </div>
-          ))}
-        </div>
-        <div style={{ color: palette.muted, fontSize: 14, marginTop: 10 }}>Each column is its own compressed block: read only what you need.</div>
-      </div>
-      {arrow}
-      <div style={{ ...box, flex: 1 }}>
-        {head(3, 'Read the type you need')}
-        <div style={{ ...mono, padding: '8px 10px', borderRadius: 8, background: isDark ? '#0d272d' : '#0e2f3a', color: '#f4fbfc', marginBottom: 10 }}>
-          <span style={{ color: '#3ee8f7' }}>file</span>.readLongs(<span style={{ color: '#b5f56a' }}>"time"</span>)
-        </div>
-        {out.map((v, i) => (
-          <div key={i} style={{ ...mono, padding: '8px 10px', marginBottom: 6, borderRadius: 8, background: i === 2 ? 'rgba(224,112,46,.12)' : 'transparent', border: `1px solid ${i === 2 ? warn : palette.line}` }}>{v}</div>
-        ))}
-        <div style={{ fontSize: 14, marginTop: 6 }}>The stray value becomes <b style={{ color: warn }}>null</b>. The query keeps running; only a corrupt block throws.</div>
-      </div>
-    </div>
-  );
-}
-```
-
-One stray value **never stops a query**.{.takeaway}
-
-=== notes
-MPC1 is column-oriented MessagePack, the format of PlazmaDB partitions. Each distinct key becomes a column; an absent key stores nil. `columnType` finds a column's type from the format bytes without decoding values, so you can pick the reader that keeps every value; `readColumn` returns every type for ANY columns. Typed readers return Parquet column vectors (LongColumn, etc.), so code that reads Parquet batches reads MPC1 too.
-
 --- columns 3:2
 
 # Standard text formats, decoded by the same `derives Weaver`
@@ -858,8 +786,8 @@ Cron.parse("30 9 * * 1-5").describe
 
 - **JSON and MessagePack** in the core
 - **YAML 1.2**, plus Markdown frontmatter
-- **Markdown**: CommonMark + GFM to HTML
-- **CSV / TSV**, streamed from large files
+- **Markdown**: CommonMark and GFM to HTML
+- **CSV and TSV**, streamed from large files
 - **Cron**: next runs, in plain English
 
 Errors point at the **line and column**.{.takeaway}
@@ -869,11 +797,11 @@ From docs/text/. All in pure Scala on JVM, Scala.js, and Scala Native, with no e
 
 --- section {show}
 
-# Streams that *keep going*
+# Reactive *streams*
 
 ---
 
-# Operators shape streams: transform and combine
+# Operators transform and combine streams
 
 ```react {h=470}
 export default function OpsCombine() {
@@ -948,7 +876,7 @@ Marble diagrams: gray marbles are inputs, teal marbles are outputs, a vertical b
 
 ---
 
-# Time and async operators: search as you type, in one line
+# Search as you type in one line with time and async operators
 
 ```react {h=380}
 export default function OpsTime() {
@@ -1061,7 +989,7 @@ Uni's events follow R3 for .NET (Cysharp), which also separates errors a stream 
 
 --- columns 1:1
 
-# Four events: errors you pass, and at most one end
+# Four events, with recoverable errors and at most one end
 
 | Uni | R3 | RxJava |
 |---|---|---|
@@ -1096,16 +1024,16 @@ RxRunner.run(request) {
 
 --- columns 1:1
 
-# Manage errors continuously: handle each kind where it happens
+# Handle each kind of error where it happens
 
-### :refresh-cw: OnError: a step failed
+### :refresh-cw: OnError means a step failed
 - **From** a throwing `map` or a bad parse
 - **The stream goes on**
 - **`recover`** swaps in a value
 
 === col
 
-### :octagon-x: OnFailure: the source failed
+### :octagon-x: OnFailure means the source failed
 - **From** a failed future or `timeout`
 - **The stream ends**, once
 - **`recoverWith`** switches to a fallback
@@ -1126,7 +1054,7 @@ The key habit for long-running streams: a failure of an inner stream of flatMap 
 
 --- columns 1:1
 
-# `Rx.variable`: change the state, and the UI follows
+# Change an `Rx.variable`, and the UI updates
 
 ```scala
 val count   = Rx.variable(0)
@@ -1180,7 +1108,7 @@ export default function VariableFlow() {
 
 === row
 
-One variable, **one source of truth**: no listeners to manage.{.takeaway}
+The variable is **the one source of truth**, so there are no listeners to manage.{.takeaway}
 
 === notes
 An Rx.variable sends its current value to each new subscriber, then each new value; setting the same value again sends nothing. `Rx.computed` derives state from variables: it runs once per change however many subscribers, and subscribers never see a mix of old and new inputs (glitch-free). Keep state that changes together in one variable (a case class) and update it with `update(_.copy(...))`. The same variables drive UI bindings, RPC streams, and data pipelines; the Lean models check the event rules.
@@ -1245,10 +1173,10 @@ uni-dom has no virtual DOM and no template language: an Rx embedded in markup be
 
 --- columns 2:3
 
-# The UI Gallery: every component live, beside the code that renders it
+# The UI Gallery shows every component live, beside the code that renders it
 
 - **Live examples** beside their code, and what an **agent** sees
-- **UI ↔ code**: hover either side to find the other
+- **UI and code linked**: hover either side to find the other
 - **Events, API, and accessibility** checks
 - **Built with uni-ui itself**
 
@@ -1263,7 +1191,7 @@ From docs/dom/gallery.md. Each example is one inline def between `// #region <pa
 
 --- columns 1:1
 
-# Desktop apps: the same UI and RPC services, packaged with Electron
+# Electron packages the same UI and RPC services as a desktop app
 
 1. **Renderer**: Scala.js UI
 2. **Preload** bridge
@@ -1289,7 +1217,7 @@ From docs/http/electron.md (Scala.js only, package wvlet.uni.electron) and examp
 
 --- section {show}
 
-# Resilient *control flow*
+# *Control flow*
 
 --- columns 3:2
 
@@ -1329,7 +1257,7 @@ From the Control Flow pages (wvlet.uni.control). Retry also has `withJitter`; `H
 
 --- columns 3:2
 
-# Concurrency without an effect type: fibers, resources, tasks
+# Fibers, resources, and tasks give concurrency without an effect type
 
 ```scala
 // Plain blocking code, run concurrently
@@ -1361,7 +1289,7 @@ Fiber is on the JVM and Scala Native. Fibers run on RxScheduler.blocking, never 
 
 --- section {show}
 
-# Tests you can *trust*
+# Testing on every *platform*
 
 ---
 
@@ -1394,7 +1322,7 @@ class ListLawsTest extends UniTest:
   }
 ```
 
-Fresh, well-formed values from generators; a failure shrinks to the smallest counter-example.{.muted}
+Generators make well-formed values. A failure shrinks to the smallest counterexample.{.muted}
 
 === col
 
@@ -1507,7 +1435,7 @@ export default function LeanCode() {
 
 - **A stream is a trace** of events
 - **An operator is a function** on traces
-- **Theorems state the docs' rules**, e.g. `take(n)` emits at most n
+- **Theorems state the docs' rules**, such as `take(n)` emits at most n
 - **Small on purpose**: no concurrency in most models
 - **Checked** by Lean's kernel
 
@@ -1516,7 +1444,7 @@ From spec/lean/UniSpec/Rx.lean (lightly trimmed). Other theorems in the same fil
 
 --- columns 1:1
 
-# Lean writes the test cases; every platform replays them
+# Lean generates the test cases, and every platform replays them
 
 ```scala
 // Generated by `lake exe gen-rx-cases`
@@ -1545,7 +1473,7 @@ class RxSpecTest extends UniTest:
 | DOM rendering | 370 | Chromium |
 {.small}
 
-- **Drift fails CI**
+- **Out-of-date cases fail CI**
 - **No Lean needed** to run `./sbt test`
 
 === notes
@@ -1553,7 +1481,7 @@ Workflow when behavior changes on purpose: change the model first, re-prove the 
 
 --- columns 3:2
 
-# A proof that matters: no HTTP request smuggling
+# A proof against HTTP request smuggling
 
 ```react {h=269}
 export default function LeanCode() {
@@ -1602,26 +1530,26 @@ From UniSpec/HttpSmuggleProof.lean and HttpSmuggle.lean. The model covers HTTP/1
 
 ---
 
-# Lean changed the design, not just the tests
+# Lean proofs changed Uni's design
 
-### :git-pull-request: Rx: why Uni adopted the R3 event model
+### :git-pull-request: Why Uni's Rx adopted the R3 event model
 A theorem showed a recovered error could leave a stream **open forever**. One event model fixed both run modes.
 
 === col
 
-### :layout-template: DOM: a rendering bug, fixed at the model
+### :layout-template: A DOM rendering bug, found and fixed in the model
 The model showed one placement strategy broke **"everything renders at its anchor"**. The model now checks the fix.
 
 === row
 
-Proofs that fail point at a design flaw, **before users hit it**.{.takeaway}
+A failed proof finds the design flaw **before users do**.{.takeaway}
 
 === notes
 RxRecover.lean keeps the old default and continuous modes as a baseline; RxR3.lean proves default_mode_eq (default mode = the R3 model plus resumeAsFailure) and continuous_mode_eq. DomRender.lean models `appendThenMove` (before the fix) and `atAnchor` (the fix), and proves the clear walk removes exactly a section's content when markers are paired, and crashes when they are not, as before the fix.
 
 ---
 
-# Keeping the proofs honest
+# How CI keeps the proofs valid
 
 - :shield-check: **Proof gate** No `sorry`, no extra axioms
 - :hammer: **No warnings** `lake build --wfail` in CI
@@ -1658,18 +1586,18 @@ spec/lean/mutants/mutate_http_reader.py plants each bug in SocketHttpProtocol.sc
 
 --- section {show}
 
-# Built with *agents*
+# APIs for AI *agents*
 
 ---
 
-# AI-native: agents read, write, call, and operate Uni
+# AI agents read, write, call, and operate Uni
 
 - :file-text: **Readable docs** `llms.txt` and Markdown pages
 - :puzzle: **Bundled skill** Compile-checked snippets
 - :wrench: **MCP from a trait** Methods become tools
 - :message-square: **Typed LLM APIs** Claude, OpenAI, Gemini
 - :mouse-pointer-click: **UiAgent** Operate the UI, no screenshots
-- :repeat: **One style** Learn one part, write them all
+- :repeat: **One style** Code for one module reads like the rest
 {.grid}
 
 === notes
@@ -1677,7 +1605,7 @@ Plugin: `/plugin marketplace add wvlet/uni` then `/plugin install uni@uni`. Docs
 
 --- columns 3:2
 
-# Typed LLM vendor APIs: Claude, OpenAI, and Gemini from Scala
+# Call Claude, OpenAI, and Gemini from Scala with typed APIs
 
 ```scala
 val claude = AnthropicClient(AnthropicConfig.fromEnv)
@@ -1702,7 +1630,7 @@ val events: Rx[StreamEvent] = claude.stream(request)
 | **Gemini** generateContent | AI Studio, Vertex AI |
 {.small}
 
-- **Exact vendor JSON**, future-proof
+- **Exact vendor JSON** for each API
 - **Converters** between vendors, streaming included
 - **Traced**, prompts never recorded
 
@@ -1773,12 +1701,12 @@ Agent changes go through the component's onChange with ChangeSource.Agent, so a 
 
 ---
 
-# Design philosophy
+# Design principles
 
-- :server-cog: **Production practices, as libraries** Retry, telemetry, tests: reusable
-- :trending-up: **Marginal gains add up** Small, measured steps reach big goals
-- :graduation-cap: **New features, new lessons** Scala 3 reshapes the APIs
-- :bot: **Agents write code now** APIs, docs, and skills built for them
+- :server-cog: **Production practices as libraries** Retry, telemetry, and testing
+- :trending-up: **Many small, measured gains** Such as Snappy decoding 22–30% faster
+- :graduation-cap: **Learn from new language features** Scala 3 shapes the APIs
+- :bot: **Written for AI agents** APIs, docs, and a bundled skill
 {.grid}
 
 === notes
@@ -1786,10 +1714,10 @@ The four principles behind the deck's sections: control flow and telemetry are p
 
 --- columns 2:3
 
-# From Airframe (2016) to Uni: keep what worked, fix what confused
+# Uni keeps what worked in Airframe and fixes what confused users
 
 1. **2016** Airframe begins
-2. **Scala 2 + 3** Cross-built
+2. **Scala 2 and 3** Cross-built
 3. **2026** Uni: Scala 3 only
 {.timeline}
 
@@ -1799,7 +1727,7 @@ Airframe is still maintained for Scala 2 projects.{.small .muted}
 
 - **Design from Airframe**, in production since 2016
 - **Dropped** features few people used
-- **Clearer names**: `airframe-di` → `Design`
+- **Clearer names**: `airframe-di` became `Design`
 - **Scala 3 only**: no cross-version builds
 - **Developer experience first**
 - **Designed for AI agents**
@@ -1811,12 +1739,12 @@ Uni is the Scala 3 successor of Airframe (docs/guide/index.md). Airframe support
 
 # Takeaways
 
-- :package: **One dependency, the whole stack** No dependency hell
-- :globe: **Write once, run anywhere** JVM, browser, native
+- :package: **One dependency, the whole stack** No version conflicts
+- :globe: **One codebase** JVM, browser, native
 - :gauge: **Fast and small** 94k req/s on the JVM; 27 MB as a native server
-- :shield-check: **Correct by design** Tests down to Lean proofs
+- :shield-check: **Tested to the spec** Unit, fuzz, and Lean proofs
 - :bot: **Built for agents** MCP, UiAgent, LLM APIs
-- :activity: **Ready for production** Retry, fibers, telemetry
+- :activity: **Production controls** Retry, fibers, telemetry
 {.grid}
 
 --- title
