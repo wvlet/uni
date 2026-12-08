@@ -1,0 +1,6 @@
+name: uni
+description: Mane — Uni's teal → cyan braided with brushed silver; flowing mane ribbons on title and section slides, a two-tone header stroke, and the unicorn mark in the footer
+default_mode: light
+fonts:
+  - "Inter:wght@400;500;600;700;800;900"
+  - "JetBrains Mono:wght@400;500;600"

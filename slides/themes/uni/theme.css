@@ -1,0 +1,280 @@
+/*
+ * uni — "Mane": the Uni unicorn's two-tone ribbon. Deep teal → cyan (the U and the mane) braided with brushed silver
+ * (the head). Flowing mane ribbons sweep in from the right on title and section slides, headers carry a teal + silver
+ * double stroke, numerals glow teal, and the logo rides in the footer.
+ */
+.deck[data-theme="uni"] {
+  --deck-font-display: 'Inter', 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif;
+  --deck-font-body: 'Inter', 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif;
+  --deck-font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --deck-radius: 14px;
+  --deck-scale-title: 66px; --deck-scale-section: 56px;
+}
+.deck[data-theme="uni"] .slide {
+  --deck-bg: #f2f9fb; --deck-fg: #2b3a3e; --deck-accent: #00788a; --deck-accent-2: #00c2d8;
+  --deck-strong: #0b5560; --deck-fg-muted: #4f6266; --deck-card: rgba(255, 255, 255, .8); --deck-line: #cce5eb;
+  --silver: #9a9b95; --silver-2: #c9cbc5;
+  --deck-series-1: #00a5bb; --deck-series-2: #a3a59f; --deck-series-3: #33d1e3; --deck-series-4: #0b6f7d;
+  --deck-series-5: #f2a541; --deck-series-6: #6b6fc2;
+  --raised: #ffffff; --raised-shadow: 0 1px 2px rgba(10, 60, 66, .06), 0 14px 32px -18px rgba(10, 60, 66, .3);
+  --grad: linear-gradient(90deg, #00798a, #0097ab);
+  --grad-deep: linear-gradient(135deg, #006674, #00808f);
+  --silver-grad: linear-gradient(90deg, #8c8f89, #d3d5cf);
+  /* A faint silver sheen at upper right and a teal breath at lower left. */
+  background:
+    radial-gradient(circle at 88% 16%, rgba(255, 255, 255, .9) 0 48px, transparent 110px),
+    radial-gradient(circle at 10% 22%, rgba(255, 255, 255, .85) 0 30px, transparent 80px),
+    radial-gradient(40% 55% at 104% -6%, rgba(0, 194, 216, .16), transparent 70%),
+    radial-gradient(45% 60% at -4% 106%, rgba(0, 194, 216, .14), transparent 70%),
+    radial-gradient(30% 40% at 100% 100%, rgba(190, 192, 186, .22), transparent 70%),
+    linear-gradient(160deg, #f6fcfd, #e9f6f9 55%, #e0f1f5);
+}
+.deck[data-theme="uni"][data-mode="dark"] .slide:not([data-mode="light"]),
+.deck[data-theme="uni"] .slide[data-mode="dark"] {
+  --deck-bg: #071a1e; --deck-fg: #dfe8e9; --deck-accent: #2cc6d4; --deck-accent-2: #7ee3ec;
+  --deck-strong: #ffffff; --deck-fg-muted: #9fb0b2; --deck-card: #0f272c;
+  --deck-series-1: #2cc6d4; --deck-series-2: #b6b8b2; --deck-series-3: #7ee3ec; --deck-series-4: #18949f;
+  --raised: #0d2429; --raised-shadow: 0 0 0 1px rgba(255, 255, 255, .03), 0 16px 36px -18px rgba(0, 0, 0, .8);
+  --grad: linear-gradient(90deg, #2cc6d4, #9ff0f6);
+  background:
+    radial-gradient(40% 55% at 104% -6%, rgba(16, 193, 208, .20), transparent 70%),
+    radial-gradient(30% 45% at -4% 104%, rgba(182, 184, 178, .10), transparent 70%),
+    var(--deck-bg);
+}
+
+.deck[data-theme="uni"] .deck-progress { background: linear-gradient(90deg, #0a6a74, #10c1d0, #c9cbc5); }
+
+/* Headings. */
+.deck[data-theme="uni"] .slide :is(h1, h2) { color: var(--deck-strong); font-weight: 750; letter-spacing: -.022em; }
+.deck[data-theme="uni"] .slide :is(h1, h2) em {
+  font-style: normal; padding-right: .03em; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.deck[data-theme="uni"] .slide h3 { color: var(--deck-strong); font-weight: 680; letter-spacing: -.01em; }
+.deck[data-theme="uni"] .slide strong { color: var(--deck-strong); font-weight: 650; }
+.deck[data-theme="uni"] .slide a { color: var(--deck-accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+
+/* Header: the eyebrow, then a braided teal + silver double stroke. */
+.deck[data-theme="uni"] .slide-header { padding-bottom: 14px; }
+.deck[data-theme="uni"] .slide-header::after {
+  content: ''; position: absolute; left: 0; bottom: -2px; width: 88px; height: 7px;
+  background: var(--grad) 0 0 / 60px 4px no-repeat, var(--silver-grad) 22px 5px / 66px 2px no-repeat;
+}
+.deck[data-theme="uni"] .eyebrow { align-items: center; color: var(--deck-fg-muted); }
+.deck[data-theme="uni"] .eyebrow-num {
+  padding: 2px 8px; border-radius: 999px; font: 650 11px var(--deck-font-mono); letter-spacing: 0;
+  color: #fff; background: var(--grad-deep);
+}
+
+/* Lists: a tiny two-tone ribbon tick at the top level, a silver ring below. */
+.deck[data-theme="uni"] .slide-body ul { list-style: none; padding-left: 1.1em; }
+.deck[data-theme="uni"] .slide-body ul > li { position: relative; }
+.deck[data-theme="uni"] .slide-body ul > li::before {
+  content: ''; position: absolute; left: -1em; top: .48em; width: .5em; height: .42em; border-radius: .3em .05em .3em .05em;
+  background: linear-gradient(135deg, var(--deck-accent-2) 0 55%, var(--silver) 55%);
+}
+.deck[data-theme="uni"] .slide-body li > ul > li::before { top: .5em; width: .34em; height: .34em; border-radius: 50%; background: none; border: 1.5px solid var(--silver); }
+.deck[data-theme="uni"] .slide-body ol > li::marker { color: var(--deck-accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Code: a deep-teal panel. */
+.deck[data-theme="uni"] .slide code { background: color-mix(in oklab, var(--deck-accent) 10%, transparent); border-radius: 5px; padding: .05em .32em; }
+.deck[data-theme="uni"] .slide pre.code {
+  position: relative; counter-reset: ln; background: #0e2f3a; color: #f4fbfc; border-radius: var(--deck-radius);
+  box-shadow: 0 0 0 1px rgba(16, 193, 208, .12), 0 18px 36px -20px rgba(4, 40, 46, .7);
+  --code-comment: #8fb4ba; --code-keyword: #3ee8f7; --code-string: #b5f56a; --code-number: #ffb84d; --code-title: #7fb6ff;
+  --code-type: #ff8fd0; --code-variable: #ffd36b; --code-operator: #f0fbfc; --code-meta: #a6c3c8;
+}
+.deck[data-theme="uni"][data-mode="dark"] .slide:not([data-mode="light"]) pre.code,
+.deck[data-theme="uni"] .slide[data-mode="dark"] pre.code { background: #0d272d; box-shadow: 0 0 0 1px rgba(255, 255, 255, .07), 0 18px 36px -20px rgba(0, 0, 0, .8); }
+.deck[data-theme="uni"] .slide pre.code code { color: inherit; background: none; padding: 0; font-size: 1em; }
+.deck[data-theme="uni"] .slide pre.code[data-lang]::after {
+  content: attr(data-lang); position: absolute; top: 9px; right: 14px; font: 650 10px var(--deck-font-mono);
+  letter-spacing: .14em; text-transform: uppercase; color: #5fd6e2; opacity: .75;
+}
+.deck[data-theme="uni"] .slide pre.code.has-line-hl .line:not(.line-hl) { opacity: .5; }
+.deck[data-theme="uni"] .slide pre.code .line.line-hl { background: rgba(16, 193, 208, .14); box-shadow: inset 3px 0 #10c1d0; }
+
+/* Quotes. */
+.deck[data-theme="uni"] .slide blockquote {
+  margin: 0 0 .6em; padding: .15em 0 .15em 1em; font-size: 1.08em; color: var(--deck-fg);
+  border-left: 3px solid; border-image: linear-gradient(180deg, var(--deck-accent-2), var(--silver)) 1;
+}
+
+/* Tables: a raised panel under a deep-teal header with a silver hairline. */
+.deck[data-theme="uni"] .slide table {
+  border-collapse: separate; border-spacing: 0; overflow: hidden; border-radius: 12px;
+  background: var(--raised); box-shadow: var(--raised-shadow), 0 0 0 1px var(--deck-line);
+}
+.deck[data-theme="uni"] .slide th { color: #fff; font-weight: 650; font-size: .85em; background: var(--grad-deep); border-bottom: 2px solid var(--silver-2); }
+.deck[data-theme="uni"] .slide th :is(strong, a, code) { color: inherit; }
+.deck[data-theme="uni"] .slide :is(th, td) { padding-left: 16px; padding-right: 16px; }
+.deck[data-theme="uni"] .slide td { border-bottom: 1px solid var(--deck-line); font-variant-numeric: tabular-nums; }
+.deck[data-theme="uni"] .slide tr:last-child td { border-bottom: 0; }
+.deck[data-theme="uni"] .slide td:first-child { color: var(--deck-strong); font-weight: 550; }
+.deck[data-theme="uni"] .slide td strong { color: var(--deck-accent); }
+
+/* Images. */
+.deck[data-theme="uni"] .slide :is(img, video).img-shadow { box-shadow: 0 20px 44px -18px rgba(10, 60, 66, .4), 0 0 0 1px rgba(10, 60, 66, .06); }
+.deck[data-theme="uni"] .slide :is(img, video).img-round { border-radius: var(--deck-radius); }
+.deck[data-theme="uni"] .slide :is(img, video).img-border { border: 1px solid var(--deck-line); }
+
+/* Semantic classes. */
+.deck[data-theme="uni"] .slide .muted { color: var(--deck-fg-muted); }
+.deck[data-theme="uni"] .slide .subtitle { font-size: 1.3em; color: var(--deck-fg-muted); margin-top: .2em; letter-spacing: -.01em; }
+.deck[data-theme="uni"] .slide .meta { font-size: .78em; color: var(--deck-fg-muted); }
+.deck[data-theme="uni"] .slide .hl { background: linear-gradient(transparent 58%, color-mix(in oklab, var(--deck-accent-2) 28%, transparent) 58%); }
+.deck[data-theme="uni"] .slide .badge {
+  display: inline-block; vertical-align: middle; padding: .22em .7em; border-radius: 999px;
+  font-size: .6em; font-weight: 700; letter-spacing: .04em; color: #fff; background: var(--grad-deep);
+}
+.deck[data-theme="uni"] .slide :is(.callout, .note, .warn) { padding: .65em 1em; border-radius: 12px; border-left: 3px solid var(--deck-accent); }
+.deck[data-theme="uni"] .slide .callout {
+  border-left: 0; background:
+    linear-gradient(90deg, color-mix(in oklab, var(--deck-accent-2) 16%, var(--deck-bg)), color-mix(in oklab, var(--silver) 12%, var(--deck-bg)));
+}
+.deck[data-theme="uni"] .slide .note { background: var(--deck-card); border-left-color: var(--silver); }
+.deck[data-theme="uni"] .slide .warn { background: color-mix(in oklab, var(--deck-warn) 8%, var(--deck-bg)); border-left-color: var(--deck-warn); }
+
+/* Cards: raised, with the braided teal + silver top edge. */
+.deck[data-theme="uni"] .layout-columns .col:has(> h3:first-child) {
+  padding: 18px 20px 14px; border-radius: 16px;
+  background: var(--grad) top left / 62% 4px no-repeat, var(--silver-grad) top right / 38% 4px no-repeat, var(--raised);
+  box-shadow: var(--raised-shadow), 0 0 0 1px var(--deck-line);
+}
+
+.deck[data-theme="uni"] .slide ol.steps > li:has(> strong) { color: #fff; background: var(--grad-deep); }
+
+/* Stats: big teal numerals over a silver underline. */
+.deck[data-theme="uni"] .slide .slide-body .stats > li {
+  border: 0; border-radius: 18px; padding: .9em 1em 1em; background: var(--raised);
+  box-shadow: var(--raised-shadow), 0 0 0 1px color-mix(in oklab, var(--deck-accent) 18%, var(--deck-line));
+}
+.deck[data-theme="uni"] .slide .slide-body :is(.stats > li, .stats > li > p:first-child) > strong:first-of-type {
+  font-size: 2.7em; font-weight: 600; letter-spacing: -.025em; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent;
+  padding-bottom: .06em; box-shadow: inset 0 -3px 0 -1px var(--silver-2);
+}
+
+/* Grid cards with tinted icon squares. */
+.deck[data-theme="uni"] .slide .slide-body .grid > li {
+  border: 0; border-radius: 16px; padding: .95em 1em; background: var(--raised);
+  box-shadow: var(--raised-shadow), 0 0 0 1px var(--deck-line);
+}
+.deck[data-theme="uni"] .slide .slide-body :is(.grid > li, .grid > li > p:first-child) > .icon:first-child {
+  box-sizing: content-box; width: 1.1em; height: 1.1em; padding: .35em; border-radius: 10px; color: var(--deck-accent);
+  background: linear-gradient(135deg, color-mix(in oklab, var(--deck-accent-2) 20%, transparent), color-mix(in oklab, var(--silver) 22%, transparent));
+}
+
+/* Timeline. */
+.deck[data-theme="uni"] .slide .slide-body .timeline > li::after { height: 3px; margin-top: -1.5px; opacity: .6; background: var(--grad); }
+.deck[data-theme="uni"] .slide .slide-body .timeline > li:last-child::after { background: linear-gradient(90deg, var(--silver), transparent); }
+.deck[data-theme="uni"] .slide .slide-body .timeline[class] > li::before {
+  background: var(--grad); box-shadow: 0 0 0 .25em var(--deck-bg), 0 0 0 .45em color-mix(in oklab, var(--silver) 40%, transparent);
+}
+
+/* Title: the mane sweeps in from the right; the logo sits inside it. */
+.deck[data-theme="uni"] .layout-title:not(.has-bg) {
+  background:
+    url("assets/mane.svg") right center / 40% 100% no-repeat,
+    radial-gradient(34% 50% at 70% 50%, rgba(0, 194, 216, .16), transparent 70%),
+    linear-gradient(160deg, #f8fdfe, #e8f6f9);
+}
+.deck[data-theme="uni"] .layout-title:not(.has-bg)::after {
+  content: ''; position: absolute; right: 165px; top: 50%; width: 290px; height: 290px; transform: translateY(-50%);
+  background: url("assets/uni.svg") center / contain no-repeat; filter: drop-shadow(0 16px 22px rgba(0, 110, 125, .28));
+}
+.deck[data-theme="uni"] .layout-title .slide-body { padding: 40px 560px 60px 96px; }
+.deck[data-theme="uni"] .layout-title h1 { font-weight: 850; letter-spacing: -.04em; line-height: 1.02; margin-bottom: .3em; }
+.deck[data-theme="uni"] .layout-title h1::before {
+  content: ''; display: block; width: 96px; height: 9px; margin-bottom: 30px;
+  background: var(--grad) 0 0 / 68px 5px no-repeat, var(--silver-grad) 26px 7px / 70px 2px no-repeat;
+}
+.deck[data-theme="uni"] .layout-title .subtitle { margin-bottom: .9em; }
+
+/* Section: deep teal with the mane ribbons and a silver numeral. */
+.deck[data-theme="uni"] .layout-section:not(.has-bg) {
+  --deck-bg: #008a9c; --deck-fg: #ffffff; --deck-strong: #ffffff; --deck-fg-muted: rgba(255, 255, 255, .84); --deck-line: rgba(255, 255, 255, .2);
+  background:
+    url("assets/mane.svg") right center / 44% 100% no-repeat,
+    radial-gradient(50% 70% at 0% 100%, rgba(0, 210, 233, .55), transparent 70%),
+    radial-gradient(40% 50% at 30% 0%, rgba(255, 255, 255, .18), transparent 70%),
+    linear-gradient(135deg, #006b7a, #0096aa 55%, #00a9bf);
+}
+.deck[data-theme="uni"] .layout-section .slide-body { padding-left: 96px; padding-right: 420px; }
+.deck[data-theme="uni"] .layout-section .section-num {
+  font-size: 168px; font-weight: 850; letter-spacing: -.06em; font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #ffffff, #d9f7fb); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.deck[data-theme="uni"] .layout-section :is(h1, h2) { font-weight: 850; letter-spacing: -.03em; color: #fff; }
+.deck[data-theme="uni"] .layout-section :is(h1, h2) em { background: linear-gradient(90deg, #c6f6fb, #ffffff); -webkit-background-clip: text; background-clip: text; }
+
+/* Footer: the unicorn mark, then the footer text and page number. */
+.deck[data-theme="uni"] .footer-brand::before {
+  content: ''; display: inline-block; width: 22px; height: 22px; margin-right: 8px; vertical-align: middle;
+  background: url("assets/uni.svg") center / contain no-repeat;
+}
+.deck[data-theme="uni"] .layout-title .footer-brand::before { display: none; }
+.deck[data-theme="uni"] .slide-footer { color: var(--deck-fg-muted); }
+.deck[data-theme="uni"] .page-number { font-family: var(--deck-font-mono); font-size: 11px; color: var(--deck-strong); }
+
+@media print {
+  .deck[data-theme="uni"] .slide .slide-body :is(.stats > li, .stats > li > p:first-child) > strong:first-of-type { background: none !important; color: var(--deck-accent) !important; -webkit-text-fill-color: currentColor; }
+  .deck[data-theme="uni"] .slide :is(h1, h2) em { background: none !important; color: var(--deck-accent) !important; -webkit-text-fill-color: currentColor; }
+  .deck[data-theme="uni"] .layout-section :is(h1, h2) em, .deck[data-theme="uni"] .layout-section .section-num { color: #fff !important; -webkit-text-fill-color: currentColor; background: none !important; }
+}
+
+/* On section slides the colored mark sinks into the cyan, so it turns white. */
+.deck[data-theme="uni"] .layout-section .footer-brand::before { filter: brightness(0) invert(1); opacity: .95; }
+
+/* Room for the language label above the first line, so long lines never run under it. */
+.deck[data-theme="uni"] .slide pre.code[data-lang] { padding-top: 1.9em; }
+
+/* ---- Dark mode: the same mane, in the night. ---- */
+.deck[data-theme="uni"][data-mode="dark"] .slide:not([data-mode="light"]),
+.deck[data-theme="uni"] .slide[data-mode="dark"] {
+  --deck-line: rgba(126, 227, 236, .16);
+  --raised: linear-gradient(180deg, #12333b, #0c252b);
+  --raised-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 18px 36px -20px rgba(0, 0, 0, .85);
+  --silver-grad: linear-gradient(90deg, #9da09a, #e3e5df);
+  /* Aurora: cyan breath at the upper right, a teal pool lower left, a silver sheen at the bottom right. */
+  background:
+    radial-gradient(circle at 88% 16%, rgba(126, 227, 236, .10) 0 40px, transparent 120px),
+    radial-gradient(45% 60% at 104% -8%, rgba(16, 193, 208, .30), transparent 70%),
+    radial-gradient(40% 55% at -6% 108%, rgba(0, 150, 170, .26), transparent 70%),
+    radial-gradient(30% 40% at 100% 104%, rgba(190, 192, 186, .12), transparent 70%),
+    linear-gradient(160deg, #0a2228, #071a1e 55%, #06161a);
+}
+.deck[data-theme="uni"][data-mode="dark"] .slide:not([data-mode="light"]) :is(.grid > li, .stats > li),
+.deck[data-theme="uni"] .slide[data-mode="dark"] :is(.grid > li, .stats > li) {
+  background: var(--raised) !important;
+}
+.deck[data-theme="uni"][data-mode="dark"] .slide:not([data-mode="light"]) table,
+.deck[data-theme="uni"] .slide[data-mode="dark"] table { background: #0e2a30; }
+
+/* Code panels lift off the night with a cyan rim. */
+.deck[data-theme="uni"][data-mode="dark"] .slide:not([data-mode="light"]) pre.code,
+.deck[data-theme="uni"] .slide[data-mode="dark"] pre.code {
+  background: linear-gradient(180deg, #0f3540, #0b2a33);
+  box-shadow: 0 0 0 1px rgba(44, 198, 212, .28), 0 0 28px -8px rgba(16, 193, 208, .25), 0 18px 36px -20px rgba(0, 0, 0, .9);
+}
+
+/* Title: mane ribbons and a cyan halo behind the logo. */
+.deck[data-theme="uni"][data-mode="dark"] .slide.layout-title:not(.has-bg):not([data-mode="light"]),
+.deck[data-theme="uni"] .slide.layout-title[data-mode="dark"]:not(.has-bg) {
+  background:
+    url("assets/mane.svg") right center / 40% 100% no-repeat,
+    radial-gradient(30% 48% at 74% 50%, rgba(16, 193, 208, .32), transparent 70%),
+    radial-gradient(40% 60% at -6% 108%, rgba(0, 150, 170, .22), transparent 70%),
+    linear-gradient(160deg, #0b262c, #071a1e 60%, #06161a);
+}
+.deck[data-theme="uni"][data-mode="dark"] .layout-title:not(.has-bg)::after { filter: drop-shadow(0 0 34px rgba(16, 193, 208, .45)); }
+
+/* Section: deep teal sea under the ribbons, numerals in cyan-white. */
+.deck[data-theme="uni"][data-mode="dark"] .slide.layout-section:not(.has-bg):not([data-mode="light"]),
+.deck[data-theme="uni"] .slide.layout-section[data-mode="dark"]:not(.has-bg) {
+  --deck-bg: #00434d;
+  background:
+    url("assets/mane.svg") right center / 44% 100% no-repeat,
+    radial-gradient(50% 70% at 0% 100%, rgba(0, 194, 216, .40), transparent 70%),
+    radial-gradient(40% 50% at 30% 0%, rgba(126, 227, 236, .14), transparent 70%),
+    linear-gradient(135deg, #02313a, #005866 55%, #007586);
+}
+.deck[data-theme="uni"][data-mode="dark"] .layout-section .section-num { background: linear-gradient(180deg, #ffffff, #7ee3ec); -webkit-background-clip: text; background-clip: text; }
