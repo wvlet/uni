@@ -206,9 +206,7 @@ final class SnappyLoop {
     int x = tag >>> 2;
     if (kind == 0) {
       int len = x + 1;
-      if (len <= 16) {
-        copy16(src, ip + 1, out, op);
-      } else if (len <= 60 && len <= end - ip - 1 && len <= limit - op) {
+      if (len <= 60 && len <= end - ip - 1 && len <= limit - op) {
         System.arraycopy(src, ip + 1, out, op, len);
       } else {
         return -1;
@@ -251,11 +249,5 @@ final class SnappyLoop {
       }
     }
     return state(ip + kind + 1, op + len);
-  }
-
-  /** Copies 16 bytes as two 8-byte moves, the low one first */
-  private static void copy16(byte[] src, int sp, byte[] dst, int dp) {
-    LONGS.set(dst, dp, (long) LONGS.get(src, sp));
-    LONGS.set(dst, dp + 8, (long) LONGS.get(src, sp + 8));
   }
 }
