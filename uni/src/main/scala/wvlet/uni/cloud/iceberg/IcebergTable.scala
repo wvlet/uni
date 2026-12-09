@@ -45,7 +45,9 @@ private[cloud] object IcebergTable:
         * The row ID of the file's first row (format version 3): the entry's `first_row_id`, or one
         * inherited from the manifest's. None before the table has row lineage
         */
-      firstRowId: Option[Long] = None
+      firstRowId: Option[Long] = None,
+      /** The bucket of each source column of a `bucket[N]` field, when the value isn't null */
+      buckets: Map[String, Int] = Map.empty
   )
 
   /** The table at the chosen snapshot */
@@ -71,7 +73,9 @@ private[cloud] object IcebergTable:
       /** The deleted row positions of each data file, sorted, from delete files and vectors */
       deletes: IcebergDeletes.Positions = Map.empty,
       /** The equality deletes that apply to each data file */
-      equalityDeletes: IcebergDeletes.Equalities = Map.empty
+      equalityDeletes: IcebergDeletes.Equalities = Map.empty,
+      /** Source columns that every spec of the files buckets with the same count, by count */
+      bucketCounts: Map[String, Int] = Map.empty
   )
 
   /**
@@ -708,7 +712,30 @@ private[cloud] object IcebergTable:
           nameOf(fields, pf.sourceId).map(n => n -> partition.getOrElse(pf.name, null))
         }
         .toMap
-    DataFile(paths.resolve(path), size, values, statsOf(d, fields), longOf(d.get("first_row_id")))
+    val buckets =
+      spec
+        .getOrElse(Seq.empty)
+        .filter(pf => IcebergBucket.countOf(pf.transform).isDefined)
+        .flatMap { pf =>
+          partition
+            .get(pf.name)
+            .collect {
+              case i: Int =>
+                i
+              case l: Long =>
+                l.toInt
+            }
+            .flatMap(b => nameOf(fields, pf.sourceId).map(_ -> b))
+        }
+        .toMap
+    DataFile(
+      paths.resolve(path),
+      size,
+      values,
+      statsOf(d, fields),
+      longOf(d.get("first_row_id")),
+      buckets
+    )
 
   end dataFile
 
@@ -850,10 +877,27 @@ private[cloud] object IcebergTable:
       required -- defaults.keySet,
       typed.sortBy(_.path),
       fieldIds,
-      defaults = defaults
+      defaults = defaults,
+      bucketCounts = bucketCountsOf(fields, specs)
     )
 
   end resolved
+
+  // Source columns with a bucket[N] field of the same N in every spec
+  private def bucketCountsOf(
+      fields: IndexedSeq[JSONObject],
+      specs: Seq[Seq[PartitionField]]
+  ): Map[String, Int] =
+    val perSpec = specs.map(
+      _.flatMap(pf =>
+          IcebergBucket.countOf(pf.transform).flatMap(n => nameOf(fields, pf.sourceId).map(_ -> n))
+        )
+        .toMap
+    )
+    if perSpec.isEmpty then
+      Map.empty
+    else
+      perSpec.reduce((a, b) => a.filter((k, n) => b.get(k).contains(n)))
 
   // ---- Default values (format version 3) ----
 

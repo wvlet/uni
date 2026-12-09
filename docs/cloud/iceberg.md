@@ -90,7 +90,10 @@ val catalogVersion = Parquet.dataset(
 - **Partitions.** An identity partition on a `string`, `int`, `long`, or `date` column becomes a
   partition column, with values from the manifests, so filters on it skip files. Other
   partitions (`bucket`, `day`, `truncate`) need nothing, since the data files hold their source
-  columns. The `data/dt=.../` folders that Iceberg writers create are never read as `key=value`
+  columns. When every live file's spec has a `bucket[N]` field of a column with the same N,
+  `ds.bucketCounts` maps the column to N and each file's `buckets` gives its bucket, so an engine
+  can join two tables bucketed alike bucket by bucket. `IcebergBucket.of(value, n)` computes
+  Iceberg's bucket of a value. The `data/dt=.../` folders that Iceberg writers create are never read as `key=value`
   partitions.
 - **Moved tables.** Iceberg records absolute paths. Paths under the table's recorded location
   are read under the root you pass, so a copied or moved table reads too. Other paths must be in
@@ -180,10 +183,12 @@ Parquet.writeDataset(
   unpartitioned otherwise, unless `withPartitionBy` says. Nanosecond timestamps
   (`timestamp_ns`, `timestamptz_ns`) need a version 3 table. Types Iceberg can't hold fail
   too: unsigned integers, millisecond timestamps, and INT96.
-- **Partitions** are identity partitions on string, int, long, and date columns. An append without
-  `withPartitionBy` uses the table's spec. An empty string and null are different partition values,
-  as Iceberg keeps them apart. Tables partitioned by other transforms (`day`, `bucket`,
-  `truncate`) can be read but not appended to yet.
+- **Partitions** are identity partitions on string, int, long, and date columns, and
+  `withBucketBy("id", 16)` adds a `bucket[16]` partition of a string, int, long, or date column
+  after them (the files keep the column; Iceberg tables only). An append without
+  `withPartitionBy` or `withBucketBy` uses the table's spec. An empty string and null are
+  different partition values, as Iceberg keeps them apart. Tables partitioned by other transforms
+  (`day`, `truncate`) can be read but not appended to yet.
 - **Statistics.** Each data file's manifest entry records its row count, size, and per-column
   sizes, value counts, null counts, and lower and upper bounds (except for float, double,
   decimal, and UUID columns), so engines can skip files.
@@ -273,7 +278,7 @@ val updatedVisits = Iceberg.updateRows[Visit](
   file the filter may match was added. Otherwise the update deletes the files it wrote, reads
   the rows again, and calls the function again. Either way it makes up to 4 attempts, so the
   function must have no side effects. Tables
-  partitioned by transforms Uni can't write (`day`, `bucket`) can't take updates, though they
+  partitioned by transforms Uni can't write (`day`, `truncate`) can't take updates, though they
   can take deletes.
 
 ## Replacing Data Files (Copy-on-Write)

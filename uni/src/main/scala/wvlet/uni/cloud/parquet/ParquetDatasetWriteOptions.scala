@@ -98,6 +98,11 @@ object ParquetSortKey:
   *   [[ParquetDataset.files]] lists them, and add the written files, in one snapshot. This is a
   *   copy-on-write update or delete: read the files, write the rows to keep, and replace them. The
   *   rows must fit the table schema. Writing no rows removes the files.
+  * @param bucketBy
+  *   for an Iceberg table, the columns to partition by Iceberg `bucket[N]` transforms after the
+  *   `partitionBy` columns: each file holds the rows of one bucket of each, which the table's
+  *   partition spec records ([[wvlet.uni.cloud.iceberg.IcebergBucket]]). The files keep the
+  *   columns. Each must be a top-level STRING, INT32, INT64, or DATE column
   * @param tableProperties
   *   Iceberg table properties the commit sets, keeping the others; see
   *   [[ParquetDataset.tableProperties]]
@@ -115,7 +120,8 @@ case class ParquetDatasetWriteOptions(
     sortBy: Seq[ParquetSortKey] = Seq.empty,
     tableFormat: ParquetTableFormat = ParquetTableFormat.Auto,
     replacedFiles: Seq[String] = Seq.empty,
-    tableProperties: Map[String, String] = Map.empty
+    tableProperties: Map[String, String] = Map.empty,
+    bucketBy: Seq[(String, Int)] = Seq.empty
 ):
   def withPartitionBy(columns: String*): ParquetDatasetWriteOptions =
     require(columns.distinct.size == columns.size, s"Duplicate partition columns: ${columns}")
@@ -129,6 +135,15 @@ case class ParquetDatasetWriteOptions(
     copy(partitionBy = columns.toSeq)
 
   def noPartitionBy(): ParquetDatasetWriteOptions = copy(partitionBy = Seq.empty)
+
+  /** Partition an Iceberg table's rows by `column` into `buckets` Iceberg buckets, as well */
+  def withBucketBy(column: String, buckets: Int): ParquetDatasetWriteOptions =
+    require(buckets > 0, s"A bucket count must be positive: ${buckets}")
+    require(column.nonEmpty, "A bucket column name is empty")
+    require(!bucketBy.exists(_._1 == column), s"Duplicate bucket column: ${column}")
+    copy(bucketBy = bucketBy :+ (column -> buckets))
+
+  def noBucketBy(): ParquetDatasetWriteOptions = copy(bucketBy = Seq.empty)
 
   def withMode(mode: ParquetWriteMode): ParquetDatasetWriteOptions = copy(mode = mode)
 

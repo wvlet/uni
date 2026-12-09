@@ -38,7 +38,13 @@ case class DatasetFile(
     path: String,
     size: Long,
     partitions: VectorMap[String, Any],
-    stats: Option[DatasetFile.Stats] = None
+    stats: Option[DatasetFile.Stats] = None,
+    /**
+      * The bucket of the file's rows for each column of [[ParquetDataset.bucketCounts]] (an Iceberg
+      * `bucket[N]` partition, [[wvlet.uni.cloud.iceberg.IcebergBucket]]). A column without one has
+      * only NULLs in the file
+      */
+    buckets: Map[String, Int] = Map.empty
 )
 
 object DatasetFile:
@@ -125,7 +131,13 @@ class ParquetDataset private[parquet] (
     /** The equality deletes of each file, from an Iceberg table's equality-delete files */
     equalityDeletes: IcebergDeletes.Equalities = Map.empty,
     /** The row ID of each file's first row, for an Iceberg table with row lineage (version 3) */
-    firstRowIds: Map[String, Long] = Map.empty
+    firstRowIds: Map[String, Long] = Map.empty,
+    /**
+      * The columns every file is bucketed by, with their bucket counts: an Iceberg table whose live
+      * files' partition specs all have a `bucket[N]` field of the column with the same N. Each
+      * file's [[DatasetFile.buckets]] tells its bucket
+      */
+    val bucketCounts: Map[String, Int] = Map.empty
 ) extends AutoCloseable:
   import ParquetDataset.*
 
@@ -183,7 +195,8 @@ class ParquetDataset private[parquet] (
       columnDefaults,
       rowDeletes,
       equalityDeletes,
-      firstRowIds
+      firstRowIds,
+      bucketCounts
     )
 
   /**
@@ -2011,7 +2024,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           f.path,
           f.size,
           VectorMap.from(columns.map(c => c.name -> f.partitions.getOrElse(c.name, null))),
-          f.stats
+          f.stats,
+          f.buckets
         )
       )
     val fields = ParquetSchema.fromColumns("schema", table.columns).fields
@@ -2029,7 +2043,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       columnDefaults = table.defaults,
       rowDeletes = table.deletes,
       equalityDeletes = table.equalityDeletes,
-      firstRowIds = table.files.flatMap(f => f.firstRowId.map(f.path -> _)).toMap
+      firstRowIds = table.files.flatMap(f => f.firstRowId.map(f.path -> _)).toMap,
+      bucketCounts = table.bucketCounts
     )
 
   end icebergDataset

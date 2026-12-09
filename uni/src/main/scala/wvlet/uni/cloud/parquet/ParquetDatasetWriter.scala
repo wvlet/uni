@@ -192,6 +192,19 @@ private[cloud] final class DatasetWriterCore private (
     .map(_.partitionBy)
     .getOrElse(options.partitionBy.toIndexedSeq)
 
+  // The bucket count of each key that an Iceberg bucket[N] field partitions by, and the folder name
+  private val bucketCounts: Array[Int] =
+    keys.indices.map(i => iceberg.flatMap(_.spec.lift(i)).flatMap(_.buckets).getOrElse(0)).toArray
+
+  private val folderNames: IndexedSeq[String] = keys
+    .indices
+    .map(i => iceberg.flatMap(_.spec.lift(i)).map(_.name).getOrElse(keys(i)))
+
+  // The key of each partition value in a written file's partitions (a bucket field's name)
+  private val valueKeys: IndexedSeq[String] = keys
+    .indices
+    .map(i => iceberg.flatMap(_.spec.lift(i)).map(_.valueKey).getOrElse(keys(i)))
+
   private val partitionFields: IndexedSeq[ParquetField.Primitive] = keys.map(partitionField)
   private val kinds: IndexedSeq[Kind]                             = partitionFields.map(kindOf)
   private val converters = partitionFields.map(ValueConverter.forField)
@@ -558,6 +571,8 @@ private[cloud] final class DatasetWriterCore private (
         throw ParquetException(
           s"Partition column ${keys(i)} is required, but the row has no value for it"
         )
+      if bucketCounts(i) > 0 && values(i) != null then
+        values(i) = IcebergBucket.of(values(i), bucketCounts(i))
       i += 1
 
   // ---- Batches ----
@@ -875,7 +890,7 @@ private[cloud] final class DatasetWriterCore private (
           val sb = StringBuilder()
           var i  = 0
           while i < keys.size do
-            sb.append(escape(keys(i)))
+            sb.append(escape(folderNames(i)))
             sb.append('=')
             sb.append(escape(folderValue(values(i), iceberg.isDefined)))
             sb.append('/')
@@ -906,9 +921,9 @@ private[cloud] final class DatasetWriterCore private (
     val name = s"part-${writeId}-${pad(fileCount)}.parquet"
     fileCount += 1
     val partitions = VectorMap.from(
-      keys.indices.map(i => keys(i) -> typedValue(values(i), iceberg.isDefined))
+      keys.indices.map(i => valueKeys(i) -> typedValue(values(i), iceberg.isDefined))
     )
-    touched += keys.indices.map(i => keys(i) -> folderValue(values(i), iceberg.isDefined))
+    touched += keys.indices.map(i => valueKeys(i) -> folderValue(values(i), iceberg.isDefined))
     // Iceberg data files go under data/; the open-file map still keys by the partition folder
     val dir =
       if iceberg.isDefined then
@@ -1173,9 +1188,11 @@ private[cloud] final class DatasetWriterCore private (
   /** Decides whether this is an Iceberg write, and binds it to the table (loaded here when sync) */
   private def planIceberg(): Option[IcebergWrite.Plan] =
     if !DatasetWriterCore.isIcebergWrite(listedRoot, options, rootName) then
-      if options.replacedFiles.nonEmpty || options.tableProperties.nonEmpty then
+      if options.replacedFiles.nonEmpty || options.tableProperties.nonEmpty ||
+        options.bucketBy.nonEmpty
+      then
         throw ParquetException(
-          s"withReplacedFiles and withTableProperties need an Iceberg table, but ${rootName} is not one"
+          s"withReplacedFiles, withTableProperties, and withBucketBy need an Iceberg table, but ${rootName} is not one"
         )
       None
     else
@@ -1211,7 +1228,15 @@ private[cloud] final class DatasetWriterCore private (
         else
           schema
       val p = IcebergWrite
-        .plan(layout, base, rowSchema, options.partitionBy, options.mode, options.replacedFiles)
+        .plan(
+          layout,
+          base,
+          rowSchema,
+          options.partitionBy,
+          options.mode,
+          options.replacedFiles,
+          options.bucketBy
+        )
         .withProperties(options.tableProperties)
       if lineage then
         // The lineage columns follow the table's, with their reserved field IDs
