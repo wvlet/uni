@@ -233,7 +233,7 @@ jobs:
         run: JVM_OPTS="-Xms2g -Xmx4g" ./sbt "projectJVM/test"
       # pyarrow and DuckDB read the files uni writes and check every value, and the statistics of
       # Parquet files. They are CI-only dependencies, pinned so a new release can't break a build.
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Arrow IPC check with pyarrow
         run: |
           ./sbt "uniJVM/Test/runMain wvlet.uni.cloud.arrow.WriteArrowSamples target/arrow-samples"
