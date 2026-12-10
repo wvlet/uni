@@ -4,4 +4,6 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  tar: ^7.5.16
+  cross-spawn: ^7.1.2
+  minimatch@>=7: ^11.0.10
+  tar: ^8.1.5
