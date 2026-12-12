@@ -79,6 +79,19 @@ class SyntaxHighlighterTest extends UniTest:
       )
   }
 
+  test("a JSON string value with a colon stays a string") {
+    kinds("""{"url": "https://x"}""", Language.json) shouldBe
+      IndexedSeq(
+        "{"             -> Punctuation,
+        "\"url\""       -> Property,
+        ":"             -> Punctuation,
+        " "             -> Text,
+        "\"https://x\"" -> String,
+        "}"             -> Punctuation
+      )
+    kinds(""""open""", Language.json) shouldBe IndexedSeq("\"open" -> String)
+  }
+
   test("a custom language defined by rules colors its own syntax") {
     val ini = Language("ini")
       .withTokenizer(

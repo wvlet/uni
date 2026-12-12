@@ -1883,11 +1883,12 @@
     border: 0;
     box-sizing: border-box;
   }
+  /* A fixed width, so an edit re-lays out only its own line: long lines overflow visibly */
   .uni-code-overlay {
     position: absolute;
     top: 0;
     left: 0;
-    min-width: 100%;
+    width: 100%;
     pointer-events: none;
     white-space: pre;
     will-change: transform;
@@ -1918,9 +1919,6 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .uni-code-editor[data-wrap='true'] .uni-code-overlay {
-    min-width: 0;
-  }
   .uni-code-line:empty::after {
     content: '\200b';
   }
@@ -1934,7 +1932,11 @@
     border-right: 1px solid var(--uni-line);
     user-select: none;
   }
+  .uni-code-gutter-inner {
+    counter-reset: uni-code-line;
+  }
   .uni-code-gutter-row {
+    counter-increment: uni-code-line;
     display: flex;
     align-items: flex-start;
     height: calc(var(--uni-code-line-height) * 1em);
@@ -1944,6 +1946,9 @@
     min-width: calc(var(--uni-code-digits, 2) * 1ch);
     margin-left: auto;
     text-align: right;
+  }
+  .uni-code-line-number::before {
+    content: counter(uni-code-line);
   }
   .uni-code-marker-slot {
     display: inline-flex;

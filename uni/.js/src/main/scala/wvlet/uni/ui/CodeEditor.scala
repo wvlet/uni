@@ -163,6 +163,9 @@ class CodeEditor(
   private var root: dom.HTMLElement           = null
   private var input: dom.html.TextArea        = null
   private var overlay: dom.HTMLElement        = null
+  private var gutterInner: dom.HTMLElement    = null
+  private val gutterRowEls                    = ArrayBuffer.empty[dom.HTMLElement]
+  private val markerEls                       = ArrayBuffer.empty[dom.Element]
   private var gutter: dom.HTMLElement         = null
   private var hoverCard: dom.HTMLElement      = null
   private val lines                           = ArrayBuffer.empty[String]
@@ -279,7 +282,14 @@ class CodeEditor(
     startStates += LineState.initial
     lineEls.clear()
     overlay.innerHTML = ""
+    gutterRowEls.clear()
+    markerEls.clear()
+    gutter.innerHTML = ""
+    gutterInner = dom.document.createElement("div").asInstanceOf[dom.HTMLElement]
+    gutterInner.className = "uni-code-gutter-inner"
+    gutter.appendChild(gutterInner)
     markerLines = ArrayBuffer.empty
+    currentMarkers = Seq.empty
     subscriptions = List(
       language.run { l =>
         currentLanguage = l
@@ -296,11 +306,16 @@ class CodeEditor(
     listen(input, "scroll")(_ => syncScroll())
     listen(input, "keydown")(e => onKeyDown(e.asInstanceOf[dom.KeyboardEvent]))
     listen(input, "focus")(_ => focusHandler.foreach(_()))
+    // Keep focus in the text, so key bindings still work after a marker click
+    listen(gutter, "mousedown")(_.preventDefault())
     listen(gutter, "click")(onGutterClick)
     listen(gutter, "mouseover")(onGutterHover)
     listen(gutter, "mouseout")(_ => hideHover())
     if wordWrap then
-      val ro = dom.ResizeObserver((_, _) => layoutWrapped())
+      val ro = dom.ResizeObserver((_, _) =>
+        measureWrapped(0, lines.size)
+        layout()
+      )
       ro.observe(input)
       cleanups += (() => ro.disconnect())
     sync(input.value)
@@ -351,10 +366,14 @@ class CodeEditor(
       lines.insert(p + i, next(p + i))
       lineTokens.insert(p + i, IndexedSeq.empty)
       startStates.insert(p + i + 1, null)
-    shiftMarkers(p, removed, added, oldLen - s)
+    spliceGutter(p, removed, added)
     retokenizeFrom(p, p + added)
-    if removed != added then
-      renderGutter()
+    if markerLines.nonEmpty then
+      // The first text of a mounted editor is where the app's marker lines point already
+      if oldLen > 0 then
+        shiftMarkers(p, removed, added, oldLen - s)
+      placeMarkers()
+    measureWrapped(p, p + added)
     layout()
 
   end sync
@@ -386,15 +405,10 @@ class CodeEditor(
   private def syncScroll(): Unit =
     if input != null then
       overlay.style.transform = s"translate(${-input.scrollLeft}px, ${-input.scrollTop}px)"
-      gutter.firstElementChild match
-        case null                   =>
-        case inner: dom.HTMLElement =>
-          inner.style.transform = s"translateY(${-input.scrollTop}px)"
-        case _ =>
+      gutterInner.style.transform = s"translateY(${-input.scrollTop}px)"
 
+  // Reads the layout once per edit; reading only after the writes keeps it to one reflow
   private def layout(): Unit =
-    if wordWrap then
-      layoutWrapped()
     autoHeight.foreach { (min, max) =>
       // The overlay includes the padding; add the horizontal scrollbar and the editor's border
       val scrollbar = input.offsetHeight - input.clientHeight
@@ -404,40 +418,80 @@ class CodeEditor(
     }
     syncScroll()
 
-  // With wrapping, the overlay takes the text area's inner width and each gutter row its line's height
-  private def layoutWrapped(): Unit =
-    if input != null then
-      val cs  = dom.window.getComputedStyle(input)
-      val pad =
-        cs.paddingLeft.stripSuffix("px").toDoubleOption.getOrElse(0.0) +
-          cs.paddingRight.stripSuffix("px").toDoubleOption.getOrElse(0.0)
-      overlay.style.width = s"${input.clientWidth - pad}px"
-      gutterRows
-        .zipWithIndex
-        .foreach { (row, i) =>
-          if i < lineEls.size then
-            row.style.height = s"${lineEls(i).offsetHeight}px"
-        }
+  /**
+    * With wrapping, the overlay takes the text area's width (both are border-box with the same
+    * padding), and each gutter row in `[from, until)` takes its line's height
+    */
+  private def measureWrapped(from: Int, until: Int): Unit =
+    if wordWrap && input != null then
+      val w = s"${input.clientWidth}px"
+      if overlay.style.width != w then
+        overlay.style.width = w
+      val heights = (from until math.min(until, lineEls.size)).map(i => lineEls(i).offsetHeight)
+      heights.indices.foreach(k => gutterRowEls(from + k).style.height = s"${heights(k)}px")
 
   // ---- Gutter and markers ----
 
-  private def gutterRows: Seq[dom.HTMLElement] =
-    gutter.firstElementChild match
-      case inner: dom.HTMLElement =>
-        val rows = inner.children
-        (0 until rows.length).map(rows(_).asInstanceOf[dom.HTMLElement])
-      case _ =>
-        Seq.empty
+  private def gutterVisible: Boolean = lineNumbers || showMarkerColumn
+
+  private def newGutterRow(): dom.HTMLElement =
+    val doc = dom.document
+    val row = doc.createElement("div").asInstanceOf[dom.HTMLElement]
+    row.className = "uni-code-gutter-row"
+    if showMarkerColumn then
+      row.appendChild(newMarkerSlot())
+    if lineNumbers then
+      val num = doc.createElement("span").asInstanceOf[dom.HTMLElement]
+      // Numbered by a CSS counter, so inserting a line renumbers nothing here
+      num.className = "uni-code-line-number"
+      row.appendChild(num)
+    row
+
+  private def newMarkerSlot(): dom.HTMLElement =
+    val slot = dom.document.createElement("span").asInstanceOf[dom.HTMLElement]
+    slot.className = "uni-code-marker-slot"
+    slot
+
+  /** Mirror the overlay's splice of lines `[p, p + removed)` into `added` new lines */
+  private def spliceGutter(p: Int, removed: Int, added: Int): Unit =
+    // Rows carry no line text, so the first min(removed, added) rows stay as they are
+    val kept   = math.min(removed, added)
+    val at     = p + kept
+    val anchor =
+      if at + removed - kept < gutterRowEls.size then
+        gutterRowEls(at + removed - kept)
+      else
+        null
+    for _ <- 0 until removed - kept do
+      gutterInner.removeChild(gutterRowEls(at))
+      gutterRowEls.remove(at)
+    for i <- 0 until added - kept do
+      val row = newGutterRow()
+      gutterInner.insertBefore(row, anchor)
+      gutterRowEls.insert(at + i, row)
+    gutter.style.display =
+      if gutterVisible then
+        ""
+      else
+        "none"
+    gutter.style.setProperty("--uni-code-digits", math.max(2, lines.size.toString.length).toString)
 
   private def setMarkers(m: Seq[LineMarker]): Unit =
-    currentMarkers = m
-    markerLines = ArrayBuffer.from(m.map(_.line - 1))
-    // The marker column appears with the first marker and then stays, so the text doesn't shift
-    if m.nonEmpty then
-      showMarkerColumn = true
-    if root != null then
-      renderGutter()
-      layout()
+    if m != currentMarkers then
+      currentMarkers = m
+      markerLines = ArrayBuffer.from(m.map(_.line - 1))
+      // The marker column appears with the first marker and then stays, so the text doesn't shift
+      if m.nonEmpty && !showMarkerColumn then
+        showMarkerColumn = true
+        gutterRowEls.foreach(row => row.insertBefore(newMarkerSlot(), row.firstChild))
+      if root != null then
+        gutter.style.display =
+          if gutterVisible then
+            ""
+          else
+            "none"
+        placeMarkers()
+        layout()
 
   private def shiftMarkers(p: Int, removed: Int, added: Int, oldSuffixStart: Int): Unit =
     for i <- markerLines.indices do
@@ -447,33 +501,21 @@ class CodeEditor(
       else if l >= p then
         markerLines(i) = p + math.max(0, math.min(l - p, added - 1))
 
-  private def renderGutter(): Unit =
-    if gutter == null then
-      return
-    val visible = lineNumbers || showMarkerColumn
-    gutter.style.display =
-      if visible then
-        ""
-      else
-        "none"
-    if !visible then
-      return
-    val doc   = dom.document
-    val inner = doc.createElement("div").asInstanceOf[dom.HTMLElement]
-    inner.className = "uni-code-gutter-inner"
-    val byLine = markerLines.zipWithIndex.groupBy(_._1)
-    for i <- lines.indices do
-      val row = doc.createElement("div").asInstanceOf[dom.HTMLElement]
-      row.className = "uni-code-gutter-row"
-      if showMarkerColumn then
-        val slot = doc.createElement("span").asInstanceOf[dom.HTMLElement]
-        slot.className = "uni-code-marker-slot"
-        byLine
-          .get(i)
-          .flatMap(_.headOption)
-          .foreach { (_, index) =>
+  // Costs one DOM change per marker, whatever the line count
+  private def placeMarkers(): Unit =
+    markerEls.foreach(el =>
+      if el.parentNode != null then
+        el.parentNode.removeChild(el)
+    )
+    markerEls.clear()
+    if showMarkerColumn then
+      val placed = scala.collection.mutable.HashSet.empty[Int]
+      markerLines
+        .zipWithIndex
+        .foreach { (line, index) =>
+          if line >= 0 && line < gutterRowEls.size && placed.add(line) then
             val m  = currentMarkers(index)
-            val mk = doc.createElement("span").asInstanceOf[dom.HTMLElement]
+            val mk = dom.document.createElement("span").asInstanceOf[dom.HTMLElement]
             mk.className =
               s"uni-code-marker uni-code-marker--${m.kind}" + (
                 if m.clickable then
@@ -482,20 +524,9 @@ class CodeEditor(
                   ""
               )
             mk.setAttribute("data-index", index.toString)
-            slot.appendChild(mk)
-          }
-        row.appendChild(slot)
-      if lineNumbers then
-        val num = doc.createElement("span").asInstanceOf[dom.HTMLElement]
-        num.className = "uni-code-line-number"
-        num.textContent = (i + 1).toString
-        row.appendChild(num)
-      inner.appendChild(row)
-    gutter.style.setProperty("--uni-code-digits", math.max(2, lines.size.toString.length).toString)
-    gutter.innerHTML = ""
-    gutter.appendChild(inner)
-
-  end renderGutter
+            gutterRowEls(line).firstElementChild.appendChild(mk)
+            markerEls += mk
+        }
 
   private def markerIndexAt(e: dom.Event): Option[Int] =
     e.target match

@@ -82,7 +82,9 @@ private[syntax] object SqlSyntax:
 end SqlSyntax
 
 private[syntax] object JsonSyntax:
-  private val str = "\"(?:[^\"\\\\]|\\\\.)*\"?"
+  // A string, and one still open at the end of the line, which colors as a string while typed
+  private val closedStr = "\"(?:[^\"\\\\]|\\\\.)*\""
+  private val str       = s"${closedStr}|\"(?:[^\"\\\\]|\\\\.)*$$"
 
   val language: Language = Language(
     "json",
@@ -90,7 +92,7 @@ private[syntax] object JsonSyntax:
       SyntaxState(
         "root",
         Seq(
-          SyntaxRule.groups(s"(${str})(\\s*)(:)", Property, Text, Punctuation),
+          SyntaxRule.groups(s"(${closedStr})(\\s*)(:)", Property, Text, Punctuation),
           SyntaxRule(str, String),
           SyntaxRule("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][-+]?[0-9]+)?", Number),
           SyntaxRule("true|false|null", Constant),

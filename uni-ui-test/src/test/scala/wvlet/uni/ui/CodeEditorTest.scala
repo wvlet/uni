@@ -206,7 +206,10 @@ class CodeEditorTest extends DomTestSupport:
       fireEvent.click(mk)
       fireEvent.click(m.get(".uni-code-marker--success"))
       clicked shouldBe Seq(0)
-      m.get(".uni-code-gutter-row:nth-child(4) .uni-code-line-number").textContent shouldBe "4"
+      m.container.querySelectorAll(".uni-code-gutter-row .uni-code-line-number").length shouldBe 4
+      // A press on the gutter keeps focus in the text, so key bindings keep working
+      editorOf(m).focus()
+      fireEvent.mouseDown(mk) shouldBe false
     }
   }
 
@@ -253,6 +256,30 @@ class CodeEditorTest extends DomTestSupport:
       o.top shouldBe a.top
       dom.window.getComputedStyle(ta).lineHeight shouldBe dom.window.getComputedStyle(ov).lineHeight
       dom.window.getComputedStyle(ta).fontFamily shouldBe dom.window.getComputedStyle(ov).fontFamily
+    }
+  }
+
+  test("with word wrap, the colored lines wrap like the textarea") {
+    val long = (1 to 40).map(i => s"word${i}").mkString(" ")
+    val text = Rx.variable(
+      Seq.fill(5)(s"\"${long}\": \"https://example.com/${long}\"").mkString("\n")
+    )
+    val m = mount(
+      div(
+        style := "width: 320px; height: 200px;",
+        CodeEditor(text).withLanguage(Language.json).withWordWrap().withLineNumbers()
+      )
+    )
+    settle().map { _ =>
+      val ta = editorOf(m)
+      val ov = m.get(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
+      ov.offsetHeight shouldBe ta.scrollHeight
+      val rows  = m.container.querySelectorAll(".uni-code-gutter-row")
+      val lines = m.container.querySelectorAll(".uni-code-line")
+      (0 until lines.length).foreach { i =>
+        rows(i).asInstanceOf[dom.HTMLElement].offsetHeight shouldBe
+          lines(i).asInstanceOf[dom.HTMLElement].offsetHeight
+      }
     }
   }
 
