@@ -108,6 +108,7 @@ const uiSidebar = [
       { text: 'Component Catalog', link: '/dom/ui' },
       { text: 'Gallery', link: '/dom/gallery' },
       { text: 'Controls', link: '/dom/controls' },
+      { text: 'Code Editor', link: '/dom/code-editor' },
       { text: 'Overlays', link: '/dom/overlays' },
       { text: 'Collections', link: '/dom/collections' },
       { text: 'Layout & Dock', link: '/dom/layout' }

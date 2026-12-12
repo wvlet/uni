@@ -1,0 +1,61 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package wvlet.uni.text.syntax
+
+/**
+  * A pair of characters an editor closes for you: typing `open` inserts `close` after the cursor,
+  * except inside tokens of the `notIn` kinds (such as a quote inside a string)
+  */
+case class ClosingPair(open: Char, close: Char, notIn: Set[TokenKind] = Set.empty)
+
+/**
+  * What an editor needs to know about a language: how to color it, how to comment a line out, and
+  * which characters to close in pairs.
+  *
+  * {{{
+  *   Language("ini")
+  *     .withTokenizer(RuleTokenizer(SyntaxState("root", Seq(SyntaxRule(";.*", TokenKind.Comment)))))
+  *     .withLineComment(";")
+  * }}}
+  */
+case class Language(
+    name: String,
+    tokenizer: Tokenizer = Tokenizer.plain,
+    lineComment: Option[String] = None,
+    closingPairs: Seq[ClosingPair] = Seq.empty
+):
+  def withName(n: String): Language                   = copy(name = n)
+  def withTokenizer(t: Tokenizer): Language           = copy(tokenizer = t)
+  def withLineComment(prefix: String): Language       = copy(lineComment = Some(prefix))
+  def noLineComment(): Language                       = copy(lineComment = None)
+  def withClosingPairs(pairs: ClosingPair*): Language = copy(closingPairs = pairs)
+  def noClosingPairs(): Language                      = copy(closingPairs = Seq.empty)
+
+object Language:
+  /** Brackets closed everywhere, and quotes closed outside strings and comments */
+  def defaultClosingPairs(quotes: Char*): Seq[ClosingPair] =
+    Seq(ClosingPair('(', ')'), ClosingPair('[', ']'), ClosingPair('{', '}')) ++
+      quotes.map(q => ClosingPair(q, q, Set(TokenKind.String, TokenKind.Comment)))
+
+  /** Text without coloring */
+  val plainText: Language = Language("plaintext")
+
+  /** ANSI SQL with common keywords of Trino, DuckDB, Hive, and PostgreSQL */
+  lazy val sql: Language = SqlSyntax.language
+
+  /** JSON, with object keys colored as properties */
+  lazy val json: Language = JsonSyntax.language
+
+  /** The built-in languages by name */
+  lazy val builtIn: Map[String, Language] = Seq(plainText, sql, json).map(l => l.name -> l).toMap

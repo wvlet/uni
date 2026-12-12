@@ -39,6 +39,7 @@ Pass extra attributes as modifiers, and use `cls +=` so the component's own clas
 | Page | Components |
 |------|------------|
 | [Controls](./controls) | `Button`, `IconButton`, `Input`, `Textarea`, `TabList`/`TabPanel`, `Badge`, `Kbd` |
+| [Code Editor](./code-editor) | `CodeEditor`, `LineMarker`, and syntax rules in `wvlet.uni.text.syntax` |
 | [Overlays](./overlays) | `Popover`, `Tooltip`, `Menu`, `ContextMenu`, `Dialog`, `AlertDialog`, `Select`, `Toaster` |
 | [Collections](./collections) | `VirtualList`, `Tree`, `DataTable`, `CommandPalette`; multi-select and reordering |
 | [Layout & Dock](./layout) | `Stack`, `Grid`, `GridItem`, `Separator`, `FoldablePane`, `Splitter`, `StatusBar`, `Dock` |
