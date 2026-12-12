@@ -21,7 +21,7 @@ PR A: editing polish (one PR)
 - **Bracket-match highlight:** when the caret is next to `(`, `[`, or `{`, that bracket and its partner get an outline. The search skips brackets inside String and Comment tokens and is capped at a few thousand characters, so typing stays fast.
 - **Move and copy lines:** Alt-Up/Down moves the current line or selected lines, and Shift-Alt-Up/Down copies them, with Monaco's keys. Each is one undo step through the existing `replace`.
 - **Wheel pass-through:** check that an auto-height editor with no inner overflow lets the page scroll, as Wvlet's `alwaysConsumeMouseWheel: false` does. Fix it if it doesn't.
-- Docs (`docs/dom/code-editor.md` key table) and the new CSS token. The token's public name goes in `for-ai-agents.md`, as design/ui.md requires.
+- Docs: the `docs/dom/code-editor.md` key table and the new CSS classes and tokens (new names need no `for-ai-agents.md` entry; renames do).
 
 PR B: in-editor find and replace
 - Mod-F opens a small find bar at the editor's top right, with a query field, a match count, and next and previous. Enter and Shift-Enter step through the matches, and Esc closes the bar and returns to the text.

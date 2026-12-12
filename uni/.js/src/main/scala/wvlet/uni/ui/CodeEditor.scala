@@ -294,10 +294,7 @@ class CodeEditor(
         decorations = el.querySelector(".uni-code-decorations").asInstanceOf[dom.HTMLElement]
         currentLineEl = el.querySelector(".uni-code-current-line").asInstanceOf[dom.HTMLElement]
         val brackets = el.querySelectorAll(".uni-code-bracket-match")
-        bracketEls =
-          (
-            0 until brackets.length
-          ).map(brackets(_).asInstanceOf[dom.HTMLElement])
+        bracketEls = (0 until brackets.length).map(brackets(_).asInstanceOf[dom.HTMLElement])
         gutter = el.querySelector(".uni-code-gutter").asInstanceOf[dom.HTMLElement]
         hoverCard = el.querySelector(".uni-code-hover").asInstanceOf[dom.HTMLElement]
         completionEl = el.querySelector(".uni-code-completion").asInstanceOf[dom.HTMLElement]
@@ -336,12 +333,7 @@ class CodeEditor(
       input.focus()
       input.setSelectionRange(start, start + lines(i).length)
       val el = lineEls(i)
-      input.scrollTop = math.max(
-        0.0,
-        el.offsetTop - (
-          input.clientHeight - el.offsetHeight
-        ) / 2
-      )
+      input.scrollTop = math.max(0.0, el.offsetTop - (input.clientHeight - el.offsetHeight) / 2)
       syncScroll()
 
   // ---- Setup ----
@@ -559,10 +551,7 @@ class CodeEditor(
       val w = s"${input.clientWidth}px"
       if overlay.style.width != w then
         overlay.style.width = w
-      val heights =
-        (
-          from until math.min(until, lineEls.size)
-        ).map(i => lineEls(i).offsetHeight)
+      val heights = (from until math.min(until, lineEls.size)).map(i => lineEls(i).offsetHeight)
       heights.indices.foreach(k => gutterRowEls(from + k).style.height = s"${heights(k)}px")
 
   // ---- Gutter and markers ----
@@ -751,16 +740,7 @@ class CodeEditor(
       target.foreach { (l, index) =>
         val start = offsetOfLine(l)
         input.setSelectionRange(start, start)
-        val el = lineEls(l)
-        if el.offsetTop < input.scrollTop ||
-          el.offsetTop + el.offsetHeight > input.scrollTop + input.clientHeight
-        then
-          input.scrollTop = math.max(
-            0.0,
-            el.offsetTop - (
-              input.clientHeight - el.offsetHeight
-            ) / 2
-          )
+        revealCaret()
         syncScroll()
         describeCursorLine()
         markerEls
@@ -860,10 +840,7 @@ class CodeEditor(
       case "ArrowUp" | "ArrowDown" if e.altKey && !e.ctrlKey && !e.metaKey =>
         moveLines(start, end, up = e.key == "ArrowUp", copy = e.shiftKey)
         true
-      case "/"
-          if (
-            e.metaKey || e.ctrlKey
-          ) && !e.altKey && lang.lineComment.nonEmpty =>
+      case "/" if (e.metaKey || e.ctrlKey) && !e.altKey && lang.lineComment.nonEmpty =>
         toggleComment(start, end, lang.lineComment.get)
         true
       case k if k.length == 1 && plain =>
@@ -1001,126 +978,69 @@ class CodeEditor(
       val next = v.substring(to + 1, nextEnd)
       val d    = next.length + 1
       replace(from, nextEnd, s"${next}\n${block}", start + d, end + d)
+    revealCaret()
+
+  /** Scroll the caret's line into view when it is outside, as after F8 */
+  private def revealCaret(): Unit =
+    val el = lineEls(math.min(cursorLineIndex, lineEls.size - 1))
+    if el.offsetTop < input.scrollTop ||
+      el.offsetTop + el.offsetHeight > input.scrollTop + input.clientHeight
+    then
+      input.scrollTop = math.max(0.0, el.offsetTop - (input.clientHeight - el.offsetHeight) / 2)
+      syncScroll()
 
   // ---- Cursor line and bracket highlights ----
 
   /** Show the cursor line and matching brackets of a focused editor with a collapsed caret */
   private def decorate(): Unit =
     if input != null && lines.nonEmpty then
-      val active = dom.document.activeElement == input && input.selectionStart == input.selectionEnd
-      val line   =
-        if active then
-          cursorLineIndex
-        else
-          -1
-      if line >= 0 && line < lineEls.size then
-        val el = lineEls(line)
-        currentLineEl.style.top = s"${el.offsetTop}px"
-        currentLineEl.style.height = s"${el.offsetHeight}px"
-        currentLineEl.setAttribute("data-state", "visible")
-      else
-        currentLineEl.removeAttribute("data-state")
+      val caret  = input.selectionStart
+      val active = dom.document.activeElement == input && caret == input.selectionEnd
+      // The caret's line and column, from the line lengths without copying the text
+      var line = 0
+      var col  = caret
+      while active && line < lines.size - 1 && col > lines(line).length do
+        col -= lines(line).length + 1
+        line += 1
       val pair =
         if active then
-          matchingBrackets(input.selectionStart)
+          BracketMatch.find(lines, lineTokens, line, col, currentLanguage.closingPairs)
         else
           None
-      pair match
-        case Some((a, b)) =>
-          val base = overlay.getBoundingClientRect()
-          Seq(a, b)
-            .zip(bracketEls)
-            .foreach { case ((l, col), box) =>
-              charBox(textNodes(lineEls(l)), col) match
-                case Some(r) =>
-                  box.style.left = s"${r.left - base.left}px"
-                  box.style.top = s"${r.top - base.top}px"
-                  box.style.width = s"${r.width}px"
-                  box.style.height = s"${r.height}px"
-                  box.setAttribute("data-state", "visible")
-                case None =>
-                  box.removeAttribute("data-state")
-            }
+      // Read every box before writing styles, for one layout pass
+      val lineBox =
+        if active && line < lineEls.size then
+          Some((lineEls(line).offsetTop, lineEls(line).offsetHeight))
+        else
+          None
+      val base       = overlay.getBoundingClientRect()
+      val bracketBox = pair
+        .toSeq
+        .flatMap(p => Seq(p._1, p._2))
+        .map((l, c) => charBox(textNodes(lineEls(l)), c))
+      lineBox match
+        case Some((top, height)) =>
+          currentLineEl.style.top = s"${top}px"
+          currentLineEl.style.height = s"${height}px"
+          currentLineEl.setAttribute("data-state", "visible")
         case None =>
-          bracketEls.foreach(_.removeAttribute("data-state"))
-      end match
+          currentLineEl.removeAttribute("data-state")
+      bracketEls
+        .zipAll(bracketBox, null, None)
+        .foreach {
+          case (box, Some(r)) if box != null =>
+            box.style.left = s"${r.left - base.left}px"
+            box.style.top = s"${r.top - base.top}px"
+            box.style.width = s"${r.width}px"
+            box.style.height = s"${r.height}px"
+            box.setAttribute("data-state", "visible")
+          case (box, _) if box != null =>
+            box.removeAttribute("data-state")
+          case _ =>
+            ()
+        }
 
   end decorate
-
-  /** False for a character inside a string or a comment, where brackets don't pair */
-  private def pairsAt(line: Int, col: Int): Boolean =
-    !lineTokens(line).exists(t =>
-      t.start <= col && col < t.end && (t.kind == TokenKind.String || t.kind == TokenKind.Comment)
-    )
-
-  /**
-    * The bracket just before or after `caret` and its partner, as (line, column) pairs, searching
-    * at most [[maxBracketScan]] characters away
-    */
-  private def matchingBrackets(caret: Int): Option[((Int, Int), (Int, Int))] =
-    val pos   = positionOf(caret)
-    val line  = pos.line - 1
-    val col   = pos.column - 1
-    val pairs = currentLanguage.closingPairs.filter(p => p.open != p.close)
-    if line >= lines.size || pairs.isEmpty then
-      None
-    else
-      Seq(col - 1, col)
-        .iterator
-        .filter(c => c >= 0 && c < lines(line).length && pairsAt(line, c))
-        .flatMap { c =>
-          val ch = lines(line).charAt(c)
-          pairs
-            .find(_.open == ch)
-            .map(p => scanBracket(line, c, p.open, p.close, forward = true))
-            .orElse(
-              pairs.find(_.close == ch).map(p => scanBracket(line, c, p.close, p.open, false))
-            )
-            .flatten
-            .map(other => ((line, c), other))
-        }
-        .nextOption()
-
-  private def scanBracket(
-      line: Int,
-      col: Int,
-      self: Char,
-      partner: Char,
-      forward: Boolean
-  ): Option[(Int, Int)] =
-    var l     = line
-    var c     = col
-    var depth = 0
-    var steps = 0
-    var found = Option.empty[(Int, Int)]
-    while found.isEmpty && steps < maxBracketScan && l >= 0 && l < lines.size do
-      if forward then
-        c += 1
-        while l < lines.size && c >= lines(l).length do
-          l += 1
-          c = 0
-      else
-        c -= 1
-        while l >= 0 && c < 0 do
-          l -= 1
-          if l >= 0 then
-            c = lines(l).length - 1
-      if l >= 0 && l < lines.size then
-        val ch = lines(l).charAt(c)
-        if (
-            ch == self || ch == partner
-          ) && pairsAt(l, c)
-        then
-          if ch == self then
-            depth += 1
-          else if depth == 0 then
-            found = Some((l, c))
-          else
-            depth -= 1
-      steps += 1
-    found
-
-  end scanBracket
 
   /**
     * Replace `[start, end)` with `s` through the browser's editing command, so the change lands in
@@ -1179,18 +1099,10 @@ class CodeEditor(
     else
       e.key match
         case "ArrowDown" =>
-          setActive(
-            (
-              activeItem + 1
-            ) % shownItems.size
-          )
+          setActive((activeItem + 1) % shownItems.size)
           true
         case "ArrowUp" =>
-          setActive(
-            (
-              activeItem - 1 + shownItems.size
-            ) % shownItems.size
-          )
+          setActive((activeItem - 1 + shownItems.size) % shownItems.size)
           true
         case "Enter" | "Tab" =>
           accept(activeItem)
@@ -1242,9 +1154,7 @@ class CodeEditor(
       val caret  = input.selectionStart
       val inWord =
         input.selectionEnd == caret && caret >= completionStart && caret <= v.length &&
-          (
-            completionStart until caret
-          ).forall(i => isWordChar(v.charAt(i)))
+          (completionStart until caret).forall(i => isWordChar(v.charAt(i)))
       if inWord then
         refilter()
       else
@@ -1385,10 +1295,7 @@ class CodeEditor(
   private def docsOpen: Boolean = docCard != null && docCard.hasAttribute("data-state")
 
   private def onPointerMove(e: dom.MouseEvent): Unit =
-    if (
-        support ne LanguageSupport.empty
-      ) && e.buttons == 0
-    then
+    if (support ne LanguageSupport.empty) && e.buttons == 0 then
       val x = e.clientX
       val y = e.clientY
       dom.window.clearTimeout(hoverTimer)
@@ -1547,10 +1454,7 @@ class CodeEditor(
       var lo = 0
       var hi = lineEls.size - 1
       while lo < hi do
-        val mid =
-          (
-            lo + hi
-          ) / 2
+        val mid = (lo + hi) / 2
         if lineEls(mid).getBoundingClientRect().bottom <= y then
           lo = mid + 1
         else
@@ -1565,10 +1469,7 @@ class CodeEditor(
         var b                  = len - 1
         var found: Option[Int] = None
         while found.isEmpty && a <= b do
-          val m =
-            (
-              a + b
-            ) / 2
+          val m = (a + b) / 2
           charBox(nodes, m) match
             case Some(r) if y >= r.bottom || (y >= r.top && x >= r.right) =>
               a = m + 1
@@ -1607,7 +1508,6 @@ private lazy val macPlatform: Boolean =
 private var describedIds = 0
 
 private val maxCompletionItems = 100
-private val maxBracketScan     = 10000
 private val hoverDelayMillis   = 300
 private val hideDelayMillis    = 200
 
