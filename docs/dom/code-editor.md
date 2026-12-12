@@ -1,0 +1,105 @@
+---
+description: CodeEditor for Scala.js — a lightweight code editor with syntax colors, line numbers, gutter markers, key bindings, and auto height, with syntax rules in pure Scala.
+---
+
+# Code Editor
+
+`CodeEditor` edits code in the browser: syntax colors, line numbers, markers in the gutter, key
+bindings, and the editing helpers people expect from a code editor. It is a uni-ui component with
+no JavaScript dependency, sized for query editors and notebook cells.
+
+```scala
+import wvlet.uni.dom.all.*
+import wvlet.uni.dom.all.given
+import wvlet.uni.rx.Rx
+import wvlet.uni.text.syntax.Language
+import wvlet.uni.ui.*
+import scala.language.implicitConversions
+
+val query = Rx.variable("select * from orders")
+val runs  = Rx.variable(0)
+
+CodeEditor(query)
+  .withLanguage(Language.sql)
+  .withLineNumbers()
+  .withKeyBinding("Mod-Enter", () => runs.update(_ + 1))
+```
+
+A SQL editor with markers and a key binding. The Code tab shows its source:
+
+<UiGallery story="code-editor/sql" embed height="320px" />
+
+## Options
+
+| Method | What it does |
+|--------|--------------|
+| `.withLanguage(language)` | Colors the text; takes a `Language` or an `Rx[Language]` to switch at run time |
+| `.withLineNumbers()` | Shows line numbers in the gutter |
+| `.withMarkers(rx)` | Shows a `LineMarker(line, kind, message, clickable)` per line. Markers move with their line while people edit; `.onMarkerClick(i => ...)` gets the index of a clicked marker |
+| `.withKeyBinding(keys, action)` | Runs `action` on a key such as `Mod-Enter` (⌘ on macOS, Ctrl elsewhere), `Ctrl-Enter`, or the chord `Ctrl-J Ctrl-R` |
+| `.withAutoHeight(min, max)` | Sizes the editor to its text, for notebook cells; otherwise it fills its container |
+| `.withWordWrap()` | Wraps long lines instead of scrolling sideways |
+| `.withReadOnly(rx)` | Text can be selected and copied, not edited; key bindings still run |
+| `.withIndentUnit(s)`, `.withLabel(s)`, `.withPlaceholder(s)`, `.onFocus(f)`, `.onChange(handler)` | As in `Textarea` |
+
+On a mounted editor, `cursor` gives the 1-origin `TextPosition(line, column)`, `selectedText` the
+selection, and `focus()` and `revealLine(n)` move to it.
+
+## Editing helpers
+
+- Typing `(`, `[`, `{`, or a quote inserts its closing pair; typing the closing character steps over it, and Backspace removes an empty pair.
+- Enter keeps the line's indent, and indents one more level after an opening bracket.
+- Tab indents the selected lines and Shift-Tab outdents them. Press Esc and then Tab to move focus out of the editor.
+- Mod-/ comments the selected lines out, or back in.
+
+Undo takes these edits back one at a time, like typed text.
+
+## Languages
+
+`Language.sql` and `Language.json` are built in, and `Language.plainText` colors nothing. A
+language is a set of regular-expression rules per state, in the style of Monarch and TextMate
+grammars:
+
+```scala
+import wvlet.uni.text.syntax.*
+
+val ini = Language("ini")
+  .withTokenizer(
+    RuleTokenizer(
+      SyntaxState(
+        "root",
+        Seq(
+          SyntaxRule(";.*", TokenKind.Comment),
+          SyntaxRule("\\[[^\\]]*\\]", TokenKind.Tag),
+          SyntaxRule.groups("([A-Za-z_]+)(\\s*)(=)", TokenKind.Property, TokenKind.Text, TokenKind.Operator)
+        )
+      )
+    )
+  )
+  .withLineComment(";")
+```
+
+- `SyntaxRule(pattern, kind)` colors a match; `.push(state)`, `.pop`, and `.switchTo(state)` move between states, for block comments and strings that span lines.
+- `SyntaxRule.classify(pattern)(f)` picks the kind from the matched text, to tell keywords from identifiers.
+- `SyntaxRule.groups(pattern, kinds*)` colors each capturing group with its own kind.
+- For a language that rules can't express, implement `Tokenizer.tokenizeLine(line, state)` yourself.
+
+The editor re-tokenizes only the lines an edit changes, and the lines after them until the state
+settles.
+
+`TokenKind` values map to the `--uni-code-*` color variables, so one theme fits every language;
+see [Theming](./theming). The same rules render static HTML, for docs pages or chat messages:
+
+```scala
+SyntaxHighlighter.toHtml("select 1", Language.sql)
+// <span class="uni-code-keyword">select</span> <span class="uni-code-number">1</span>
+```
+
+Language files are shared code, so they also run on the JVM and Scala Native.
+
+## How it works
+
+The text is a plain `<textarea>` with transparent text, over a layer that draws the colored lines.
+The browser keeps typing, IME input, selection, the clipboard, and screen-reader support, and the
+editor draws the colors, the gutter, and the marker messages. That is why `CodeEditor` stays small,
+and also why it fits documents of up to a few thousand lines rather than very large files.

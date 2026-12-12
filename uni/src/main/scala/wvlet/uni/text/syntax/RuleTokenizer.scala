@@ -1,0 +1,182 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package wvlet.uni.text.syntax
+
+import java.util.regex.Matcher
+import java.util.regex.Pattern
+import scala.collection.mutable.ArrayBuffer
+
+/**
+  * What a matched rule does to the state stack
+  */
+enum StateChange:
+  case Stay
+  case Push(state: String)
+  case Pop
+  case Switch(state: String)
+
+/**
+  * A regular expression that colors the text it matches at the current position. `classify` maps
+  * the matched text to a kind, so one rule can tell keywords from identifiers.
+  */
+case class SyntaxRule(
+    pattern: String,
+    classify: String => TokenKind,
+    change: StateChange,
+    groupKinds: Seq[TokenKind] = Seq.empty
+):
+  private[syntax] val compiled: Pattern = Pattern.compile(pattern)
+
+  /** Enter `state` after the match; [[pop]] returns to the current state */
+  def push(state: String): SyntaxRule = copy(change = StateChange.Push(state))
+
+  /** Return to the state that pushed the current one */
+  def pop: SyntaxRule = copy(change = StateChange.Pop)
+
+  /** Replace the current state with `state` */
+  def switchTo(state: String): SyntaxRule = copy(change = StateChange.Switch(state))
+
+object SyntaxRule:
+
+  /**
+    * A rule that colors each capturing group with its own kind, such as a JSON key and its colon:
+    * `SyntaxRule.groups("("[^"]*")(\s*)(:)", TokenKind.Property, TokenKind.Text,
+    * TokenKind.Punctuation)`. Text outside the groups gets the state's default kind.
+    */
+  def groups(pattern: String, kinds: TokenKind*): SyntaxRule = SyntaxRule(
+    pattern,
+    _ => TokenKind.Text,
+    StateChange.Stay,
+    kinds
+  )
+
+  def apply(pattern: String, kind: TokenKind): SyntaxRule = SyntaxRule(
+    pattern,
+    _ => kind,
+    StateChange.Stay
+  )
+
+  /**
+    * A rule whose kind depends on the matched text, such as keywords among identifiers:
+    *
+    * {{{
+    *   SyntaxRule.classify("[A-Za-z_]\\w*") { w =>
+    *     if keywords(w.toLowerCase) then TokenKind.Keyword else TokenKind.Identifier
+    *   }
+    * }}}
+    */
+  def classify(pattern: String)(f: String => TokenKind): SyntaxRule = SyntaxRule(
+    pattern,
+    f,
+    StateChange.Stay
+  )
+
+end SyntaxRule
+
+/**
+  * A named tokenizer state: its rules, tried in order at each position, and the kind of text no
+  * rule matches (such as `TokenKind.String` inside a string)
+  */
+case class SyntaxState(name: String, rules: Seq[SyntaxRule], default: TokenKind = TokenKind.Text)
+
+/**
+  * A [[Tokenizer]] defined by regular-expression rules per state, in the style of Monarch and
+  * TextMate grammars. Tokenizing starts in the `root` state.
+  *
+  * {{{
+  *   RuleTokenizer(
+  *     SyntaxState("root", Seq(
+  *       SyntaxRule("#.*", TokenKind.Comment),
+  *       SyntaxRule("\"", TokenKind.String).push("string"),
+  *       SyntaxRule("[0-9]+", TokenKind.Number)
+  *     )),
+  *     SyntaxState("string", Seq(SyntaxRule("\"", TokenKind.String).pop), TokenKind.String)
+  *   )
+  * }}}
+  *
+  * Patterns are Java regular expressions. To work on Scala.js and Scala Native too, avoid
+  * look-around, back-references, and possessive quantifiers; use [[SyntaxRule.groups]] to color a
+  * match's parts differently.
+  */
+class RuleTokenizer(states: SyntaxState*) extends Tokenizer:
+  private val byName: Map[String, SyntaxState] = states.map(s => s.name -> s).toMap
+  require(byName.contains(LineState.root), "A RuleTokenizer needs a 'root' state")
+
+  override def tokenizeLine(line: String, state: LineState): LineTokens =
+    val tokens   = ArrayBuffer.empty[Token]
+    var current  = state
+    var pos      = 0
+    var emptyRun = 0
+    // One matcher per rule and line, created on first use
+    val matchers = scala.collection.mutable.HashMap.empty[SyntaxRule, Matcher]
+
+    def add(start: Int, end: Int, kind: TokenKind): Unit =
+      if end > start then
+        tokens.lastOption match
+          case Some(last) if last.kind == kind && last.end == start =>
+            tokens(tokens.length - 1) = last.copy(end = end)
+          case _ =>
+            tokens += Token(start, end, kind)
+
+    while pos < line.length do
+      val st      = byName.getOrElse(current.top, byName(LineState.root))
+      var matched = false
+      val it      = st.rules.iterator
+      while !matched && it.hasNext do
+        val rule = it.next()
+        val m    = matchers.getOrElseUpdate(rule, rule.compiled.matcher(line))
+        m.region(pos, line.length)
+        // An empty match must change the state, and only a few times in a row, or it would loop
+        if m.lookingAt() && (m.end() > pos || (rule.change != StateChange.Stay && emptyRun < 8))
+        then
+          matched = true
+          val end = m.end()
+          if rule.groupKinds.isEmpty then
+            add(pos, end, rule.classify(line.substring(pos, end)))
+          else
+            var at = pos
+            for i <- 1 to math.min(m.groupCount(), rule.groupKinds.size) do
+              if m.start(i) >= at then
+                add(at, m.start(i), st.default)
+                add(m.start(i), m.end(i), rule.groupKinds(i - 1))
+                at = m.end(i)
+            add(at, end, st.default)
+          emptyRun =
+            if end == pos then
+              emptyRun + 1
+            else
+              0
+          pos = end
+          current =
+            rule.change match
+              case StateChange.Stay =>
+                current
+              case StateChange.Push(s) =>
+                current.push(s)
+              case StateChange.Pop =>
+                current.pop
+              case StateChange.Switch(s) =>
+                LineState(s :: current.stack.drop(1))
+        end if
+      end while
+      if !matched then
+        add(pos, pos + 1, st.default)
+        pos += 1
+        emptyRun = 0
+    end while
+    LineTokens(tokens.toIndexedSeq, current)
+
+  end tokenizeLine
+
+end RuleTokenizer
