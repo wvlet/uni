@@ -433,7 +433,7 @@ object ControlStories:
       ),
       choice.map { name =>
         div(
-          style := "height: 260px;",
+          style := "height: 210px;",
           CodeEditor(texts(name))
             .withLanguage(samples.toMap.apply(name)._1)
             .withLabel(s"${name} source")
