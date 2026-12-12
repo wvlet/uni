@@ -200,8 +200,9 @@ class CodeEditorTest extends DomTestSupport:
       markerRows shouldBe Seq(2, 3)
       val mk = m.get(".uni-code-marker--error")
       fireEvent.mouseOver(mk)
-      m.get(".uni-code-hover").getAttribute("data-state") shouldBe "open"
-      m.get(".uni-code-hover").textContent shouldBe "bad b"
+      val card = dom.document.body.querySelector(":scope > .uni-code-hover")
+      card.getAttribute("data-state") shouldBe "open"
+      card.textContent shouldBe "bad b"
       fireEvent.click(mk)
       fireEvent.click(m.get(".uni-code-marker--success"))
       clicked shouldBe Seq(0)

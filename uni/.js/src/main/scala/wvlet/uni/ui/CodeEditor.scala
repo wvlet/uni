@@ -186,6 +186,9 @@ class CodeEditor(
     subscriptions = Nil
     cleanups.foreach(_())
     cleanups.clear()
+    if hoverCard != null && hoverCard.parentNode != null then
+      hoverCard.parentNode.removeChild(hoverCard)
+    hoverCard = null
     root = null
     input = null
 
@@ -225,6 +228,8 @@ class CodeEditor(
         overlay = el.querySelector(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
         gutter = el.querySelector(".uni-code-gutter").asInstanceOf[dom.HTMLElement]
         hoverCard = el.querySelector(".uni-code-hover").asInstanceOf[dom.HTMLElement]
+        // At the end of <body>, like other uni-ui overlays, so no ancestor's overflow clips it
+        el.ownerDocument.body.appendChild(hoverCard)
         setup()
       case _ =>
         ()
