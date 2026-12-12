@@ -20,7 +20,19 @@ import wvlet.uni.dom.Keyboard
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
-import wvlet.uni.text.syntax.{Language, LineState, SyntaxHighlighter, Token, TokenKind}
+import wvlet.uni.text.markdown.Markdown
+import wvlet.uni.ui.base.{Anchored, Rect, Side}
+import wvlet.uni.text.syntax.{
+  CompletionItem,
+  HoverInfo,
+  Language,
+  LanguageSupport,
+  LineState,
+  SyntaxHighlighter,
+  TextRange,
+  Token,
+  TokenKind
+}
 
 import scala.collection.mutable.ArrayBuffer
 import scala.language.implicitConversions
@@ -63,6 +75,10 @@ case class TextPosition(line: Int, column: Int)
   *
   * The text is a plain `<textarea>`, so typing, IME input, selection, undo, and screen readers work
   * as in any text field; the colors are drawn on a layer behind it.
+  *
+  * Completion and hover come from the language's [[wvlet.uni.text.syntax.LanguageSupport]]: the
+  * completion list opens on its trigger characters, Ctrl-Space, or Alt-Esc, and a hover card shows
+  * Markdown docs for the text under the pointer.
   */
 class CodeEditor(
     text: RxVar[String],
@@ -169,6 +185,8 @@ class CodeEditor(
   private val markerEls                       = ArrayBuffer.empty[dom.Element]
   private var gutter: dom.HTMLElement         = null
   private var hoverCard: dom.HTMLElement      = null
+  private var completionEl: dom.HTMLElement   = null
+  private var docCard: dom.HTMLElement        = null
   private val lines                           = ArrayBuffer.empty[String]
   private val lineTokens                      = ArrayBuffer.empty[IndexedSeq[Token]]
   private val startStates                     = ArrayBuffer(LineState.initial)
@@ -182,9 +200,25 @@ class CodeEditor(
   // The text the current markers were set for; markers set for the new text need no shift
   private var markersText: String = null
   private val describedId         = nextDescribedId()
-  private var subscriptions       = List.empty[Cancelable]
-  private val cleanups            = ArrayBuffer.empty[() => Unit]
-  private lazy val keys           = KeyMatcher(keyBindings, macPlatform)
+  private val completionId        = s"${describedId}-completion"
+  // The completion session: open from `completionStart` (the word start) until it closes
+  private var completionOpen                       = false
+  private var completionStart                      = 0
+  private var completionItems: Seq[CompletionItem] = Seq.empty
+  private var shownItems: Seq[CompletionItem]      = Seq.empty
+  private var activeItem                           = 0
+  private var completionRequest: Cancelable        = Cancelable.empty
+  private var inserting                            = false
+  // Hover: the pending timer, the request, and the range the open card describes
+  private var hoverTimer: Int                = -1
+  private var hideTimer: Int                 = -1
+  private var hoverRequest: Cancelable       = Cancelable.empty
+  private var hoverRange: Option[TextRange]  = None
+  private var shownWord: String              = null
+  private var completionAnchor: Option[Rect] = None
+  private var subscriptions                  = List.empty[Cancelable]
+  private val cleanups                       = ArrayBuffer.empty[() => Unit]
+  private lazy val keys                      = KeyMatcher(keyBindings, macPlatform)
 
   override def beforeRender: Unit = field.mount()
 
@@ -194,9 +228,15 @@ class CodeEditor(
     subscriptions = Nil
     cleanups.foreach(_())
     cleanups.clear()
-    if hoverCard != null && hoverCard.parentNode != null then
-      hoverCard.parentNode.removeChild(hoverCard)
+    closeCompletion()
+    hideDocs()
+    Seq(hoverCard, completionEl, docCard).foreach(el =>
+      if el != null && el.parentNode != null then
+        el.parentNode.removeChild(el)
+    )
     hoverCard = null
+    completionEl = null
+    docCard = null
     root = null
     input = null
 
@@ -227,8 +267,10 @@ class CodeEditor(
       )
     ),
     // The marker message of the cursor line, read by screen readers with the text field
-    span(cls -> "uni-code-sr", id      -> describedId),
-    div(cls  -> "uni-code-hover", role -> "tooltip")
+    span(cls -> "uni-code-sr", id           -> describedId),
+    div(cls  -> "uni-code-hover", role      -> "tooltip"),
+    div(cls  -> "uni-code-completion", id   -> completionId, role -> "listbox"),
+    div(cls  -> "uni-code-hover-card", role -> "tooltip")
   )
 
   override def onMount(node: Any): Unit =
@@ -239,8 +281,10 @@ class CodeEditor(
         overlay = el.querySelector(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
         gutter = el.querySelector(".uni-code-gutter").asInstanceOf[dom.HTMLElement]
         hoverCard = el.querySelector(".uni-code-hover").asInstanceOf[dom.HTMLElement]
-        // At the end of <body>, like other uni-ui overlays, so no ancestor's overflow clips it
-        el.ownerDocument.body.appendChild(hoverCard)
+        completionEl = el.querySelector(".uni-code-completion").asInstanceOf[dom.HTMLElement]
+        docCard = el.querySelector(".uni-code-hover-card").asInstanceOf[dom.HTMLElement]
+        // At the end of <body>, like other uni-ui overlays, so no ancestor's overflow clips them
+        Seq(hoverCard, completionEl, docCard).foreach(el.ownerDocument.body.appendChild(_))
         setup()
       case _ =>
         ()
@@ -302,6 +346,13 @@ class CodeEditor(
     subscriptions = List(
       language.run { l =>
         currentLanguage = l
+        closeCompletion()
+        hideDocs()
+        if input != null then
+          if l.support ne LanguageSupport.empty then
+            input.setAttribute("aria-autocomplete", "list")
+          else
+            input.removeAttribute("aria-autocomplete")
         retokenizeAll()
       },
       text.run(t =>
@@ -311,13 +362,41 @@ class CodeEditor(
       markers.run(setMarkers)
     )
     // Runs after GatedText's listener, which may have put a refused edit back
-    listen(input, "input")(_ => sync(input.value))
-    listen(input, "scroll")(_ => syncScroll())
+    listen(input, "input") { e =>
+      sync(input.value)
+      onInputForCompletion(e)
+    }
+    listen(input, "scroll")(_ => onScroll())
+    // The list and the card are fixed to the viewport, so a page or ancestor scroll moves them too
+    val onPageMove: js.Function1[dom.Event, Unit] = _ => onScroll()
+    dom.window.addEventListener("scroll", onPageMove, true)
+    dom.window.addEventListener("resize", onPageMove)
+    cleanups += { () =>
+      dom.window.removeEventListener("scroll", onPageMove, true)
+      dom.window.removeEventListener("resize", onPageMove)
+    }
     listen(input, "keydown")(e => onKeyDown(e.asInstanceOf[dom.KeyboardEvent]))
     listen(input, "focus")(_ => focusHandler.foreach(_()))
-    listen(input, "keyup")(_ => describeCursorLine())
-    listen(input, "click")(_ => describeCursorLine())
-    listen(input, "blur")(_ => hideHover())
+    listen(input, "keyup") { _ =>
+      describeCursorLine()
+      followCaret()
+    }
+    listen(input, "click") { _ =>
+      describeCursorLine()
+      followCaret()
+    }
+    listen(input, "blur") { _ =>
+      hideHover()
+      closeCompletion()
+    }
+    listen(input, "mousemove")(e => onPointerMove(e.asInstanceOf[dom.MouseEvent]))
+    listen(input, "mouseleave")(_ => scheduleHideDocs())
+    listen(input, "mousedown")(_ => hideDocs())
+    // Keep focus in the text while the pointer picks an item
+    listen(completionEl, "mousedown")(_.preventDefault())
+    listen(completionEl, "click")(onCompletionClick)
+    listen(docCard, "mouseenter")(_ => clearHideTimer())
+    listen(docCard, "mouseleave")(_ => scheduleHideDocs())
     // Keep focus in the text, so key bindings still work after a marker click
     listen(gutter, "mousedown")(_.preventDefault())
     listen(gutter, "click")(onGutterClick)
@@ -451,7 +530,7 @@ class CodeEditor(
   private def newGutterRow(): dom.HTMLElement =
     val doc = dom.document
     val row = doc.createElement("div").asInstanceOf[dom.HTMLElement]
-    row.className = "uni-code-gutter-row"
+    row.setAttribute("class", "uni-code-gutter-row")
     if showMarkerColumn then
       row.appendChild(newMarkerSlot())
     if lineNumbers then
@@ -580,12 +659,22 @@ class CodeEditor(
   private def onKeyDown(e: dom.KeyboardEvent): Unit =
     if Keyboard.isComposing(e) then
       return
+    val docsWereOpen = docsOpen
+    hideDocs()
+    val plainEsc = e.key == "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+    if completionKey(e) || (docsWereOpen && plainEsc) then
+      // Consumed, so an Esc that closes the list doesn't arm Esc-then-Tab
+      e.preventDefault()
+      escaped = false
+      return
     val press = KeyPress(e.key, e.code, e.metaKey, e.ctrlKey, e.shiftKey, e.altKey)
     keys.press(press) match
       case Some(Right(action)) =>
         e.preventDefault()
         escaped = false
         action()
+        // An action may have changed the text
+        followCaret()
       case Some(Left(_)) =>
         e.preventDefault()
       case None =>
@@ -594,6 +683,12 @@ class CodeEditor(
         hideHover()
         if markerKey(e) || (!readOnly && edit(e, wasEscaped)) then
           e.preventDefault()
+        else if !readOnly && (support ne LanguageSupport.empty) && completionShortcut(e) then
+          e.preventDefault()
+          escaped = false
+          requestCompletion()
+
+  end onKeyDown
 
   /**
     * F8 and Shift-F8 move to the next and previous marker and show its message; Alt-Enter activates
@@ -856,6 +951,417 @@ class CodeEditor(
         caretEnd
     input.setSelectionRange(caret, ce)
 
+  // ---- Completion ----
+
+  private def onScroll(): Unit =
+    syncScroll()
+    hideDocs()
+    if completionVisible then
+      // The word moved, so measure it again
+      completionAnchor = caretBox(completionStart)
+      placeCompletion()
+
+  private def support: LanguageSupport = currentLanguage.support
+
+  private def completionVisible: Boolean = completionOpen && shownItems.nonEmpty
+
+  // Ctrl-Space (a literal Ctrl, also on macOS), or Alt-Esc, since macOS takes Ctrl-Space for
+  // switching input sources by default
+  private def completionShortcut(e: dom.KeyboardEvent): Boolean =
+    val ctrlSpace =
+      e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key == " " || e.code == "Space")
+    val altEsc = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key == "Escape"
+    ctrlSpace || altEsc
+
+  /** The keys an open list takes; true when the key was handled */
+  private def completionKey(e: dom.KeyboardEvent): Boolean =
+    if !completionVisible || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey then
+      false
+    else
+      e.key match
+        case "ArrowDown" =>
+          setActive((activeItem + 1) % shownItems.size)
+          true
+        case "ArrowUp" =>
+          setActive((activeItem - 1 + shownItems.size) % shownItems.size)
+          true
+        case "Enter" | "Tab" =>
+          accept(activeItem)
+          true
+        case "Escape" =>
+          closeCompletion()
+          true
+        case _ =>
+          false
+
+  /** Ask the language for items at the caret, and open the list on its answer */
+  private def requestCompletion(): Unit =
+    if input != null then
+      val v     = input.value
+      val caret = input.selectionStart
+      closeCompletion()
+      completionOpen = true
+      completionStart = wordStart(v, caret)
+      // Closing cancelled the previous request, so a slow answer can't replace this list
+      completionRequest = support
+        .complete(v, caret)
+        .run { items =>
+          if completionOpen then
+            completionItems = items
+            shownWord = null
+            // The text may have changed while the answer was pending
+            followCaret()
+        }
+
+  private def onInputForCompletion(e: dom.Event): Unit =
+    if !inserting && input != null && !readOnly then
+      val ev      = e.asInstanceOf[js.Dynamic]
+      val typed   = ev.inputType.asInstanceOf[js.UndefOr[String]].toOption.contains("insertText")
+      val data    = ev.data.asInstanceOf[js.UndefOr[String | Null]].toOption.orNull
+      val caret   = input.selectionStart
+      val trigger =
+        typed && data != null && data.length == 1 && caret > 0 &&
+          input.value.charAt(caret - 1) == data.charAt(0) &&
+          support.triggerCharacters.contains(data.charAt(0))
+      if trigger then
+        requestCompletion()
+      else
+        followCaret()
+
+  /** Narrow the list to the word the caret is in, or close it once the caret leaves that word */
+  private def followCaret(): Unit =
+    if completionOpen && input != null then
+      val v      = input.value
+      val caret  = input.selectionStart
+      val inWord =
+        input.selectionEnd == caret && caret >= completionStart && caret <= v.length &&
+          (completionStart until caret).forall(i => isWordChar(v.charAt(i)))
+      if inWord then
+        refilter()
+      else
+        closeCompletion()
+
+  private def refilter(): Unit =
+    val word = input.value.substring(completionStart, input.selectionStart)
+    if word != shownWord then
+      shownWord = word
+      shownItems = CompletionItem.filter(completionItems, word).take(maxCompletionItems)
+      activeItem = 0
+      renderCompletion()
+
+  private def renderCompletion(): Unit =
+    if completionEl != null then
+      completionEl.innerHTML = ""
+      if shownItems.isEmpty then
+        // Hidden, not closed: Backspace can bring matches back
+        completionEl.removeAttribute("data-state")
+        input.removeAttribute("aria-activedescendant")
+        input.removeAttribute("aria-controls")
+      else
+        val doc = dom.document
+        shownItems
+          .zipWithIndex
+          .foreach { (item, i) =>
+            val row = doc.createElement("div")
+            row.setAttribute("class", "uni-code-completion-item")
+            row.id = s"${completionId}-${i}"
+            row.setAttribute("role", "option")
+            row.setAttribute("data-index", i.toString)
+            val kind = doc.createElement("span")
+            kind.setAttribute(
+              "class",
+              s"uni-code-completion-kind uni-code-completion-kind--${item.kind.cssName}"
+            )
+            kind.setAttribute("title", item.kind.toString)
+            kind.textContent = item.kind.tag
+            row.appendChild(kind)
+            val name = doc.createElement("span")
+            name.setAttribute("class", "uni-code-completion-label")
+            name.textContent = item.label
+            row.appendChild(name)
+            if item.detail.nonEmpty then
+              val detail = doc.createElement("span")
+              detail.setAttribute("class", "uni-code-completion-detail")
+              detail.textContent = item.detail
+              row.appendChild(detail)
+            completionEl.appendChild(row)
+          }
+        val wasOpen = completionEl.hasAttribute("data-state")
+        completionEl.setAttribute("data-state", "open")
+        input.setAttribute("aria-controls", completionId)
+        setActive(activeItem)
+        if !wasOpen then
+          completionAnchor = caretBox(completionStart)
+        placeCompletion()
+      end if
+
+  private def setActive(i: Int): Unit =
+    val rows = completionEl.children
+    if activeItem < rows.length then
+      rows(activeItem).removeAttribute("data-active")
+      rows(activeItem).setAttribute("aria-selected", "false")
+    activeItem = i
+    if i < rows.length then
+      val row = rows(i).asInstanceOf[dom.HTMLElement]
+      row.setAttribute("data-active", "true")
+      row.setAttribute("aria-selected", "true")
+      input.setAttribute("aria-activedescendant", row.id)
+      if row.offsetTop < completionEl.scrollTop then
+        completionEl.scrollTop = row.offsetTop
+      else if row.offsetTop + row.offsetHeight > completionEl.scrollTop + completionEl.clientHeight
+      then
+        completionEl.scrollTop = row.offsetTop + row.offsetHeight - completionEl.clientHeight
+
+  /** Put the list under the word start, or above it when there is no room below */
+  private def placeCompletion(): Unit =
+    if completionVisible then
+      completionAnchor match
+        case Some(b) =>
+          val view = input.getBoundingClientRect()
+          if b.bottom <= view.top || b.y >= view.bottom then
+            // The word scrolled out of the text area
+            closeCompletion()
+          else
+            val p = Anchored.place(
+              b,
+              completionEl.offsetWidth,
+              completionEl.offsetHeight,
+              Rect.viewport,
+              Side.Bottom,
+              offset = 2
+            )
+            completionEl.style.left = s"${p.x}px"
+            completionEl.style.top = s"${p.y}px"
+        case None =>
+          closeCompletion()
+
+  private def accept(i: Int): Unit = shownItems
+    .lift(i)
+    .foreach { item =>
+      val caret          = input.selectionStart
+      val start          = completionStart
+      val (insert, back) = CompletionItem.expandSnippet(item.textToInsert)
+      closeCompletion()
+      inserting = true
+      try replace(start, caret, insert, start + back)
+      finally inserting = false
+    }
+
+  private def onCompletionClick(e: dom.Event): Unit =
+    e.target match
+      case el: dom.Element =>
+        val row = el.closest(".uni-code-completion-item")
+        if row != null then
+          row.getAttribute("data-index").toIntOption.foreach(accept)
+      case _ =>
+        ()
+
+  private def closeCompletion(): Unit =
+    completionOpen = false
+    completionRequest.cancel
+    completionRequest = Cancelable.empty
+    completionItems = Seq.empty
+    shownItems = Seq.empty
+    shownWord = null
+    completionAnchor = None
+    if completionEl != null then
+      completionEl.removeAttribute("data-state")
+      completionEl.innerHTML = ""
+    if input != null then
+      input.removeAttribute("aria-activedescendant")
+      input.removeAttribute("aria-controls")
+
+  // ---- Hover ----
+
+  private def docsOpen: Boolean = docCard != null && docCard.hasAttribute("data-state")
+
+  private def onPointerMove(e: dom.MouseEvent): Unit =
+    if (support ne LanguageSupport.empty) && e.buttons == 0 then
+      val x = e.clientX
+      val y = e.clientY
+      dom.window.clearTimeout(hoverTimer)
+      val inRange = hoverRange.exists(r =>
+        offsetAtPoint(x, y).exists(o => o >= r.start && o < r.end)
+      )
+      if inRange then
+        clearHideTimer()
+      else
+        // The answer for the old position no longer applies
+        hoverRequest.cancel
+        hoverRequest = Cancelable.empty
+        if docsOpen && hideTimer < 0 then
+          // A delay, so the pointer can move onto the card
+          scheduleHideDocs()
+        hoverTimer = dom.window.setTimeout(() => hoverAt(x, y), hoverDelayMillis)
+
+  private def hoverAt(x: Double, y: Double): Unit =
+    if input != null then
+      offsetAtPoint(x, y) match
+        case None =>
+          closeDocCard()
+        case Some(offset) =>
+          hoverRequest.cancel
+          val v = input.value
+          hoverRequest = support
+            .hover(v, offset)
+            .run {
+              case Some(info) if input != null && input.value == v =>
+                showDocs(info, offset)
+              case _ =>
+                closeDocCard()
+            }
+
+  private def showDocs(info: HoverInfo, offset: Int): Unit =
+    val range = info.range.getOrElse(TextRange(offset, offset + 1))
+    caretBox(range.start).foreach { b =>
+      clearHideTimer()
+      hoverRange = Some(range)
+      docCard.innerHTML = Markdown.toHtml(info.markdown)
+      docCard.scrollTop = 0
+      docCard.setAttribute("data-state", "open")
+      val p = Anchored.place(
+        b,
+        docCard.offsetWidth,
+        docCard.offsetHeight,
+        Rect.viewport,
+        Side.Top,
+        offset = 4
+      )
+      docCard.style.left = s"${p.x}px"
+      docCard.style.top = s"${p.y}px"
+    }
+
+  private def scheduleHideDocs(): Unit =
+    dom.window.clearTimeout(hoverTimer)
+    clearHideTimer()
+    hideTimer = dom
+      .window
+      .setTimeout(
+        () =>
+          hideTimer = -1
+          closeDocCard()
+        ,
+        hideDelayMillis
+      )
+
+  private def clearHideTimer(): Unit =
+    if hideTimer >= 0 then
+      dom.window.clearTimeout(hideTimer)
+      hideTimer = -1
+
+  private def closeDocCard(): Unit =
+    hoverRequest.cancel
+    hoverRequest = Cancelable.empty
+    hoverRange = None
+    if docCard != null then
+      docCard.removeAttribute("data-state")
+
+  /** Close the hover card and drop a pending hover */
+  private def hideDocs(): Unit =
+    dom.window.clearTimeout(hoverTimer)
+    clearHideTimer()
+    closeDocCard()
+
+  // ---- Pointer and caret geometry, measured on the overlay lines ----
+
+  /** The text nodes of an overlay line with their start columns */
+  private def textNodes(line: dom.HTMLElement): ArrayBuffer[(dom.Node, Int)] =
+    val out                     = ArrayBuffer.empty[(dom.Node, Int)]
+    var col                     = 0
+    def walk(n: dom.Node): Unit =
+      if n.nodeType == dom.Node.TEXT_NODE then
+        out += (n -> col)
+        col += n.textContent.length
+      else
+        val cs = n.childNodes
+        var i  = 0
+        while i < cs.length do
+          walk(cs(i))
+          i += 1
+    walk(line)
+    out
+
+  /** The screen box of character `col` of an overlay line */
+  private def charBox(nodes: ArrayBuffer[(dom.Node, Int)], col: Int): Option[dom.DOMRect] =
+    var k = nodes.size - 1
+    while k > 0 && nodes(k)._2 > col do
+      k -= 1
+    if k < 0 then
+      None
+    else
+      val (node, start) = nodes(k)
+      val range         = dom.document.createRange()
+      range.setStart(node, col - start)
+      range.setEnd(node, col - start + 1)
+      val rects = range.getClientRects()
+      Some(
+        if rects.length > 0 then
+          rects(0)
+        else
+          range.getBoundingClientRect()
+      )
+
+  /**
+    * The screen box of the character at `offset`: its left edge, or the end of its line when it is
+    * a line break
+    */
+  private def caretBox(offset: Int): Option[Rect] =
+    if lineEls.isEmpty then
+      None
+    else
+      val pos = positionOf(offset)
+      val i   = math.min(pos.line - 1, lineEls.size - 1)
+      val col = pos.column - 1
+      val len = lines(i).length
+      if len == 0 then
+        val r = lineEls(i).getBoundingClientRect()
+        Some(Rect(r.left, r.top, 0, r.height))
+      else
+        val nodes = textNodes(lineEls(i))
+        if col < len then
+          charBox(nodes, col).map(r => Rect(r.left, r.top, 0, r.height))
+        else
+          charBox(nodes, len - 1).map(r => Rect(r.right, r.top, 0, r.height))
+
+  /**
+    * The text offset of the character under a screen point, or `None` past a line's end. Lines are
+    * found by binary search on their boxes, then the character by binary search on character boxes,
+    * which keep reading order with word wrap too.
+    */
+  private def offsetAtPoint(x: Double, y: Double): Option[Int] =
+    if lineEls.isEmpty then
+      None
+    else
+      var lo = 0
+      var hi = lineEls.size - 1
+      while lo < hi do
+        val mid = (lo + hi) / 2
+        if lineEls(mid).getBoundingClientRect().bottom <= y then
+          lo = mid + 1
+        else
+          hi = mid
+      val line = lineEls(lo).getBoundingClientRect()
+      val len  = lines(lo).length
+      if y < line.top || y >= line.bottom || len == 0 then
+        None
+      else
+        val nodes              = textNodes(lineEls(lo))
+        var a                  = 0
+        var b                  = len - 1
+        var found: Option[Int] = None
+        while found.isEmpty && a <= b do
+          val m = (a + b) / 2
+          charBox(nodes, m) match
+            case Some(r) if y >= r.bottom || (y >= r.top && x >= r.right) =>
+              a = m + 1
+            case Some(r) if y < r.top || x < r.left =>
+              b = m - 1
+            case Some(_) =>
+              found = Some(m)
+            case None =>
+              b = -1
+        found.map(offsetOfLine(lo) + _)
+
   // ---- Offsets ----
 
   private def offsetOfLine(i: Int): Int =
@@ -881,6 +1387,19 @@ private lazy val macPlatform: Boolean =
   platform != null && platform.toUpperCase.contains("MAC")
 
 private var describedIds = 0
+
+private val maxCompletionItems = 100
+private val hoverDelayMillis   = 300
+private val hideDelayMillis    = 200
+
+private def isWordChar(c: Char): Boolean = c.isLetterOrDigit || c == '_'
+
+/** The start of the word that ends at `caret` */
+private def wordStart(v: String, caret: Int): Int =
+  var i = caret
+  while i > 0 && isWordChar(v.charAt(i - 1)) do
+    i -= 1
+  i
 
 private def nextDescribedId(): String =
   describedIds += 1

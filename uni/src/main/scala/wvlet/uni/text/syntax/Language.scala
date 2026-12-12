@@ -20,8 +20,8 @@ package wvlet.uni.text.syntax
 case class ClosingPair(open: Char, close: Char, notIn: Set[TokenKind] = Set.empty)
 
 /**
-  * What an editor needs to know about a language: how to color it, how to comment a line out, and
-  * which characters to close in pairs.
+  * What an editor needs to know about a language: how to color it, how to comment a line out, which
+  * characters to close in pairs, and where completion and hover come from.
   *
   * {{{
   *   Language("ini")
@@ -33,7 +33,8 @@ case class Language(
     name: String,
     tokenizer: Tokenizer = Tokenizer.plain,
     lineComment: Option[String] = None,
-    closingPairs: Seq[ClosingPair] = Seq.empty
+    closingPairs: Seq[ClosingPair] = Seq.empty,
+    support: LanguageSupport = LanguageSupport.empty
 ):
   def withName(n: String): Language                   = copy(name = n)
   def withTokenizer(t: Tokenizer): Language           = copy(tokenizer = t)
@@ -41,6 +42,10 @@ case class Language(
   def noLineComment(): Language                       = copy(lineComment = None)
   def withClosingPairs(pairs: ClosingPair*): Language = copy(closingPairs = pairs)
   def noClosingPairs(): Language                      = copy(closingPairs = Seq.empty)
+
+  /** Completion and hover for editors showing this language */
+  def withSupport(s: LanguageSupport): Language = copy(support = s)
+  def noSupport(): Language                     = copy(support = LanguageSupport.empty)
 
 object Language:
   /** Brackets closed everywhere, and quotes closed outside strings and comments */
