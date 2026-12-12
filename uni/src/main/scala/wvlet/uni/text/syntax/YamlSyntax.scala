@@ -17,7 +17,8 @@ import wvlet.uni.text.syntax.TokenKind.*
 
 /**
   * YAML. A block scalar (`|` or `>`) runs while lines are indented deeper than the line that
-  * started it, so its state records that indentation, as in `block:2`.
+  * started it, so its state records that indentation, as in `block:2`. A quoted string still open
+  * at the end of a line continues on the next one.
   */
 private[syntax] object YamlSyntax:
   private val constants: Set[String] = Set("true", "false", "null", "yes", "no", "on", "off", "~")
@@ -35,8 +36,8 @@ private[syntax] object YamlSyntax:
     else
       String
 
-  private val dq    = "\"(?:[^\"\\\\]|\\\\.)*\"?"
-  private val sq    = "'(?:[^']|'')*'?"
+  private val dq    = "\"(?:[^\"\\\\]|\\\\.)*\""
+  private val sq    = "'(?:[^']|'')*'"
   private val endOf = "(\\s+|$)"
 
   private val value: Seq[SyntaxRule] = Seq(
@@ -54,6 +55,8 @@ private[syntax] object YamlSyntax:
     SyntaxRule.groups("([|>][-+0-9]*)(\\s*)(#.*)?$", Operator, Text, Comment).push("block"),
     SyntaxRule(dq, String),
     SyntaxRule(sq, String),
+    SyntaxRule("\"", String).push("dquote"),
+    SyntaxRule("'", String).push("squote"),
     SyntaxRule("[&*][^\\s,\\[\\]{}]+", Variable),
     SyntaxRule("![^\\s,\\[\\]{}]*", Tag),
     SyntaxRule("[\\[\\]{},?:]", Punctuation),
@@ -70,8 +73,24 @@ private[syntax] object YamlSyntax:
         SyntaxRule("", Text).switchTo("line")
       )
     ),
-    SyntaxState("line", value)
+    SyntaxState("line", value),
+    SyntaxState(
+      "dquote",
+      Seq(
+        SyntaxRule("\"", String).pop,
+        SyntaxRule("\\\\.", String),
+        SyntaxRule("[^\"\\\\]+", String)
+      ),
+      String
+    ),
+    SyntaxState(
+      "squote",
+      Seq(SyntaxRule("''", String), SyntaxRule("'", String).pop, SyntaxRule("[^']+", String)),
+      String
+    )
   )
+
+  private val quotes = Set("dquote", "squote")
 
   // The column of the node that owns a block: the key past `- ` indicators, or the last `-`
   private def blockIndentOf(line: String): Int =
@@ -105,15 +124,20 @@ private[syntax] object YamlSyntax:
               state
             )
           else
-            tokenize(line)
+            tokenize(line, LineState.initial)
+        case s if quotes(s) =>
+          tokenize(line, LineState(List(s, "line")))
         case _ =>
-          tokenize(line)
+          tokenize(line, LineState.initial)
 
-  private def tokenize(line: String): LineTokens =
-    val lt = rules.tokenizeLine(line, LineState.initial)
+  private def tokenize(line: String, start: LineState): LineTokens =
+    val lt  = rules.tokenizeLine(line, start)
+    val top = lt.endState.top
     lt.copy(endState =
-      if lt.endState.top == "block" then
+      if top == "block" then
         LineState.initial.push(s"block:${blockIndentOf(line)}")
+      else if quotes(top) then
+        LineState.initial.push(top)
       else
         LineState.initial
     )
