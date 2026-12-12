@@ -514,6 +514,34 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("a late answer after the app replaced the text closes the list") {
+    val answer  = Rx.variable(Seq.empty[CompletionItem])
+    val support =
+      new LanguageSupport:
+        override def complete(text: String, offset: Int) = answer
+    val text = Rx.variable("select co")
+    val m    = mount(CodeEditor(text).withLanguage(Language.sql.withSupport(support)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(9, 9)
+      typeKey(ta, " ", ctrl = true)
+      text   := ""
+      answer := sqlItems
+      listOpen shouldBe false
+    }
+  }
+
+  test("only an editor with language support offers completion") {
+    val m = mount(CodeEditor(Rx.variable("")).withLanguage(Language.sql))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.hasAttribute("aria-autocomplete") shouldBe false
+      // Ctrl-Space is left to the browser
+      fireEvent.keyDown(ta, " ", ctrlKey = true) shouldBe true
+    }
+  }
+
   test("hover maps the pointer to a text offset and shows Markdown at the range") {
     var asked   = -1
     val support = TestSupport(hoverInfo =

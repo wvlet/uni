@@ -21,6 +21,7 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.text.markdown.Markdown
+import wvlet.uni.ui.base.{Anchored, Rect, Side}
 import wvlet.uni.text.syntax.{
   CompletionItem,
   HoverInfo,
@@ -209,15 +210,15 @@ class CodeEditor(
   private var completionRequest: Cancelable        = Cancelable.empty
   private var inserting                            = false
   // Hover: the pending timer, the request, and the range the open card describes
-  private var hoverTimer: Int               = -1
-  private var hideTimer: Int                = -1
-  private var hoverRequest: Cancelable      = Cancelable.empty
-  private var hoverRange: Option[TextRange] = None
-  private var shownWord: String             = null
-  private var completionAnchor: Option[Box] = None
-  private var subscriptions                 = List.empty[Cancelable]
-  private val cleanups                      = ArrayBuffer.empty[() => Unit]
-  private lazy val keys                     = KeyMatcher(keyBindings, macPlatform)
+  private var hoverTimer: Int                = -1
+  private var hideTimer: Int                 = -1
+  private var hoverRequest: Cancelable       = Cancelable.empty
+  private var hoverRange: Option[TextRange]  = None
+  private var shownWord: String              = null
+  private var completionAnchor: Option[Rect] = None
+  private var subscriptions                  = List.empty[Cancelable]
+  private val cleanups                       = ArrayBuffer.empty[() => Unit]
+  private lazy val keys                      = KeyMatcher(keyBindings, macPlatform)
 
   override def beforeRender: Unit = field.mount()
 
@@ -260,8 +261,7 @@ class CodeEditor(
           else
             "off"
         ),
-        HtmlTags.attr("aria-describedby")  -> describedId,
-        HtmlTags.attr("aria-autocomplete") -> "list",
+        HtmlTags.attr("aria-describedby") -> describedId,
         field.modifiers,
         fieldModifiers(placeholderText, label, Rx.const(false), Rx.const(false), readOnlyState)
       )
@@ -348,6 +348,11 @@ class CodeEditor(
         currentLanguage = l
         closeCompletion()
         hideDocs()
+        if input != null then
+          if l.support ne LanguageSupport.empty then
+            input.setAttribute("aria-autocomplete", "list")
+          else
+            input.removeAttribute("aria-autocomplete")
         retokenizeAll()
       },
       text.run(t =>
@@ -361,13 +366,14 @@ class CodeEditor(
       sync(input.value)
       onInputForCompletion(e)
     }
-    listen(input, "scroll") { _ =>
-      syncScroll()
-      hideDocs()
-      if completionVisible then
-        // The word moved with the text, so measure it again
-        completionAnchor = caretBox(completionStart)
-        placeCompletion()
+    listen(input, "scroll")(_ => onScroll())
+    // The list and the card are fixed to the viewport, so a page or ancestor scroll moves them too
+    val onPageMove: js.Function1[dom.Event, Unit] = _ => onScroll()
+    dom.window.addEventListener("scroll", onPageMove, true)
+    dom.window.addEventListener("resize", onPageMove)
+    cleanups += { () =>
+      dom.window.removeEventListener("scroll", onPageMove, true)
+      dom.window.removeEventListener("resize", onPageMove)
     }
     listen(input, "keydown")(e => onKeyDown(e.asInstanceOf[dom.KeyboardEvent]))
     listen(input, "focus")(_ => focusHandler.foreach(_()))
@@ -389,7 +395,7 @@ class CodeEditor(
     // Keep focus in the text while the pointer picks an item
     listen(completionEl, "mousedown")(_.preventDefault())
     listen(completionEl, "click")(onCompletionClick)
-    listen(docCard, "mouseenter")(_ => dom.window.clearTimeout(hideTimer))
+    listen(docCard, "mouseenter")(_ => clearHideTimer())
     listen(docCard, "mouseleave")(_ => scheduleHideDocs())
     // Keep focus in the text, so key bindings still work after a marker click
     listen(gutter, "mousedown")(_.preventDefault())
@@ -667,6 +673,8 @@ class CodeEditor(
         e.preventDefault()
         escaped = false
         action()
+        // An action may have changed the text
+        followCaret()
       case Some(Left(_)) =>
         e.preventDefault()
       case None =>
@@ -675,10 +683,12 @@ class CodeEditor(
         hideHover()
         if markerKey(e) || (!readOnly && edit(e, wasEscaped)) then
           e.preventDefault()
-        else if !readOnly && completionShortcut(e) then
+        else if !readOnly && (support ne LanguageSupport.empty) && completionShortcut(e) then
           e.preventDefault()
           escaped = false
           requestCompletion()
+
+  end onKeyDown
 
   /**
     * F8 and Shift-F8 move to the next and previous marker and show its message; Alt-Enter activates
@@ -943,6 +953,14 @@ class CodeEditor(
 
   // ---- Completion ----
 
+  private def onScroll(): Unit =
+    syncScroll()
+    hideDocs()
+    if completionVisible then
+      // The word moved, so measure it again
+      completionAnchor = caretBox(completionStart)
+      placeCompletion()
+
   private def support: LanguageSupport = currentLanguage.support
 
   private def completionVisible: Boolean = completionOpen && shownItems.nonEmpty
@@ -991,7 +1009,8 @@ class CodeEditor(
           if completionOpen then
             completionItems = items
             shownWord = null
-            refilter()
+            // The text may have changed while the answer was pending
+            followCaret()
         }
 
   private def onInputForCompletion(e: dom.Event): Unit =
@@ -1099,20 +1118,20 @@ class CodeEditor(
       completionAnchor match
         case Some(b) =>
           val view = input.getBoundingClientRect()
-          if b.bottom <= view.top || b.top >= view.bottom then
+          if b.bottom <= view.top || b.y >= view.bottom then
             // The word scrolled out of the text area
             closeCompletion()
           else
-            val h = completionEl.offsetHeight
-            val w = completionEl.offsetWidth
-            val y =
-              if b.bottom + 2 + h > dom.window.innerHeight && b.top - 2 - h >= 0 then
-                b.top - 2 - h
-              else
-                b.bottom + 2
-            val x = math.max(0.0, math.min(b.left, dom.window.innerWidth - w))
-            completionEl.style.left = s"${x}px"
-            completionEl.style.top = s"${y}px"
+            val p = Anchored.place(
+              b,
+              completionEl.offsetWidth,
+              completionEl.offsetHeight,
+              Rect.viewport,
+              Side.Bottom,
+              offset = 2
+            )
+            completionEl.style.left = s"${p.x}px"
+            completionEl.style.top = s"${p.y}px"
         case None =>
           closeCompletion()
 
@@ -1165,9 +1184,12 @@ class CodeEditor(
         offsetAtPoint(x, y).exists(o => o >= r.start && o < r.end)
       )
       if inRange then
-        dom.window.clearTimeout(hideTimer)
+        clearHideTimer()
       else
-        if docsOpen then
+        // The answer for the old position no longer applies
+        hoverRequest.cancel
+        hoverRequest = Cancelable.empty
+        if docsOpen && hideTimer < 0 then
           // A delay, so the pointer can move onto the card
           scheduleHideDocs()
         hoverTimer = dom.window.setTimeout(() => hoverAt(x, y), hoverDelayMillis)
@@ -1192,26 +1214,40 @@ class CodeEditor(
   private def showDocs(info: HoverInfo, offset: Int): Unit =
     val range = info.range.getOrElse(TextRange(offset, offset + 1))
     caretBox(range.start).foreach { b =>
-      dom.window.clearTimeout(hideTimer)
+      clearHideTimer()
       hoverRange = Some(range)
       docCard.innerHTML = Markdown.toHtml(info.markdown)
       docCard.scrollTop = 0
       docCard.setAttribute("data-state", "open")
-      val h = docCard.offsetHeight
-      val w = docCard.offsetWidth
-      val y =
-        if b.top - 4 - h >= 0 then
-          b.top - 4 - h
-        else
-          b.bottom + 4
-      docCard.style.left = s"${math.max(0.0, math.min(b.left, dom.window.innerWidth - w))}px"
-      docCard.style.top = s"${y}px"
+      val p = Anchored.place(
+        b,
+        docCard.offsetWidth,
+        docCard.offsetHeight,
+        Rect.viewport,
+        Side.Top,
+        offset = 4
+      )
+      docCard.style.left = s"${p.x}px"
+      docCard.style.top = s"${p.y}px"
     }
 
   private def scheduleHideDocs(): Unit =
     dom.window.clearTimeout(hoverTimer)
-    dom.window.clearTimeout(hideTimer)
-    hideTimer = dom.window.setTimeout(() => closeDocCard(), hideDelayMillis)
+    clearHideTimer()
+    hideTimer = dom
+      .window
+      .setTimeout(
+        () =>
+          hideTimer = -1
+          closeDocCard()
+        ,
+        hideDelayMillis
+      )
+
+  private def clearHideTimer(): Unit =
+    if hideTimer >= 0 then
+      dom.window.clearTimeout(hideTimer)
+      hideTimer = -1
 
   private def closeDocCard(): Unit =
     hoverRequest.cancel
@@ -1223,7 +1259,7 @@ class CodeEditor(
   /** Close the hover card and drop a pending hover */
   private def hideDocs(): Unit =
     dom.window.clearTimeout(hoverTimer)
-    dom.window.clearTimeout(hideTimer)
+    clearHideTimer()
     closeDocCard()
 
   // ---- Pointer and caret geometry, measured on the overlay lines ----
@@ -1269,7 +1305,7 @@ class CodeEditor(
     * The screen box of the character at `offset`: its left edge, or the end of its line when it is
     * a line break
     */
-  private def caretBox(offset: Int): Option[Box] =
+  private def caretBox(offset: Int): Option[Rect] =
     if lineEls.isEmpty then
       None
     else
@@ -1279,13 +1315,13 @@ class CodeEditor(
       val len = lines(i).length
       if len == 0 then
         val r = lineEls(i).getBoundingClientRect()
-        Some(Box(r.left, r.top, r.bottom))
+        Some(Rect(r.left, r.top, 0, r.height))
       else
         val nodes = textNodes(lineEls(i))
         if col < len then
-          charBox(nodes, col).map(r => Box(r.left, r.top, r.bottom))
+          charBox(nodes, col).map(r => Rect(r.left, r.top, 0, r.height))
         else
-          charBox(nodes, len - 1).map(r => Box(r.right, r.top, r.bottom))
+          charBox(nodes, len - 1).map(r => Rect(r.right, r.top, 0, r.height))
 
   /**
     * The text offset of the character under a screen point, or `None` past a line's end. Lines are
@@ -1351,9 +1387,6 @@ private lazy val macPlatform: Boolean =
   platform != null && platform.toUpperCase.contains("MAC")
 
 private var describedIds = 0
-
-// A screen position: the left edge and the vertical extent of a character
-private case class Box(left: Double, top: Double, bottom: Double)
 
 private val maxCompletionItems = 100
 private val hoverDelayMillis   = 300
