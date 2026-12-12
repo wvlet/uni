@@ -38,6 +38,21 @@
     --uni-tooltip-bg: #10272c;
     --uni-tooltip-fg: #f3f8f9;
 
+    /* Code colors, by token kind (CodeEditor and SyntaxHighlighter output) */
+    --uni-code-keyword: #0b6bcb;
+    --uni-code-type: #5a4fcf;
+    --uni-code-function: #0e7490;
+    --uni-code-variable: #9a3412;
+    --uni-code-property: #0f766e;
+    --uni-code-constant: #8a3ffc;
+    --uni-code-string: #b35900;
+    --uni-code-number: #098658;
+    --uni-code-comment: #6a737d;
+    --uni-code-operator: #7c3aed;
+    --uni-code-punctuation: #5b7176;
+    --uni-code-tag: #0b6bcb;
+    --uni-code-invalid: #d00000;
+
     --uni-z-popover: 50;
     --uni-z-dialog: 100;
     --uni-z-toast: 200;
@@ -80,6 +95,19 @@
       --uni-backdrop: rgb(0 0 0 / 0.5);
       --uni-tooltip-bg: #e3eff1;
       --uni-tooltip-fg: #061114;
+      --uni-code-keyword: #58ccf0;
+      --uni-code-type: #aaaaff;
+      --uni-code-function: #7dd3fc;
+      --uni-code-variable: #fdba74;
+      --uni-code-property: #5eead4;
+      --uni-code-constant: #cc99ee;
+      --uni-code-string: #f4c099;
+      --uni-code-number: #b5cea8;
+      --uni-code-comment: #7282a4;
+      --uni-code-operator: #bd93f9;
+      --uni-code-punctuation: #8aa4a9;
+      --uni-code-tag: #58ccf0;
+      --uni-code-invalid: #ff6b6b;
     }
   }
 
@@ -107,6 +135,19 @@
     --uni-backdrop: rgb(0 0 0 / 0.5);
     --uni-tooltip-bg: #e3eff1;
     --uni-tooltip-fg: #061114;
+    --uni-code-keyword: #58ccf0;
+    --uni-code-type: #aaaaff;
+    --uni-code-function: #7dd3fc;
+    --uni-code-variable: #fdba74;
+    --uni-code-property: #5eead4;
+    --uni-code-constant: #cc99ee;
+    --uni-code-string: #f4c099;
+    --uni-code-number: #b5cea8;
+    --uni-code-comment: #7282a4;
+    --uni-code-operator: #bd93f9;
+    --uni-code-punctuation: #8aa4a9;
+    --uni-code-tag: #58ccf0;
+    --uni-code-invalid: #ff6b6b;
   }
 
   /* Button and IconButton */
@@ -1800,4 +1841,168 @@
       animation: none;
     }
   }
+
+  /* CodeEditor: a transparent textarea over the colored lines. Both must lay text out alike,
+     so they share every font, spacing, and wrapping property below. */
+  .uni-code-editor {
+    --uni-code-font-size: var(--uni-font-size);
+    --uni-code-line-height: 1.5;
+    --uni-code-padding: 8px;
+    position: relative;
+    display: flex;
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--uni-surface);
+    color: var(--uni-fg);
+    border: 1px solid var(--uni-line);
+    border-radius: var(--uni-radius);
+    font-family: var(--uni-font-mono);
+    font-size: var(--uni-code-font-size);
+    line-height: var(--uni-code-line-height);
+    tab-size: 4;
+  }
+  .uni-code-editor:focus-within {
+    border-color: var(--uni-focus);
+  }
+  .uni-code-body {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .uni-code-overlay,
+  .uni-code-input {
+    font: inherit;
+    line-height: inherit;
+    letter-spacing: normal;
+    tab-size: inherit;
+    padding: var(--uni-code-padding);
+    margin: 0;
+    border: 0;
+    box-sizing: border-box;
+  }
+  .uni-code-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    min-width: 100%;
+    pointer-events: none;
+    white-space: pre;
+    will-change: transform;
+  }
+  .uni-code-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    resize: none;
+    outline: none;
+    background: transparent;
+    color: transparent;
+    caret-color: var(--uni-fg);
+    white-space: pre;
+    overflow: auto;
+    overflow-wrap: normal;
+  }
+  .uni-code-input::selection {
+    background: var(--uni-accent-soft);
+    color: transparent;
+  }
+  .uni-code-input::placeholder {
+    color: var(--uni-faint);
+  }
+  .uni-code-editor[data-wrap='true'] .uni-code-overlay,
+  .uni-code-editor[data-wrap='true'] .uni-code-input {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .uni-code-editor[data-wrap='true'] .uni-code-overlay {
+    min-width: 0;
+  }
+  .uni-code-line:empty::after {
+    content: '\200b';
+  }
+  .uni-code-gutter {
+    flex: none;
+    overflow: hidden;
+    padding: var(--uni-code-padding) 0;
+    box-sizing: border-box;
+    color: var(--uni-faint);
+    background: var(--uni-surface);
+    border-right: 1px solid var(--uni-line);
+    user-select: none;
+  }
+  .uni-code-gutter-row {
+    display: flex;
+    align-items: flex-start;
+    height: calc(var(--uni-code-line-height) * 1em);
+    padding: 0 8px 0 4px;
+  }
+  .uni-code-line-number {
+    min-width: calc(var(--uni-code-digits, 2) * 1ch);
+    margin-left: auto;
+    text-align: right;
+  }
+  .uni-code-marker-slot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: calc(var(--uni-code-line-height) * 1em);
+    margin-right: 4px;
+  }
+  .uni-code-marker {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--uni-muted);
+  }
+  .uni-code-marker--error {
+    background: var(--uni-danger);
+  }
+  .uni-code-marker--warning {
+    background: #d97706;
+  }
+  .uni-code-marker--info {
+    background: var(--uni-accent);
+  }
+  .uni-code-marker--success {
+    background: var(--uni-success);
+  }
+  .uni-code-marker--clickable {
+    cursor: pointer;
+  }
+  .uni-code-hover {
+    position: fixed;
+    z-index: var(--uni-z-popover);
+    display: none;
+    max-width: min(480px, 80vw);
+    padding: 6px 8px;
+    border-radius: var(--uni-radius-sm);
+    background: var(--uni-tooltip-bg);
+    color: var(--uni-tooltip-fg);
+    font-size: var(--uni-font-size-sm);
+    white-space: pre-wrap;
+    pointer-events: none;
+  }
+  .uni-code-hover[data-state='open'] {
+    display: block;
+  }
+
+  /* Token colors, shared by CodeEditor and SyntaxHighlighter.toHtml */
+  .uni-code-keyword { color: var(--uni-code-keyword); }
+  .uni-code-type { color: var(--uni-code-type); }
+  .uni-code-function { color: var(--uni-code-function); }
+  .uni-code-variable { color: var(--uni-code-variable); }
+  .uni-code-property { color: var(--uni-code-property); }
+  .uni-code-constant { color: var(--uni-code-constant); }
+  .uni-code-string { color: var(--uni-code-string); }
+  .uni-code-number { color: var(--uni-code-number); }
+  .uni-code-comment { color: var(--uni-code-comment); font-style: italic; }
+  .uni-code-operator { color: var(--uni-code-operator); }
+  .uni-code-punctuation { color: var(--uni-code-punctuation); }
+  .uni-code-tag { color: var(--uni-code-tag); }
+  .uni-code-invalid { color: var(--uni-code-invalid); text-decoration: underline wavy; }
 }

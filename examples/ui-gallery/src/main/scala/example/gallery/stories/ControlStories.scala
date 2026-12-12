@@ -275,6 +275,55 @@ object ControlStories:
   )
   // #endregion
 
+  // #region code-editor/sql
+  inline def codeEditorSql: RxElement =
+    val query = Rx.variable(
+      "-- Press Mod-Enter to run\nselect id, name\n  from users\n where age > 20"
+    )
+    val ran = Rx.variable("Not run yet")
+    // Mark the line of each `where` clause, as a linter might
+    val markers = query.map(
+      _.split("\n", -1)
+        .zipWithIndex
+        .collect {
+          case (l, i) if l.trim.startsWith("where") =>
+            LineMarker(i + 1, "info", "Filter: runs before the projection", clickable = true)
+        }
+        .toSeq
+    )
+
+    div(
+      cls -> "demo-stack",
+      div(
+        style := "height: 180px;",
+        CodeEditor(query)
+          .withLanguage(wvlet.uni.text.syntax.Language.sql)
+          .withLabel("SQL query")
+          .withLineNumbers()
+          .withMarkers(markers)
+          .onMarkerClick(i => ran := s"Clicked marker ${i}")
+          .withKeyBinding("Mod-Enter", () => ran := s"Ran ${query.get.linesIterator.size} lines")
+      ),
+      p(cls -> "demo-note", ran)
+    )
+  end codeEditorSql
+  // #endregion
+
+  // #region code-editor/auto-height
+  inline def codeEditorAutoHeight: RxElement =
+    val json = Rx.variable("{\"name\": \"uni\", \"tags\": [\"scala\", \"ui\"]}")
+
+    div(
+      cls -> "demo-stack",
+      CodeEditor(json)
+        .withLanguage(wvlet.uni.text.syntax.Language.json)
+        .withLabel("JSON")
+        .withAutoHeight(40, 200)
+        .withWordWrap()
+    )
+  end codeEditorAutoHeight
+  // #endregion
+
   // #region tabs/basic
   enum Pane:
     case Overview
@@ -503,6 +552,26 @@ object ControlStories:
         )
       ),
       ApiDoc.of[Textarea]
+    ),
+    ComponentPage(
+      "code-editor",
+      "CodeEditor",
+      "A code editor with syntax colors, line numbers, gutter markers, key bindings, and the editing helpers of a code editor.",
+      Seq(
+        Story(
+          "code-editor/sql",
+          "SQL",
+          "Type ( or ' to see them close, press Mod-/ to comment a line out, and Mod-Enter to run."
+        )(codeEditorSql),
+        Story(
+          "code-editor/auto-height",
+          "Auto height",
+          "Press Enter a few times: the editor grows with its text, up to 200 pixels."
+        )(codeEditorAutoHeight)
+      ),
+      ApiDoc.of[CodeEditor],
+      a11yNote =
+        "The text is a plain <textarea>, so screen readers and IME input work as in any field. Tab indents; press Esc and then Tab to move focus out."
     ),
     ComponentPage(
       "tabs",

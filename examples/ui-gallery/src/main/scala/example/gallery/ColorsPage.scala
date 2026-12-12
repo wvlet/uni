@@ -109,6 +109,26 @@ object ColorsPage:
         ColorToken("tooltip-bg", "Tooltip background"),
         ColorToken("tooltip-fg", "Tooltip text")
       )
+    ),
+    ColorGroup(
+      "code",
+      "Code",
+      "Token colors of CodeEditor and SyntaxHighlighter, the same for every language.",
+      Seq(
+        ColorToken("code-keyword", "Keywords, such as select and from"),
+        ColorToken("code-type", "Type names"),
+        ColorToken("code-function", "Function names"),
+        ColorToken("code-variable", "Variables and parameters"),
+        ColorToken("code-property", "Object keys and fields"),
+        ColorToken("code-constant", "true, false, null, and other constants"),
+        ColorToken("code-string", "String literals"),
+        ColorToken("code-number", "Number literals"),
+        ColorToken("code-comment", "Comments"),
+        ColorToken("code-operator", "Operators"),
+        ColorToken("code-punctuation", "Brackets, commas, and dots"),
+        ColorToken("code-tag", "Markup tags and section headers"),
+        ColorToken("code-invalid", "Text the language doesn't allow")
+      )
     )
   )
 
@@ -116,7 +136,16 @@ object ColorsPage:
 
   /** `--uni-*` variables that are not colors: stacking, radii, fonts, and motion. */
   def isColor(name: String): Boolean =
-    !Seq("z-", "radius", "font", "duration", "overlay-shift").exists(name.startsWith)
+    !Seq(
+      "z-",
+      "radius",
+      "font",
+      "duration",
+      "overlay-shift",
+      "code-font",
+      "code-line",
+      "code-padding"
+    ).exists(name.startsWith)
 
   val page: GuidePage = GuidePage(
     "colors",
