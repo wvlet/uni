@@ -18,6 +18,10 @@ import wvlet.uni.text.syntax.TokenKind.*
 /**
   * Markdown. The `root` state sees only the start of a line, for headings, lists, and fences; the
   * rest of the line is in the `inline` state, which ends with the line.
+  *
+  * A fence whose info string names a built-in language colors its code with that language. Its
+  * state is the inner language's stack followed by `embed:<fence>:<language>` and `root`, as in
+  * `List("comment", "root", "embed:```:scala", "root")`.
   */
 private[syntax] object MarkdownSyntax:
   // A backtick fence's info string has no backticks, so ```x``` on a line is inline code
@@ -84,22 +88,76 @@ private[syntax] object MarkdownSyntax:
     SyntaxRule("\\|", Punctuation)
   )
 
+  private val rules: Tokenizer = LineScopedTokenizer(
+    RuleTokenizer(
+      SyntaxState("root", lineStart),
+      SyntaxState("inline", inline),
+      SyntaxState("fence", fenced("`"), String),
+      SyntaxState("tildefence", fenced("~"), String),
+      SyntaxState(
+        "htmlcomment",
+        Seq(SyntaxRule("-->", Comment).switchTo("inline"), SyntaxRule("[^-]+", Comment)),
+        Comment
+      )
+    ),
+    Set("inline")
+  )
+
+  private val fenceStates = Set("fence", "tildefence")
+  private val embed       = "embed:"
+  private val opening     = "[ ]{0,3}(`{3,}|~{3,})\\s*([^\\s`]*).*".r
+
+  // The fence and language of an embedded code block, and the inner language's state
+  private def embedded(state: LineState): Option[(String, Language, LineState)] =
+    val stack = state.stack
+    if stack.length < 3 || !stack(stack.length - 2).startsWith(embed) then
+      None
+    else
+      val frame = stack(stack.length - 2).stripPrefix(embed)
+      val sep   = frame.indexOf(':')
+      Language
+        .builtIn
+        .get(frame.substring(sep + 1))
+        .map(lang => (frame.substring(0, sep), lang, LineState(stack.dropRight(2))))
+
+  // CommonMark: up to 3 spaces, then at least as many of the opening fence's character
+  private def closes(line: String, fence: String): Boolean =
+    val body  = line.dropWhile(_ == ' ')
+    val marks = body.takeWhile(_ == fence.head)
+    line.length - body.length <= 3 && marks.length >= fence.length &&
+    body.drop(marks.length).isBlank
+
+  private val tokenizer: Tokenizer =
+    (line: String, state: LineState) =>
+      embedded(state) match
+        case Some((fence, _, _)) if closes(line, fence) =>
+          LineTokens(IndexedSeq(Token(0, line.length, Punctuation)), LineState.initial)
+        case Some((_, lang, inner)) =>
+          val lt = lang.tokenizer.tokenizeLine(line, inner)
+          lt.copy(endState = LineState(lt.endState.stack ++ state.stack.takeRight(2)))
+        case None =>
+          val lt = rules.tokenizeLine(line, state)
+          if fenceStates(state.top) || !fenceStates(lt.endState.top) then
+            lt
+          else
+            line match
+              case opening(fence, info) =>
+                Language.builtIn.get(info.toLowerCase) match
+                  case Some(lang) =>
+                    lt.copy(endState =
+                      LineState(
+                        LineState.initial.stack ++
+                          List(s"${embed}${fence}:${lang.name}", LineState.root)
+                      )
+                    )
+                  case None =>
+                    lt
+              case _ =>
+                lt
+
   val language: Language = Language(
     "markdown",
-    LineScopedTokenizer(
-      RuleTokenizer(
-        SyntaxState("root", lineStart),
-        SyntaxState("inline", inline),
-        SyntaxState("fence", fenced("`"), String),
-        SyntaxState("tildefence", fenced("~"), String),
-        SyntaxState(
-          "htmlcomment",
-          Seq(SyntaxRule("-->", Comment).switchTo("inline"), SyntaxRule("[^-]+", Comment)),
-          Comment
-        )
-      ),
-      Set("inline")
-    ),
+    tokenizer,
     closingPairs = Language.defaultClosingPairs('`')
   )
 
