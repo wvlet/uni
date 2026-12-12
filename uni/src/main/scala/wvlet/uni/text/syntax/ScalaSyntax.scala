@@ -42,7 +42,6 @@ private[syntax] object ScalaSyntax:
     SyntaxRule.groups(s"(${ident})(\"\"\")", Function, String).push("itriple"),
     SyntaxRule("\"\"\"", String).push("triple"),
     SyntaxRule.groups(s"(${ident})(\")", Function, String).push("istring"),
-    // Closed at the end of the line when the quote is still open, as Scala strings can't span lines
     SyntaxRule("\"(?:[^\"\\\\]|\\\\.)*\"?", String),
     SyntaxRule("'(?:[^'\\\\]|\\\\.)'", String),
     SyntaxRule(
@@ -71,7 +70,6 @@ private[syntax] object ScalaSyntax:
     LineScopedTokenizer(
       RuleTokenizer(
         SyntaxState("root", code),
-        // Braces nest inside a splice, so a block like `${xs.map { x => x }}` ends at its own `}`
         SyntaxState(
           "splice",
           Seq(SyntaxRule("\\{", Punctuation).push("splice"), SyntaxRule("\\}", Punctuation).pop) ++
@@ -93,7 +91,6 @@ private[syntax] object ScalaSyntax:
           Seq(SyntaxRule("\"{3,}", String).pop, SyntaxRule("[^\"]+", String)),
           String
         ),
-        // Scala block comments nest
         SyntaxState(
           "comment",
           Seq(

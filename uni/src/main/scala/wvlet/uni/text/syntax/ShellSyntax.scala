@@ -119,7 +119,6 @@ private[syntax] object ShellSyntax:
         if !lt.endState.stack.contains("heredoc") then
           lt
         else
-          // Open the document of the last here-document operator on the line
           heredocPattern.findAllMatchIn(line).toSeq.lastOption match
             case Some(m) =>
               val dash =
