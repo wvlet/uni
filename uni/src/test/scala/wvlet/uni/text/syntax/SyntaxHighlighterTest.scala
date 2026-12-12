@@ -99,6 +99,233 @@ class SyntaxHighlighterTest extends UniTest:
     kinds(""""open""", Language.json) shouldBe IndexedSeq("\"open" -> String)
   }
 
+  private def endState(lines: Seq[String], lang: Language): LineState =
+    lines.foldLeft(LineState.initial)((st, line) => lang.tokenizer.tokenizeLine(line, st).endState)
+
+  test("Scala keywords, definitions, types, and annotations") {
+    kinds("@main def run(xs: List[Int]) = 0x1F", Language.scala) shouldBe
+      IndexedSeq(
+        "@main" -> Tag,
+        " "     -> Text,
+        "def"   -> Keyword,
+        " "     -> Text,
+        "run"   -> Function,
+        "("     -> Punctuation,
+        "xs"    -> Identifier,
+        ":"     -> Operator,
+        " "     -> Text,
+        "List"  -> Type,
+        "["     -> Punctuation,
+        "Int"   -> Type,
+        "])"    -> Punctuation,
+        " "     -> Text,
+        "="     -> Operator,
+        " "     -> Text,
+        "0x1F"  -> Number
+      )
+    kinds("case class A(b: Boolean = true) // c", Language.scala) shouldBe
+      IndexedSeq(
+        "case"    -> Keyword,
+        " "       -> Text,
+        "class"   -> Keyword,
+        " "       -> Text,
+        "A"       -> Type,
+        "("       -> Punctuation,
+        "b"       -> Identifier,
+        ":"       -> Operator,
+        " "       -> Text,
+        "Boolean" -> Type,
+        " "       -> Text,
+        "="       -> Operator,
+        " "       -> Text,
+        "true"    -> Constant,
+        ")"       -> Punctuation,
+        " "       -> Text,
+        "// c"    -> Comment
+      )
+  }
+
+  test("Scala interpolated strings color their splices, with nested braces") {
+    kinds("s\"a $x ${f { y }} $$\"", Language.scala) shouldBe
+      IndexedSeq(
+        "s"     -> Function,
+        "\"a "  -> String,
+        "$x"    -> Variable,
+        " "     -> String,
+        "${"    -> Punctuation,
+        "f"     -> Identifier,
+        " "     -> Text,
+        "{"     -> Punctuation,
+        " "     -> Text,
+        "y"     -> Identifier,
+        " "     -> Text,
+        "}}"    -> Punctuation,
+        " $$\"" -> String
+      )
+  }
+
+  test("a Scala single-line string still open ends with the line") {
+    Language.scala.tokenizer.tokenizeLine("val a = s\"${b", LineState.initial).endState shouldBe
+      LineState.initial
+    kinds("\"open", Language.scala) shouldBe IndexedSeq("\"open" -> String)
+  }
+
+  test("Scala triple-quoted strings and nested block comments span lines") {
+    val triple = Language
+      .scala
+      .tokenizer
+      .tokenizeLine("val q = s\"\"\"select ${c}", LineState.initial)
+    triple.endState shouldBe LineState(List("itriple", "root"))
+    kinds("from t\"\"\".trim", Language.scala, triple.endState) shouldBe
+      IndexedSeq("from t\"\"\"" -> String, "." -> Punctuation, "trim" -> Identifier)
+    endState(Seq("/* a /* b */", "still */ x"), Language.scala) shouldBe LineState.initial
+    endState(Seq("/* a /* b */"), Language.scala) shouldBe LineState(List("comment", "root"))
+  }
+
+  test("YAML keys, values, anchors, and comments") {
+    kinds("- name: \"x\" # c", Language.yaml) shouldBe
+      IndexedSeq(
+        "-"     -> Punctuation,
+        " "     -> Text,
+        "name"  -> Property,
+        ":"     -> Punctuation,
+        " "     -> Text,
+        "\"x\"" -> String,
+        " "     -> Text,
+        "# c"   -> Comment
+      )
+    kinds("port: 8080", Language.yaml) shouldBe
+      IndexedSeq("port" -> Property, ":" -> Punctuation, " " -> Text, "8080" -> Number)
+    kinds("url: http://a#b", Language.yaml) shouldBe
+      IndexedSeq("url" -> Property, ":" -> Punctuation, " " -> Text, "http://a#b" -> String)
+    kinds("on: &x [true, ~]", Language.yaml) shouldBe
+      IndexedSeq(
+        "on"   -> Property,
+        ":"    -> Punctuation,
+        " "    -> Text,
+        "&x"   -> Variable,
+        " "    -> Text,
+        "["    -> Punctuation,
+        "true" -> Constant,
+        ","    -> Punctuation,
+        " "    -> Text,
+        "~"    -> Constant,
+        "]"    -> Punctuation
+      )
+    kinds("---", Language.yaml) shouldBe IndexedSeq("---" -> Keyword)
+  }
+
+  test("a YAML block scalar runs while lines are indented deeper") {
+    val lines  = Seq("  run: |", "    echo a: b", "", "    # not a comment", "  next: 1")
+    val tokens = Language.yaml.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(1) shouldBe IndexedSeq(Token(0, 13, String))
+    tokens(3) shouldBe IndexedSeq(Token(0, 19, String))
+    tokens(4).map(_.kind) shouldBe IndexedSeq(Text, Property, Punctuation, Text, Number)
+    endState(lines.take(2), Language.yaml) shouldBe LineState(List("block:2", "root"))
+    endState(lines, Language.yaml) shouldBe LineState.initial
+  }
+
+  test("Markdown headings, lists, and inline spans") {
+    kinds("## Title", Language.markdown) shouldBe IndexedSeq("## Title" -> Keyword)
+    kinds("a # b", Language.markdown).map(_._2).contains(Keyword) shouldBe false
+    kinds("- **bold** and _it_ `code` [x](http://y)", Language.markdown) shouldBe
+      IndexedSeq(
+        "-"        -> Punctuation,
+        " "        -> Text,
+        "**bold**" -> Keyword,
+        " and "    -> Text,
+        "_it_"     -> Variable,
+        " "        -> Text,
+        "`code`"   -> String,
+        " "        -> Text,
+        "["        -> Punctuation,
+        "x"        -> String,
+        "]("       -> Punctuation,
+        "http://y" -> Tag,
+        ")"        -> Punctuation
+      )
+    kinds("snake_case_name", Language.markdown) shouldBe IndexedSeq("snake_case_name" -> Text)
+  }
+
+  test("a Markdown fence keeps its code as a string until it closes") {
+    val lines  = Seq("```scala", "# not a heading", "```", "# heading")
+    val tokens = Language.markdown.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(0).map(_.kind) shouldBe IndexedSeq(Punctuation, Type)
+    tokens(1) shouldBe IndexedSeq(Token(0, 15, String))
+    tokens(2) shouldBe IndexedSeq(Token(0, 3, Punctuation))
+    tokens(3) shouldBe IndexedSeq(Token(0, 9, Keyword))
+    endState(lines.take(2), Language.markdown) shouldBe LineState(List("fence", "root"))
+    endState(lines, Language.markdown) shouldBe LineState.initial
+  }
+
+  test("shell keywords, builtins, variables, and strings") {
+    kinds("if [ -n \"$HOME\" ]; then echo 'a b' # c", Language.shell) shouldBe
+      IndexedSeq(
+        "if"     -> Keyword,
+        " [ -n " -> Text,
+        "\""     -> String,
+        "$HOME"  -> Variable,
+        "\""     -> String,
+        " ]"     -> Text,
+        ";"      -> Operator,
+        " "      -> Text,
+        "then"   -> Keyword,
+        " "      -> Text,
+        "echo"   -> Function,
+        " "      -> Text,
+        "'a b'"  -> String,
+        " "      -> Text,
+        "# c"    -> Comment
+      )
+    kinds("X=$(ls a#b) 2>&1", Language.shell) shouldBe
+      IndexedSeq(
+        "X"      -> Variable,
+        "="      -> Operator,
+        "$("     -> Variable,
+        "ls a#b" -> Text,
+        ")"      -> Variable,
+        " "      -> Text,
+        "2>&1"   -> Operator
+      )
+  }
+
+  test("a shell here-document runs until its delimiter") {
+    val lines  = Seq("cat <<-EOF | sort", "if x", "\tEOF", "echo")
+    val tokens = Language.shell.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(0).map(_.kind) shouldBe IndexedSeq(Text, Operator, Keyword, Text, Operator, Text)
+    tokens(1) shouldBe IndexedSeq(Token(0, 4, String))
+    tokens(2) shouldBe IndexedSeq(Token(1, 4, Keyword))
+    tokens(3) shouldBe IndexedSeq(Token(0, 4, Function))
+    endState(lines.take(1), Language.shell) shouldBe LineState(List("heredoc-:EOF", "root"))
+    endState(lines, Language.shell) shouldBe LineState.initial
+  }
+
+  test("shell here-strings, shifts, and quoted `<<` don't start a here-document") {
+    endState(Seq("grep x <<< 'a b'"), Language.shell) shouldBe LineState.initial
+    endState(Seq("echo $((1<<n))"), Language.shell) shouldBe LineState.initial
+    endState(Seq("cat <<EOF # was <<OLD"), Language.shell) shouldBe
+      LineState(List("heredoc:EOF", "root"))
+  }
+
+  test("a YAML block scalar in a sequence item ends at the item's next key") {
+    val lines  = Seq("  - run: |", "      echo hi", "    shell: bash", "- |", "  text")
+    val tokens = Language.yaml.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(1) shouldBe IndexedSeq(Token(0, 13, String))
+    tokens(2).map(_.kind) shouldBe IndexedSeq(Text, Property, Punctuation, Text, String)
+    tokens(4) shouldBe IndexedSeq(Token(0, 6, String))
+  }
+
+  test("a line-start Markdown code span with three backticks is not a fence") {
+    endState(Seq("```x``` is code"), Language.markdown) shouldBe LineState.initial
+  }
+
+  test("built-in languages are found by name and alias") {
+    Seq("scala", "yaml", "yml", "markdown", "md", "shell", "sh", "bash").foreach { name =>
+      Language.builtIn.contains(name) shouldBe true
+    }
+    Language.builtIn("md") shouldBe Language.markdown
+  }
+
   test("a custom language defined by rules colors its own syntax") {
     val ini = Language("ini")
       .withTokenizer(

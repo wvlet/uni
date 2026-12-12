@@ -57,8 +57,22 @@ Undo takes these edits back one at a time, like typed text.
 
 ## Languages
 
-`Language.sql` and `Language.json` are built in, and `Language.plainText` colors nothing. A
-language is a set of regular-expression rules per state, in the style of Monarch and TextMate
+These languages are built in:
+
+| Language | Colors | Spans lines |
+| --- | --- | --- |
+| `Language.sql` | Keywords, types, strings, numbers | Block comments |
+| `Language.json` | Keys as properties, values | — |
+| `Language.scala` | Keywords, `def` names, types, annotations, `$x` and `${...}` in strings | Nested block comments, `"""` strings |
+| `Language.yaml` | Keys, values, anchors, tags | Block scalars (`\|`, `>`) |
+| `Language.markdown` | Headings, lists, emphasis, code spans, links | Fenced code, HTML comments |
+| `Language.shell` | Keywords, builtins, `$variables`, quotes | Quoted strings, here-documents |
+| `Language.plainText` | Nothing | — |
+
+`Language.builtIn` finds them by name, and by the aliases `yml`, `md`, `sh`, and `bash`, such as
+the info string of a Markdown fence. Code inside a Markdown fence colors as one string.
+
+A language is a set of regular-expression rules per state, in the style of Monarch and TextMate
 grammars:
 
 ```scala
