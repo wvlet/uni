@@ -81,7 +81,7 @@ object ColorsPage:
     ColorGroup(
       "status",
       "Status",
-      "Danger and success, each with a soft fill.",
+      "Danger and success, each with a soft fill, and warning.",
       Seq(
         ColorToken(
           "danger",
@@ -89,6 +89,7 @@ object ColorsPage:
         ),
         ColorToken("danger-soft", "The halo of an invalid field and the fill of a danger badge"),
         ColorToken("success", "The edge of a success toast"),
+        ColorToken("warning", "Warning markers in the CodeEditor gutter"),
         ColorToken(
           "success-soft",
           "A soft success fill for an app's own UI, the pair of danger-soft"

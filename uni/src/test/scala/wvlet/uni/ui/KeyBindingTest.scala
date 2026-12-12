@@ -63,4 +63,22 @@ class KeyBindingTest extends UniTest:
     KeyBinding.parse("Mod--").strokes shouldBe Seq(KeyStroke("-", mod = true))
   }
 
+  test("chords that share a first key on this platform both work") {
+    val m = KeyMatcher(
+      Seq(
+        KeyBinding.parse("Mod-K Mod-C")   -> "comment",
+        KeyBinding.parse("Ctrl-K Ctrl-U") -> "upper"
+      ),
+      mac = false
+    )
+    m.press(KeyPress("k", "KeyK", ctrl = true)) shouldBe Some(Left(()))
+    m.press(KeyPress("u", "KeyU", ctrl = true)) shouldBe Some(Right("upper"))
+  }
+
+  test("Cmd is the Meta key on every platform") {
+    val b = KeyBinding.parse("Cmd-K").strokes.head
+    b.matches(KeyPress("k", "KeyK", meta = true), mac = false) shouldBe true
+    b.matches(KeyPress("k", "KeyK", ctrl = true), mac = false) shouldBe false
+  }
+
 end KeyBindingTest

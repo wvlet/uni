@@ -60,7 +60,8 @@ private[syntax] object SqlSyntax:
           SyntaxRule("`[^`]*`", Identifier),
           SyntaxRule("(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][-+]?[0-9]+)?", Number),
           SyntaxRule.classify("[A-Za-z_][A-Za-z0-9_$]*")(word),
-          SyntaxRule("[-+*/%<>=!|&^~:]+", Operator),
+          // One character at a time, so a comment right after an operator (`1+-- x`) still starts
+          SyntaxRule("[-+*/%<>=!|&^~:]", Operator),
           SyntaxRule("[(),.;\\[\\]{}]", Punctuation)
         )
       ),

@@ -51,6 +51,13 @@ class SyntaxHighlighterTest extends UniTest:
       IndexedSeq("'it''s'" -> String, " " -> Text, "-- note" -> Comment)
   }
 
+  test("a SQL comment right after an operator is still a comment") {
+    kinds("1+-- note", Language.sql) shouldBe
+      IndexedSeq("1" -> Number, "+" -> Operator, "-- note" -> Comment)
+    kinds("a<>/* x */", Language.sql) shouldBe
+      IndexedSeq("a" -> Identifier, "<>" -> Operator, "/* x */" -> Comment)
+  }
+
   test("a block comment carries its state to the next line and ends there") {
     val first = Language.sql.tokenizer.tokenizeLine("select /* start", LineState.initial)
     first.endState shouldBe LineState(List("comment", "root"))

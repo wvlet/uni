@@ -16,6 +16,7 @@ package wvlet.uni.ui
 import org.scalajs.dom
 import wvlet.uni.dom.AnyRealm
 import wvlet.uni.dom.HtmlTags
+import wvlet.uni.dom.Keyboard
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
@@ -177,9 +178,13 @@ class CodeEditor(
   private var currentMarkers: Seq[LineMarker] = Seq.empty
   private var showMarkerColumn                = false
   private var escaped                         = false
-  private var subscriptions                   = List.empty[Cancelable]
-  private val cleanups                        = ArrayBuffer.empty[() => Unit]
-  private lazy val keys                       = KeyMatcher(keyBindings, macPlatform)
+  private var lastSynced: String              = null
+  // The text the current markers were set for; markers set for the new text need no shift
+  private var markersText: String = null
+  private val describedId         = nextDescribedId()
+  private var subscriptions       = List.empty[Cancelable]
+  private val cleanups            = ArrayBuffer.empty[() => Unit]
+  private lazy val keys           = KeyMatcher(keyBindings, macPlatform)
 
   override def beforeRender: Unit = field.mount()
 
@@ -216,11 +221,14 @@ class CodeEditor(
           else
             "off"
         ),
+        HtmlTags.attr("aria-describedby") -> describedId,
         field.modifiers,
         fieldModifiers(placeholderText, label, Rx.const(false), Rx.const(false), readOnlyState)
       )
     ),
-    div(cls -> "uni-code-hover", role -> "tooltip")
+    // The marker message of the cursor line, read by screen readers with the text field
+    span(cls -> "uni-code-sr", id      -> describedId),
+    div(cls  -> "uni-code-hover", role -> "tooltip")
   )
 
   override def onMount(node: Any): Unit =
@@ -281,6 +289,7 @@ class CodeEditor(
     startStates.clear()
     startStates += LineState.initial
     lineEls.clear()
+    lastSynced = null
     overlay.innerHTML = ""
     gutterRowEls.clear()
     markerEls.clear()
@@ -306,6 +315,9 @@ class CodeEditor(
     listen(input, "scroll")(_ => syncScroll())
     listen(input, "keydown")(e => onKeyDown(e.asInstanceOf[dom.KeyboardEvent]))
     listen(input, "focus")(_ => focusHandler.foreach(_()))
+    listen(input, "keyup")(_ => describeCursorLine())
+    listen(input, "click")(_ => describeCursorLine())
+    listen(input, "blur")(_ => hideHover())
     // Keep focus in the text, so key bindings still work after a marker click
     listen(gutter, "mousedown")(_.preventDefault())
     listen(gutter, "click")(onGutterClick)
@@ -329,8 +341,10 @@ class CodeEditor(
     * tokenizer state matches what the old text had there
     */
   private def sync(t: String): Unit =
-    if overlay == null then
+    // Typing reaches here twice: through `text` and through the input event
+    if overlay == null || t == lastSynced then
       return
+    lastSynced = t
     val next   = t.split("\n", -1)
     val oldLen = lines.size
     var p      = 0
@@ -370,7 +384,7 @@ class CodeEditor(
     retokenizeFrom(p, p + added)
     if markerLines.nonEmpty then
       // The first text of a mounted editor is where the app's marker lines point already
-      if oldLen > 0 then
+      if oldLen > 0 && markersText != t then
         shiftMarkers(p, removed, added, oldLen - s)
       placeMarkers()
     measureWrapped(p, p + added)
@@ -479,6 +493,7 @@ class CodeEditor(
   private def setMarkers(m: Seq[LineMarker]): Unit =
     if m != currentMarkers then
       currentMarkers = m
+      markersText = text.get
       markerLines = ArrayBuffer.from(m.map(_.line - 1))
       // The marker column appears with the first marker and then stays, so the text doesn't shift
       if m.nonEmpty && !showMarkerColumn then
@@ -543,12 +558,16 @@ class CodeEditor(
   private def onGutterHover(e: dom.Event): Unit = markerIndexAt(e).foreach { i =>
     val msg = currentMarkers(i).message
     if msg.nonEmpty then
-      val r = e.target.asInstanceOf[dom.Element].getBoundingClientRect()
+      showHover(e.target.asInstanceOf[dom.Element], msg)
+  }
+
+  private def showHover(anchor: dom.Element, msg: String): Unit =
+    if msg.nonEmpty && hoverCard != null then
+      val r = anchor.getBoundingClientRect()
       hoverCard.textContent = msg
       hoverCard.style.left = s"${r.right + 6}px"
       hoverCard.style.top = s"${r.top}px"
       hoverCard.setAttribute("data-state", "open")
-  }
 
   private def hideHover(): Unit =
     if hoverCard != null then
@@ -559,7 +578,7 @@ class CodeEditor(
   private def readOnly: Boolean = input.readOnly
 
   private def onKeyDown(e: dom.KeyboardEvent): Unit =
-    if e.isComposing || e.keyCode == 229 then
+    if Keyboard.isComposing(e) then
       return
     val press = KeyPress(e.key, e.code, e.metaKey, e.ctrlKey, e.shiftKey, e.altKey)
     keys.press(press) match
@@ -572,8 +591,80 @@ class CodeEditor(
       case None =>
         val wasEscaped = escaped
         escaped = e.key == "Escape"
-        if !readOnly && edit(e, wasEscaped) then
+        hideHover()
+        if markerKey(e) || (!readOnly && edit(e, wasEscaped)) then
           e.preventDefault()
+
+  /**
+    * F8 and Shift-F8 move to the next and previous marker and show its message; Alt-Enter activates
+    * a clickable marker on the cursor line. True when the key was handled.
+    */
+  private def markerKey(e: dom.KeyboardEvent): Boolean =
+    val noMods = !e.ctrlKey && !e.metaKey && !e.altKey
+    if markerLines.isEmpty then
+      false
+    else if e.key == "F8" && noMods then
+      val line   = cursorLineIndex
+      val sorted = markerLines.zipWithIndex.filter(_._1 < lines.size).sortBy(_._1)
+      val target =
+        if e.shiftKey then
+          sorted.reverse.find(_._1 < line).orElse(sorted.lastOption)
+        else
+          sorted.find(_._1 > line).orElse(sorted.headOption)
+      target.foreach { (l, index) =>
+        val start = offsetOfLine(l)
+        input.setSelectionRange(start, start)
+        val el = lineEls(l)
+        if el.offsetTop < input.scrollTop ||
+          el.offsetTop + el.offsetHeight > input.scrollTop + input.clientHeight
+        then
+          input.scrollTop = math.max(0.0, el.offsetTop - (input.clientHeight - el.offsetHeight) / 2)
+        syncScroll()
+        describeCursorLine()
+        markerEls
+          .find(_.getAttribute("data-index") == index.toString)
+          .foreach(mk => showHover(mk, currentMarkers(index).message))
+      }
+      true
+    else if e.key == "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey then
+      markerOnLine(cursorLineIndex) match
+        case Some(index) if currentMarkers(index).clickable =>
+          markerClickHandler.foreach(_(index))
+          true
+        case _ =>
+          false
+    else
+      false
+    end if
+
+  end markerKey
+
+  private def markerOnLine(line: Int): Option[Int] =
+    val i = markerLines.indexOf(line)
+    if i >= 0 then
+      Some(i)
+    else
+      None
+
+  private def cursorLineIndex: Int =
+    var off = input.selectionStart
+    var i   = 0
+    while i < lines.size - 1 && off > lines(i).length do
+      off -= lines(i).length + 1
+      i += 1
+    i
+
+  // Puts the cursor line's marker message where the text field's aria-describedby points
+  private def describeCursorLine(): Unit =
+    if root != null then
+      val msg =
+        if markerLines.isEmpty then
+          ""
+        else
+          markerOnLine(cursorLineIndex).map(currentMarkers(_).message).getOrElse("")
+      val sr = root.querySelector(".uni-code-sr")
+      if sr != null && sr.textContent != msg then
+        sr.textContent = msg
 
   /** Apply an editing helper for the key; true when the key was handled */
   private def edit(e: dom.KeyboardEvent, wasEscaped: Boolean): Boolean =
@@ -700,7 +791,12 @@ class CodeEditor(
     val block      = input.value.substring(from, to)
     val updated    = block.split("\n", -1).map(f).mkString("\n")
     if updated != block then
-      replace(from, to, updated, from, from + updated.length)
+      if start == end then
+        // A collapsed caret stays a caret, moved by what changed before it on its line
+        val caret = math.max(from, start + updated.length - block.length)
+        replace(from, to, updated, caret)
+      else
+        replace(from, to, updated, from, from + updated.length)
 
   private def indentLines(start: Int, end: Int): Unit =
     mapLines(start, end)(l => s"${indentUnit}${l}")
@@ -783,3 +879,9 @@ end CodeEditor
 private lazy val macPlatform: Boolean =
   val platform = dom.window.navigator.platform
   platform != null && platform.toUpperCase.contains("MAC")
+
+private var describedIds = 0
+
+private def nextDescribedId(): String =
+  describedIds += 1
+  s"uni-code-described-${describedIds}"

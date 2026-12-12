@@ -39,10 +39,11 @@ case class KeyStroke(
     mod: Boolean = false,
     ctrl: Boolean = false,
     shift: Boolean = false,
-    alt: Boolean = false
+    alt: Boolean = false,
+    meta: Boolean = false
 ):
   def matches(p: KeyPress, mac: Boolean): Boolean =
-    val wantMeta = mod && mac
+    val wantMeta = (mod && mac) || meta
     val wantCtrl = ctrl || (mod && !mac)
     p.meta == wantMeta && p.ctrl == wantCtrl && p.shift == shift && p.alt == alt && sameKey(p)
 
@@ -63,8 +64,9 @@ case class KeyStroke(
   *   KeyBinding.parse("Ctrl-J Ctrl-R")    // Ctrl+J, then Ctrl+R
   * }}}
   *
-  * Modifier names: `Mod`, `Ctrl`, `Shift`, `Alt`, and `Cmd` (⌘ on macOS only). Key names are
-  * `KeyboardEvent.key` values, with the aliases `Esc`, `Space`, `Up`, `Down`, `Left`, `Right`.
+  * Modifier names: `Mod`, `Ctrl`, `Shift`, `Alt`, and `Cmd` (the ⌘ or Meta key, on every platform).
+  * Key names are `KeyboardEvent.key` values, with the aliases `Esc`, `Space`, `Up`, `Down`, `Left`,
+  * `Right`.
   */
 case class KeyBinding(strokes: Seq[KeyStroke]):
   require(strokes.nonEmpty, "A key binding needs a key")
@@ -99,7 +101,7 @@ object KeyBinding:
           case "mod" =>
             stroke.copy(mod = true)
           case "cmd" | "meta" =>
-            stroke.copy(mod = true)
+            stroke.copy(meta = true)
           case "ctrl" | "control" =>
             stroke.copy(ctrl = true)
           case "shift" =>
@@ -118,7 +120,8 @@ end KeyBinding
   * [[press]]; it returns what to do with the event.
   */
 class KeyMatcher[A](bindings: Seq[(KeyBinding, A)], mac: Boolean):
-  private var pending: Seq[KeyStroke] = Seq.empty
+  // The presses of a chord in progress
+  private var pending: Seq[KeyPress] = Seq.empty
 
   /** True while the first strokes of a chord were pressed and the next is awaited */
   def inChord: Boolean = pending.nonEmpty
@@ -133,22 +136,23 @@ class KeyMatcher[A](bindings: Seq[(KeyBinding, A)], mac: Boolean):
     if isModifierOnly(p) then
       None
     else
-      val prefix     = pending
-      val n          = prefix.size
+      val presses    = pending :+ p
+      val n          = presses.size
       val candidates = bindings.filter { (b, _) =>
-        b.strokes.size > n && b.strokes.take(n) == prefix && b.strokes(n).matches(p, mac)
+        b.strokes.size >= n && presses.indices.forall(i => b.strokes(i).matches(presses(i), mac))
       }
-      candidates.find(_._1.strokes.size == n + 1) match
+      candidates.find(_._1.strokes.size == n) match
         case Some((_, a)) =>
           pending = Seq.empty
           Some(Right(a))
         case None if candidates.nonEmpty =>
-          pending = candidates.head._1.strokes.take(n + 1)
+          pending = presses
           Some(Left(()))
         case None =>
+          val inChord = pending.nonEmpty
           pending = Seq.empty
           // A chord that broke off swallows its last key, as in VS Code
-          if n > 0 then
+          if inChord then
             Some(Left(()))
           else
             None

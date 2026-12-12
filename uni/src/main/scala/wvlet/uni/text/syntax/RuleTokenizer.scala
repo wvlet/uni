@@ -118,8 +118,10 @@ class RuleTokenizer(states: SyntaxState*) extends Tokenizer:
     var current  = state
     var pos      = 0
     var emptyRun = 0
-    // One matcher per rule and line, created on first use
-    val matchers = scala.collection.mutable.HashMap.empty[SyntaxRule, Matcher]
+    // One matcher per rule and line, created on first use, by state and rule position
+    val matchers  = scala.collection.mutable.HashMap.empty[String, Array[Matcher]]
+    var lastState = ""
+    var stateMatchers: Array[Matcher] = Array.empty
 
     def add(start: Int, end: Int, kind: TokenKind): Unit =
       if end > start then
@@ -130,12 +132,18 @@ class RuleTokenizer(states: SyntaxState*) extends Tokenizer:
             tokens += Token(start, end, kind)
 
     while pos < line.length do
-      val st      = byName.getOrElse(current.top, byName(LineState.root))
+      val st = byName.getOrElse(current.top, byName(LineState.root))
+      if st.name != lastState then
+        lastState = st.name
+        stateMatchers = matchers.getOrElseUpdate(st.name, Array.ofDim[Matcher](st.rules.size))
       var matched = false
-      val it      = st.rules.iterator
-      while !matched && it.hasNext do
-        val rule = it.next()
-        val m    = matchers.getOrElseUpdate(rule, rule.compiled.matcher(line))
+      var r       = 0
+      while !matched && r < st.rules.size do
+        val rule = st.rules(r)
+        if stateMatchers(r) == null then
+          stateMatchers(r) = rule.compiled.matcher(line)
+        val m = stateMatchers(r)
+        r += 1
         m.region(pos, line.length)
         // An empty match must change the state, and only a few times in a row, or it would loop
         if m.lookingAt() && (m.end() > pos || (rule.change != StateChange.Stay && emptyRun < 8))

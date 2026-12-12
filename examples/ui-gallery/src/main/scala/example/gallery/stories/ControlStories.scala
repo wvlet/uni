@@ -571,7 +571,7 @@ object ControlStories:
       ),
       ApiDoc.of[CodeEditor],
       a11yNote =
-        "The text is a plain <textarea>, so screen readers and IME input work as in any field. Tab indents; press Esc and then Tab to move focus out."
+        "The text is a plain <textarea>, so screen readers and IME input work as in any field. Tab indents; press Esc and then Tab to move focus out. F8 and Shift-F8 move to the next and previous marker, the cursor line's marker message is the field's description, and Alt-Enter activates a clickable marker."
     ),
     ComponentPage(
       "tabs",

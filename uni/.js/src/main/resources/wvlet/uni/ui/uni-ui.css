@@ -33,6 +33,7 @@
     --uni-focus: rgb(46 118 133 / 0.45);
     --uni-success: #15803d;
     --uni-success-soft: rgb(21 128 61 / 0.12);
+    --uni-warning: #b45309;
     --uni-overlay-shadow: 0 12px 32px -8px rgb(16 39 44 / 0.22), 0 2px 6px rgb(16 39 44 / 0.08);
     --uni-backdrop: rgb(16 39 44 / 0.32);
     --uni-tooltip-bg: #10272c;
@@ -91,6 +92,8 @@
       --uni-focus: rgb(78 197 221 / 0.5);
       --uni-success: #4ade80;
       --uni-success-soft: rgb(74 222 128 / 0.14);
+    --uni-warning: #fbbf24;
+      --uni-warning: #fbbf24;
       --uni-overlay-shadow: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.35);
       --uni-backdrop: rgb(0 0 0 / 0.5);
       --uni-tooltip-bg: #e3eff1;
@@ -1968,7 +1971,15 @@
     background: var(--uni-danger);
   }
   .uni-code-marker--warning {
-    background: #d97706;
+    background: var(--uni-warning);
+  }
+  .uni-code-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .uni-code-marker--info {
     background: var(--uni-accent);

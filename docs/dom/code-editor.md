@@ -36,7 +36,7 @@ A SQL editor with markers and a key binding. The Code tab shows its source:
 | `.withLanguage(language)` | Colors the text; takes a `Language` or an `Rx[Language]` to switch at run time |
 | `.withLineNumbers()` | Shows line numbers in the gutter |
 | `.withMarkers(rx)` | Shows a `LineMarker(line, kind, message, clickable)` per line. Markers move with their line while people edit; `.onMarkerClick(i => ...)` gets the index of a clicked marker |
-| `.withKeyBinding(keys, action)` | Runs `action` on a key such as `Mod-Enter` (⌘ on macOS, Ctrl elsewhere), `Ctrl-Enter`, or the chord `Ctrl-J Ctrl-R` |
+| `.withKeyBinding(keys, action)` | Runs `action` on a key such as `Mod-Enter` (⌘ on macOS, Ctrl elsewhere), `Ctrl-Enter`, or the chord `Ctrl-J Ctrl-R`. A binding takes precedence over the editor's own keys |
 | `.withAutoHeight(min, max)` | Sizes the editor to its text, for notebook cells; otherwise it fills its container |
 | `.withWordWrap()` | Wraps long lines instead of scrolling sideways |
 | `.withReadOnly(rx)` | Text can be selected and copied, not edited; key bindings still run |
@@ -51,6 +51,7 @@ selection, and `focus()` and `revealLine(n)` move to it.
 - Enter keeps the line's indent, and indents one more level after an opening bracket.
 - Tab indents the selected lines and Shift-Tab outdents them. Press Esc and then Tab to move focus out of the editor.
 - Mod-/ comments the selected lines out, or back in.
+- F8 and Shift-F8 move to the next and previous marker and show its message, and Alt-Enter activates a clickable marker. Screen readers read the message of the cursor line's marker as the field's description.
 
 Undo takes these edits back one at a time, like typed text.
 

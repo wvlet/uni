@@ -283,4 +283,78 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("Mod-/ and Shift-Tab keep a collapsed caret on its line") {
+    val text = Rx.variable("  select 1")
+    val m    = mount(CodeEditor(text).withLanguage(Language.sql))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(5, 5)
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "  -- select 1"
+      ta.selectionStart shouldBe 8
+      ta.selectionEnd shouldBe 8
+      typeKey(ta, "Tab", shift = true)
+      text.get shouldBe "-- select 1"
+      ta.selectionStart shouldBe ta.selectionEnd
+    }
+  }
+
+  test("markers the app sets for the new text are not shifted again") {
+    val text    = Rx.variable("a\nb\nerr")
+    val markers = Rx.variable(Seq.empty[LineMarker])
+    // Subscribed before the editor mounts, as a linter would be
+    val lint = text.run { t =>
+      markers :=
+        t.split("\n", -1)
+          .zipWithIndex
+          .collect {
+            case (l, i) if l == "err" =>
+              LineMarker(i + 1, "error")
+          }
+          .toSeq
+    }
+    val m = mount(CodeEditor(text).withMarkers(markers))
+    settle().map { _ =>
+      def markerRow: Int =
+        val rows = m.container.querySelectorAll(".uni-code-gutter-row")
+        (0 until rows.length).indexWhere(i =>
+          rows(i).asInstanceOf[dom.Element].querySelector(".uni-code-marker") != null
+        )
+      markerRow shouldBe 2
+      text := "x\na\nb\nerr"
+      markerRow shouldBe 3
+      lint.cancel
+    }
+  }
+
+  test("F8 moves to the next marker, describes it, and Alt-Enter activates it") {
+    var clicked = Seq.empty[Int]
+    val text    = Rx.variable("a\nb\nc\nd")
+    val markers = Rx.variable(
+      Seq(LineMarker(2, "info", "two", clickable = true), LineMarker(4, "error", "four"))
+    )
+    val m = mount(CodeEditor(text).withMarkers(markers).onMarkerClick(i => clicked :+= i))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(0, 0)
+      def described: String =
+        dom.document.getElementById(ta.getAttribute("aria-describedby")).textContent
+      fireEvent.keyDown(ta, "F8") shouldBe false
+      ta.selectionStart shouldBe 2
+      described shouldBe "two"
+      dom.document.body.querySelector(":scope > .uni-code-hover").textContent shouldBe "two"
+      fireEvent.keyDown(ta, "Enter", altKey = true) shouldBe false
+      clicked shouldBe Seq(0)
+      fireEvent.keyDown(ta, "F8")
+      ta.selectionStart shouldBe 6
+      described shouldBe "four"
+      // The error marker isn't clickable, so Alt-Enter goes on to the browser
+      fireEvent.keyDown(ta, "Enter", altKey = true) shouldBe true
+      fireEvent.keyDown(ta, "F8", shiftKey = true)
+      ta.selectionStart shouldBe 2
+    }
+  }
+
 end CodeEditorTest
