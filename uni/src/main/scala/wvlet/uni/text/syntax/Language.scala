@@ -57,5 +57,25 @@ object Language:
   /** JSON, with object keys colored as properties */
   lazy val json: Language = JsonSyntax.language
 
-  /** The built-in languages by name */
-  lazy val builtIn: Map[String, Language] = Seq(plainText, sql, json).map(l => l.name -> l).toMap
+  /** Scala 3 and 2, with nested block comments and interpolated strings */
+  lazy val scala: Language = ScalaSyntax.language
+
+  /** YAML, with keys colored as properties and block scalars (`|`, `>`) as strings */
+  lazy val yaml: Language = YamlSyntax.language
+
+  /** Markdown (CommonMark and GitHub tables); code in fences colors as one string */
+  lazy val markdown: Language = MarkdownSyntax.language
+
+  /** POSIX shell and Bash, with here-documents */
+  lazy val shell: Language = ShellSyntax.language
+
+  /**
+    * The built-in languages by name, and by common aliases such as `md`, `yml`, `sh`, and `bash`,
+    * so a Markdown fence's info string or a file extension finds its language
+    */
+  lazy val builtIn: Map[String, Language] =
+    val byName  = Seq(plainText, sql, json, scala, yaml, markdown, shell).map(l => l.name -> l)
+    val aliases = Seq("yml" -> yaml, "md" -> markdown, "sh" -> shell, "bash" -> shell)
+    (byName ++ aliases).toMap
+
+end Language
