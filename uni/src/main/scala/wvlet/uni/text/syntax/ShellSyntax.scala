@@ -17,7 +17,8 @@ import wvlet.uni.text.syntax.TokenKind.*
 
 /**
   * POSIX shell and Bash. A here-document runs until its delimiter, so its state records the
-  * delimiter, as in `heredoc:EOF` (or `heredoc-:EOF` for `<<-`, which allows leading tabs).
+  * delimiter, as in `heredoc:EOF` (or `heredoc-:EOF` for `<<-`, which allows leading tabs). Several
+  * here-documents on one line stack their states, the first on top.
   */
 private[syntax] object ShellSyntax:
   private val keywords: Set[String] =
@@ -49,6 +50,9 @@ private[syntax] object ShellSyntax:
     SyntaxRule("\\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])", Variable)
   )
 
+  private val wordChar = "[^\\s'\"`$;&|<>(){}\\\\]"
+  private val wordRule = SyntaxRule.classify("[^\\s#'\"`$;&|<>(){}\\\\]" + wordChar + "*")(word)
+
   private val code: Seq[SyntaxRule] =
     Seq(
       // A `#` starts a comment only at the start of a word: the word rule below takes `a#b` whole
@@ -63,9 +67,28 @@ private[syntax] object ShellSyntax:
         SyntaxRule("\\\\.", Text),
         SyntaxRule.groups("([A-Za-z_][A-Za-z0-9_]*)(\\+?=)", Variable, Operator),
         SyntaxRule("[0-9]*(?:>>|>&|<&|>|<)[0-9-]*|&&|\\|\\||[|&;]", Operator),
-        SyntaxRule.classify("[^\\s#'\"`$;&|<>(){}\\\\][^\\s'\"`$;&|<>(){}\\\\]*")(word),
+        wordRule,
         SyntaxRule("[(){}]", Punctuation)
       )
+
+  // A word that only starts with `w`, such as `cases`, so the next rule matches `w` as a whole word
+  private def longerWord(w: String): SyntaxRule = SyntaxRule.classify(s"${w}${wordChar}+")(word)
+
+  // In `$(...)`, `case` patterns end with an unmatched `)`, which must not end the substitution
+  private val caseStart: Seq[SyntaxRule] = Seq(
+    longerWord("case"),
+    SyntaxRule("case", Keyword).push("casehead")
+  )
+
+  // `case x in` enters the patterns; anything else, as in `grep case f)`, leaves `case` at once
+  private val caseHead: Seq[SyntaxRule] =
+    Seq(
+      longerWord("in"),
+      SyntaxRule("in", Keyword).switchTo("substcase"),
+      SyntaxRule("\\s+", Text),
+      SyntaxRule("\"", String).push("dquote"),
+      SyntaxRule("'", String).push("squote")
+    ) ++ variables ++ Seq(wordRule, SyntaxRule("", Text).pop)
 
   private val rules = RuleTokenizer(
     SyntaxState("root", code),
@@ -73,8 +96,14 @@ private[syntax] object ShellSyntax:
     SyntaxState("heredoc", code),
     SyntaxState(
       "subst",
-      Seq(SyntaxRule("\\(", Punctuation).push("subst"), SyntaxRule("\\)", Variable).pop) ++ code
+      Seq(SyntaxRule("\\(", Punctuation).push("subst"), SyntaxRule("\\)", Variable).pop) ++
+        caseStart ++ code
     ),
+    SyntaxState(
+      "substcase",
+      caseStart ++ Seq(longerWord("esac"), SyntaxRule("esac", Keyword).pop) ++ code
+    ),
+    SyntaxState("casehead", caseHead),
     // `<<` in arithmetic is a shift, not a here-document
     SyntaxState(
       "arith",
@@ -128,21 +157,20 @@ private[syntax] object ShellSyntax:
         else
           // Only an operator the rules colored, not `<<x` inside a comment or a string
           val delimiters = lt.tokens.filter(_.kind == Keyword).map(t => (t.start, t.end)).toSet
-          heredocPattern
-            .findAllMatchIn(line)
-            .filter(m => delimiters((m.start(4), m.end(4))))
-            .toSeq
-            .lastOption match
-            case Some(m) =>
-              val dash =
-                if m.group(1) == "<<-" then
-                  "-"
-                else
-                  ""
-              val rest = lt.endState.stack.filterNot(_ == "heredoc")
-              lt.copy(endState = LineState(s"heredoc${dash}:${m.group(4)}" :: rest))
-            case None =>
-              lt.copy(endState = LineState(lt.endState.stack.filterNot(_ == "heredoc")))
+          val opened     =
+            heredocPattern
+              .findAllMatchIn(line)
+              .filter(m => delimiters((m.start(4), m.end(4))))
+              .map { m =>
+                val dash =
+                  if m.group(1) == "<<-" then
+                    "-"
+                  else
+                    ""
+                s"heredoc${dash}:${m.group(4)}"
+              }
+              .toList
+          lt.copy(endState = LineState(opened ++ lt.endState.stack.filterNot(_ == "heredoc")))
       end if
 
   val language: Language = Language(

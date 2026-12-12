@@ -315,6 +315,71 @@ class SyntaxHighlighterTest extends UniTest:
     tokens(4) shouldBe IndexedSeq(Token(0, 6, String))
   }
 
+  test("a YAML quoted string still open continues on the next lines") {
+    val lines  = Seq("msg: \"a: b", "  c \\\" # d", "  e\" # f", "k: 'it''s", "  x'", "n: 1")
+    val tokens = Language.yaml.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(0).map(_.kind) shouldBe IndexedSeq(Property, Punctuation, Text, String)
+    tokens(1) shouldBe IndexedSeq(Token(0, 10, String))
+    tokens(2) shouldBe IndexedSeq(Token(0, 4, String), Token(4, 5, Text), Token(5, 8, Comment))
+    tokens(4) shouldBe IndexedSeq(Token(0, 4, String))
+    tokens(5).map(_.kind) shouldBe IndexedSeq(Property, Punctuation, Text, Number)
+    endState(lines.take(2), Language.yaml) shouldBe LineState(List("dquote", "root"))
+    endState(lines.take(4), Language.yaml) shouldBe LineState(List("squote", "root"))
+    endState(lines, Language.yaml) shouldBe LineState.initial
+  }
+
+  test("a case pattern's `)` inside a shell command substitution doesn't end it") {
+    kinds("x=$(case $a in (y) z;; cases) esac) w", Language.shell) shouldBe
+      IndexedSeq(
+        "x"      -> Variable,
+        "="      -> Operator,
+        "$("     -> Variable,
+        "case"   -> Keyword,
+        " "      -> Text,
+        "$a"     -> Variable,
+        " "      -> Text,
+        "in"     -> Keyword,
+        " "      -> Text,
+        "("      -> Punctuation,
+        "y"      -> Text,
+        ")"      -> Punctuation,
+        " z"     -> Text,
+        ";;"     -> Operator,
+        " cases" -> Text,
+        ")"      -> Punctuation,
+        " "      -> Text,
+        "esac"   -> Keyword,
+        ")"      -> Variable,
+        " w"     -> Text
+      )
+    endState(Seq("x=$(case $a in", "y) z;;", "esac)"), Language.shell) shouldBe LineState.initial
+  }
+
+  test("a YAML quote after a plain word is part of the scalar") {
+    endState(Seq("msg: he said \"no"), Language.yaml) shouldBe LineState.initial
+    endState(Seq("note: rock 'n roll"), Language.yaml) shouldBe LineState.initial
+    kinds("[a, 'b]", Language.yaml).map(_._2) shouldBe
+      IndexedSeq(Punctuation, String, Punctuation, Text, String)
+  }
+
+  test("`case` as a plain word in a shell command substitution doesn't start patterns") {
+    endState(Seq("x=$(grep case f)"), Language.shell) shouldBe LineState.initial
+    endState(Seq("y=$(echo a=case)"), Language.shell) shouldBe LineState.initial
+    kinds("x=$(grep case f) z", Language.shell).last shouldBe (" z" -> Text)
+  }
+
+  test("several shell here-documents on one line end in order") {
+    val lines = Seq("cat <<A <<-'B'", "a", "A", "\tb", "\tB", "echo")
+    endState(lines.take(1), Language.shell) shouldBe
+      LineState(List("heredoc:A", "heredoc-:B", "root"))
+    endState(lines.take(3), Language.shell) shouldBe LineState(List("heredoc-:B", "root"))
+    val tokens = Language.shell.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(2) shouldBe IndexedSeq(Token(0, 1, Keyword))
+    tokens(3) shouldBe IndexedSeq(Token(0, 2, String))
+    tokens(5) shouldBe IndexedSeq(Token(0, 4, Function))
+    endState(lines, Language.shell) shouldBe LineState.initial
+  }
+
   test("a line-start Markdown code span with three backticks is not a fence") {
     endState(Seq("```x``` is code"), Language.markdown) shouldBe LineState.initial
   }
