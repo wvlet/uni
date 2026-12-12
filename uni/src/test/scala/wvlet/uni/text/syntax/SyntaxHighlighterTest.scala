@@ -248,13 +248,53 @@ class SyntaxHighlighterTest extends UniTest:
   }
 
   test("a Markdown fence keeps its code as a string until it closes") {
-    val lines  = Seq("```scala", "# not a heading", "```", "# heading")
+    val lines  = Seq("```unknown", "# not a heading", "```", "# heading")
     val tokens = Language.markdown.tokenizer.tokenizeAll(lines.mkString("\n"))
     tokens(0).map(_.kind) shouldBe IndexedSeq(Punctuation, Type)
     tokens(1) shouldBe IndexedSeq(Token(0, 15, String))
     tokens(2) shouldBe IndexedSeq(Token(0, 3, Punctuation))
     tokens(3) shouldBe IndexedSeq(Token(0, 9, Keyword))
     endState(lines.take(2), Language.markdown) shouldBe LineState(List("fence", "root"))
+    endState(lines, Language.markdown) shouldBe LineState.initial
+  }
+
+  test("a Markdown fence colors its code with the fence's language") {
+    val lines  = Seq("~~~Scala", "val x = /* a", "``` b */ 1", "~~~", "# heading")
+    val tokens = Language.markdown.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(0).map(_.kind) shouldBe IndexedSeq(Punctuation, Type)
+    tokens(1).map(_.kind) shouldBe
+      IndexedSeq(Keyword, Text, Identifier, Text, Operator, Text, Comment)
+    tokens(2).map(_.kind) shouldBe IndexedSeq(Comment, Text, Number)
+    tokens(3) shouldBe IndexedSeq(Token(0, 3, Punctuation))
+    tokens(4) shouldBe IndexedSeq(Token(0, 9, Keyword))
+    endState(lines.take(1), Language.markdown) shouldBe
+      LineState(List("root", "embed:~~~:scala", "root"))
+    endState(lines.take(2), Language.markdown) shouldBe
+      LineState(List("comment", "root", "embed:~~~:scala", "root"))
+    endState(lines.take(3), Language.markdown) shouldBe
+      LineState(List("root", "embed:~~~:scala", "root"))
+    endState(lines, Language.markdown) shouldBe LineState.initial
+  }
+
+  test("a Markdown fence ends at its closing fence even inside an open inner state") {
+    val lines = Seq("```sh", "echo \"open", "```", "- x")
+    endState(lines.take(2), Language.markdown) shouldBe
+      LineState(List("dquote", "root", "embed:```:shell", "root"))
+    endState(lines.take(3), Language.markdown) shouldBe LineState.initial
+    Language.markdown.tokenizer.tokenizeAll(lines.mkString("\n"))(3).map(_.kind) shouldBe
+      IndexedSeq(Punctuation, Text)
+  }
+
+  test("a Markdown fence holds a shorter fence of another language in a Markdown block") {
+    val lines  = Seq("````md", "```bash", "echo $HOME", "```", "````", "text")
+    val tokens = Language.markdown.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(2).map(_.kind) shouldBe IndexedSeq(Function, Text, Variable)
+    tokens(3) shouldBe IndexedSeq(Token(0, 3, Punctuation))
+    tokens(4) shouldBe IndexedSeq(Token(0, 4, Punctuation))
+    endState(lines.take(2), Language.markdown) shouldBe
+      LineState(List("root", "embed:```:shell", "root", "embed:````:markdown", "root"))
+    endState(lines.take(4), Language.markdown) shouldBe
+      LineState(List("root", "embed:````:markdown", "root"))
     endState(lines, Language.markdown) shouldBe LineState.initial
   }
 

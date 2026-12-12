@@ -100,12 +100,13 @@ These languages are built in:
 | `Language.json` | Keys as properties, values | — |
 | `Language.scala` | Keywords, `def` names, types, annotations, `$x` and `${...}` in strings | Nested block comments, `"""` strings |
 | `Language.yaml` | Keys, values, anchors, tags | Block scalars (`\|`, `>`) |
-| `Language.markdown` | Headings, lists, emphasis, code spans, links | Fenced code, HTML comments |
+| `Language.markdown` | Headings, lists, emphasis, code spans, links; fenced code in the fence's language | Fenced code, HTML comments |
 | `Language.shell` | Keywords, builtins, `$variables`, quotes | Quoted strings, here-documents |
 | `Language.plainText` | Nothing | — |
 
 `Language.builtIn` finds them by name, and by the aliases `yml`, `md`, `sh`, and `bash`, such as
-the info string of a Markdown fence. Code inside a Markdown fence colors as one string.
+the info string of a Markdown fence. A fence with any other info string colors its code as one
+string.
 
 A language is a set of regular-expression rules per state, in the style of Monarch and TextMate
 grammars:

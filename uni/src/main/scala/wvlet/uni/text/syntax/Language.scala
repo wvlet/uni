@@ -68,7 +68,7 @@ object Language:
   /** YAML, with keys colored as properties and block scalars (`|`, `>`) as strings */
   lazy val yaml: Language = YamlSyntax.language
 
-  /** Markdown (CommonMark and GitHub tables); code in fences colors as one string */
+  /** Markdown (CommonMark and GitHub tables); a fence's code colors with the fence's language */
   lazy val markdown: Language = MarkdownSyntax.language
 
   /** POSIX shell and Bash, with here-documents */
