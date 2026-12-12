@@ -309,6 +309,64 @@ object ControlStories:
   end codeEditorSql
   // #endregion
 
+  // #region code-editor/completion
+  inline def codeEditorCompletion: RxElement =
+    import wvlet.uni.text.syntax.*
+    val tables = Map("users" -> Seq("id", "name", "age"), "orders" -> Seq("id", "user_id", "total"))
+    val functions = Seq(
+      "count" -> "(x) -> bigint",
+      "sum"   -> "(x) -> double",
+      "lower" -> "(s) -> varchar"
+    )
+    val docs = Map(
+      "select" -> "**SELECT** picks the columns of the result.",
+      "from"   -> "**FROM** names the tables to read.",
+      "count"  -> "`count(x) -> bigint`\n\nThe number of rows where `x` is not null.",
+      "users"  -> "Table **users**: `id`, `name`, `age`"
+    )
+    def wordAround(text: String, offset: Int): (Int, Int) =
+      val isWord = (c: Char) => c.isLetterOrDigit || c == '_'
+      var s      = offset
+      while s > 0 && isWord(text.charAt(s - 1)) do
+        s -= 1
+      var e = offset
+      while e < text.length && isWord(text.charAt(e)) do
+        e += 1
+      (s, e)
+
+    val support =
+      new LanguageSupport:
+        override def triggerCharacters                   = Set('.')
+        override def complete(text: String, offset: Int) =
+          val (start, _) = wordAround(text, offset)
+          val items      =
+            if start > 0 && text.charAt(start - 1) == '.' then
+              // After `table.`, the table's columns
+              val (ts, _) = wordAround(text, start - 1)
+              tables
+                .getOrElse(text.substring(ts, start - 1), Seq.empty)
+                .map(CompletionItem(_, CompletionKind.Field))
+            else
+              tables.keys.toSeq.map(CompletionItem(_, CompletionKind.Struct)) ++
+                functions.map((f, sig) =>
+                  CompletionItem(f, CompletionKind.Function, sig, Some(s"${f}($$0)"))
+                ) ++ Seq("select", "from", "where").map(CompletionItem(_, CompletionKind.Keyword))
+          Rx.const(items)
+        override def hover(text: String, offset: Int) =
+          val (s, e) = wordAround(text, offset)
+          Rx.const(docs.get(text.substring(s, e).toLowerCase).map(HoverInfo(_).withRange(s, e)))
+
+    val query = Rx.variable("select count(*)\n  from users\n where users.")
+    div(
+      style := "height: 160px;",
+      CodeEditor(query)
+        .withLanguage(Language.sql.withSupport(support))
+        .withLabel("SQL query with completion")
+        .withLineNumbers()
+    )
+  end codeEditorCompletion
+  // #endregion
+
   // #region code-editor/auto-height
   inline def codeEditorAutoHeight: RxElement =
     val json = Rx.variable("{\"name\": \"uni\", \"tags\": [\"scala\", \"ui\"]}")
@@ -564,6 +622,11 @@ object ControlStories:
           "Type ( or ' to see them close, press Mod-/ to comment a line out, and Mod-Enter to run."
         )(codeEditorSql),
         Story(
+          "code-editor/completion",
+          "Completion and hover",
+          "Type a dot after users, or press Ctrl-Space (Alt-Esc on macOS); rest the pointer on count or from for docs."
+        )(codeEditorCompletion),
+        Story(
           "code-editor/auto-height",
           "Auto height",
           "Press Enter a few times: the editor grows with its text, up to 200 pixels."
@@ -571,7 +634,7 @@ object ControlStories:
       ),
       ApiDoc.of[CodeEditor],
       a11yNote =
-        "The text is a plain <textarea>, so screen readers and IME input work as in any field. Tab indents; press Esc and then Tab to move focus out. F8 and Shift-F8 move to the next and previous marker, the cursor line's marker message is the field's description, and Alt-Enter activates a clickable marker."
+        "The text is a plain <textarea>, so screen readers and IME input work as in any field. Tab indents; press Esc and then Tab to move focus out. F8 and Shift-F8 move to the next and previous marker, the cursor line's marker message is the field's description, and Alt-Enter activates a clickable marker. The completion list keeps focus in the text: aria-activedescendant names the active item, and Up, Down, Enter, Tab, and Esc work while it is open."
     ),
     ComponentPage(
       "tabs",

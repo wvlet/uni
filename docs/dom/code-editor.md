@@ -1,5 +1,5 @@
 ---
-description: CodeEditor for Scala.js — a lightweight code editor with syntax colors, line numbers, gutter markers, key bindings, and auto height, with syntax rules in pure Scala.
+description: CodeEditor for Scala.js — a lightweight code editor with syntax colors, completion, hover docs, line numbers, gutter markers, key bindings, and auto height, with syntax rules in pure Scala.
 ---
 
 # Code Editor
@@ -51,9 +51,44 @@ selection, and `focus()` and `revealLine(n)` move to it.
 - Enter keeps the line's indent, and indents one more level after an opening bracket.
 - Tab indents the selected lines and Shift-Tab outdents them. Press Esc and then Tab to move focus out of the editor.
 - Mod-/ comments the selected lines out, or back in.
+- Ctrl-Space or Alt-Esc opens the completion list; see [Completion and hover](#completion-and-hover).
 - F8 and Shift-F8 move to the next and previous marker and show its message, and Alt-Enter activates a clickable marker. Screen readers read the message of the cursor line's marker as the field's description.
 
 Undo takes these edits back one at a time, like typed text.
+
+## Completion and hover
+
+A language gets completion and hover docs from a `LanguageSupport`, attached with
+`Language.withSupport`. Both methods take the text and a 0-origin offset and return an `Rx`, so the
+answer can come from a compiler in the page or from a server:
+
+```scala
+import wvlet.uni.rx.Rx
+import wvlet.uni.text.syntax.*
+
+val support =
+  new LanguageSupport:
+    override def triggerCharacters = Set('.')
+    override def complete(text: String, offset: Int) = Rx.const(
+      Seq(
+        CompletionItem("users", CompletionKind.Struct),
+        CompletionItem("count", CompletionKind.Function, "(x) -> bigint", Some("count($0)"))
+      )
+    )
+    override def hover(text: String, offset: Int) = Rx.const(
+      Some(HoverInfo("`count(x)`: the number of rows where `x` is not null"))
+    )
+
+CodeEditor(query).withLanguage(Language.sql.withSupport(support))
+```
+
+<UiGallery story="code-editor/completion" embed height="300px" />
+
+- The list opens on a trigger character, Ctrl-Space, or Alt-Esc (macOS uses Ctrl-Space to switch input sources). Typing narrows it to the items whose label starts with the word before the cursor, in the order the support gave them.
+- Up and Down move, Enter or Tab inserts, and Esc closes the list. The item replaces the word before the cursor; `$0` in `insertText` marks where the cursor goes. Undo takes an insertion back in one step.
+- `CompletionKind` follows LSP's numbering: `CompletionKind.fromLsp(3)` is `Function`.
+- Resting the pointer on text for 300 ms shows the hover's Markdown in a card. `HoverInfo.withRange(start, end)` anchors the card to that text, and the card stays open while the pointer is over it.
+- When a newer request starts, the editor drops the answer of the older one.
 
 ## Languages
 

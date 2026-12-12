@@ -2007,6 +2007,118 @@
     display: block;
   }
 
+  /* CodeEditor completion list, at the end of <body>; focus stays in the text */
+  .uni-code-completion {
+    position: fixed;
+    z-index: var(--uni-z-popover);
+    display: none;
+    box-sizing: border-box;
+    min-width: 200px;
+    max-width: min(520px, 90vw);
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--uni-line);
+    border-radius: var(--uni-radius-sm);
+    background: var(--uni-surface);
+    box-shadow: var(--uni-overlay-shadow);
+    color: var(--uni-fg);
+    font-family: var(--uni-font-mono);
+    font-size: var(--uni-font-size-sm);
+  }
+  .uni-code-completion[data-state='open'] {
+    display: block;
+  }
+  .uni-code-completion-item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .uni-code-completion-item[data-active='true'] {
+    background: var(--uni-accent-soft);
+  }
+  .uni-code-completion-kind {
+    flex: none;
+    width: 2em;
+    color: var(--uni-muted);
+    font-size: 0.85em;
+    font-weight: 600;
+    text-align: center;
+  }
+  .uni-code-completion-kind--keyword { color: var(--uni-code-keyword); }
+  .uni-code-completion-kind--function,
+  .uni-code-completion-kind--method,
+  .uni-code-completion-kind--constructor { color: var(--uni-code-function); }
+  .uni-code-completion-kind--field,
+  .uni-code-completion-kind--property { color: var(--uni-code-property); }
+  .uni-code-completion-kind--variable,
+  .uni-code-completion-kind--value { color: var(--uni-code-variable); }
+  .uni-code-completion-kind--class,
+  .uni-code-completion-kind--struct,
+  .uni-code-completion-kind--interface,
+  .uni-code-completion-kind--enum,
+  .uni-code-completion-kind--module,
+  .uni-code-completion-kind--type-parameter { color: var(--uni-code-type); }
+  .uni-code-completion-kind--constant,
+  .uni-code-completion-kind--enum-member { color: var(--uni-code-constant); }
+  .uni-code-completion-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .uni-code-completion-detail {
+    margin-left: auto;
+    padding-left: 12px;
+    overflow: hidden;
+    color: var(--uni-muted);
+    text-overflow: ellipsis;
+  }
+
+  /* CodeEditor hover docs, rendered from Markdown */
+  .uni-code-hover-card {
+    position: fixed;
+    z-index: var(--uni-z-popover);
+    display: none;
+    box-sizing: border-box;
+    max-width: min(520px, 90vw);
+    max-height: min(320px, 50vh);
+    overflow: auto;
+    padding: 8px 12px;
+    border: 1px solid var(--uni-line);
+    border-radius: var(--uni-radius-sm);
+    background: var(--uni-surface);
+    box-shadow: var(--uni-overlay-shadow);
+    color: var(--uni-fg);
+    font-size: var(--uni-font-size-sm);
+    line-height: 1.5;
+  }
+  .uni-code-hover-card[data-state='open'] {
+    display: block;
+  }
+  .uni-code-hover-card > :first-child {
+    margin-top: 0;
+  }
+  .uni-code-hover-card > :last-child {
+    margin-bottom: 0;
+  }
+  .uni-code-hover-card p,
+  .uni-code-hover-card pre {
+    margin: 6px 0;
+  }
+  .uni-code-hover-card code {
+    font-family: var(--uni-font-mono);
+    font-size: 0.95em;
+  }
+  .uni-code-hover-card pre {
+    padding: 6px 8px;
+    overflow-x: auto;
+    border-radius: 4px;
+    background: var(--uni-hover);
+  }
+
   /* Token colors, shared by CodeEditor and SyntaxHighlighter.toHtml */
   .uni-code-keyword { color: var(--uni-code-keyword); }
   .uni-code-type { color: var(--uni-code-type); }

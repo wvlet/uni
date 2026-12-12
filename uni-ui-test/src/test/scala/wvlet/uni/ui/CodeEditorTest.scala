@@ -18,7 +18,9 @@ import wvlet.uni.dom.all.{div, style}
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.Rx
-import wvlet.uni.text.syntax.Language
+import wvlet.uni.text.syntax.{CompletionItem, CompletionKind, HoverInfo, Language, LanguageSupport}
+
+import java.util.concurrent.TimeUnit
 
 import scala.language.implicitConversions
 
@@ -45,11 +47,19 @@ class CodeEditorTest extends DomTestSupport:
       code: String = "",
       shift: Boolean = false,
       ctrl: Boolean = false,
-      meta: Boolean = false
+      meta: Boolean = false,
+      alt: Boolean = false
   ): Unit =
     // Untrusted key events insert nothing, so insert printable keys the way the browser would
-    if fireEvent.keyDown(ta, key, code, ctrlKey = ctrl, shiftKey = shift, metaKey = meta) &&
-      key.length == 1 && !ctrl && !meta
+    if fireEvent.keyDown(
+        ta,
+        key,
+        code,
+        ctrlKey = ctrl,
+        shiftKey = shift,
+        altKey = alt,
+        metaKey = meta
+      ) && key.length == 1 && !ctrl && !meta && !alt
     then
       dom.document.execCommand("insertText", false, key)
 
@@ -354,6 +364,170 @@ class CodeEditorTest extends DomTestSupport:
       fireEvent.keyDown(ta, "Enter", altKey = true) shouldBe true
       fireEvent.keyDown(ta, "F8", shiftKey = true)
       ta.selectionStart shouldBe 2
+    }
+  }
+
+  // ---- Completion and hover ----
+
+  private class TestSupport(
+      items: Seq[CompletionItem] = Seq.empty,
+      hoverInfo: (String, Int) => Option[HoverInfo] = (_, _) => None
+  ) extends LanguageSupport:
+    var requests                                     = 0
+    override def triggerCharacters                   = Set('.')
+    override def complete(text: String, offset: Int) =
+      requests += 1
+      Rx.const(items)
+
+    override def hover(text: String, offset: Int) = Rx.const(hoverInfo(text, offset))
+
+  private val sqlItems = Seq(
+    CompletionItem("count", CompletionKind.Function, "(x)", Some("count($0)")),
+    CompletionItem("customers", CompletionKind.Struct),
+    CompletionItem("cast", CompletionKind.Keyword),
+    CompletionItem("name", CompletionKind.Field)
+  )
+
+  private def completionList: dom.Element = dom.document.querySelector(".uni-code-completion")
+
+  private def shownLabels: Seq[String] =
+    val ls = dom.document.querySelectorAll(".uni-code-completion-label")
+    (0 until ls.length).map(ls(_).textContent)
+
+  private def listOpen: Boolean = completionList.getAttribute("data-state") == "open"
+
+  test("Ctrl-Space opens the list, typing narrows it in the given order, and Enter inserts") {
+    val text    = Rx.variable("select ")
+    val support = TestSupport(sqlItems)
+    val m       = mount(CodeEditor(text).withLanguage(Language.sql.withSupport(support)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(7, 7)
+      typeKey(ta, " ", ctrl = true)
+      listOpen shouldBe true
+      shownLabels shouldBe Seq("count", "customers", "cast", "name")
+      ta.getAttribute("aria-controls") shouldBe completionList.id
+      "c".foreach(c => typeKey(ta, c.toString))
+      shownLabels shouldBe Seq("count", "customers", "cast")
+      typeKey(ta, "ArrowDown")
+      val active = dom.document.getElementById(ta.getAttribute("aria-activedescendant"))
+      active.textContent shouldContain "customers"
+      typeKey(ta, "u")
+      shownLabels shouldBe Seq("customers")
+      // One request per opening; typing filters locally
+      support.requests shouldBe 1
+      typeKey(ta, "Enter")
+      text.get shouldBe "select customers"
+      listOpen shouldBe false
+    }
+  }
+
+  test("a trigger character opens the list and a snippet puts the cursor at $0") {
+    val text = Rx.variable("")
+    val m    = mount(CodeEditor(text).withLanguage(Language.sql.withSupport(TestSupport(sqlItems))))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      "t.".foreach(c => typeKey(ta, c.toString))
+      listOpen shouldBe true
+      typeKey(ta, "Tab")
+      text.get shouldBe "t.count()"
+      ta.selectionStart shouldBe 8
+      // The insertion is one undo step
+      dom.document.execCommand("undo")
+      text.get shouldBe "t."
+    }
+  }
+
+  test("Esc closes the list without arming Esc-then-Tab, and the list closes off the word") {
+    val text = Rx.variable("")
+    val m    = mount(CodeEditor(text).withLanguage(Language.sql.withSupport(TestSupport(sqlItems))))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, " ", ctrl = true)
+      listOpen shouldBe true
+      typeKey(ta, "Escape")
+      listOpen shouldBe false
+      // Tab still indents
+      fireEvent.keyDown(ta, "Tab") shouldBe false
+      text.get shouldBe "  "
+      // A space ends the word and closes the list
+      typeKey(ta, "Escape", alt = true)
+      listOpen shouldBe true
+      typeKey(ta, " ")
+      listOpen shouldBe false
+      // No match hides the list, and Backspace brings it back
+      typeKey(ta, " ", ctrl = true)
+      typeKey(ta, "z")
+      listOpen shouldBe false
+      typeKey(ta, "Backspace")
+      dom.document.execCommand("delete")
+      listOpen shouldBe true
+    }
+  }
+
+  test("an answer of an older request doesn't replace the list") {
+    val first   = Rx.variable(Seq(CompletionItem("old")))
+    val second  = Rx.variable(Seq(CompletionItem("new")))
+    var calls   = 0
+    val support =
+      new LanguageSupport:
+        override def complete(text: String, offset: Int) =
+          calls += 1
+          if calls == 1 then
+            first
+          else
+            second
+    val m = mount(CodeEditor(Rx.variable("")).withLanguage(Language.sql.withSupport(support)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, " ", ctrl = true)
+      typeKey(ta, " ", ctrl = true)
+      shownLabels shouldBe Seq("new")
+      first := Seq(CompletionItem("stale"))
+      shownLabels shouldBe Seq("new")
+      second := Seq(CompletionItem("newer"))
+      shownLabels shouldBe Seq("newer")
+    }
+  }
+
+  test("hover maps the pointer to a text offset and shows Markdown at the range") {
+    var asked   = -1
+    val support = TestSupport(hoverInfo =
+      (text, offset) =>
+        asked = offset
+        Some(HoverInfo("**count** rows").withRange(7, 12))
+    )
+    val text = Rx.variable("select count(x)\nfrom t")
+    val m    = mount(
+      div(
+        style := "width: 400px; height: 200px;",
+        CodeEditor(text).withLanguage(Language.sql.withSupport(support))
+      )
+    )
+    settle().flatMap { _ =>
+      val ta    = editorOf(m)
+      val line  = m.container.querySelector(".uni-code-line")
+      val range = dom.document.createRange()
+      // The "u" of count, at offset 9
+      val node = line.childNodes(2).firstChild
+      range.setStart(node, 2)
+      range.setEnd(node, 3)
+      val r = range.getBoundingClientRect()
+      fireEvent.mouseMove(ta, r.left + r.width / 2, r.top + r.height / 2)
+      Rx.delay(400, TimeUnit.MILLISECONDS)
+        .map { _ =>
+          asked shouldBe 9
+          val card = dom.document.querySelector(".uni-code-hover-card")
+          card.getAttribute("data-state") shouldBe "open"
+          card.innerHTML shouldContain "<strong>count</strong>"
+          // A key closes the card
+          fireEvent.keyDown(ta, "Escape")
+          card.hasAttribute("data-state") shouldBe false
+        }
     }
   }
 
