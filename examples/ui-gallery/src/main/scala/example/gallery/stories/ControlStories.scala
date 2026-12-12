@@ -367,6 +367,83 @@ object ControlStories:
   end codeEditorCompletion
   // #endregion
 
+  // #region code-editor/languages
+  inline def codeEditorLanguages: RxElement =
+    import wvlet.uni.text.syntax.Language
+    val samples = Seq(
+      "Markdown" -> (
+        Language.markdown,
+        """# Release notes
+          |
+          |Run the **server** with `sbt`:
+          |
+          |```bash
+          |export PORT=8080
+          |sbt "server/run $PORT"
+          |```
+          |
+          |```scala
+          |@main def hello(name: String) = println(s"Hello ${name}")
+          |```""".stripMargin
+      ),
+      "Scala" -> (
+        Language.scala,
+        """/** A user and their greeting */
+          |case class User(name: String, age: Int):
+          |  def greet: String = s"Hello, ${name}!"
+          |
+          |val users = List(User("Ada", 36), User("Alan", 41))
+          |users.filter(_.age > 40).map(_.greet)""".stripMargin
+      ),
+      "YAML" -> (
+        Language.yaml,
+        """name: CI
+          |on: [push, pull_request]
+          |jobs:
+          |  test:
+          |    runs-on: ubuntu-latest
+          |    steps:
+          |      - uses: actions/checkout@v4
+          |      - run: |
+          |          ./sbt test # every module
+          |        env:
+          |          NOTE: "runs on
+          |            every push"""".stripMargin
+      ),
+      "Shell" -> (
+        Language.shell,
+        """#!/bin/sh
+          |kind=$(case "$1" in
+          |  *.md) echo markdown ;;
+          |  *) echo text ;;
+          |esac)
+          |cat <<EOF
+          |File $1 is ${kind}
+          |EOF""".stripMargin
+      )
+    )
+    // One text per language, so edits stay when you switch back
+    val texts  = samples.map((name, sample) => name -> Rx.variable(sample._2)).toMap
+    val choice = Rx.variable("Markdown")
+
+    div(
+      cls -> "demo-stack",
+      Select(choice, options = samples.map(_._1), optionLabel = (n: String) => n).withLabel(
+        "Language"
+      ),
+      choice.map { name =>
+        div(
+          style := "height: 260px;",
+          CodeEditor(texts(name))
+            .withLanguage(samples.toMap.apply(name)._1)
+            .withLabel(s"${name} source")
+            .withLineNumbers()
+        )
+      }
+    )
+  end codeEditorLanguages
+  // #endregion
+
   // #region code-editor/auto-height
   inline def codeEditorAutoHeight: RxElement =
     val json = Rx.variable("{\"name\": \"uni\", \"tags\": [\"scala\", \"ui\"]}")
@@ -626,6 +703,11 @@ object ControlStories:
           "Completion and hover",
           "Type a dot after users, or press Ctrl-Space (Alt-Esc on macOS); rest the pointer on count or from for docs."
         )(codeEditorCompletion),
+        Story(
+          "code-editor/languages",
+          "Languages",
+          "Pick a language: Markdown colors its fenced code with the fence's language."
+        )(codeEditorLanguages),
         Story(
           "code-editor/auto-height",
           "Auto height",
