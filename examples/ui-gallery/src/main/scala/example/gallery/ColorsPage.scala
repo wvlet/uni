@@ -128,7 +128,9 @@ object ColorsPage:
         ColorToken("code-operator", "Operators"),
         ColorToken("code-punctuation", "Brackets, commas, and dots"),
         ColorToken("code-tag", "Markup tags and section headers"),
-        ColorToken("code-invalid", "Text the language doesn't allow")
+        ColorToken("code-invalid", "Text the language doesn't allow"),
+        ColorToken("code-line-highlight", "The cursor line of a focused editor"),
+        ColorToken("code-bracket-match", "Outline of the bracket at the cursor and its partner")
       )
     )
   )
@@ -144,7 +146,7 @@ object ColorsPage:
       "duration",
       "overlay-shift",
       "code-font",
-      "code-line",
+      "code-line-height",
       "code-padding"
     ).exists(name.startsWith)
 

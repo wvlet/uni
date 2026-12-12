@@ -238,6 +238,91 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("Alt-Up/Down move lines and Shift-Alt-Up/Down copy them, one undo step each") {
+    val text = Rx.variable("a\nb\nc")
+    val m    = mount(CodeEditor(text))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(2, 2)
+      typeKey(ta, "ArrowDown", alt = true)
+      text.get shouldBe "a\nc\nb"
+      ta.selectionStart shouldBe 4
+      typeKey(ta, "ArrowUp", alt = true)
+      typeKey(ta, "ArrowUp", alt = true)
+      text.get shouldBe "b\na\nc"
+      ta.selectionStart shouldBe 0
+      // At the first line, Alt-Up changes nothing
+      typeKey(ta, "ArrowUp", alt = true)
+      text.get shouldBe "b\na\nc"
+      // Two selected lines copy below as a block, which stays selected
+      ta.setSelectionRange(2, 5)
+      typeKey(ta, "ArrowDown", alt = true, shift = true)
+      text.get shouldBe "b\na\nc\na\nc"
+      ta.value.substring(ta.selectionStart, ta.selectionEnd) shouldBe "a\nc"
+      ta.selectionStart shouldBe 6
+      dom.document.execCommand("undo")
+      text.get shouldBe "b\na\nc"
+    }
+  }
+
+  test("a focused editor highlights the cursor line and the matching bracket") {
+    val text = Rx.variable("f(a, ')')\ng[(\n  1)]")
+    val m    = mount(
+      div(style := "width: 300px; height: 120px;", CodeEditor(text).withLanguage(Language.sql))
+    )
+    def visible(sel: String): Seq[dom.HTMLElement] =
+      val all = m.container.querySelectorAll(sel)
+      (0 until all.length)
+        .map(all(_).asInstanceOf[dom.HTMLElement])
+        .filter(_.getAttribute("data-state") == "visible")
+    def left(el: dom.HTMLElement): Double = el.getBoundingClientRect().left
+    val ta                                = () => editorOf(m)
+    settle()
+      .flatMap { _ =>
+        visible(".uni-code-current-line") shouldBe Seq.empty
+        ta().focus()
+        // After `f(`: its `)` pairs with the last one on the line, not the quoted ')'
+        ta().setSelectionRange(2, 2)
+        settle()
+      }
+      .flatMap { _ =>
+        val line = visible(".uni-code-current-line")
+        line.size shouldBe 1
+        val firstLine = m
+          .container
+          .querySelectorAll(".uni-code-line")(0)
+          .asInstanceOf[dom.HTMLElement]
+        line.head.getBoundingClientRect().top shouldBe firstLine.getBoundingClientRect().top
+        val boxes = visible(".uni-code-bracket-match")
+        boxes.size shouldBe 2
+        val width = boxes.head.getBoundingClientRect().width
+        // `(` is the 2nd character and its `)` the 9th
+        math.round((left(boxes(1)) - left(boxes(0))) / width) shouldBe 7
+        // Across lines: `(` on line 2 pairs with the `)` on line 3
+        ta().setSelectionRange(13, 13)
+        settle()
+      }
+      .flatMap { _ =>
+        val boxes = visible(".uni-code-bracket-match")
+        boxes.size shouldBe 2
+        (boxes(1).getBoundingClientRect().top > boxes(0).getBoundingClientRect().top) shouldBe true
+        // A selection or blur hides the highlights
+        ta().setSelectionRange(0, 3)
+        settle()
+      }
+      .flatMap { _ =>
+        visible(".uni-code-current-line") shouldBe Seq.empty
+        visible(".uni-code-bracket-match") shouldBe Seq.empty
+        ta().setSelectionRange(1, 1)
+        ta().blur()
+        settle()
+      }
+      .map { _ =>
+        visible(".uni-code-current-line") shouldBe Seq.empty
+      }
+  }
+
   test("auto height follows the line count between min and max") {
     val text = Rx.variable("a")
     val m    = mount(CodeEditor(text).withAutoHeight(40, 120))
