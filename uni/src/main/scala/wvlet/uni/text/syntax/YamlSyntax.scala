@@ -60,7 +60,8 @@ private[syntax] object YamlSyntax:
     SyntaxRule("[&*][^\\s,\\[\\]{}]+", Variable),
     SyntaxRule("![^\\s,\\[\\]{}]*", Tag),
     SyntaxRule("[\\[\\]{},?:]", Punctuation),
-    SyntaxRule.classify("[^\\s,\\[\\]{}]+")(scalar)
+    // After a plain word, a quote is part of the scalar, as in `say "hi`
+    SyntaxRule.classify("[^\\s,\\[\\]{}]+")(scalar).switchTo("plain")
   )
 
   private val rules = RuleTokenizer(
@@ -74,6 +75,14 @@ private[syntax] object YamlSyntax:
       )
     ),
     SyntaxState("line", value),
+    SyntaxState(
+      "plain",
+      Seq(
+        SyntaxRule("#.*", Comment),
+        SyntaxRule("[,\\]}]", Punctuation).switchTo("line"),
+        SyntaxRule.classify("[^\\s,\\[\\]{}]+")(scalar)
+      )
+    ),
     SyntaxState(
       "dquote",
       Seq(

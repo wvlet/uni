@@ -50,6 +50,9 @@ private[syntax] object ShellSyntax:
     SyntaxRule("\\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])", Variable)
   )
 
+  private val wordChar = "[^\\s'\"`$;&|<>(){}\\\\]"
+  private val wordRule = SyntaxRule.classify("[^\\s#'\"`$;&|<>(){}\\\\]" + wordChar + "*")(word)
+
   private val code: Seq[SyntaxRule] =
     Seq(
       // A `#` starts a comment only at the start of a word: the word rule below takes `a#b` whole
@@ -64,11 +67,9 @@ private[syntax] object ShellSyntax:
         SyntaxRule("\\\\.", Text),
         SyntaxRule.groups("([A-Za-z_][A-Za-z0-9_]*)(\\+?=)", Variable, Operator),
         SyntaxRule("[0-9]*(?:>>|>&|<&|>|<)[0-9-]*|&&|\\|\\||[|&;]", Operator),
-        SyntaxRule.classify("[^\\s#'\"`$;&|<>(){}\\\\][^\\s'\"`$;&|<>(){}\\\\]*")(word),
+        wordRule,
         SyntaxRule("[(){}]", Punctuation)
       )
-
-  private val wordChar = "[^\\s'\"`$;&|<>(){}\\\\]"
 
   // A word that only starts with `w`, such as `cases`, so the next rule matches `w` as a whole word
   private def longerWord(w: String): SyntaxRule = SyntaxRule.classify(s"${w}${wordChar}+")(word)
@@ -76,8 +77,18 @@ private[syntax] object ShellSyntax:
   // In `$(...)`, `case` patterns end with an unmatched `)`, which must not end the substitution
   private val caseStart: Seq[SyntaxRule] = Seq(
     longerWord("case"),
-    SyntaxRule("case", Keyword).push("substcase")
+    SyntaxRule("case", Keyword).push("casehead")
   )
+
+  // `case x in` enters the patterns; anything else, as in `grep case f)`, leaves `case` at once
+  private val caseHead: Seq[SyntaxRule] =
+    Seq(
+      longerWord("in"),
+      SyntaxRule("in", Keyword).switchTo("substcase"),
+      SyntaxRule("\\s+", Text),
+      SyntaxRule("\"", String).push("dquote"),
+      SyntaxRule("'", String).push("squote")
+    ) ++ variables ++ Seq(wordRule, SyntaxRule("", Text).pop)
 
   private val rules = RuleTokenizer(
     SyntaxState("root", code),
@@ -90,9 +101,9 @@ private[syntax] object ShellSyntax:
     ),
     SyntaxState(
       "substcase",
-      caseStart ++ Seq(longerWord("esac"), SyntaxRule("esac", Keyword).pop) ++
-        Seq(SyntaxRule("[()]", Punctuation)) ++ code
+      caseStart ++ Seq(longerWord("esac"), SyntaxRule("esac", Keyword).pop) ++ code
     ),
+    SyntaxState("casehead", caseHead),
     // `<<` in arithmetic is a shift, not a here-document
     SyntaxState(
       "arith",

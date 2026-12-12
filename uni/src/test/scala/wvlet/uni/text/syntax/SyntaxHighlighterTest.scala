@@ -355,6 +355,19 @@ class SyntaxHighlighterTest extends UniTest:
     endState(Seq("x=$(case $a in", "y) z;;", "esac)"), Language.shell) shouldBe LineState.initial
   }
 
+  test("a YAML quote after a plain word is part of the scalar") {
+    endState(Seq("msg: he said \"no"), Language.yaml) shouldBe LineState.initial
+    endState(Seq("note: rock 'n roll"), Language.yaml) shouldBe LineState.initial
+    kinds("[a, 'b]", Language.yaml).map(_._2) shouldBe
+      IndexedSeq(Punctuation, String, Punctuation, Text, String)
+  }
+
+  test("`case` as a plain word in a shell command substitution doesn't start patterns") {
+    endState(Seq("x=$(grep case f)"), Language.shell) shouldBe LineState.initial
+    endState(Seq("y=$(echo a=case)"), Language.shell) shouldBe LineState.initial
+    kinds("x=$(grep case f) z", Language.shell).last shouldBe (" z" -> Text)
+  }
+
   test("several shell here-documents on one line end in order") {
     val lines = Seq("cat <<A <<-'B'", "a", "A", "\tb", "\tB", "echo")
     endState(lines.take(1), Language.shell) shouldBe
