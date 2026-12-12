@@ -4,11 +4,11 @@ import org.scalajs.dom
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx}
+import wvlet.uni.text.syntax.{Language, Token, TokenKind}
 import wvlet.uni.ui.{IconButton, Tooltip}
 
 import scala.language.implicitConversions
 import scala.scalajs.js
-import scala.util.matching.Regex
 
 /**
   * The code panel: the story's `// #region` block with line numbers, a link to the lines on GitHub,
@@ -44,7 +44,7 @@ class CodeView(story: Rx[Story], link: Link) extends RxElement:
 
   override def beforeUnmount: Unit = subscription.cancel
 
-  private def line(text: String, number: Int, changed: Boolean): RxElement = span(
+  private def line(nodes: Seq[DomNode], number: Int, changed: Boolean): RxElement = span(
     cls ->
       link
         .lit
@@ -69,7 +69,7 @@ class CodeView(story: Rx[Story], link: Link) extends RxElement:
       link.clear(LinkSource.Code)
     },
     span(cls -> "code-ln", number.toString),
-    span(cls -> "code-text", ScalaHighlight.tokens(text).map(_.node))
+    span(cls -> "code-text", nodes)
   )
 
   private def lines(s: Story, src: StorySource, code: String): Seq[RxElement] =
@@ -81,9 +81,10 @@ class CodeView(story: Rx[Story], link: Link) extends RxElement:
       else
         now
     previous = (s.id, now)
+    val colored = CodeHighlight.lines(code, Language.scala)
     now
       .zipWithIndex
-      .map((text, i) => line(text, src.startLine + i, before.lift(i).exists(_ != text)))
+      .map((text, i) => line(colored(i), src.startLine + i, before.lift(i).exists(_ != text)))
 
   override def render: RxElement = div(
     cls -> "code-view",
@@ -145,11 +146,9 @@ end CopyButton
 
 /**
   * A file to copy as it is, such as `build.sbt` or `index.html`: its name, a copy button, and the
-  * text, with Scala highlighting for `.scala` and `.sbt` files.
+  * text, colored by the language its extension names.
   */
 class CodeBlock(file: String, text: String) extends RxElement:
-  private def scalaLike: Boolean = file.endsWith(".scala") || file.endsWith(".sbt")
-
   override def render: RxElement = div(
     cls -> "code-view code-snippet",
     div(
@@ -161,104 +160,52 @@ class CodeBlock(file: String, text: String) extends RxElement:
     pre(
       cls -> "code-block",
       code(
-        text
-          .split("\n", -1)
-          .toSeq
-          .map(l =>
-            span(
-              cls -> "code-line",
-              span(
-                cls -> "code-text",
-                if scalaLike then
-                  ScalaHighlight.tokens(l).map(_.node)
-                else
-                  Seq[DomNode](l)
-              )
-            )
-          )
+        CodeHighlight
+          .lines(text, CodeHighlight.languageOf(file))
+          .map(nodes => span(cls -> "code-line", span(cls -> "code-text", nodes)))
       )
     )
   )
 
 end CodeBlock
 
-/** Just enough Scala highlighting for short story snippets: one line at a time, no parser. */
-object ScalaHighlight:
-  enum Kind(val cssName: String):
-    case Keyword  extends Kind("tok-kw")
-    case TypeName extends Kind("tok-type")
-    case Str      extends Kind("tok-str")
-    case Num      extends Kind("tok-num")
-    case Comment  extends Kind("tok-com")
-    case Plain    extends Kind("")
+/**
+  * Colors code with Uni's `SyntaxHighlighter` tokenizers: each token becomes a
+  * `span.uni-code-<kind>`, the classes `CodeEditor` uses. The whole text is tokenized at once, so a
+  * line inside a `"""` string or a block comment colors as part of it.
+  */
+object CodeHighlight:
+  /** The language of a file, by its extension; plain text when no built-in language matches */
+  def languageOf(file: String): Language =
+    file.split('.').toSeq match
+      case _ :+ ext if ext != file =>
+        if ext == "sbt" then
+          Language.scala
+        else
+          Language.builtIn.getOrElse(ext, Language.plainText)
+      case _ =>
+        Language.plainText
 
-  case class Token(text: String, kind: Kind):
-    def node: DomNode =
-      if kind == Kind.Plain then
-        text
+  /** The nodes of each line of `text`, split at `\n` */
+  def lines(text: String, language: Language): IndexedSeq[Seq[DomNode]] =
+    val lines = text.split("\n", -1)
+    language.tokenizer.tokenizeAll(text).zipWithIndex.map((tokens, i) => line(lines(i), tokens))
+
+  private def line(text: String, tokens: IndexedSeq[Token]): Seq[DomNode] =
+    val out = Seq.newBuilder[DomNode]
+    var pos = 0
+    tokens.foreach { t =>
+      if t.start > pos then
+        out += text.substring(pos, t.start)
+      val s = text.substring(t.start, t.end)
+      if t.kind == TokenKind.Text then
+        out += s
       else
-        span(cls -> kind.cssName, text)
-
-  private val keywords = Set(
-    "case",
-    "class",
-    "def",
-    "do",
-    "else",
-    "enum",
-    "extends",
-    "false",
-    "for",
-    "given",
-    "if",
-    "import",
-    "match",
-    "new",
-    "null",
-    "object",
-    "then",
-    "this",
-    "trait",
-    "true",
-    "type",
-    "using",
-    "val",
-    "var",
-    "while",
-    "with",
-    "yield"
-  )
-
-  private val pattern: Regex =
-    """(//.*)|([sf]?"(?:\\.|[^"\\])*")|('(?:\\.|[^'\\])')|(\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*)"""
-      .r
-
-  def tokens(line: String): Seq[Token] =
-    val out  = Seq.newBuilder[Token]
-    var last = 0
-    pattern
-      .findAllMatchIn(line)
-      .foreach { m =>
-        if m.start > last then
-          out += Token(line.substring(last, m.start), Kind.Plain)
-        val kind =
-          if m.group(1) != null then
-            Kind.Comment
-          else if m.group(2) != null || m.group(3) != null then
-            Kind.Str
-          else if m.group(4) != null then
-            Kind.Num
-          else if keywords.contains(m.matched) then
-            Kind.Keyword
-          else if m.matched.head.isUpper then
-            Kind.TypeName
-          else
-            Kind.Plain
-        out += Token(m.matched, kind)
-        last = m.end
-      }
-    if last < line.length then
-      out += Token(line.substring(last), Kind.Plain)
+        out += span(cls -> s"uni-code-${t.kind.cssName}", s)
+      pos = t.end
+    }
+    if pos < text.length then
+      out += text.substring(pos)
     out.result()
 
-end ScalaHighlight
+end CodeHighlight

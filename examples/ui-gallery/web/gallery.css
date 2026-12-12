@@ -698,27 +698,6 @@ body {
   color: var(--uni-danger);
 }
 
-.tok-kw {
-  color: var(--tok-kw);
-}
-
-.tok-type {
-  color: var(--tok-type);
-}
-
-.tok-str {
-  color: var(--tok-str);
-}
-
-.tok-num {
-  color: var(--tok-num);
-}
-
-.tok-com {
-  color: var(--uni-faint);
-  font-style: italic;
-}
-
 @keyframes rise {
   from {
     opacity: 0;
