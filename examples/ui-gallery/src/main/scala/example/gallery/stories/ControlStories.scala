@@ -422,22 +422,24 @@ object ControlStories:
           |EOF""".stripMargin
       )
     )
-    // One text per language, so edits stay when you switch back
-    val texts  = samples.map((name, sample) => name -> Rx.variable(sample._2)).toMap
-    val choice = Rx.variable("Markdown")
+    // One editor text per language, so edits stay when you switch back
+    val editors =
+      samples
+        .map { case (name, (language, text)) =>
+          name -> (language, Rx.variable(text))
+        }
+        .toMap
+    val names  = samples.map(_._1)
+    val choice = Rx.variable(names.head)
 
     div(
       cls -> "demo-stack",
-      Select(choice, options = samples.map(_._1), optionLabel = (n: String) => n).withLabel(
-        "Language"
-      ),
+      Select(choice, options = names, optionLabel = s => s).withLabel("Language"),
       choice.map { name =>
+        val (language, text) = editors(name)
         div(
           style := "height: 210px;",
-          CodeEditor(texts(name))
-            .withLanguage(samples.toMap.apply(name)._1)
-            .withLabel(s"${name} source")
-            .withLineNumbers()
+          CodeEditor(text).withLanguage(language).withLabel(s"${name} source").withLineNumbers()
         )
       }
     )
