@@ -300,6 +300,25 @@ class SyntaxHighlighterTest extends UniTest:
     endState(lines, Language.shell) shouldBe LineState.initial
   }
 
+  test("shell here-strings, shifts, and quoted `<<` don't start a here-document") {
+    endState(Seq("grep x <<< 'a b'"), Language.shell) shouldBe LineState.initial
+    endState(Seq("echo $((1<<n))"), Language.shell) shouldBe LineState.initial
+    endState(Seq("cat <<EOF # was <<OLD"), Language.shell) shouldBe
+      LineState(List("heredoc:EOF", "root"))
+  }
+
+  test("a YAML block scalar in a sequence item ends at the item's next key") {
+    val lines  = Seq("  - run: |", "      echo hi", "    shell: bash", "- |", "  text")
+    val tokens = Language.yaml.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(1) shouldBe IndexedSeq(Token(0, 13, String))
+    tokens(2).map(_.kind) shouldBe IndexedSeq(Text, Property, Punctuation, Text, String)
+    tokens(4) shouldBe IndexedSeq(Token(0, 6, String))
+  }
+
+  test("a line-start Markdown code span with three backticks is not a fence") {
+    endState(Seq("```x``` is code"), Language.markdown) shouldBe LineState.initial
+  }
+
   test("built-in languages are found by name and alias") {
     Seq("scala", "yaml", "yml", "markdown", "md", "shell", "sh", "bash").foreach { name =>
       Language.builtIn.contains(name) shouldBe true

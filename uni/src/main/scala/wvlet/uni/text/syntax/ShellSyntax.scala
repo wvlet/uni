@@ -43,6 +43,7 @@ private[syntax] object ShellSyntax:
   private val heredoc = "(<<-?)(\\s*)(['\"]?)([A-Za-z_][A-Za-z0-9_]*)(['\"]?)"
 
   private val variables: Seq[SyntaxRule] = Seq(
+    SyntaxRule("\\$\\(\\(", Variable).push("arith"),
     SyntaxRule("\\$\\(", Variable).push("subst"),
     SyntaxRule("\\$\\{[^}]*\\}?", Variable),
     SyntaxRule("\\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])", Variable)
@@ -55,6 +56,7 @@ private[syntax] object ShellSyntax:
       SyntaxRule("\"", String).push("dquote"),
       SyntaxRule("'", String).push("squote"),
       SyntaxRule("`", String).push("backtick"),
+      SyntaxRule("<<<", Operator),
       SyntaxRule.groups(heredoc, Operator, Text, String, Keyword, String).push("heredoc")
     ) ++ variables ++
       Seq(
@@ -72,6 +74,11 @@ private[syntax] object ShellSyntax:
     SyntaxState(
       "subst",
       Seq(SyntaxRule("\\(", Punctuation).push("subst"), SyntaxRule("\\)", Variable).pop) ++ code
+    ),
+    // `<<` in arithmetic is a shift, not a here-document
+    SyntaxState(
+      "arith",
+      Seq(SyntaxRule("\\)\\)", Variable).pop) ++ variables ++ Seq(SyntaxRule("[^)$]+", Text))
     ),
     SyntaxState(
       "dquote",
@@ -119,7 +126,13 @@ private[syntax] object ShellSyntax:
         if !lt.endState.stack.contains("heredoc") then
           lt
         else
-          heredocPattern.findAllMatchIn(line).toSeq.lastOption match
+          // Only an operator the rules colored, not `<<x` inside a comment or a string
+          val delimiters = lt.tokens.filter(_.kind == Keyword).map(t => (t.start, t.end)).toSet
+          heredocPattern
+            .findAllMatchIn(line)
+            .filter(m => delimiters((m.start(4), m.end(4))))
+            .toSeq
+            .lastOption match
             case Some(m) =>
               val dash =
                 if m.group(1) == "<<-" then

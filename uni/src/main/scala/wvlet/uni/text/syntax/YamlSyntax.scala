@@ -27,9 +27,10 @@ private[syntax] object YamlSyntax:
       .r
 
   private def scalar(w: String): TokenKind =
-    if constants(w.toLowerCase) then
+    val lower = w.toLowerCase
+    if constants(lower) then
       Constant
-    else if number.matches(w.toLowerCase) then
+    else if number.matches(lower) then
       Number
     else
       String
@@ -56,7 +57,7 @@ private[syntax] object YamlSyntax:
     SyntaxRule("[&*][^\\s,\\[\\]{}]+", Variable),
     SyntaxRule("![^\\s,\\[\\]{}]*", Tag),
     SyntaxRule("[\\[\\]{},?:]", Punctuation),
-    SyntaxRule.classify("[^\\s,\\[\\]{}][^\\s,\\[\\]{}]*")(scalar)
+    SyntaxRule.classify("[^\\s,\\[\\]{}]+")(scalar)
   )
 
   private val rules = RuleTokenizer(
@@ -72,8 +73,20 @@ private[syntax] object YamlSyntax:
     SyntaxState("line", value)
   )
 
-  private def indentOf(line: String): Int =
-    var i = 0
+  // The column of the node that owns a block: the key past `- ` indicators, or the last `-`
+  private def blockIndentOf(line: String): Int =
+    var node = indentOf(line, 0)
+    var i    = node
+    while i + 1 < line.length && line.charAt(i) == '-' && line.charAt(i + 1) == ' ' do
+      node = i
+      i = indentOf(line, i + 1)
+    if i < line.length && (line.charAt(i) == '|' || line.charAt(i) == '>') then
+      node
+    else
+      i
+
+  private def indentOf(line: String, from: Int): Int =
+    var i = from
     while i < line.length && line.charAt(i) == ' ' do
       i += 1
     i
@@ -82,7 +95,7 @@ private[syntax] object YamlSyntax:
     (line: String, state: LineState) =>
       state.top match
         case s if s.startsWith("block:") =>
-          if line.trim.isEmpty || indentOf(line) > s.stripPrefix("block:").toInt then
+          if line.trim.isEmpty || indentOf(line, 0) > s.stripPrefix("block:").toInt then
             LineTokens(
               if line.isEmpty then
                 IndexedSeq.empty
@@ -100,7 +113,7 @@ private[syntax] object YamlSyntax:
     val lt = rules.tokenizeLine(line, LineState.initial)
     lt.copy(endState =
       if lt.endState.top == "block" then
-        LineState.initial.push(s"block:${indentOf(line)}")
+        LineState.initial.push(s"block:${blockIndentOf(line)}")
       else
         LineState.initial
     )

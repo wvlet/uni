@@ -20,9 +20,17 @@ import wvlet.uni.text.syntax.TokenKind.*
   * rest of the line is in the `inline` state, which ends with the line.
   */
 private[syntax] object MarkdownSyntax:
-  private def fence(marker: String, state: String): Seq[SyntaxRule] = Seq(
+  // A backtick fence's info string has no backticks, so ```x``` on a line is inline code
+  private def fence(marker: String, info: String, state: String): Seq[SyntaxRule] = Seq(
     SyntaxRule
-      .groups(s"([ ]{0,3})(${marker}{3,})(\\s*)([^\\s`]*)(.*)", Text, Punctuation, Text, Type, Text)
+      .groups(
+        s"([ ]{0,3})(${marker}{3,})(\\s*)([^\\s`]*)(${info})$$",
+        Text,
+        Punctuation,
+        Text,
+        Type,
+        Text
+      )
       .push(state)
   )
 
@@ -32,7 +40,7 @@ private[syntax] object MarkdownSyntax:
   )
 
   private val lineStart: Seq[SyntaxRule] =
-    fence("`", "fence") ++ fence("~", "tildefence") ++
+    fence("`", "[^`]*", "fence") ++ fence("~", ".*", "tildefence") ++
       Seq(
         SyntaxRule("[ ]{0,3}#{1,6}(?:\\s.*)?$", Keyword),
         SyntaxRule("[ ]{0,3}(?:(?:-[ ]*){3,}|(?:\\*[ ]*){3,}|(?:_[ ]*){3,})$", Punctuation),
