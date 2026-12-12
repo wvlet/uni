@@ -364,7 +364,9 @@ class CodeEditor(
     listen(input, "scroll") { _ =>
       syncScroll()
       hideDocs()
-      if completionOpen then
+      if completionVisible then
+        // The word moved with the text, so measure it again
+        completionAnchor = caretBox(completionStart)
         placeCompletion()
     }
     listen(input, "keydown")(e => onKeyDown(e.asInstanceOf[dom.KeyboardEvent]))

@@ -468,6 +468,26 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("the list follows a scroll and closes once its word scrolls out of view") {
+    val text = Rx.variable((1 to 40).map(i => s"line ${i}").mkString("\n"))
+    val m    = mount(
+      div(
+        style := "height: 120px;",
+        CodeEditor(text).withLanguage(Language.sql.withSupport(TestSupport(sqlItems)))
+      )
+    )
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(0, 0)
+      typeKey(ta, " ", ctrl = true)
+      listOpen shouldBe true
+      ta.scrollTop = 400
+      fireEvent.dispatch(ta, dom.Event("scroll"))
+      listOpen shouldBe false
+    }
+  }
+
   test("an answer of an older request doesn't replace the list") {
     val first   = Rx.variable(Seq(CompletionItem("old")))
     val second  = Rx.variable(Seq(CompletionItem("new")))
