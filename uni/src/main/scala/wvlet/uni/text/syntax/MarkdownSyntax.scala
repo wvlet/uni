@@ -105,9 +105,7 @@ private[syntax] object MarkdownSyntax:
 
   private val fenceStates = Set("fence", "tildefence")
   private val embed       = "embed:"
-  private val opening     = "[ ]{0,3}(`{3,}|~{3,})\\s*([^\\s`]*).*".r
 
-  // The fence and language of an embedded code block, and the inner language's state
   private def embedded(state: LineState): Option[(String, Language, LineState)] =
     val stack = state.stack
     if stack.length < 3 || !stack(stack.length - 2).startsWith(embed) then
@@ -140,18 +138,19 @@ private[syntax] object MarkdownSyntax:
           if fenceStates(state.top) || !fenceStates(lt.endState.top) then
             lt
           else
-            line match
-              case opening(fence, info) =>
-                Language.builtIn.get(info.toLowerCase) match
-                  case Some(lang) =>
-                    lt.copy(endState =
-                      LineState(
-                        LineState.initial.stack ++
-                          List(s"${embed}${fence}:${lang.name}", LineState.root)
-                      )
-                    )
-                  case None =>
-                    lt
+            // The fence rule colors the fence as Punctuation and the info word as Type
+            def part(kind: TokenKind) = lt
+              .tokens
+              .find(_.kind == kind)
+              .map(t => line.substring(t.start, t.end))
+            (part(Punctuation), part(Type).flatMap(w => Language.builtIn.get(w.toLowerCase))) match
+              case (Some(fence), Some(lang)) =>
+                lt.copy(endState =
+                  LineState(
+                    LineState.initial.stack ++
+                      List(s"${embed}${fence}:${lang.name}", LineState.root)
+                  )
+                )
               case _ =>
                 lt
 
