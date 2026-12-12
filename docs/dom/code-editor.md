@@ -51,10 +51,16 @@ selection, and `focus()` and `revealLine(n)` move to it.
 - Enter keeps the line's indent, and indents one more level after an opening bracket.
 - Tab indents the selected lines and Shift-Tab outdents them. Press Esc and then Tab to move focus out of the editor.
 - Mod-/ comments the selected lines out, or back in.
+- Alt-Up and Alt-Down move the cursor line or the selected lines; Shift-Alt-Up and Shift-Alt-Down copy them above or below.
 - Ctrl-Space or Alt-Esc opens the completion list; see [Completion and hover](#completion-and-hover).
 - F8 and Shift-F8 move to the next and previous marker and show its message, and Alt-Enter activates a clickable marker. Screen readers read the message of the cursor line's marker as the field's description.
 
 Undo takes these edits back one at a time, like typed text.
+
+While the editor has focus, it highlights the cursor line (`.uni-code-current-line`) and, when the
+cursor is next to a bracket, that bracket and its partner (`.uni-code-bracket-match`). Brackets in
+strings and comments don't pair. The colors are the `--uni-code-line-highlight` and
+`--uni-code-bracket-match` tokens.
 
 ## Completion and hover
 

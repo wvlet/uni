@@ -53,6 +53,8 @@
     --uni-code-punctuation: #5b7176;
     --uni-code-tag: #0b6bcb;
     --uni-code-invalid: #d00000;
+    --uni-code-line-highlight: rgb(16 39 44 / 0.05);
+    --uni-code-bracket-match: rgb(16 39 44 / 0.4);
 
     --uni-z-popover: 50;
     --uni-z-dialog: 100;
@@ -111,6 +113,8 @@
       --uni-code-punctuation: #8aa4a9;
       --uni-code-tag: #58ccf0;
       --uni-code-invalid: #ff6b6b;
+      --uni-code-line-highlight: rgb(255 255 255 / 0.05);
+      --uni-code-bracket-match: rgb(255 255 255 / 0.45);
     }
   }
 
@@ -151,6 +155,8 @@
     --uni-code-punctuation: #8aa4a9;
     --uni-code-tag: #58ccf0;
     --uni-code-invalid: #ff6b6b;
+    --uni-code-line-highlight: rgb(255 255 255 / 0.05);
+    --uni-code-bracket-match: rgb(255 255 255 / 0.45);
   }
 
   /* Button and IconButton */
@@ -1895,6 +1901,34 @@
     pointer-events: none;
     white-space: pre;
     will-change: transform;
+  }
+  /* Same origin and scroll transform as the overlay, painted under it */
+  .uni-code-decorations {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 0;
+    pointer-events: none;
+    will-change: transform;
+  }
+  .uni-code-current-line,
+  .uni-code-bracket-match {
+    position: absolute;
+    display: none;
+    box-sizing: border-box;
+  }
+  .uni-code-current-line {
+    width: 100%;
+    background: var(--uni-code-line-highlight);
+  }
+  .uni-code-bracket-match {
+    border: 1px solid var(--uni-code-bracket-match);
+    border-radius: 2px;
+  }
+  .uni-code-current-line[data-state='visible'],
+  .uni-code-bracket-match[data-state='visible'] {
+    display: block;
   }
   .uni-code-input {
     position: absolute;

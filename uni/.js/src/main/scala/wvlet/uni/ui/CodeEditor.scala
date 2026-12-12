@@ -62,8 +62,9 @@ case class TextPosition(line: Int, column: Int)
 /**
   * A code editor bound to `text`, with syntax coloring, a gutter of line numbers and markers, key
   * bindings, and the editing helpers of a code editor: closing brackets and quotes, keeping the
-  * indent on Enter, Tab to indent, and Mod-/ to comment lines out. Esc and then Tab moves focus out
-  * of the editor.
+  * indent on Enter, Tab to indent, Mod-/ to comment lines out, and Alt-Up/Down to move lines
+  * (Shift-Alt-Up/Down to copy them). While focused, it highlights the cursor line and the bracket
+  * matching the one at the cursor. Esc and then Tab moves focus out of the editor.
   *
   * {{{
   *   val query = Rx.variable("select * from orders")
@@ -177,26 +178,29 @@ class CodeEditor(
   private val field = GatedText(text, () => changeHandler)
 
   // Mounted DOM and the per-line state drawn from it
-  private var root: dom.HTMLElement           = null
-  private var input: dom.html.TextArea        = null
-  private var overlay: dom.HTMLElement        = null
-  private var gutterInner: dom.HTMLElement    = null
-  private val gutterRowEls                    = ArrayBuffer.empty[dom.HTMLElement]
-  private val markerEls                       = ArrayBuffer.empty[dom.Element]
-  private var gutter: dom.HTMLElement         = null
-  private var hoverCard: dom.HTMLElement      = null
-  private var completionEl: dom.HTMLElement   = null
-  private var docCard: dom.HTMLElement        = null
-  private val lines                           = ArrayBuffer.empty[String]
-  private val lineTokens                      = ArrayBuffer.empty[IndexedSeq[Token]]
-  private val startStates                     = ArrayBuffer(LineState.initial)
-  private val lineEls                         = ArrayBuffer.empty[dom.HTMLElement]
-  private var currentLanguage: Language       = Language.plainText
-  private var markerLines: ArrayBuffer[Int]   = ArrayBuffer.empty
-  private var currentMarkers: Seq[LineMarker] = Seq.empty
-  private var showMarkerColumn                = false
-  private var escaped                         = false
-  private var lastSynced: String              = null
+  private var root: dom.HTMLElement            = null
+  private var input: dom.html.TextArea         = null
+  private var overlay: dom.HTMLElement         = null
+  private var decorations: dom.HTMLElement     = null
+  private var currentLineEl: dom.HTMLElement   = null
+  private var bracketEls: Seq[dom.HTMLElement] = Seq.empty
+  private var gutterInner: dom.HTMLElement     = null
+  private val gutterRowEls                     = ArrayBuffer.empty[dom.HTMLElement]
+  private val markerEls                        = ArrayBuffer.empty[dom.Element]
+  private var gutter: dom.HTMLElement          = null
+  private var hoverCard: dom.HTMLElement       = null
+  private var completionEl: dom.HTMLElement    = null
+  private var docCard: dom.HTMLElement         = null
+  private val lines                            = ArrayBuffer.empty[String]
+  private val lineTokens                       = ArrayBuffer.empty[IndexedSeq[Token]]
+  private val startStates                      = ArrayBuffer(LineState.initial)
+  private val lineEls                          = ArrayBuffer.empty[dom.HTMLElement]
+  private var currentLanguage: Language        = Language.plainText
+  private var markerLines: ArrayBuffer[Int]    = ArrayBuffer.empty
+  private var currentMarkers: Seq[LineMarker]  = Seq.empty
+  private var showMarkerColumn                 = false
+  private var escaped                          = false
+  private var lastSynced: String               = null
   // The text the current markers were set for; markers set for the new text need no shift
   private var markersText: String = null
   private val describedId         = nextDescribedId()
@@ -247,6 +251,14 @@ class CodeEditor(
     div(cls -> "uni-code-gutter", ariaHidden -> "true"),
     div(
       cls -> "uni-code-body",
+      // Under the colored text: the cursor line and matching brackets, scrolled with the overlay
+      div(
+        cls        -> "uni-code-decorations",
+        ariaHidden -> "true",
+        div(cls -> "uni-code-current-line"),
+        div(cls -> "uni-code-bracket-match"),
+        div(cls -> "uni-code-bracket-match")
+      ),
       div(cls -> "uni-code-overlay", ariaHidden -> "true"),
       textarea(
         cls                          -> "uni-code-input",
@@ -279,6 +291,13 @@ class CodeEditor(
         root = el
         input = el.querySelector(".uni-code-input").asInstanceOf[dom.html.TextArea]
         overlay = el.querySelector(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
+        decorations = el.querySelector(".uni-code-decorations").asInstanceOf[dom.HTMLElement]
+        currentLineEl = el.querySelector(".uni-code-current-line").asInstanceOf[dom.HTMLElement]
+        val brackets = el.querySelectorAll(".uni-code-bracket-match")
+        bracketEls =
+          (
+            0 until brackets.length
+          ).map(brackets(_).asInstanceOf[dom.HTMLElement])
         gutter = el.querySelector(".uni-code-gutter").asInstanceOf[dom.HTMLElement]
         hoverCard = el.querySelector(".uni-code-hover").asInstanceOf[dom.HTMLElement]
         completionEl = el.querySelector(".uni-code-completion").asInstanceOf[dom.HTMLElement]
@@ -317,7 +336,12 @@ class CodeEditor(
       input.focus()
       input.setSelectionRange(start, start + lines(i).length)
       val el = lineEls(i)
-      input.scrollTop = math.max(0.0, el.offsetTop - (input.clientHeight - el.offsetHeight) / 2)
+      input.scrollTop = math.max(
+        0.0,
+        el.offsetTop - (
+          input.clientHeight - el.offsetHeight
+        ) / 2
+      )
       syncScroll()
 
   // ---- Setup ----
@@ -376,7 +400,15 @@ class CodeEditor(
       dom.window.removeEventListener("resize", onPageMove)
     }
     listen(input, "keydown")(e => onKeyDown(e.asInstanceOf[dom.KeyboardEvent]))
-    listen(input, "focus")(_ => focusHandler.foreach(_()))
+    listen(input, "focus") { _ =>
+      focusHandler.foreach(_())
+      decorate()
+    }
+    // Every caret move: keys, clicks, and the app's setSelectionRange
+    listen(dom.document, "selectionchange") { _ =>
+      if input != null && dom.document.activeElement == input then
+        decorate()
+    }
     listen(input, "keyup") { _ =>
       describeCursorLine()
       followCaret()
@@ -388,6 +420,7 @@ class CodeEditor(
     listen(input, "blur") { _ =>
       hideHover()
       closeCompletion()
+      decorate()
     }
     listen(input, "mousemove")(e => onPointerMove(e.asInstanceOf[dom.MouseEvent]))
     listen(input, "mouseleave")(_ => scheduleHideDocs())
@@ -406,6 +439,7 @@ class CodeEditor(
       val ro = dom.ResizeObserver((_, _) =>
         measureWrapped(0, lines.size)
         layout()
+        decorate()
       )
       ro.observe(input)
       cleanups += (() => ro.disconnect())
@@ -468,6 +502,7 @@ class CodeEditor(
       placeMarkers()
     measureWrapped(p, p + added)
     layout()
+    decorate()
 
   end sync
 
@@ -492,12 +527,16 @@ class CodeEditor(
     if overlay != null && lines.nonEmpty then
       retokenizeFrom(0, lines.size)
       layout()
+      decorate()
 
   // ---- Layout ----
 
   private def syncScroll(): Unit =
     if input != null then
       overlay.style.transform = s"translate(${-input.scrollLeft}px, ${-input.scrollTop}px)"
+      decorations.style.transform = overlay.style.transform
+      // The line highlight spans the visible width at any horizontal scroll
+      currentLineEl.style.left = s"${input.scrollLeft}px"
       gutterInner.style.transform = s"translateY(${-input.scrollTop}px)"
 
   // Reads the layout once per edit; reading only after the writes keeps it to one reflow
@@ -520,7 +559,10 @@ class CodeEditor(
       val w = s"${input.clientWidth}px"
       if overlay.style.width != w then
         overlay.style.width = w
-      val heights = (from until math.min(until, lineEls.size)).map(i => lineEls(i).offsetHeight)
+      val heights =
+        (
+          from until math.min(until, lineEls.size)
+        ).map(i => lineEls(i).offsetHeight)
       heights.indices.foreach(k => gutterRowEls(from + k).style.height = s"${heights(k)}px")
 
   // ---- Gutter and markers ----
@@ -713,7 +755,12 @@ class CodeEditor(
         if el.offsetTop < input.scrollTop ||
           el.offsetTop + el.offsetHeight > input.scrollTop + input.clientHeight
         then
-          input.scrollTop = math.max(0.0, el.offsetTop - (input.clientHeight - el.offsetHeight) / 2)
+          input.scrollTop = math.max(
+            0.0,
+            el.offsetTop - (
+              input.clientHeight - el.offsetHeight
+            ) / 2
+          )
         syncScroll()
         describeCursorLine()
         markerEls
@@ -810,7 +857,13 @@ class CodeEditor(
             true
           case _ =>
             false
-      case "/" if (e.metaKey || e.ctrlKey) && !e.altKey && lang.lineComment.nonEmpty =>
+      case "ArrowUp" | "ArrowDown" if e.altKey && !e.ctrlKey && !e.metaKey =>
+        moveLines(start, end, up = e.key == "ArrowUp", copy = e.shiftKey)
+        true
+      case "/"
+          if (
+            e.metaKey || e.ctrlKey
+          ) && !e.altKey && lang.lineComment.nonEmpty =>
         toggleComment(start, end, lang.lineComment.get)
         true
       case k if k.length == 1 && plain =>
@@ -923,6 +976,152 @@ class CodeEditor(
           s"${indent}${prefix} ${rest}"
     }
 
+  /** Move the lines of `[start, end)` one line up or down, or copy them above or below */
+  private def moveLines(start: Int, end: Int, up: Boolean, copy: Boolean): Unit =
+    val v          = input.value
+    val (from, to) = lineRange(start, end)
+    val block      = v.substring(from, to)
+    if copy && up then
+      replace(from, from, s"${block}\n", start, end)
+    else if copy then
+      val d = block.length + 1
+      replace(to, to, s"\n${block}", start + d, end + d)
+    else if up && from > 0 then
+      val prevStart = v.lastIndexOf('\n', from - 2) + 1
+      val prev      = v.substring(prevStart, from - 1)
+      val d         = prev.length + 1
+      replace(prevStart, to, s"${block}\n${prev}", start - d, end - d)
+    else if !up && to < v.length then
+      val nextEnd =
+        v.indexOf('\n', to + 1) match
+          case -1 =>
+            v.length
+          case n =>
+            n
+      val next = v.substring(to + 1, nextEnd)
+      val d    = next.length + 1
+      replace(from, nextEnd, s"${next}\n${block}", start + d, end + d)
+
+  // ---- Cursor line and bracket highlights ----
+
+  /** Show the cursor line and matching brackets of a focused editor with a collapsed caret */
+  private def decorate(): Unit =
+    if input != null && lines.nonEmpty then
+      val active = dom.document.activeElement == input && input.selectionStart == input.selectionEnd
+      val line   =
+        if active then
+          cursorLineIndex
+        else
+          -1
+      if line >= 0 && line < lineEls.size then
+        val el = lineEls(line)
+        currentLineEl.style.top = s"${el.offsetTop}px"
+        currentLineEl.style.height = s"${el.offsetHeight}px"
+        currentLineEl.setAttribute("data-state", "visible")
+      else
+        currentLineEl.removeAttribute("data-state")
+      val pair =
+        if active then
+          matchingBrackets(input.selectionStart)
+        else
+          None
+      pair match
+        case Some((a, b)) =>
+          val base = overlay.getBoundingClientRect()
+          Seq(a, b)
+            .zip(bracketEls)
+            .foreach { case ((l, col), box) =>
+              charBox(textNodes(lineEls(l)), col) match
+                case Some(r) =>
+                  box.style.left = s"${r.left - base.left}px"
+                  box.style.top = s"${r.top - base.top}px"
+                  box.style.width = s"${r.width}px"
+                  box.style.height = s"${r.height}px"
+                  box.setAttribute("data-state", "visible")
+                case None =>
+                  box.removeAttribute("data-state")
+            }
+        case None =>
+          bracketEls.foreach(_.removeAttribute("data-state"))
+      end match
+
+  end decorate
+
+  /** False for a character inside a string or a comment, where brackets don't pair */
+  private def pairsAt(line: Int, col: Int): Boolean =
+    !lineTokens(line).exists(t =>
+      t.start <= col && col < t.end && (t.kind == TokenKind.String || t.kind == TokenKind.Comment)
+    )
+
+  /**
+    * The bracket just before or after `caret` and its partner, as (line, column) pairs, searching
+    * at most [[maxBracketScan]] characters away
+    */
+  private def matchingBrackets(caret: Int): Option[((Int, Int), (Int, Int))] =
+    val pos   = positionOf(caret)
+    val line  = pos.line - 1
+    val col   = pos.column - 1
+    val pairs = currentLanguage.closingPairs.filter(p => p.open != p.close)
+    if line >= lines.size || pairs.isEmpty then
+      None
+    else
+      Seq(col - 1, col)
+        .iterator
+        .filter(c => c >= 0 && c < lines(line).length && pairsAt(line, c))
+        .flatMap { c =>
+          val ch = lines(line).charAt(c)
+          pairs
+            .find(_.open == ch)
+            .map(p => scanBracket(line, c, p.open, p.close, forward = true))
+            .orElse(
+              pairs.find(_.close == ch).map(p => scanBracket(line, c, p.close, p.open, false))
+            )
+            .flatten
+            .map(other => ((line, c), other))
+        }
+        .nextOption()
+
+  private def scanBracket(
+      line: Int,
+      col: Int,
+      self: Char,
+      partner: Char,
+      forward: Boolean
+  ): Option[(Int, Int)] =
+    var l     = line
+    var c     = col
+    var depth = 0
+    var steps = 0
+    var found = Option.empty[(Int, Int)]
+    while found.isEmpty && steps < maxBracketScan && l >= 0 && l < lines.size do
+      if forward then
+        c += 1
+        while l < lines.size && c >= lines(l).length do
+          l += 1
+          c = 0
+      else
+        c -= 1
+        while l >= 0 && c < 0 do
+          l -= 1
+          if l >= 0 then
+            c = lines(l).length - 1
+      if l >= 0 && l < lines.size then
+        val ch = lines(l).charAt(c)
+        if (
+            ch == self || ch == partner
+          ) && pairsAt(l, c)
+        then
+          if ch == self then
+            depth += 1
+          else if depth == 0 then
+            found = Some((l, c))
+          else
+            depth -= 1
+      steps += 1
+    found
+
+  end scanBracket
+
   /**
     * Replace `[start, end)` with `s` through the browser's editing command, so the change lands in
     * the undo history, then select `[caret, caretEnd)`
@@ -980,10 +1179,18 @@ class CodeEditor(
     else
       e.key match
         case "ArrowDown" =>
-          setActive((activeItem + 1) % shownItems.size)
+          setActive(
+            (
+              activeItem + 1
+            ) % shownItems.size
+          )
           true
         case "ArrowUp" =>
-          setActive((activeItem - 1 + shownItems.size) % shownItems.size)
+          setActive(
+            (
+              activeItem - 1 + shownItems.size
+            ) % shownItems.size
+          )
           true
         case "Enter" | "Tab" =>
           accept(activeItem)
@@ -1035,7 +1242,9 @@ class CodeEditor(
       val caret  = input.selectionStart
       val inWord =
         input.selectionEnd == caret && caret >= completionStart && caret <= v.length &&
-          (completionStart until caret).forall(i => isWordChar(v.charAt(i)))
+          (
+            completionStart until caret
+          ).forall(i => isWordChar(v.charAt(i)))
       if inWord then
         refilter()
       else
@@ -1176,7 +1385,10 @@ class CodeEditor(
   private def docsOpen: Boolean = docCard != null && docCard.hasAttribute("data-state")
 
   private def onPointerMove(e: dom.MouseEvent): Unit =
-    if (support ne LanguageSupport.empty) && e.buttons == 0 then
+    if (
+        support ne LanguageSupport.empty
+      ) && e.buttons == 0
+    then
       val x = e.clientX
       val y = e.clientY
       dom.window.clearTimeout(hoverTimer)
@@ -1335,7 +1547,10 @@ class CodeEditor(
       var lo = 0
       var hi = lineEls.size - 1
       while lo < hi do
-        val mid = (lo + hi) / 2
+        val mid =
+          (
+            lo + hi
+          ) / 2
         if lineEls(mid).getBoundingClientRect().bottom <= y then
           lo = mid + 1
         else
@@ -1350,7 +1565,10 @@ class CodeEditor(
         var b                  = len - 1
         var found: Option[Int] = None
         while found.isEmpty && a <= b do
-          val m = (a + b) / 2
+          val m =
+            (
+              a + b
+            ) / 2
           charBox(nodes, m) match
             case Some(r) if y >= r.bottom || (y >= r.top && x >= r.right) =>
               a = m + 1
@@ -1389,6 +1607,7 @@ private lazy val macPlatform: Boolean =
 private var describedIds = 0
 
 private val maxCompletionItems = 100
+private val maxBracketScan     = 10000
 private val hoverDelayMillis   = 300
 private val hideDelayMillis    = 200
 
