@@ -40,6 +40,7 @@ A SQL editor with markers and a key binding. The Code tab shows its source:
 | `.withAutoHeight(min, max)` | Sizes the editor to its text, for notebook cells; otherwise it fills its container |
 | `.withWordWrap()` | Wraps long lines instead of scrolling sideways |
 | `.withReadOnly(rx)` | Text can be selected and copied, not edited; key bindings still run |
+| `.noSuggestWhileTyping()` | The completion list opens only on a trigger character or the completion keys, not while typing a word |
 | `.withIndentUnit(s)`, `.withLabel(s)`, `.withPlaceholder(s)`, `.onFocus(f)`, `.onChange(handler)` | As in `Textarea` |
 
 On a mounted editor, `cursor` gives the 1-origin `TextPosition(line, column)`, `selectedText` the
@@ -118,9 +119,9 @@ CodeEditor(query).withLanguage(Language.sql.withSupport(support))
 
 <UiGallery story="code-editor/completion" embed height="300px" />
 
-- The list opens when you pause while typing a word, as in Monaco, but not inside strings, comments, or numbers. Esc closes it until the next word. The list hides when its only item is the word as typed, so Enter after `from` starts a new line. A support that is too slow to ask for every word overrides `suggestWhileTyping` to `false`.
+- The list opens when you pause while typing a word, as in Monaco, but not inside strings, comments, or numbers. Esc closes it until the next word. The list hides when its only item is the word as typed, so Enter after `from` starts a new line. `.noSuggestWhileTyping()` turns this off for one editor; a support that is too slow to ask for every word overrides `suggestWhileTyping` to `false`.
 - The list also opens on a trigger character, Ctrl-Space, or Alt-Esc (macOS uses Ctrl-Space to switch input sources). Typing narrows it to the items whose label starts with the word before the cursor, in the order the support gave them.
-- Up and Down move, Enter or Tab inserts, and Esc closes the list. The item replaces the word before the cursor; `$0` in `insertText` marks where the cursor goes. Undo takes an insertion back in one step.
+- Up and Down move, Enter or Tab inserts, and Esc or a click in the text closes the list. The item replaces the word before the cursor; `$0` in `insertText` marks where the cursor goes. Undo takes an insertion back in one step.
 - `CompletionKind` follows LSP's numbering: `CompletionKind.fromLsp(3)` is `Function`.
 - Resting the pointer on text for 300 ms shows the hover's Markdown in a card. `HoverInfo.withRange(start, end)` anchors the card to that text, and the card stays open while the pointer is over it.
 - When a newer request starts, the editor drops the answer of the older one.

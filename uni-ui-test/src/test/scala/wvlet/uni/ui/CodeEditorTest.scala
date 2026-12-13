@@ -1025,6 +1025,30 @@ class CodeEditorTest extends DomTestSupport:
       }
   }
 
+  test("an editor can turn off opening the list while typing, and a click closes the list") {
+    val text    = Rx.variable("select ")
+    val support = TestSupport(sqlItems)
+    val m       = mount(
+      CodeEditor(text).withLanguage(Language.sql.withSupport(support)).noSuggestWhileTyping()
+    )
+    def ta = editorOf(m)
+    settle()
+      .flatMap { _ =>
+        ta.focus()
+        ta.setSelectionRange(7, 7)
+        "cu".foreach(c => typeKey(ta, c.toString))
+        Rx.delay(150, TimeUnit.MILLISECONDS)
+      }
+      .map { _ =>
+        listOpen shouldBe false
+        // Ctrl-Space still opens it, and a click in the text closes it
+        typeKey(ta, " ", ctrl = true)
+        listOpen shouldBe true
+        fireEvent.mouseDown(ta)
+        listOpen shouldBe false
+      }
+  }
+
   test("only an editor with language support offers completion") {
     val m = mount(CodeEditor(Rx.variable("")).withLanguage(Language.sql))
     settle().map { _ =>

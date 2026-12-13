@@ -37,7 +37,8 @@ private[ui] class CodeCompletion(
     readOnly: () => Boolean,
     insideToken: (Int, TokenKind) => Boolean,
     replace: (Int, Int, String, Int) => Unit,
-    caretBox: Int => Option[Rect]
+    caretBox: Int => Option[Rect],
+    suggestWhileTyping: () => Boolean
 ):
   // The session: open from `completionStart` (the word start) until it closes
   private var completionOpen                       = false
@@ -50,6 +51,9 @@ private[ui] class CodeCompletion(
   private var completionAnchor: Option[Rect]       = None
   // Set while an accepted item goes in, so its input doesn't reopen the list
   private var inserting = false
+  // A pending open while typing, and the word whose list Esc closed, by its start and text then
+  private var suggestTimer = -1
+  private var dismissed    = (-1, "")
 
   private def input: dom.html.TextArea = inputOf()
   private def el: dom.HTMLElement      = elOf()
@@ -62,6 +66,14 @@ private[ui] class CodeCompletion(
       place()
 
   def visible: Boolean = completionOpen && shownItems.nonEmpty
+
+  /**
+    * Esc, another non-text key, or an input method's key during the pause drops the pending open.
+    * Call before the editor skips composing keys.
+    */
+  def keyDown(e: dom.KeyboardEvent): Unit =
+    if e.key.length != 1 || e.ctrlKey || e.metaKey || e.altKey then
+      dom.window.clearTimeout(suggestTimer)
 
   /** The keys an open list takes; true when the key was handled */
   def key(e: dom.KeyboardEvent): Boolean =
@@ -79,7 +91,8 @@ private[ui] class CodeCompletion(
           accept(activeItem)
           true
         case "Escape" =>
-          SuggestWhileTyping.of(input).dismiss(completionStart)
+          dismissed =
+            (completionStart, input.value.substring(completionStart, input.selectionStart))
           close()
           true
         case _ =>
@@ -90,7 +103,6 @@ private[ui] class CodeCompletion(
     if input != null then
       val v     = input.value
       val caret = input.selectionStart
-      SuggestWhileTyping.of(input).cancel()
       close()
       completionOpen = true
       completionStart = wordStart(v, caret)
@@ -120,7 +132,7 @@ private[ui] class CodeCompletion(
       else
         followCaret()
         if typed && !completionOpen then
-          SuggestWhileTyping.of(input).typed(support, insideToken, () => request())
+          suggestSoon()
 
   /** Narrow the list to the word the caret is in, or close it once the caret leaves that word */
   def followCaret(): Unit =
@@ -250,7 +262,34 @@ private[ui] class CodeCompletion(
       case _ =>
         ()
 
+  /** A click in the text closes the list, as in Monaco, and drops a pending open */
+  def pointerDown(): Unit = close()
+
+  /** Open the list after a pause when the caret still ends a word outside strings and comments */
+  private def suggestSoon(): Unit =
+    def ready: Boolean =
+      val caret = input.selectionStart
+      suggestWhileTyping() &&
+      (support ne LanguageSupport.empty) && support.suggestWhileTyping && !completionOpen &&
+      input.selectionEnd == caret && dom.document.activeElement == input &&
+      SuggestWhileTyping.wordAt(input.value, caret).exists(!inDismissedWord(_, caret)) &&
+      !insideToken(caret, TokenKind.String) && !insideToken(caret, TokenKind.Comment)
+    dom.window.clearTimeout(suggestTimer)
+    if ready then
+      suggestTimer = dom
+        .window
+        .setTimeout(
+          () =>
+            if ready then
+              request(),
+          SuggestWhileTyping.delayMillis
+        )
+
+  private def inDismissedWord(start: Int, caret: Int): Boolean =
+    start == dismissed._1 && input.value.substring(start, caret).startsWith(dismissed._2)
+
   def close(): Unit =
+    dom.window.clearTimeout(suggestTimer)
     completionOpen = false
     completionRequest.cancel
     completionRequest = Cancelable.empty
