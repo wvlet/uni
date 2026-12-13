@@ -24,7 +24,7 @@ Rules for `wvlet.uni.auth` that every change must keep. The user-facing page is 
 - `KeyFetchFailed` is a 503 `ServiceException` with a fixed message and the `JwtException` as its cause, never a 401: clients drop tokens on a 401, so a provider outage must not look like a bad token.
 - Only failures of `authenticate` are mapped. A failure from the handler behind the filter passes through unchanged, even a `JwtException`.
 - Public and optional-auth paths match whole segments of the raw path, because the router matches raw paths: decoding could let `/%61ssets/data` skip authentication and reach `/:tenant/data`. A path with `%`, `\`, a control character, an empty segment (except a trailing `/`), or a `.` or `..` segment never matches.
-- On an optional-auth path a request without `Authorization` passes with no identity, but a request that sends a token is authenticated, so a broken client is never silently anonymous.
+- On an optional-auth path a request without `Authorization` passes with no identity. A request that sends the header is authenticated, and another scheme is a 401, so a broken client is never silently anonymous.
 - `JwtVerifier` and `JwksVerifier` stay separate types; `AuthFilter` takes each through its own overload.
 
 ## No secrets in output

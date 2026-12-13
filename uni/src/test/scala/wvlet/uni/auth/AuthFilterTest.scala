@@ -178,13 +178,14 @@ class AuthFilterTest extends UniTest:
     }
   }
 
-  test("optional paths let requests without a token through, but not bad tokens") {
+  test("optional paths let requests without Authorization through, but not bad tokens") {
     val f = filter.withOptionalAuthPaths("/api/public")
     all(
       Seq(
         call(f, Request.get("/api/public/info")),
         call(f, bearer("/api/public/info", token("bob"))),
         call(f, bearer("/api/public/info", token(exp = now - 3600))),
+        call(f, Request.get("/api/public/info").withAuthorization(s"Token ${token()}")),
         call(f, Request.get("/api/private"))
       )
     ).map { responses =>
@@ -192,6 +193,7 @@ class AuthFilterTest extends UniTest:
         Seq(
           (HttpStatus.Ok_200, Some("anonymous")),
           (HttpStatus.Ok_200, Some("bob:bob@example.com")),
+          (HttpStatus.Unauthorized_401, Some("Unauthorized")),
           (HttpStatus.Unauthorized_401, Some("Unauthorized")),
           (HttpStatus.Unauthorized_401, Some("Unauthorized"))
         )

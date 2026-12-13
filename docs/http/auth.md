@@ -109,9 +109,9 @@ The response body is only the status text. It never contains the token, its clai
 ### Public paths
 
 - `withPublicPaths(paths*)` serves these paths without reading `Authorization`, e.g. the UI's assets and a health check.
-- `withOptionalAuthPaths(paths*)` lets requests without a token through, with no identity attribute. A request that sends a token is still verified, and a bad token still gets 401.
+- `withOptionalAuthPaths(paths*)` lets requests without an `Authorization` header through, with no identity attribute. A request that sends one is still verified: a bad token, or a scheme other than `Bearer`, gets 401.
 
-Each path matches itself and the paths below it: `/assets` matches `/assets/app.js` but not `/assets2`. `/` matches only the root. A request path containing `%`, a `.` or `..` segment, or an empty segment never matches, so such a request needs a token.
+Each path matches itself and the paths below it: `/assets` matches `/assets/app.js` but not `/assets2`. `/` matches only the root. A request path containing `%`, `\`, a control character, a `.` or `..` segment, or an empty segment (other than a trailing `/`) never matches, so such a request needs a token.
 
 Add `AuthFilter` after `CorsFilter`, so browsers' CORS preflights, which carry no token, are answered first. Server filters don't run on WebSocket connections, so `AuthFilter` doesn't protect WebSocket routes.
 

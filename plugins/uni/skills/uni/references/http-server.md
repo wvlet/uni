@@ -246,7 +246,7 @@ Http
   `error="invalid_token"`. The response never says why; the reason is logged at debug.
 - When the provider's keys can't be fetched, the request fails with 503, not 401.
 - `withPublicPaths` skips authentication; `withOptionalAuthPaths` lets requests
-  without a token through (a bad token is still 401). Both match whole raw path
+  without `Authorization` through (a bad token or another scheme is still 401). Both match whole raw path
   segments, and `/` matches only the root.
 - Add it after `CorsFilter`. It does not cover WebSocket routes.
 

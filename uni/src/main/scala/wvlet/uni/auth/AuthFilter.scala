@@ -95,9 +95,9 @@ case class AuthFilter[A](
   def withPublicPaths(paths: String*): AuthFilter[A] = this.copy(publicPaths = paths)
 
   /**
-    * Let requests to these paths through without a token, with no identity attribute. A request
-    * that sends a token is still authenticated, and a bad token is still refused. Paths match as in
-    * [[withPublicPaths]].
+    * Let requests without an `Authorization` header through to these paths, with no identity
+    * attribute. A request that sends one is still authenticated: a bad token, or a scheme other
+    * than `Bearer`, is refused. Paths match as in [[withPublicPaths]].
     */
   def withOptionalAuthPaths(paths: String*): AuthFilter[A] = this.copy(optionalAuthPaths = paths)
 
@@ -109,7 +109,7 @@ case class AuthFilter[A](
       bearerToken(request) match
         case Credentials.Missing if matchesAny(optionalAuthPaths, path) =>
           next.handle(request)
-        case Credentials.Missing =>
+        case Credentials.Missing | Credentials.OtherScheme =>
           Rx.single(challenge(HttpStatus.Unauthorized_401, None))
         case Credentials.Invalid =>
           Rx.single(challenge(HttpStatus.BadRequest_400, Some("invalid_request")))
@@ -163,6 +163,7 @@ object AuthFilter:
 
   private enum Credentials:
     case Missing
+    case OtherScheme
     case Invalid
     case Token(value: String)
 
@@ -178,8 +179,7 @@ object AuthFilter:
           else
             value.substring(0, sep)
         if !scheme.equalsIgnoreCase("Bearer") then
-          // Another scheme (e.g. Basic) carries no bearer token
-          Credentials.Missing
+          Credentials.OtherScheme
         else
           val token =
             if sep < 0 then
