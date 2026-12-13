@@ -48,7 +48,10 @@ selection, and `focus()` and `revealLine(n)` move to it.
 ## Editing helpers
 
 - Typing `(`, `[`, `{`, or a quote inserts its closing pair; typing the closing character steps over it, and Backspace removes an empty pair.
-- Enter keeps the line's indent, and indents one more level after an opening bracket.
+- Enter keeps the line's indent, and indents one more level after an opening bracket. A line
+  that stays blank keeps no trailing spaces.
+- A closing bracket typed on a blank line lines up with the line of its opening bracket, and steps
+  over the closing bracket the editor put on the next line.
 - Tab indents the selected lines and Shift-Tab outdents them. Press Esc and then Tab to move focus out of the editor.
 - Mod-/ comments the selected lines out, or back in.
 - Alt-Up and Alt-Down move the cursor line or the selected lines; Shift-Alt-Up and Shift-Alt-Down copy them above or below.
