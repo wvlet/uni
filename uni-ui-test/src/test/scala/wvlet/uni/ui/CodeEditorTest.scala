@@ -878,6 +878,26 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("moving the caret back to the word's start closes the list, as in Monaco") {
+    val text = Rx.variable("select ")
+    val m    = mount(CodeEditor(text).withLanguage(Language.sql.withSupport(TestSupport(sqlItems))))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(7, 7)
+      typeKey(ta, " ", ctrl = true)
+      "co".foreach(c => typeKey(ta, c.toString))
+      shownLabels shouldBe Seq("count")
+      // ArrowLeft inside the word keeps narrowing to what is before the caret
+      ta.setSelectionRange(8, 8)
+      fireEvent.keyUp(ta, "ArrowLeft")
+      listOpen shouldBe true
+      ta.setSelectionRange(7, 7)
+      fireEvent.keyUp(ta, "ArrowLeft")
+      listOpen shouldBe false
+    }
+  }
+
   test("the list follows a scroll and closes once its word scrolls out of view") {
     val text = Rx.variable((1 to 40).map(i => s"line ${i}").mkString("\n"))
     val m    = mount(
