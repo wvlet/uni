@@ -266,6 +266,43 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("undo and redo of a helper edit put the selection back") {
+    val text = Rx.variable("ab\ncd\nef")
+    val m    = mount(CodeEditor(text).withLanguage(Language.sql))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      // A caret in the middle of line 1 moves down with its line
+      ta.setSelectionRange(1, 1)
+      typeKey(ta, "ArrowDown", alt = true)
+      text.get shouldBe "cd\nab\nef"
+      (ta.selectionStart, ta.selectionEnd) shouldBe (4, 4)
+      dom.document.execCommand("undo")
+      text.get shouldBe "ab\ncd\nef"
+      (ta.selectionStart, ta.selectionEnd) shouldBe (1, 1)
+      dom.document.execCommand("redo")
+      text.get shouldBe "cd\nab\nef"
+      (ta.selectionStart, ta.selectionEnd) shouldBe (4, 4)
+      // A selection that Mod-/ comments out comes back as it was
+      ta.setSelectionRange(3, 8)
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "cd\n-- ab\n-- ef"
+      dom.document.execCommand("undo")
+      text.get shouldBe "cd\nab\nef"
+      (ta.selectionStart, ta.selectionEnd) shouldBe (3, 8)
+      // Two helper edits undo in order, each to its own caret
+      ta.setSelectionRange(0, 0)
+      typeKey(ta, "ArrowDown", alt = true)
+      typeKey(ta, "ArrowDown", alt = true)
+      text.get shouldBe "ab\nef\ncd"
+      dom.document.execCommand("undo")
+      (ta.selectionStart, ta.selectionEnd) shouldBe (3, 3)
+      dom.document.execCommand("undo")
+      (ta.selectionStart, ta.selectionEnd) shouldBe (0, 0)
+      text.get shouldBe "cd\nab\nef"
+    }
+  }
+
   test("a focused editor highlights the cursor line and the matching bracket") {
     val text = Rx.variable("f(a, ')')\ng[(\n  1)]")
     val m    = mount(
