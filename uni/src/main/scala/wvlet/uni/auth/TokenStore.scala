@@ -65,8 +65,8 @@ class TokenStore private[auth] (
 
   private def currentTokens: Option[OAuthTokens] =
     if !loaded then
-      loaded = true
       current = storage.load()
+      loaded = true
     current
 
   def tokens: Option[OAuthTokens] = synchronized(currentTokens)
@@ -100,15 +100,25 @@ class TokenStore private[auth] (
     * tokens or the provider refused the refresh token (the tokens are then cleared); other failures
     * keep the tokens, so a provider outage doesn't log the user out.
     */
-  def accessToken: Rx[String] =
+  def accessToken: Rx[String] = Rx.single(()).flatMap(_ => nextAccessToken())
+
+  private def nextAccessToken(): Rx[String] =
     val step = synchronized {
+      val now = client.clock()
       currentTokens match
         case None =>
           Step.Fail(OAuthException(OAuthException.LoginRequired, "Not logged in"))
-        case Some(t) if !t.expiresWithin(refreshLeewaySeconds, client.clock()) =>
+        case Some(t) if !t.expiresWithin(refreshLeewaySeconds, now) =>
           Step.Use(t.accessToken)
         case Some(t) =>
+          // Another process sharing the token file may have refreshed already
+          val newer = storage
+            .load()
+            .filter(s => s != t && !s.expiresWithin(refreshLeewaySeconds, now))
+          newer.foreach(n => current = Some(n))
           (t.refreshToken, inFlight) match
+            case _ if newer.isDefined =>
+              Step.Use(newer.get.accessToken)
             case (_, Some(f)) =>
               Step.Wait(f)
             case (Some(rt), None) =>
@@ -136,38 +146,62 @@ class TokenStore private[auth] (
         launch(p, rt, gen)
         Rx.future(p.future)(using ExecutionContext.parasitic).map(_.accessToken)
 
-  end accessToken
+  end nextAccessToken
 
   private def launch(p: Promise[OAuthTokens], refreshToken: String, gen: Long): Unit =
     def complete(result: Either[Throwable, OAuthTokens]): Unit =
-      val outcome = synchronized {
-        inFlight = None
-        val unchanged = generation == gen
-        result match
-          case Right(tokens) =>
-            if unchanged then
-              current = Some(tokens)
-              try
-                storage.save(tokens)
-              catch
-                case e: Exception =>
-                  warn(s"Failed to save the refreshed tokens: ${e.getClass.getSimpleName}")
-            Right(tokens)
-          case Left(e: OAuthException) if e.error == "invalid_grant" =>
-            if unchanged then
-              current = None
-              generation += 1
-              storage.clear()
-            Left(
-              OAuthException(
-                OAuthException.LoginRequired,
-                "The provider refused the refresh token; log in again"
-              )
-            )
-          case Left(e) =>
+      val outcome =
+        try
+          synchronized {
+            inFlight = None
+            if generation != gen then
+              // save or clear ran during the refresh: their tokens win
+              current.toRight(OAuthException(OAuthException.LoginRequired, "Logged out"))
+            else
+              result match
+                case Right(tokens) =>
+                  current = Some(tokens)
+                  try
+                    storage.save(tokens)
+                  catch
+                    case e: Exception =>
+                      warn(s"Failed to save the refreshed tokens: ${e.getClass.getSimpleName}")
+                  Right(tokens)
+                case Left(e: OAuthException) if e.error == "invalid_grant" =>
+                  // Another process sharing the token file may have rotated the refresh token
+                  val saved =
+                    try
+                      storage.load().filter(_.refreshToken.exists(_ != refreshToken))
+                    catch
+                      case _: Exception =>
+                        None
+                  saved match
+                    case Some(newer) =>
+                      current = saved
+                      Right(newer)
+                    case None =>
+                      current = None
+                      generation += 1
+                      try
+                        storage.clear()
+                      catch
+                        case e: Exception =>
+                          warn(s"Failed to delete the refused tokens: ${e.getClass.getSimpleName}")
+                      Left(
+                        OAuthException(
+                          OAuthException.LoginRequired,
+                          "The provider refused the refresh token; log in again"
+                        )
+                      )
+                case Left(e) =>
+                  Left(e)
+            end if
+          }
+        catch
+          case e: Exception =>
             Left(e)
-      }
       outcome.fold(p.tryFailure, p.trySuccess)
+    end complete
 
     try
       RxRunner.runOnce(client.refresh(refreshToken)) {

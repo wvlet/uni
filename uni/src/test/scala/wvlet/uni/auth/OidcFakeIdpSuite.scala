@@ -14,6 +14,7 @@
 package wvlet.uni.auth
 
 import wvlet.uni.http.Http
+import wvlet.uni.io.FileSystem
 import wvlet.uni.http.HttpException
 import wvlet.uni.http.HttpHeader
 import wvlet.uni.http.HttpMaxRetryException
@@ -522,6 +523,32 @@ abstract class OidcFakeIdpSuite extends UniTest:
           store.hasTokens shouldBe false
         }
       }
+    }
+  }
+
+  test("TokenStore picks up tokens another process refreshed in the shared file") {
+    withIdp { idp =>
+      val dir  = FileSystem.createTempDirectory("uni-tokens")
+      val path = dir.resolve("tokens.json").path
+      oauthClient(idp)
+        .flatMap { client =>
+          val first = client.tokenStore.withFile(path)
+          first.save(OAuthTokens("expired", expiresAtMillis = Some(0L), refreshToken = Some("r1")))
+          // Loaded the expired tokens before the other process refreshed
+          val second = client.tokenStore.withFile(path)
+          second.hasTokens shouldBe true
+          first
+            .accessToken
+            .flatMap(_ => second.accessToken)
+            .map { _ =>
+              idp.refreshRequests shouldBe 1
+              second.tokens.flatMap(_.refreshToken) shouldBe Some("r2")
+            }
+        }
+        .transform { result =>
+          FileSystem.deleteRecursively(dir)
+          result.get
+        }
     }
   }
 
