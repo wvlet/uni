@@ -15,6 +15,7 @@ Rules for `wvlet.uni.auth` that every change must keep. The user-facing page is 
 
 - `JwksVerifier.verify` is async (`Rx`) and a separate type from `JwtVerifier`, so a remote verifier can't be called in a blocking way. JWKs become keys only through the `JwtKey` constructors.
 - Discovery accepts a document only when its `issuer` equals the configured issuer exactly (OIDC Discovery 4.3). Issuer, discovery, and `jwks_uri` URLs must be HTTPS or loopback HTTP. The fetch client follows no redirects (a redirect could downgrade to HTTP), does not retry, and refuses bodies over 1 MiB.
+- "Loopback" means a host literal checked by `HttpServerSecurity.isLoopbackHost` (`localhost`, `127.x.y.z` or its `127.1` short form, IPv6 `::1`), never a DNS name such as `127.evil.example`. The server's default `Host` allowlist uses the same check; keep one helper.
 - Only a failed fetch delays the next one (`minRefreshSeconds`, or 10 s on a cold start). Cache expiry and an unknown `kid` fetch at once, but an unknown `kid` within `minRefreshSeconds` of the last fetch doesn't, so random `kid`s can't amplify requests to the provider.
 - One fetch at a time: the in-flight fetch is a `Future` shared under the lock (`Rx` is cold, so a shared `Rx` would fetch once per subscriber). Stale keys are used after a failed refresh for at most `maxStaleSeconds` past expiry; never extend that silently.
 
