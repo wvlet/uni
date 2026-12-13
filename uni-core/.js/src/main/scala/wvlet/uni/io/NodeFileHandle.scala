@@ -57,6 +57,16 @@ private[io] class NodeFileHandle(path: IOPath, fd: Int, writable: Boolean)
     NodeFSModule.ftruncateSync(fd, size.toDouble)
   )
 
+  // Node.js has no fallocate, and ftruncate alone gives a sparse file, so write zeros
+  override protected def rawPreallocate(currentSize: Long, size: Long): Unit =
+    val zeros    = Uint8Array(math.min(size - currentSize, 1L << 20).toInt)
+    var position = currentSize
+    NodeErrors.wrap {
+      while position < size do
+        val n = math.min(size - position, zeros.length.toLong).toInt
+        position += NodeFSModule.writeSync(fd, zeros, 0, n, position.toDouble)
+    }
+
   override protected def rawSync(metadata: Boolean): Unit = NodeErrors.wrap {
     if metadata then
       NodeFSModule.fsyncSync(fd)
