@@ -923,17 +923,13 @@ class CodeEditor(
 
   /** Line a closing bracket typed on a line of only indent up with its opening bracket's line */
   private def alignClosing(caret: Int, close: Char): Boolean =
-    val pairs  = currentLanguage.closingPairs
-    val inText = insideToken(caret, TokenKind.Comment) || insideToken(caret, TokenKind.String)
-    if inText then
-      false
-    else
-      AutoIndent.closingIndent(input.value, caret, close, lines, lineTokens, pairs) match
-        case Some((from, to, indent)) =>
-          replace(from, to, s"${indent}${close}", from + indent.length + 1)
-          true
-        case None =>
-          false
+    val pairs = currentLanguage.closingPairs
+    AutoIndent.closingIndent(input.value, caret, close, lines, lineTokens, pairs) match
+      case Some((from, to, indent)) =>
+        replace(from, to, s"${indent}${close}", from + indent.length + 1)
+        true
+      case None =>
+        false
 
   /** True when the character before `offset` belongs to a token of `kind` */
   private def insideToken(offset: Int, kind: TokenKind): Boolean =

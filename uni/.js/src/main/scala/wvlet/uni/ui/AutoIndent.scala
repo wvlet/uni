@@ -13,7 +13,7 @@
  */
 package wvlet.uni.ui
 
-import wvlet.uni.text.syntax.{ClosingPair, Token}
+import wvlet.uni.text.syntax.{ClosingPair, Token, TokenKind}
 
 /** Indent rules that CodeEditor applies as the user types, as Monaco does */
 private[ui] object AutoIndent:
@@ -37,7 +37,8 @@ private[ui] object AutoIndent:
     * For `close` typed at `caret` on a line of only indent, the range to replace with
     * `indent + close`, where `indent` is the indent of the line with its opening bracket. When the
     * next line is that same closing bracket (as the editor inserted it), the range covers it, so
-    * typing steps over it instead of adding a second one.
+    * typing steps over it instead of adding a second one. Nothing changes inside a comment or a
+    * string.
     */
   def closingIndent(
       text: String,
@@ -53,19 +54,31 @@ private[ui] object AutoIndent:
     if current.isEmpty || !current.forall(isIndent) || !lineEnd then
       None
     else
-      val line = text.substring(0, lineStart).count(_ == '\n')
-      pairs
-        .find(p => p.close == close && p.open != p.close)
-        .flatMap(p => BracketMatch.openerBefore(lines, tokens, line, p.open, close))
-        .map((l, _) => lines(l).takeWhile(isIndent))
-        .flatMap { indent =>
-          val closed = s"\n${indent}${close}"
-          if text.startsWith(closed, caret) then
-            Some((lineStart, caret + closed.length, indent))
-          else if indent != current then
-            Some((lineStart, caret, indent))
-          else
-            None
-        }
+      val line              = text.substring(0, lineStart).count(_ == '\n')
+      val col               = caret - lineStart
+      val inCommentOrString =
+        line < tokens.size &&
+          tokens(line).exists(t =>
+            (t.kind == TokenKind.Comment || t.kind == TokenKind.String) && t.start < col &&
+              col <= t.end
+          )
+      if inCommentOrString then
+        None
+      else
+        pairs
+          .find(p => p.close == close && p.open != p.close)
+          .flatMap(p => BracketMatch.openerBefore(lines, tokens, line, p.open, close))
+          .map((l, _) => lines(l).takeWhile(isIndent))
+          .flatMap { indent =>
+            val closed = s"\n${indent}${close}"
+            if text.startsWith(closed, caret) then
+              Some((lineStart, caret + closed.length, indent))
+            else if indent != current then
+              Some((lineStart, caret, indent))
+            else
+              None
+          }
+
+  end closingIndent
 
 end AutoIndent
