@@ -220,21 +220,21 @@
     --uni-code-bracket-match: rgb(255 255 255 / 0.4);
   }
 
-  /* solarized: Ethan Schoonover's Solarized accents, the same in both schemes */
+  /* solarized: Solarized-inspired: Ethan Schoonover's accent hues, deepened in light for contrast */
   [data-code-theme='solarized'] {
-    --uni-code-keyword: #859900;
-    --uni-code-type: #b58900;
-    --uni-code-function: #268bd2;
-    --uni-code-variable: #6c71c4;
-    --uni-code-property: #cb4b16;
-    --uni-code-constant: #d33682;
-    --uni-code-string: #2aa198;
-    --uni-code-number: #d33682;
-    --uni-code-comment: #93a1a1;
-    --uni-code-operator: #859900;
-    --uni-code-punctuation: #657b83;
-    --uni-code-tag: #268bd2;
-    --uni-code-invalid: #dc322f;
+    --uni-code-keyword: #677000;
+    --uni-code-type: #8a6700;
+    --uni-code-function: #2a6fb0;
+    --uni-code-variable: #5a62b0;
+    --uni-code-property: #b8410f;
+    --uni-code-constant: #b8326f;
+    --uni-code-string: #1a7d75;
+    --uni-code-number: #b8326f;
+    --uni-code-comment: #627479;
+    --uni-code-operator: #677000;
+    --uni-code-punctuation: #586e75;
+    --uni-code-tag: #2a6fb0;
+    --uni-code-invalid: #bd2b28;
     --uni-code-line-highlight: rgb(7 54 66 / 0.06);
     --uni-code-bracket-match: rgb(88 110 117 / 0.5);
   }
@@ -245,16 +245,16 @@
       --uni-code-keyword: #859900;
       --uni-code-type: #b58900;
       --uni-code-function: #268bd2;
-      --uni-code-variable: #6c71c4;
-      --uni-code-property: #cb4b16;
-      --uni-code-constant: #d33682;
+      --uni-code-variable: #8a8fdc;
+      --uni-code-property: #e0692f;
+      --uni-code-constant: #e05a98;
       --uni-code-string: #2aa198;
-      --uni-code-number: #d33682;
-      --uni-code-comment: #586e75;
+      --uni-code-number: #e05a98;
+      --uni-code-comment: #6f8790;
       --uni-code-operator: #859900;
       --uni-code-punctuation: #839496;
       --uni-code-tag: #268bd2;
-      --uni-code-invalid: #dc322f;
+      --uni-code-invalid: #ef5350;
       --uni-code-line-highlight: rgb(147 161 161 / 0.07);
       --uni-code-bracket-match: rgb(147 161 161 / 0.5);
     }
@@ -265,16 +265,16 @@
     --uni-code-keyword: #859900;
     --uni-code-type: #b58900;
     --uni-code-function: #268bd2;
-    --uni-code-variable: #6c71c4;
-    --uni-code-property: #cb4b16;
-    --uni-code-constant: #d33682;
+    --uni-code-variable: #8a8fdc;
+    --uni-code-property: #e0692f;
+    --uni-code-constant: #e05a98;
     --uni-code-string: #2aa198;
-    --uni-code-number: #d33682;
-    --uni-code-comment: #586e75;
+    --uni-code-number: #e05a98;
+    --uni-code-comment: #6f8790;
     --uni-code-operator: #859900;
     --uni-code-punctuation: #839496;
     --uni-code-tag: #268bd2;
-    --uni-code-invalid: #dc322f;
+    --uni-code-invalid: #ef5350;
     --uni-code-line-highlight: rgb(147 161 161 / 0.07);
     --uni-code-bracket-match: rgb(147 161 161 / 0.5);
   }
@@ -289,9 +289,9 @@
     --uni-code-constant: #6b4f8a;
     --uni-code-string: #4d7a3a;
     --uni-code-number: #7a5c2e;
-    --uni-code-comment: #8a8f98;
+    --uni-code-comment: #6b7079;
     --uni-code-operator: #5a6066;
-    --uni-code-punctuation: #8a9099;
+    --uni-code-punctuation: #6c727a;
     --uni-code-tag: #3b4a8f;
     --uni-code-invalid: #b42318;
     --uni-code-line-highlight: rgb(0 0 0 / 0.035);
@@ -309,7 +309,7 @@
       --uni-code-constant: #c3aedb;
       --uni-code-string: #a9c79b;
       --uni-code-number: #d6bf94;
-      --uni-code-comment: #6b7680;
+      --uni-code-comment: #7d8a96;
       --uni-code-operator: #a0a8b0;
       --uni-code-punctuation: #78828c;
       --uni-code-tag: #9fb0d9;
@@ -329,7 +329,7 @@
     --uni-code-constant: #c3aedb;
     --uni-code-string: #a9c79b;
     --uni-code-number: #d6bf94;
-    --uni-code-comment: #6b7680;
+    --uni-code-comment: #7d8a96;
     --uni-code-operator: #a0a8b0;
     --uni-code-punctuation: #78828c;
     --uni-code-tag: #9fb0d9;

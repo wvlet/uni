@@ -104,16 +104,20 @@ editors:
 |-------|---------|
 | (none) | Uni's default colors |
 | `vivid` | Saturated colors, close to common desktop-editor defaults |
-| `solarized` | Ethan Schoonover's Solarized accents |
+| `solarized` | Solarized-inspired: Ethan Schoonover's accent hues, deepened in light for contrast |
 | `quiet` | Low-chroma colors that keep comments, strings, and keywords apart |
 
 Each preset has light and dark values and follows `data-theme` like the rest of uni-ui. Presets set
 only code colors, so editors keep your app's surface and border. To change one color of a preset,
-set its variable in your own CSS:
+set its variable in your own CSS. A rule on the preset alone applies in both schemes, so give the
+dark value its own rule, as in [Dark values](#dark-values):
 
 ```css
 [data-code-theme='solarized'] {
-  --uni-code-comment: #7a8a8c;
+  --uni-code-comment: #4f6066;
+}
+:root[data-theme='dark'] [data-code-theme='solarized'] {
+  --uni-code-comment: #93a1a1;
 }
 ```
 

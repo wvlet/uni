@@ -146,16 +146,16 @@ object ColorsPage:
     "Quiet"     -> Some("quiet")
   )
 
-  /** Shows every code color token on the Code row, below the swatches. */
+  /** Code under the Code row's swatches, with comments, strings, numbers, and constants. */
   val codeSample: String =
     """// Totals per region, from orders since 2024
-      |case class Total(region: String, amount: Double)
+      |case class Total(region: String, amount: Double, note: Option[String] = None)
       |
-      |def totals(orders: Seq[Order]): Seq[Total] =
+      |def totals(orders: Seq[Order], all: Boolean = true): Seq[Total] =
       |  orders
-      |    .filter(o => o.year >= 2024 && !o.cancelled)
+      |    .filter(o => all || (o.year >= 2024 && !o.cancelled))
       |    .groupBy(_.region)
-      |    .map((r, os) => Total(r, os.map(_.amount).sum * 1.08))
+      |    .map((r, os) => Total(r, os.map(_.amount).sum * 1.08, Some(s"${os.size} orders")))
       |    .toSeq""".stripMargin
 
   /** `--uni-*` variables that are not colors: stacking, radii, fonts, and motion. */
