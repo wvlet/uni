@@ -17,6 +17,7 @@ import wvlet.uni.http.Http
 import wvlet.uni.http.HttpClientConfig
 import wvlet.uni.http.HttpException
 import wvlet.uni.http.HttpHeader
+import wvlet.uni.http.HttpServerSecurity
 import wvlet.uni.http.Request
 import wvlet.uni.rx.OnCompletion
 import wvlet.uni.rx.OnFailure
@@ -270,14 +271,9 @@ private[auth] object AuthHttp:
             authority.takeWhile(_ != ']') + "]"
           else
             authority.takeWhile(_ != ':')
-        isLoopbackLiteral(host)
+        HttpServerSecurity.isLoopbackHost(host)
     else
       false
-
-  /** `localhost` or a loopback IP literal; never a DNS name such as `127.example.com` */
-  private def isLoopbackLiteral(host: String): Boolean =
-    host == "localhost" || host.matches("""127\.\d{1,3}\.\d{1,3}\.\d{1,3}""") ||
-      host.matches("""\[(0{0,4}:)+0{0,3}1\]""")
 
   def requireSecure(uri: String, what: String): Unit =
     if !isSecure(uri) then

@@ -161,6 +161,41 @@ class HttpServerSecurityTest extends UniTest:
     HttpServerSecurity.defaultAllowedHosts("::2") shouldBe Seq("*")
   }
 
+  test("treat only loopback literals as loopback hosts") {
+    Seq(
+      "localhost",
+      "LOCALHOST",
+      "127.0.0.1",
+      "127.255.255.255",
+      // Address parsers read the short forms as 127.0.0.1, and no DNS name is all numeric
+      "127.1",
+      "127.0.1",
+      "::1",
+      "[::1]",
+      "0:0:0:0:0:0:0:1",
+      "[0:0:0:0:0:0:0:1]",
+      "0000::0001"
+    ).foreach { host =>
+      HttpServerSecurity.isLoopbackHost(host) shouldBe true
+    }
+    Seq(
+      "127.evil.example",
+      "127.0.0.1.evil.example",
+      "127.0.0.1.nip.io",
+      "localhost.evil.example",
+      "127.256.0.1",
+      "127.0.0.1.1",
+      "127.",
+      "128.0.0.1",
+      "0.0.0.0",
+      "::2",
+      "[::1].evil.example"
+    ).foreach { host =>
+      HttpServerSecurity.isLoopbackHost(host) shouldBe false
+      HttpServerSecurity.defaultAllowedHosts(host) shouldBe Seq("*")
+    }
+  }
+
   test("match exact and wildcard host entries, ignoring the port") {
     val allowed = Seq("api.example.com", "*.internal.example")
     HttpServerSecurity.isHostAllowed("api.example.com:443", allowed) shouldBe true

@@ -88,15 +88,21 @@ private[uni] object HttpServerSecurity:
     * names clients use to reach it.
     */
   def defaultAllowedHosts(bindHost: String): Seq[String] =
-    if isLoopbackAddress(bindHost) then
+    if isLoopbackHost(bindHost) then
       LoopbackHosts
     else
       Seq("*")
 
-  private[http] def isLoopbackAddress(host: String): Boolean =
+  private val Octet = "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)"
+
+  /**
+    * `localhost` or a loopback IP literal, never a DNS name such as `127.evil.example`: IPv4
+    * `127.x.y.z` (also the `127.1` short form, which address parsers read as 127.0.0.1) and IPv6
+    * `::1` in any zero-compressed form, with or without brackets.
+    */
+  private[uni] def isLoopbackHost(host: String): Boolean =
     val h = host.trim.toLowerCase.stripPrefix("[").stripSuffix("]")
-    // IPv6 loopback in any zero-compressed form: ::1, 0:0:0:0:0:0:0:1, 0000::0001, ...
-    h == "localhost" || h.startsWith("127.") || h.matches("(0{0,4}:)+0{0,3}1")
+    h == "localhost" || h.matches(s"127(\\.${Octet}){1,3}") || h.matches("(0{0,4}:)+0{0,3}1")
 
   /**
     * Check the `Host` header against an allowlist to prevent DNS rebinding: a web page can make its

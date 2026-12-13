@@ -91,7 +91,8 @@ class JwksTest extends UniTest:
       "https://idp.example.com",
       "http://localhost:8080/jwks",
       "http://127.0.0.1/x",
-      "http://[::1]:9000/"
+      "http://[::1]:9000/",
+      "http://127.1:8080/"
     ).foreach { uri =>
       AuthHttp.isSecure(uri) shouldBe true
     }
