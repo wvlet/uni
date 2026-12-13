@@ -340,6 +340,9 @@ finally ds.close()
 - **Glob patterns and file lists.** The root can be a glob pattern, as in DuckDB and Spark:
   `Parquet.dataset("s3://my-bucket/visits/dt=2026-11-{19,20}/country=JP")`.
   `Parquet.dataset(Seq(path1, path2))` reads exactly those files.
+- **Cached footers.** An application that already keeps parsed footers, such as a query engine's
+  cache, passes `withFooterReader(file => ...)`, and the dataset asks it for each footer instead
+  of parsing the file again.
 - **Stores.** For R2, MinIO, or other credentials, pass a store, which the dataset leaves open:
   `Parquet.dataset(ObjectStore.s3(S3Config.r2("<account-id>")), "s3://my-bucket/visits/")`.
 
