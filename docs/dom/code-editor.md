@@ -108,9 +108,14 @@ These languages are built in:
 | `Language.yaml` | Keys, values, anchors, tags | Block scalars (`\|`, `>`) |
 | `Language.markdown` | Headings, lists, emphasis, code spans, links; fenced code in the fence's language | Fenced code, HTML comments |
 | `Language.shell` | Keywords, builtins, `$variables`, quotes | Quoted strings, here-documents |
+| `Language.python` | Keywords, `def` and class names, builtins, decorators, f-string fields | `"""` and `'''` strings |
+| `Language.javascript`, `Language.typescript` | Keywords, types, regular expressions, `${...}` in templates, JSX tags | Template literals, block comments |
+| `Language.java` | Keywords, primitive types, annotations | Text blocks, block comments |
+| `Language.kotlin` | Keywords, `fun` names, annotations, `$x` and `${...}` in strings | `"""` strings, nested block comments |
 | `Language.plainText` | Nothing | — |
 
-`Language.builtIn` finds them by name, and by the aliases `yml`, `md`, `sh`, and `bash`, such as
+`Language.builtIn` finds them by name, and by the aliases `yml`, `md`, `sh`, `bash`, `py`, `js`,
+`jsx`, `mjs`, `cjs`, `ts`, `tsx`, `mts`, `kt`, and `kts`, such as
 the info string of a Markdown fence. A fence with any other info string colors its code as one
 string.
 
