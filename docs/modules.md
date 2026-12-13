@@ -1,5 +1,5 @@
 ---
-description: Every Uni module page in one place, grouped by task — core, data and serialization, files, cloud data, Rx, control flow, HTTP and RPC, AI, CLI, testing, build tools, and web UI.
+description: "Every Uni module page in one place, grouped by task: core, data and serialization, files, cloud data, Rx, control flow, HTTP and RPC, AI, CLI, testing, build tools, and web UI."
 ---
 
 # All Modules

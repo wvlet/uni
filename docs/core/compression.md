@@ -3,15 +3,15 @@
 `Zstd` and `Gzip` compress byte arrays and files with no extra dependency. Parquet, Arrow, and
 other formats use more codecs, listed [below](#codecs-by-format).
 
-| API | JVM | Node.js | Browser | Native | Implementation |
-|-----|-----|---------|---------|--------|----------------|
-| `Zstd`, byte arrays | Yes | Yes | Yes | Yes | Pure Scala |
-| `Zstd`, files | Yes | Yes | No | Yes | Pure Scala |
-| `Gzip`, byte arrays and files | Yes | Yes | No | Yes | The platform's zlib |
+| API | JVM | Node.js | Browser | Native |
+|-----|-----|---------|---------|--------|
+| `Zstd`, byte arrays | Yes | Yes | Yes | Yes |
+| `Zstd`, files | Yes | Yes | No | Yes |
+| `Gzip`, byte arrays and files | Yes | Yes | No | Yes |
 
 ## Zstandard
 
-`Zstd` compresses in pure Scala on every platform, including browsers (byte arrays only there).
+`Zstd` works on every platform. In browsers, it compresses byte arrays only.
 
 ```scala
 import wvlet.uni.io.Zstd
@@ -29,10 +29,10 @@ Zstd.compressFile("data.json", "data.json.zst")
 Zstd.decompressFile("data.json.zst", "data.json")
 ```
 
-Levels 10 to 22 are accepted and compress as level 9. Decompression reads all frames of the input
-and verifies their checksums; `compress` writes no checksum. Data over `maxSize` fails with
-`ZstdSizeLimitException`. Malformed data and frames that need a dictionary fail with its parent
-`ZstdException`, an `IOException`.
+Levels 10 to 22 compress as level 9. Decompression reads all frames of the input and verifies
+their checksums. `compress` writes no checksum. Data over `maxSize` fails with
+`ZstdSizeLimitException`. Malformed data and frames that need a dictionary fail with
+`ZstdException`, the parent class, which is an `IOException`.
 
 ## Gzip
 
@@ -59,8 +59,8 @@ These codecs are built into Uni. Readers detect the codec, and writers take it a
 |-------|---------|-------------------|------------------------------|
 | Zstandard | Read, write | Yes | Yes |
 | Snappy | Read, write (default) | No | Yes |
-| LZ4 | Read, write as `LZ4_RAW`; read the deprecated `LZ4` | LZ4 frames | No |
-| Gzip / DEFLATE | Gzip: read, write (writes not in browsers) | No | DEFLATE |
+| LZ4 | Read, write as `LZ4_RAW`, and read the deprecated `LZ4` | LZ4 frames | No |
+| Gzip, DEFLATE | Gzip: read, and write except in browsers | No | DEFLATE |
 | Brotli | Read | No | No |
 
 Elsewhere:

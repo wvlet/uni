@@ -1,15 +1,12 @@
 # FileSystem
 
-Cross-platform file I/O abstraction for JVM, Scala.js (Node.js and browser), and Scala Native.
-
-Uni's `IO` object is the single entry point for file operations — it exposes path
-construction, reads, writes, directory listings, metadata, and async variants
-uniformly across platforms.
+The `IO` object reads, writes, lists, and inspects files with one API on the JVM, Scala Native, and
+Scala.js (Node.js and browsers). Use it when shared code needs file access on more than one platform.
 
 ```scala
 import wvlet.uni.io.IO
 
-// Read and write files — pass paths as plain strings
+// Read and write files. Pass paths as plain strings
 val content = IO.readString("config.json")
 IO.writeString("output.txt", "hello")
 
@@ -21,16 +18,10 @@ println(path.extension)  // "txt"
 
 ## Paths
 
-For most `IO` operations — read/write, list, copy, move, delete, exists,
-watch, and the gzip/zip helpers — you can pass paths as plain `String`s
-and skip the `IO.path(...)` wrapper. `IOPath` is Uni's cross-platform path
-abstraction — reach for it (via `IO.path(...)`) when you need composition
-(`/`), path queries (`fileName`, `parent`, `extension`, ...), or path
-arithmetic (`normalize`, `relativeTo`). A few APIs that take an
-`Option[IOPath]` (such as the `directory` parameter of
-[`createTempFile`](#temporary-files)) still expect an `IOPath`.
-
-### Creating Paths
+Most `IO` operations take paths as plain `String` values. Call `IO.path(...)` to get an `IOPath`
+when you need to join paths with `/`, read parts such as `fileName` and `parent`, or call
+`normalize` and `relativeTo`. The `directory` parameter of [`createTempFile`](#temporary-files)
+also takes an `IOPath`.
 
 ```scala
 import wvlet.uni.io.IO
@@ -50,8 +41,6 @@ val home = IO.homeDirectory
 val tmp  = IO.tempDirectory
 ```
 
-### Path Properties
-
 ```scala
 val path = IO.path("/home/user/project/README.md")
 
@@ -62,8 +51,6 @@ path.isAbsolute  // true
 path.segments    // Seq("home", "user", "project", "README.md")
 path.parent      // Some(IO.path("/home/user/project"))
 ```
-
-### Path Operations
 
 ```scala
 // Normalize . and ..
@@ -77,15 +64,9 @@ file.relativeTo(base)  // IO.path("project/src/Main.scala")
 
 // POSIX format (always forward slashes)
 path.posixPath  // "/home/user/project/README.md"
-
-// Checks
-path.startsWith(IO.path("/home"))  // true
-path.endsWith(IO.path("README.md"))  // true
 ```
 
-## Reading and Writing Files
-
-### Reading Files
+## Reading and writing files
 
 ```scala
 import wvlet.uni.io.IO
@@ -99,8 +80,6 @@ val bytes: Array[Byte] = IO.readBytes("data.txt")
 // Read line by line
 val lines: Seq[String] = IO.readLines("data.txt")
 ```
-
-### Writing Files
 
 ```scala
 import wvlet.uni.io.{IO, WriteMode}
@@ -121,17 +100,9 @@ IO.writeBytes("output.bin", Array[Byte](1, 2, 3))
 IO.appendString("output.txt", "\nnew line")
 ```
 
-### WriteMode
+### Durable and atomic writes
 
-| Mode | Description |
-|------|-------------|
-| `CreateNew` | Create a new file, fail if it already exists |
-| `Create` | Create or truncate the file (default) |
-| `Append` | Append to the file, create if it doesn't exist |
-
-### Durable and Atomic Writes
-
-A storage engine that must survive crashes and concurrent writers combines four operations:
+To make a file survive crashes and concurrent writers, combine these operations:
 
 ```scala
 import wvlet.uni.io.{IO, WriteMode, WriteOptions}
@@ -151,33 +122,21 @@ else
   IO.delete(tmp)
 ```
 
-- `WriteOptions.withSync(true)` flushes the data to the storage device before `writeBytes` or
-  `writeString` returns, or before the stream from `writeStream(path, options)` closes.
-- `moveIfAbsent(source, target)` is a put-if-absent: of several concurrent callers, exactly one
-  gets `true`. It uses a hard link, so both paths must be on the same file system.
-- `atomicReplace(source, target)` renames over an existing file in one step, so readers see the old
-  or the new file and never a partial one. Use it for pointer or manifest files.
+- `WriteOptions.withSync(true)` flushes the data to the storage device before the write returns.
+- `moveIfAbsent(source, target)` succeeds for exactly one of several concurrent callers. Both paths
+  must be on the same file system.
+- `atomicReplace(source, target)` replaces an existing file in one step. Readers never see a partial
+  file. Use it for pointer or manifest files.
 - `syncDirectory(dir)` makes created, renamed, or deleted names in `dir` durable. It does nothing on
-  Windows, where directory handles cannot be synced.
+  Windows.
 
-`move` stays a best-effort operation: it falls back to copy and delete across file systems. Use
-`moveIfAbsent` or `atomicReplace` when other processes may touch the target.
+`move` falls back to copy and delete across file systems. If other processes may touch the target,
+use `moveIfAbsent` or `atomicReplace`.
 
-On Node.js, these operations cover the low-level `fs` calls a storage engine would otherwise import
-itself, so Scala.js code can share one implementation with the JVM and Native:
+### File handles
 
-| Node.js `fs` | uni FileSystem |
-|--------------|----------------|
-| `openSync(path, 'wx')` | `WriteMode.CreateNew` |
-| `writeSync` + `fsyncSync` | `WriteOptions.withSync(true)` |
-| `linkSync` + `EEXIST` check | `moveIfAbsent` |
-| `renameSync` | `atomicReplace` |
-| `openSync(dir, 'r')` + `fsyncSync` | `syncDirectory` |
-
-### File Handles
-
-An append-only log keeps its file open and forces each group commit to disk. `IO.openFile` returns a
-`FileHandle` for that:
+To keep a file open for appends and positional reads, such as an append-only log, call
+`IO.openFile`. It returns a `FileHandle`:
 
 ```scala
 import wvlet.uni.control.Control
@@ -192,30 +151,16 @@ Control.withResource(IO.openFile("data/log/segment-0001.log")) { log =>
 }
 ```
 
-- `OpenOptions.default` opens for reading and writing and creates the file if it is missing.
-  `withMode(OpenMode.CreateNew)` fails if the file exists, `OpenMode.Truncate` empties it, and
-  `OpenOptions.readOnly` opens an existing file for reading only.
-- `append` writes at the end of the file, and `write(position, data)` writes at a given position.
-  Both take a whole array or a slice.
-- `read(position, buffer, offset, length)` reads without a shared file position, and `readFully`
-  throws `EOFException` when the file ends early.
-- `datasync()` forces the data and the size (fdatasync). `sync()` also forces the other metadata
-  (fsync). On Windows, both call `FlushFileBuffers`.
-- A handle is not thread-safe, and `append` expects the handle to be the file's only writer.
-
-| Node.js `fs` | uni `FileHandle` |
-|--------------|------------------|
-| `openSync(path, flags)` | `IO.openFile(path, options)` |
-| `writeSync(fd, buf, off, len, pos)` | `write(position, data, offset, length)` |
-| `readSync(fd, buf, off, len, pos)` | `read(position, buffer, offset, length)` |
-| `ftruncateSync` | `truncate` |
-| `fsyncSync` / `fdatasyncSync` | `sync()` / `datasync()` |
+- `OpenOptions.default` opens for reading and writing. It creates the file if it is missing.
+- `withMode(OpenMode.CreateNew)` fails if the file exists. `OpenMode.Truncate` empties the file.
+- `OpenOptions.readOnly` opens an existing file for reading only.
+- `datasync()` forces the data and the file size to disk. `sync()` also forces the other metadata.
+- A handle is not thread-safe. `append` expects the handle to be the only writer of the file.
 
 ### Checksums
 
-`CRC32` computes the gzip and zip checksum. It uses the CPU's CRC instructions on the JVM, zlib on
-Scala Native, and Node's `zlib.crc32` where it exists. For data that arrives in pieces, update a
-`CRC32()` as each piece is written; the value matches `CRC32.compute` on the whole:
+`CRC32` computes the gzip and zip checksum. For data that arrives in pieces, update a `CRC32()` with
+each piece. The result equals `CRC32.compute` on the whole data:
 
 ```scala
 import wvlet.uni.io.CRC32
@@ -228,9 +173,8 @@ val checksum: Int = crc.value
 
 ### Errors
 
-Every operation, sync or async, reports the same failure with the same exception on the JVM, Scala
-Native, Node.js, and in browsers. The exceptions are in `wvlet.uni.io` and extend `java.io.IOException`,
-so shared code can catch them without `java.nio.file` types, which Scala.js doesn't have.
+Each failure throws the same exception on every platform. The exceptions are in `wvlet.uni.io` and
+extend `java.io.IOException`, so shared code can catch them without `java.nio.file` types.
 
 | Failure | Exception |
 |---------|-----------|
@@ -238,9 +182,8 @@ so shared code can catch them without `java.nio.file` types, which Scala.js does
 | The target exists (`WriteMode.CreateNew`, `copy`/`move` without overwrite, `createDirectory` over a file) | `FileAlreadyExistsException` |
 | Anything else | `IOOperationException`, with a `FileErrorCode` in `code` |
 
-`FileErrorCode` names the common causes: `NotDirectory` (a file sits where a folder is expected),
-`IsDirectory` (reading or writing a folder as a file), `NotEmpty` (deleting a folder with entries),
-`PermissionDenied`, and `Other`. Branch on the code rather than the message, which differs by platform:
+`FileErrorCode` has the values `NotDirectory`, `IsDirectory`, `NotEmpty`, `PermissionDenied`, and
+`Other`. Branch on the code, not on the message. The message differs by platform:
 
 ```scala
 import wvlet.uni.io.{FileErrorCode, FileSystem, IOOperationException, IOPath, NoSuchFileException}
@@ -260,13 +203,12 @@ object Cleanup extends LogSupport:
         false
 ```
 
-A missing path is not an error for the checks and cleanup calls: `exists` returns false, `info` returns
-`FileInfo.notFound`, `list` returns an empty list, and `delete` returns false. A recursive `list` skips
-files and folders that are deleted while it walks.
+A missing path is not an error for checks and deletes. `exists` returns false, `info` returns
+`FileInfo.notFound`, `list` returns an empty list, and `delete` returns false.
 
-## Directory Operations
+## Directory operations
 
-### Listing Files
+### Listing files
 
 ```scala
 import wvlet.uni.io.{IO, ListOptions}
@@ -277,44 +219,23 @@ val files = IO.list("src")
 // Recursive listing
 val allFiles = IO.list("src", ListOptions().withRecursive(true))
 
-// Filter by extension
-val scalaFiles = IO.list("src",
-  ListOptions()
-    .withRecursive(true)
-    .withExtensions("scala")
-)
-
 // Filter by glob pattern
 val testFiles = IO.list("src",
   ListOptions()
     .withRecursive(true)
     .withGlob("**/*Test.scala")
 )
-
-// Limit depth
-val shallow = IO.list("src",
-  ListOptions()
-    .withRecursive(true)
-    .withMaxDepth(2)
-)
-
-// Include hidden files
-val withHidden = IO.list("src", ListOptions().withIncludeHidden(true))
 ```
 
-### Creating, Deleting, Copying, Moving
+`ListOptions` also has `withExtensions`, `withMaxDepth`, and `withIncludeHidden`.
+
+### Creating, deleting, copying, and moving
 
 ```scala
 import wvlet.uni.io.{IO, CopyOptions}
 
 // Create directory (including parents)
 IO.createDirectory("a/b/c")
-
-// Create only if it doesn't exist
-IO.createDirectoryIfNotExists("output")
-
-// Delete file or empty directory
-IO.delete("temp.txt")
 
 // Delete recursively
 IO.deleteRecursively("build")
@@ -329,11 +250,10 @@ IO.copy("srcDir", "dstDir",
 )
 
 // Move / rename
-IO.move("old.txt", "new.txt")
 IO.move("old.txt", "new.txt", overwrite = true)
 ```
 
-### Temporary Files
+### Temporary files
 
 ```scala
 // Temporary file
@@ -350,7 +270,7 @@ val custom = IO.createTempFile(
 )
 ```
 
-## File Metadata
+## File metadata
 
 ```scala
 import wvlet.uni.io.{IO, FileType}
@@ -360,33 +280,17 @@ val info = IO.info("README.md")
 info.fileType      // FileType.File
 info.size          // file size in bytes
 info.lastModified  // Option[Instant]
-info.createdAt     // Option[Instant]
-info.isFile        // true
 info.isDirectory   // false
-info.isReadable    // true
-info.isWritable    // true
-info.isExecutable  // false
-info.isHidden      // false
 
 // Existence checks
 IO.exists("README.md")       // true
-IO.isFile("README.md")       // true
 IO.isDirectory("src")        // true
 ```
 
-### FileType
+## Async operations
 
-| Type | Description |
-|------|-------------|
-| `File` | Regular file |
-| `Directory` | Directory |
-| `SymbolicLink` | Symbolic link |
-| `Other` | Other file type |
-| `NotFound` | Path does not exist |
-
-## Async Operations
-
-All async operations return `Future[...]`. On browser pages they use the same [in-memory files](#cross-platform-support) as the sync operations.
+The async operations return a `Future`. On browser pages, they use the same
+[in-memory files](#cross-platform-support) as the sync operations.
 
 ```scala
 import wvlet.uni.io.{IO, IOPath, FileInfo}
@@ -398,22 +302,16 @@ val bytes: Future[Array[Byte]] = IO.readBytesAsync("image.png")
 
 val written: Future[Unit] = IO.writeStringAsync("output.txt", "hello")
 
-// Async directory listing
+// Async directory listing and metadata
 val files: Future[Seq[IOPath]] = IO.listAsync("src")
-
-// Async metadata
 val info: Future[FileInfo] = IO.infoAsync("file.txt")
-val exists: Future[Boolean] = IO.existsAsync("file.txt")
 ```
-
-`IOPath` and `FileInfo` are the underlying types — import them when you need
-explicit type annotations.
 
 ## Compression
 
 `Gzip` and `Zstd` compress byte arrays and files. See [Compression](./compression).
 
-## Cross-Platform Support
+## Cross-platform support
 
 | Operation | JVM | Native | JS (Node.js) | JS (browser page) | JS (Web Worker) |
 |-----------|-----|--------|--------------|-------------------|-----------------|
@@ -425,19 +323,19 @@ explicit type annotations.
 | Durable and atomic writes | Yes | Yes | Yes | No | No |
 | File handles (`openFile`) | Yes | Yes | Yes | No | No |
 
-On a browser page, `IO` keeps files in the page's memory, for both sync and async operations. They are
-lost when the page reloads or closes, and other tabs don't see them. To keep files, use
-[`Opfs`](#origin-private-file-system), which also works in workers.
+On a browser page, `IO` keeps files in the memory of the page. The files are lost when the page
+reloads or closes, and other tabs don't see them. To keep files, use
+[`Opfs`](#origin-private-file-system).
 
-In Web Workers, `IO` has no file system: sync operations throw `UnsupportedOperationException`, async
-operations return a failed `Future`, and `exists` and `info` report that no file is there.
+In Web Workers, `IO` has no file system. Sync operations throw `UnsupportedOperationException`, and
+async operations return a failed `Future`.
 
-## Origin Private File System
+## Origin private file system
 
 In browsers, `wvlet.uni.io.Opfs` (Scala.js only) keeps files in the
-[origin private file system](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system),
-where they survive page reloads. It works on pages and in workers. All operations return `Rx`, and
-run each time the `Rx` runs:
+[origin private file system](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system).
+The files survive page reloads. `Opfs` works on pages and in workers. All operations return `Rx`,
+and each run of the `Rx` runs the operation again:
 
 ```scala
 import wvlet.uni.io.Opfs
@@ -456,27 +354,23 @@ val size = Opfs.info("notes/today.txt").map(_.size)
 val gone = Opfs.deleteRecursively("notes")
 ```
 
-- Paths start at the private root: `a.txt` and `/a.txt` are the same file. Writes create missing
-  parent folders. Missing files behave as in `IO`: reads fail with `NoSuchFileException`, `info`
-  reports `NotFound`, `list` is empty, and deletes return `false`.
-- `Opfs` takes Web Locks, so appends and `WriteMode.CreateNew` from several tabs and workers don't lose
-  data, and reading a file waits for a write of it in progress. Code that writes the same files in other ways isn't covered.
-- A failed write keeps the old content, or leaves no file if there was none. Closing the page during
-  the first write of a file can leave an empty file, so check the content, or write it again, before
-  relying on it. So can a failed first write, if the browser refuses to remove the file for about a
-  second; the write's error then has the removal's error as suppressed.
+- Paths start at the private root, so `a.txt` and `/a.txt` are the same file. Writes create missing
+  parent folders. Missing files behave as in `IO`.
+- Appends and `WriteMode.CreateNew` from several tabs and workers don't lose data if all writers use
+  `Opfs`.
+- A failed write keeps the old content. If the page closes during the first write of a file, the
+  file can be empty. Check the content before you use it.
 - Browsers may evict the files when space runs low. Request `navigator.storage.persist()` to keep them.
-- `Opfs.isSupported` is false outside secure contexts (HTTPS or localhost) and in Node.js, where operations
-  fail with `UnsupportedOperationException`. It is also false in browsers without `createWritable`, such as
-  older versions of Safari, where only the async writes fail.
+- `Opfs.isSupported` is false outside secure contexts (HTTPS or localhost), in Node.js, and in browsers
+  without `createWritable`, such as older versions of Safari.
 - `Opfs.file(path)` returns the file as a browser `File`, and
   [`BlobSource.ofOpfs`](../cloud/parquet#reading-browser-files) reads it as Parquet.
 
-### Synchronous Access in Workers
+### Synchronous access in workers
 
-In a dedicated worker, `Opfs.openSync(path)` opens a file for synchronous reads and writes, creating it
-if needed. `Opfs.openSyncForRead(path)` opens an existing file for reading only. Check
-`Opfs.isSyncSupported` first.
+In a dedicated worker, `Opfs.openSync(path)` opens a file for synchronous reads and writes. It
+creates the file if needed. `Opfs.openSyncForRead(path)` opens an existing file for reading only.
+Check `Opfs.isSyncSupported` first.
 
 ```scala
 val updated: Rx[Unit] = Opfs
@@ -491,19 +385,7 @@ val updated: Rx[Unit] = Opfs
 ```
 
 - Writes change the file in place. If the worker stops midway, the file keeps what was written so far.
-- While a file is open, other `Opfs` reads and writes of it, and deletes of it or its folder, fail at once
-  with `IOOperationException`. Reads go on while it is open only for reading, and `info`, `exists`, and
-  `list` always work.
-- `closeAsync` completes when others can use the file again. After a plain `close()`, that takes until the
-  worker yields. A worker that ends releases its files.
-- Chromium lets several workers open a file with `openSyncForRead`. Other browsers allow one.
-- Don't change a file in place while a `File` or `BlobSource` made from it is in use: reads may mix old and
-  new bytes.
-
-## Best Practices
-
-1. **Use `IO` as the single entry point** — `IO.readString(...)`, `IO.list(...)`, etc. Pass paths as plain strings, and use `IO.path(...)` only when you need an `IOPath` value.
-2. **Use `Opfs` for browser files that must survive a reload**, since `IO` keeps browser files in memory
-3. **Use `ListOptions`** with glob or extension filters instead of filtering results manually
-4. **Use `WriteMode.CreateNew`** when you want to avoid overwriting existing files
-5. **Use `deleteIfExists`** to avoid error handling for missing files
+- While a file is open, other `Opfs` reads, writes, and deletes of it fail with `IOOperationException`.
+  If the file is open for reading only, other reads still work.
+- `closeAsync` completes when other code can use the file again.
+- Don't change a file in place while a `File` or `BlobSource` made from it is in use.

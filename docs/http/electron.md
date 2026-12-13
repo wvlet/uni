@@ -1,21 +1,20 @@
 # Desktop Apps (Electron)
 
 Build [Electron](https://www.electronjs.org/) desktop apps with Uni and Scala.js, and let the UI
-call services in the main process using Uni's [RPC](/http/rpc) — tunneled over Electron's IPC
-instead of a network socket. No HTTP server, no open ports.
+call services in the main process with Uni's [RPC](/http/rpc). The calls go over Electron's IPC,
+so the app opens no HTTP server and no ports.
 
-The transport lives in the `wvlet.uni.electron` package and is **Scala.js only**
-(`uni/.js`). A complete, runnable reference app is in
+The transport is in the `wvlet.uni.electron` package and runs on Scala.js only. A complete, runnable reference app is in
 [`examples/electron-app`](https://github.com/wvlet/uni/tree/main/examples/electron-app).
 
 ::: tip New to this?
-Start with the [Electron Tutorial](/http/electron-tutorial) — a step-by-step setup from an empty
-directory. This page is the API reference for what the tutorial wires together.
+Start with the [Electron tutorial](/http/electron-tutorial), which sets up an app from an empty
+directory. This page is the API reference for the pieces the tutorial uses.
 :::
 
 ## How it fits together
 
-Electron runs three contexts. Uni occupies two of them; the third is a tiny hand-written bridge:
+Electron runs three contexts. Uni runs in two of them, and a short hand-written preload script bridges them:
 
 ```mermaid
 sequenceDiagram
@@ -30,18 +29,13 @@ sequenceDiagram
     P-->>R: Promise resolves
 ```
 
-- **Renderer** serializes each RPC request to a plain object and calls the preload bridge.
-- **Preload** forwards it via `ipcRenderer.invoke` (context isolation stays on).
-- **Main** dispatches it through the same transport-neutral `RPCDispatcher` that the HTTP server
-  uses, and resolves the response payload.
-
-Because the wire format is identical to HTTP RPC, your existing service traits and clients work
-unchanged.
+The main process dispatches requests through the same `RPCDispatcher` that the HTTP server uses,
+so your existing service traits and clients work unchanged.
 
 ## The shared service
 
-Define the service trait once and share it between both processes. Returning `Rx[A]` keeps calls
-asynchronous, which suits IPC:
+Define the service trait once and share it between both processes. Return `Rx[A]` to keep calls
+asynchronous:
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -56,8 +50,8 @@ trait CounterApi:
 
 ## Main process
 
-Implement the service and register it on Electron's `ipcMain`. Electron objects are passed in as
-values — this Scala module never has to `require("electron")`:
+Implement the service and register it on Electron's `ipcMain`. JavaScript passes the Electron
+objects in as values, so the Scala module never calls `require("electron")`:
 
 ```scala
 import wvlet.uni.electron.ElectronRPCServer
@@ -82,8 +76,8 @@ Pass several routers to serve multiple services over the one channel:
 `ElectronRPCServer.serve(ipcMain, RPCRouter.of[A](a), RPCRouter.of[B](b))`.
 
 Electron delivers IPC calls from every frame of every window, including embedded iframes. By
-default the server accepts calls only from top-level frames; a rejected call fails with
-`PERMISSION_DENIED_U14`. Restrict callers to your own pages with `ElectronRPCServerConfig`:
+default, the server accepts calls only from top-level frames. A rejected call fails with
+`PERMISSION_DENIED_U14`. To accept calls only from your own pages, use `ElectronRPCServerConfig`:
 
 ```scala
 import wvlet.uni.electron.ElectronRPCServerConfig
@@ -97,10 +91,10 @@ ElectronRPCServer.serve(
 ```
 
 An origin matches the sender frame URL as a prefix at a path boundary, so `http://localhost:5173`
-does not match `http://localhost:51730`. `withSenderFilter(frame => ...)` adds a custom check of the
-`WebFrameMain`, and `withAllowSubFrames(true)` lets iframes call.
+does not match `http://localhost:51730`. `withSenderFilter(frame => ...)` adds your own check of the
+`WebFrameMain`. `withAllowSubFrames(true)` accepts calls from iframes.
 
-The JS main entry hands `ipcMain` over once the app is ready:
+The JavaScript main entry passes `ipcMain` to Scala when the app is ready:
 
 ```js
 import { app, ipcMain } from 'electron'
@@ -114,7 +108,7 @@ app.whenReady().then(() => {
 
 ## Preload bridge
 
-The function the renderer transport expects for ordinary calls. Keep context isolation on:
+The preload script exposes the function that the renderer transport calls. Keep context isolation on:
 
 ```js
 import { contextBridge, ipcRenderer } from 'electron'
@@ -126,9 +120,9 @@ contextBridge.exposeInMainWorld('uniRPC', {
 
 ### Streaming calls
 
-[Streaming calls](./rpc#streaming-results) (`rpc.stream`) need a second function, `stream`. The main
+[Streaming calls](./rpc#streaming-results) with `rpc.stream` need a second function, `stream`. The main
 process answers each call on `uni-rpc-stream-event` with the call's id and a message, until an `end`
-or `error` message. One listener serves every call:
+or `error` message. One listener serves all calls:
 
 ```js
 const streams = new Map()
@@ -158,22 +152,16 @@ contextBridge.exposeInMainWorld('uniRPC', {
 
 Make the ids unique per page load, as `pageId` does: a reload keeps the window's `webContents`, so a
 stream the old page started can still be sending. `ElectronRPCServer.serve` listens on the stream
-channel too, with the same sender checks as `request`, and replies to the frame that called.
+channel too, with the same sender checks as `request`.
 
-The function `stream` returns cancels the call. The renderer channel calls it when the `Rx` from
-`rpc.stream` is cancelled (an unsubscribe, or `take(n)`), and the server then cancels the method's
-`Rx`. The server also cancels a window's streams when its main frame starts loading another page,
-including a reload, and when the window's `webContents` is destroyed. An in-page navigation (a hash
-change or `history.pushState`) keeps them running. A bridge whose `stream` returns nothing still
-works, but then the server stream runs until it ends or the page goes away.
-
-Without `stream` in the bridge, a streaming call fails with a message that says what's missing;
-unary calls work as before.
+The function `stream` returns cancels the call: the renderer calls it when the `Rx` from
+`rpc.stream` is cancelled, and the server then cancels the method's `Rx`. The server also cancels a
+window's streams when the window loads another page or is destroyed.
 
 ## Renderer
 
-Call `ElectronRenderer.install()` once at startup. Afterward every `Http.client.newAsyncClient`
-(and any generated RPC `AsyncClient`) sends through the IPC bridge:
+Call `ElectronRenderer.install()` once at startup. After that, every `Http.client.newAsyncClient`
+and every generated RPC `AsyncClient` sends through the IPC bridge:
 
 ```scala
 import wvlet.uni.electron.ElectronRenderer
@@ -193,11 +181,11 @@ object RendererApp:
     }
 ```
 
-`install()` defaults to `window.uniRPC`; pass a different bridge object if your preload exposes
-another name: `ElectronRenderer.install(myBridge)`.
+`install()` uses `window.uniRPC` by default. If your preload exposes another name, pass that
+bridge object: `ElectronRenderer.install(myBridge)`.
 
-When the same renderer also runs in a plain browser, call `ElectronRenderer.installIfAvailable()`
-instead. It installs the IPC channel when `window.uniRPC` exists and returns `true`. Otherwise it
+If the same renderer also runs in a plain browser, call `ElectronRenderer.installIfAvailable()`
+instead. When `window.uniRPC` exists, it installs the IPC channel and returns `true`. Otherwise it
 returns `false`, and the client keeps its default `fetch` channel to the web server:
 
 ```scala
@@ -205,19 +193,19 @@ val overIPC = ElectronRenderer.installIfAvailable()
 ```
 
 ::: tip Async only
-A sandboxed renderer has no synchronous IPC, so the Electron channel implements only the async path.
-Use `Http.client.newAsyncClient`; `newSyncClient` throws.
+A sandboxed renderer has no synchronous IPC, so the Electron channel supports only async calls.
+Use `Http.client.newAsyncClient`. `newSyncClient` throws.
 :::
 
 ## Calling the renderer from the main process
 
-Some services live in the renderer because they need the page, such as a
+Some services run in the renderer because they need the page, such as a
 [`UiAgent`](../dom/agents) that reads the DOM. The main process calls them over a reverse
-channel with the same payloads: it sends `(id, request)` on `uni-rpc-reverse` to one window's
+channel with the same payloads. It sends `(id, request)` on `uni-rpc-reverse` to one window's
 `webContents`, and the renderer answers `(id, response)` on `uni-rpc-reverse-reply`.
 
-The preload needs one more function, `serve`. It listens from the start, so a call that arrives
-before the renderer serves gets `503` (`UNAVAILABLE_I2`) at once instead of waiting:
+The preload needs one more function, `serve`. The listener starts with the page, so a call that
+arrives before the renderer serves gets `503` (`UNAVAILABLE_I2`) at once:
 
 ```js
 let reverseHandler = null
@@ -253,25 +241,24 @@ RPCClient.of[PageApi].newAsyncClient(client).call[String]("title")
 
 - A reply counts only when it comes from that `webContents`' top-level frame and names a waiting
   call.
-- A waiting call fails with `UNAVAILABLE_I2` when the window closes or its page reloads, and with
-  `DEADLINE_EXCEEDED_I4` after `ElectronMainChannelConfig().withTimeoutMillis(ms)` (120 seconds by
-  default; `noTimeout` waits as long as the page lives).
-- The client does not retry, so a call cut off by a reload never runs twice. Streaming is not
-  supported in this direction.
-- `ElectronTestbed` plays the renderer side too: `ElectronRenderer.serve(testbed.bridge(), router)`,
-  then call it with `testbed.newMainClient()`.
+- A waiting call fails with `UNAVAILABLE_I2` when the window closes or its page reloads.
+- A waiting call fails with `DEADLINE_EXCEEDED_I4` after `ElectronMainChannelConfig().withTimeoutMillis(ms)`.
+  The default is 120 seconds. With `noTimeout`, the call waits as long as the page lives.
+- The client does not retry, so a call cut off by a reload never runs twice.
+- This direction does not support streaming.
+- To test the renderer side, use `ElectronTestbed`: call `ElectronRenderer.serve(testbed.bridge(), router)`,
+  then call the router through `testbed.newMainClient()`.
 
 The [uni-harness example](https://github.com/wvlet/uni/tree/main/examples/uni-harness) uses this
-for its agent bridge. `pnpm dev:agent` starts a local MCP endpoint in the main process. It listens
-on 127.0.0.1, requires a bearer token made at startup, and forwards each `UiAgentApi` tool call to
-the renderer's `UiAgent`. Without `--agent-bridge` there is no endpoint.
+for its agent bridge: `pnpm dev:agent` starts a local MCP endpoint in the main process that forwards
+each `UiAgentApi` tool call to the renderer's `UiAgent`.
 
 ## Build pipeline
 
 The example uses [`electron-vite`](https://electron-vite.org/) with
 [`@scala-js/vite-plugin-scalajs`](https://www.scala-js.org/doc/tutorial/scalajs-vite.html). The
-plugin links a Scala.js sbt project and exposes it to the bundle as `import 'scalajs:main.js'`; its
-`projectID` selects which project (here, `main` and `renderer`):
+plugin links a Scala.js sbt project and exposes it to the bundle as `import 'scalajs:main.js'`. Its
+`projectID` selects the project, here `main` and `renderer`:
 
 ```js
 // electron.vite.config.mjs
@@ -285,7 +272,7 @@ export default defineConfig({
 })
 ```
 
-Both Scala.js projects emit ES modules and export functions (no `main` initializer):
+Both Scala.js projects emit ES modules and export functions instead of running a `main` initializer:
 
 ```scala
 scalaJSLinkerConfig ~= { _.withModuleKind(ModuleKind.ESModule) }
@@ -299,35 +286,13 @@ pnpm dev       # electron-vite: compile Scala.js, start the renderer dev server,
 pnpm package   # electron-vite build, then electron-builder → installers in dist/
 ```
 
-Packaging is handled by [`electron-builder`](https://www.electron.build/) (dmg / nsis / AppImage).
-
-::: warning JS dependency
-Uni's Scala.js code uses `java.security.SecureRandom` (via ULID in the serialization layer), so a
-desktop app pulls in `scalajs-java-securerandom` transitively from `uni`. If you depend on a Uni
-release older than this feature, add it yourself:
-
-```scala
-libraryDependencies +=
-  ("org.scala-js" %%% "scalajs-java-securerandom" % "1.0.0").cross(CrossVersion.for3Use2_13)
-```
-:::
+[`electron-builder`](https://www.electron.build/) packages the app as dmg, nsis, or AppImage installers.
 
 ## App size
 
-An Electron app ships its own copy of Chromium. That is where most of the size comes from, and it is
-also what Electron gives you: the same up-to-date engine, rendering, and DevTools on every OS, with
-no dependency on the browser engine the user's OS happens to have. Measured on the example app
-(Electron 45, macOS arm64):
-
-| Part                                         | Size     | Can you drop it?                                     |
-| -------------------------------------------- | -------- | ---------------------------------------------------- |
-| Chromium core (`Electron Framework` binary)  | 197 MB   | No                                                   |
-| SwiftShader (software GPU fallback)          | 16 MB    | Only if every user has a GPU; VMs and GPU-less machines may fail to render |
-| ICU data, `.pak` resources, V8 snapshot      | 25 MB    | No                                                   |
-| Locale folders (`*.lproj`), all languages    | 9 MB     | Yes — keep only the languages your UI supports       |
-| Uni + app code (`app.asar`, Scala.js)        | 3.9 MB   | Minify it (1.8 MB minified)                          |
-
-The example applies the safe trims:
+An Electron app ships its own copy of Chromium. Chromium is most of the app's size, and it gives you
+the same engine, rendering, and DevTools on every OS. Uni and the app code take a few MB. To trim the
+app, keep only the languages your UI supports, and minify the Scala.js output:
 
 ```yaml
 # electron-builder.yml
@@ -342,21 +307,19 @@ main:     { plugins: [...], build: { minify: true } },
 renderer: { plugins: [...], build: { minify: true } }
 ```
 
-That takes the macOS DMG from 121 MB to 109 MB (−10%), and the installed app from 262 MiB to
-251 MiB. The rest is Chromium itself. Other levers:
+Other levers:
 
-- **Build one architecture per installer.** A universal macOS build (arm64 + x64) carries two
+- **Build one architecture per installer.** A universal macOS build for arm64 and x64 has two
   copies of Chromium. `electron-builder` builds for the host architecture unless you ask for
   `universal`.
-- **Choose the shell for the tradeoff you need.** Electron fits apps that need a predictable engine.
-  When download size matters more than engine consistency, shells that use the OS's own WebView,
-  such as [Tauri](https://tauri.app/), are a good choice. Uni RPC services also run over plain HTTP
-  ([`Http.server`](/http/)), not only over Electron IPC.
+- **Choose the shell that fits.** Electron fits apps that need a predictable engine. When download
+  size matters more than engine consistency, shells that use the OS's own WebView, such as
+  [Tauri](https://tauri.app/), are a good choice. Uni RPC services also run over HTTP with
+  [`Http.server`](/http/).
 
-See the full project — sbt build, Vite config, preload, packaging — in
+The full project, with the sbt build, Vite config, preload, and packaging, is in
 [`examples/electron-app`](https://github.com/wvlet/uni/tree/main/examples/electron-app).
 
-For a larger template, [`examples/uni-harness`](https://github.com/wvlet/uni/tree/main/examples/uni-harness)
-is a chat workspace shell (icon rail, foldable sidebar, chat with a composer, right dock) whose
-renderer and service run unchanged as an Electron app and as a web app: the renderer uses IPC when
-the preload bridge is present and fetch otherwise.
+For a larger template, see [`examples/uni-harness`](https://github.com/wvlet/uni/tree/main/examples/uni-harness).
+It is a chat workspace whose renderer and service run as an Electron app and as a web app. The
+renderer uses IPC when the preload bridge exists, and fetch otherwise.

@@ -6,39 +6,37 @@ description: Build browser and desktop UIs in Scala.js with uni-dom (reactive HT
 
 Uni builds browser UIs in Scala.js with two modules:
 
-- **uni-dom** (`wvlet.uni.dom`), in the `uni` artifact: a reactive DOM toolkit. Components are
-  plain Scala classes, the HTML/SVG DSL is type-checked, and any [`Rx`](../rx/) value embedded in
-  the markup re-renders the affected DOM in place when it changes — no virtual DOM, no separate
-  template language.
-- **uni-ui** (`wvlet.uni.ui`), also in the `uni` artifact: ready-made components built on uni-dom —
-  buttons, text fields, tabs, foldable side panes, splitters, overlays, virtualized lists, trees,
-  tables, and a dock. A plain CSS file, `uni-ui.css`, styles them with light and dark themes.
+- **uni-dom** (`wvlet.uni.dom`) is a reactive DOM toolkit. Components are plain Scala classes, and
+  the HTML and SVG DSL is type-checked. When an [`Rx`](../rx/) value in the markup changes, uni-dom
+  updates the affected DOM in place. It uses no virtual DOM and no template language.
+- **uni-ui** (`wvlet.uni.ui`) has ready-made components built on uni-dom, such as buttons, text
+  fields, tabs, overlays, virtualized lists, trees, tables, and a dock. One CSS file, `uni-ui.css`,
+  styles them with light and dark themes.
+
+Both modules are in the `uni` artifact.
 
 The same code runs in a browser and in an [Electron](../http/electron) desktop app.
 
 ::: warning Scala.js only
-These modules target the browser and have no JVM or Scala Native counterpart. (The uni-dom
-rendering core ships in `uni-core`, which `uni` depends on, so `uni-test` can test components.)
+These modules target the browser and have no JVM or Scala Native counterpart.
 :::
 
 ## Setup
 
 ::: tip Quick start
-The gallery's [Get started](/gallery/index.html#/start){target="_self"} page has the whole setup on
-one page: the build files, the stylesheet, the imports, a first app shown live, and how to run it.
+The gallery's [Get started](/gallery/index.html#/start){target="_self"} page shows the whole setup:
+the build files, the stylesheet, the imports, a first app, and how to run it.
 :::
 
-Add `uni` to a Scala.js project. It brings uni-dom and the uni-ui components; the Scala.js linker
-drops the ones your app doesn't use:
+Add `uni` to a Scala.js project. It includes uni-dom and the uni-ui components:
 
 ```scala sbt
 libraryDependencies += "org.wvlet.uni" %% "uni" % "<version>"
 ```
 
-Every example in these pages assumes these imports. The `given` import enables embedding
-`String`, `Int`, `Rx`, `Seq`, and `Option` directly as children/attribute values;
-`implicitConversions` is required by Scala 3 for those conversions. Drop `wvlet.uni.ui.*` if you
-use uni-dom alone.
+Every example in these pages assumes these imports. The `given` import lets you embed `String`,
+`Int`, `Rx`, `Seq`, and `Option` values as children and attribute values. Scala 3 requires
+`implicitConversions` for those conversions. If you use uni-dom alone, drop `wvlet.uni.ui.*`.
 
 ```scala
 import wvlet.uni.dom.all.*
@@ -50,9 +48,9 @@ import scala.language.implicitConversions
 
 ### Loading uni-ui.css
 
-Load `uni-ui.css` once. It ships in the jar at `wvlet/uni/ui/uni-ui.css`. The
+Load `uni-ui.css` once. The jar has it at `wvlet/uni/ui/uni-ui.css`. The
 [sbt-uni plugin](../build/sbt-uni#uni-ui-stylesheet) copies it out of the jar on every compile, so
-the file always matches the Uni version your app links:
+the file matches the Uni version that your app links:
 
 ```scala sbt
 // project/plugins.sbt
@@ -65,14 +63,14 @@ lazy val app = project
 ```
 
 With Vite and `@scala-js/vite-plugin-scalajs`, `vite dev` and `vite build` compile the Scala.js
-project, so the copy stays fresh. Import it from your app's stylesheet:
+project, so the copy stays current. Import it from your app's stylesheet:
 
 ```css
 @import './uni-ui.css';
 ```
 
-Every rule sits in the `uni` cascade layer, so unlayered app CSS always overrides it. If your app
-uses other layers, declare their order once, before any import. With Tailwind CSS v4:
+Every rule is in the `uni` cascade layer, so unlayered app CSS overrides it. If your app uses
+other layers, declare their order once, before any import. With Tailwind CSS v4:
 
 ```css
 @layer theme, base, uni, components, utilities;
@@ -82,10 +80,9 @@ uses other layers, declare their order once, before any import. With Tailwind CS
 
 Tailwind utilities then win over uni-ui's rules, so `Button("Save")(cls += "w-full")` works.
 
-## Hello World
+## Hello world
 
-Extend `RxElement` and implement the single abstract method `def render`, then
-mount it with the `renderTo` extension:
+Extend `RxElement` and implement `def render`. Then mount it with the `renderTo` extension:
 
 ```scala
 class Hello extends RxElement:
@@ -98,8 +95,8 @@ Hello().renderTo("app")   // mounts into <div id="app"> (created if absent)
 with that id exists, it creates a `<div id=nodeId>` and appends it to
 `document.body`.
 
-uni-ui components are `RxElement`s too, so they mix with plain HTML tags. A component takes the
-`Rx` values it reads and writes user input back into them:
+uni-ui components are `RxElement` instances too, so they mix with plain HTML tags. A component
+takes the `Rx` values it reads, and writes user input back into them:
 
 ```scala
 class Greeter extends RxElement:
@@ -127,8 +124,8 @@ Greeter().renderTo("app")
 
 ## Desktop apps
 
-The same views run in [Electron](../http/electron): the renderer is a Scala.js app built with these
+The same views run in [Electron](../http/electron). The renderer is a Scala.js app built with these
 modules, and it calls the main process through typed RPC. The
-[Electron tutorial](../http/electron-tutorial) builds one step by step, and
+[Electron tutorial](../http/electron-tutorial) builds an app step by step.
 [`examples/uni-harness`](https://github.com/wvlet/uni/tree/main/examples/uni-harness) is a full
-workspace shell made with uni-ui and Tailwind CSS.
+workspace app made with uni-ui and Tailwind CSS.

@@ -1,8 +1,9 @@
-# Command Launcher
+# Command launcher
 
-Build type-safe CLI applications with automatic argument parsing using annotations.
+`Launcher` parses command-line arguments into a case class or into command methods. You describe
+the options with annotations.
 
-## Basic Usage
+## Parse options into a case class
 
 ```scala
 import wvlet.uni.cli.launcher.*
@@ -34,22 +35,11 @@ Hello, Bob! (2 times)
 
 ### @option
 
-Define command-line options:
-
-```scala
-case class App(
-  @option(prefix = "-v,--verbose", description = "Enable verbose output")
-  verbose: Boolean = false,
-  @option(prefix = "-n,--count", description = "Count")
-  count: Int = 0,
-  @option(prefix = "-m,--message", description = "Message")
-  message: String = ""
-)
-```
+`@option` marks a named option, as in the example above. `prefix` lists the short and long names.
 
 ### @argument
 
-Define positional arguments:
+`@argument` marks a positional argument:
 
 ```scala
 case class App(
@@ -66,7 +56,7 @@ $ app --verbose input.txt
 
 ### @command
 
-Define commands and sub-commands:
+`@command` marks a command class and its sub-command methods:
 
 ```scala
 @command(description = "Git-like CLI")
@@ -97,48 +87,18 @@ $ git init myrepo
 $ git clone https://example.com/repo --depth 1
 ```
 
-On the class, `description` appears under the usage line of the top-level help, and `usage` replaces the generated usage line:
+On the class, `description` appears under the usage line of the top-level help. `usage` replaces the generated usage line:
 
 ```scala
 @command(description = "Git-like CLI", usage = "git [options] <command>")
 ```
 
-## Argument Types
+## Argument types
 
-### String Options
+An option can be a `String`, a number such as `Int` or `Double`, or a `Boolean` flag that is `true`
+when present.
 
-```scala
-case class App(
-  @option(prefix = "-m,--message", description = "Message")
-  message: String = ""
-)
-```
-
-### Numeric Options
-
-```scala
-case class App(
-  @option(prefix = "-n,--count", description = "Count")
-  count: Int = 0,
-  @option(prefix = "-r,--rate", description = "Rate")
-  rate: Double = 0.0
-)
-```
-
-### Boolean Flags
-
-```scala
-case class App(
-  @option(prefix = "-v,--verbose", description = "Verbose")
-  verbose: Boolean = false
-)
-```
-```bash
-$ app -v           # verbose = true
-$ app --verbose    # verbose = true
-```
-
-### Optional Values
+### Optional values
 
 ```scala
 case class App(
@@ -149,7 +109,7 @@ case class App(
 )
 ```
 
-### Multi-Value Options
+### Repeated options
 
 ```scala
 case class App(
@@ -163,7 +123,7 @@ case class App(
 $ app -f a.txt -f b.txt -t foo -t bar
 ```
 
-### Key-Value Options
+### Key-value options
 
 ```scala
 case class App(
@@ -176,9 +136,9 @@ $ app -Dfoo=bar -Dbaz=qux
 # props = Seq(KeyValue("foo", "bar"), KeyValue("baz", "qux"))
 ```
 
-## Nested Options
+## Nested options
 
-Group related options:
+To group related options, put them in a nested case class:
 
 ```scala
 case class GlobalOptions(
@@ -199,9 +159,9 @@ case class App(
 $ app --verbose --config app.conf target.txt
 ```
 
-## Option Formats
+## Option formats
 
-The launcher supports multiple option formats:
+The launcher accepts these forms:
 
 ```bash
 $ app --count 100           # Long option with space
@@ -210,16 +170,16 @@ $ app -n 100                # Short option with space
 $ app -n100                 # Short option without space
 ```
 
-## Help Generation
+## Help
 
-Help is automatically generated:
+The launcher generates the help text:
 
 ```scala
 val launcher = Launcher.of[MyApp]
 launcher.printHelp
 ```
 
-A help flag applies to the command it follows: `app --help` prints the top-level help, while
+A help flag applies to the command it follows. `app --help` prints the top-level help, and
 `app compile --help` prints the options of the `compile` sub-command.
 
 ## Configuration
@@ -230,7 +190,7 @@ val launcher = Launcher.of[MyApp]
   .withShowHelpOnNoArgs(true)
 ```
 
-## Executing Commands
+## Run a command
 
 ```scala
 // Simple execution - returns parsed instance
@@ -252,7 +212,7 @@ result.executedMethod match
     println("No method executed")
 ```
 
-## Example: Complete CLI
+## Example: a CLI with sub-commands
 
 ```scala
 import wvlet.uni.cli.launcher.*
@@ -271,17 +231,6 @@ class FileTool(
     dest: String
   ): Unit =
     if verbose then println(s"Copying ${source} to ${dest}")
-    // Implementation...
-    println(Tint.green("Done!"))
-
-  @command(description = "Move files")
-  def move(
-    @argument(name = "source", description = "Source file")
-    source: String,
-    @argument(name = "dest", description = "Destination")
-    dest: String
-  ): Unit =
-    if verbose then println(s"Moving ${source} to ${dest}")
     // Implementation...
     println(Tint.green("Done!"))
 
@@ -304,16 +253,7 @@ object Main:
 Usage:
 ```bash
 $ filetool copy source.txt dest.txt --verbose
-$ filetool move old.txt new.txt
 $ filetool delete temp.txt --force
 $ filetool --help
-$ filetool move --help
+$ filetool delete --help
 ```
-
-## Best Practices
-
-1. **Use descriptive prefixes** - Include both short and long forms
-2. **Provide defaults** for optional arguments
-3. **Add descriptions** to all options and arguments
-4. **Group related options** using nested case classes
-5. **Use `@command(isDefault = true)`** for default sub-command

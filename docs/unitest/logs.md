@@ -1,10 +1,10 @@
 ---
-description: Test error paths in UniTest without noisy output — captureLogs, captureStdout, and captureStderr.
+description: "Test error paths in UniTest without noisy output: captureLogs, captureStdout, and captureStderr."
 ---
 
 # Testing Error Paths
 
-A test that makes code fail on purpose, such as a handler that throws, makes the code log a warning with a stack trace. Wrap the code in `captureLogs` to keep those records out of the test output and to check that they were logged:
+Code that fails on purpose in a test often logs a warning with a stack trace. Wrap the code in `captureLogs` to keep those records out of the test output and to check that they were logged:
 
 ```scala test
 import wvlet.uni.log.LogSupport
@@ -35,14 +35,15 @@ test("skip invalid lines with a warning") {
 
 A record with an exception adds a line with the exception, so `logs.warnings shouldContain "boom"` also matches the exception message.
 
-What it captures:
+`captureLogs` captures these records:
 
-- Records from the thread running the block, and from threads that run no test suite, such as a server's worker threads and `Future` pools. A test that starts a server and sends it a failing request captures the server's warnings.
-- Not records from threads running another suite, so suites running in parallel keep their own output.
-- `captureLogs[A] { ... }` captures only the logger of `A` and its children. Use it for long blocks, so that records of unrelated code stay visible.
-- Log levels are not changed. A record below its logger's level is not emitted, so it is not captured either.
-- If the block throws, the captured records are printed, so the failure stays debuggable.
-- The block must be synchronous: one that returns a `Future` or `Rx` fails, because the async code would run after the capture ends.
+- Records from the thread that runs the block.
+- Records from threads that run no test suite, such as a server's worker threads and `Future` pools. A test that sends a failing request to its own server captures the server's warnings.
+- Records at or above the logger's level. `captureLogs` does not change log levels.
+
+It leaves out records from threads that run another suite, so suites that run in parallel keep their own output. `captureLogs[A] { ... }` captures only the logger of `A` and its children. Use it for long blocks, so that records of unrelated code stay visible.
+
+If the block throws, `captureLogs` prints the captured records. The block must be synchronous. A block that returns a `Future` or `Rx` fails, because the async code would run after the capture ends.
 
 `captureStdout` and `captureStderr` return what the block printed to `Console.out` and `Console.err`:
 
@@ -55,4 +56,4 @@ test("print a greeting") {
 }
 ```
 
-They redirect Scala's `Console` for the current thread and threads it starts, not the process-wide `System.out`/`System.err`, so they capture `println` but not output that Java code writes to `System.out` directly.
+They redirect Scala's `Console` for the current thread and the threads it starts. They capture `println`, but not output that Java code writes to `System.out` or `System.err` directly.

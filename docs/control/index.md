@@ -1,20 +1,21 @@
-# Control Flow
+# Control flow
 
-Uni provides utilities for handling failures gracefully and managing resources properly.
+`wvlet.uni.control` retries failed calls, stops calls to a failing service, limits call rates,
+closes resources, and runs blocking work in the background.
 
 ## Overview
 
 | Component | Description |
 |-----------|-------------|
-| [Retry](./retry) | Automatic retry with backoff strategies |
-| [Circuit Breaker](./circuit-breaker) | Prevent cascade failures |
-| [Rate Limiter](./rate-limiter) | Throttle operation throughput (JVM) |
-| [Cache](./cache) | TTL and LRU caching |
-| [Resource](./resource) | Safe resource acquisition and release |
-| [Background Task](./background-task) | Cancellable, progress-pollable background worker |
-| [Fiber](./fiber) | Run plain blocking code concurrently: join, parMap, race, scopes (JVM, Native) |
+| [Retry](./retry) | Retry a call with backoff or jitter |
+| [Circuit Breaker](./circuit-breaker) | Stop calls to a failing service |
+| [Rate Limiter](./rate-limiter) | Limit operations per second (JVM) |
+| [Cache](./cache) | Cache an Rx value, with an optional expiry time |
+| [Resource](./resource) | Close resources after use |
+| [Background Task](./background-task) | Run a background worker that you can cancel and read progress from |
+| [Fiber](./fiber) | Run plain blocking code concurrently with `join`, `parMap`, `race`, and scopes (JVM, Native) |
 
-## Quick Example
+## Example
 
 ```scala
 import wvlet.uni.control.{Retry, CircuitBreaker, Control}
@@ -35,28 +36,6 @@ Control.withResource(openConnection()) { conn =>
   useConnection(conn)
 } // Automatically closed
 ```
-
-## When to Use
-
-### Retry
-- Network calls that may fail transiently
-- Database operations during high load
-- API calls with rate limiting
-
-### Circuit Breaker
-- External service dependencies
-- Preventing cascade failures
-- Graceful degradation
-
-### Caching
-- Expensive computations
-- Frequently accessed data
-- Rate-limited API responses
-
-### Resource Management
-- File handles
-- Database connections
-- Network sockets
 
 ## Package
 

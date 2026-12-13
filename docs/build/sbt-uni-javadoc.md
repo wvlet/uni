@@ -1,28 +1,20 @@
-# sbt-uni-javadoc Plugin
+# sbt-uni-javadoc plugin
 
-`sbt-uni-javadoc` shrinks the `-javadoc.jar` your build publishes, so a release
-stays within [Maven Central's publishing limits](https://central.sonatype.org/publish/maven-central-publishing-limits/).
+`sbt-uni-javadoc` shrinks the `-javadoc.jar` that your build publishes, so a release stays within [Maven Central's publishing limits](https://central.sonatype.org/publish/maven-central-publishing-limits/).
 It works for any sbt 2.x project, with or without the Uni library.
 
 ## When to use it
 
-Maven Central caps how much each organization can publish per month, and Scaladoc
-output is often the largest part of a Scala release
-([scala/scala3#26387](https://github.com/scala/scala3/issues/26387)). Maven Central
-still requires a `-javadoc.jar` for every artifact, so the jar cannot simply be
-dropped. Reach for this plugin when:
+Maven Central caps how much each organization can publish per month, and Scaladoc output is often
+the largest part of a Scala release. Maven Central still requires a `-javadoc.jar` for every
+artifact, so you can't drop the jar. Use this plugin in these cases:
 
-- your organization publishes many artifacts or frequent releases and is close to
-  the limit, or
-- you cross-build for Scala.js or Scala Native, whose Scaladoc repeats the JVM
-  artifact's API, or
-- you publish sbt plugins, whose users read guides rather than Scaladoc.
-
-Uni uses it for its own releases. About 58% of a Uni release was `-javadoc.jar`
-before.
+- Your organization publishes many artifacts or frequent releases and is close to the limit.
+- You cross-build for Scala.js or Scala Native, whose Scaladoc repeats the API of the JVM artifact.
+- You publish sbt plugins, whose users read guides instead of Scaladoc.
 
 ::: warning sbt 2.x only
-The plugin targets **sbt 2.x** (its metabuild runs on Scala 3).
+The plugin runs on sbt 2.x only.
 :::
 
 ## Installation
@@ -35,36 +27,29 @@ resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 addSbtPlugin("org.wvlet.uni" % "sbt-uni-javadoc" % "__UNI_VERSION__")
 ```
 
-This also brings in [sbt-salad-days](https://github.com/sbt/sbt-salad-days),
-which strips fonts and `inkuire.js` from Scaladoc output automatically. sbt-salad-days is a great choice on its own if that is all you
-need; this plugin adds the reductions below on top of it.
+The plugin also brings in [sbt-salad-days](https://github.com/sbt/sbt-salad-days), which removes
+fonts and `inkuire.js` from Scaladoc output. If that is all you need, sbt-salad-days alone is a
+good choice. This plugin adds the reductions below.
 
-Nothing else changes until you add a setting: choosing which artifacts get which
-javadoc is your build's decision. Each setting below is a `Seq[Setting[?]]` you add
-to a project's settings.
+Nothing else changes until you add a setting, so you choose which artifacts get which javadoc.
+Each setting below is a `Seq[Setting[?]]` that you add to a project's settings.
 
 ## Settings
 
-### `minimizeScaladoc`: keep the full Scaladoc, smaller
+### `minimizeScaladoc`: keep the full Scaladoc in less space
 
 ```scala
 lazy val core = project
   .settings(minimizeScaladoc)
 ```
 
-By default Scaladoc embeds the whole navigation side menu in every HTML page
-(about 100 KB per page). `minimizeScaladoc` adds `-dynamic-side-menu`, which writes
-the menu once to `dynamicSideMenu.json` and renders it with JavaScript.
+Scaladoc puts the whole side menu in every HTML page. `minimizeScaladoc` adds
+`-dynamic-side-menu`, which writes the menu once to `dynamicSideMenu.json` and renders it with
+JavaScript. The setting also fixes the side-menu links for docs served below the root of a host,
+as on javadoc.io.
 
-Scaladoc up to 3.10 builds broken side-menu links when the docs are not served
-from the root of a host, as on javadoc.io
-([scala/scala3#27403](https://github.com/scala/scala3/pull/27403)). The setting
-patches `scripts/ux.js` in the jar with that fix, and warns once a Scaladoc version
-no longer needs the patch.
-
-On Scala 2 the setting does nothing, because Scala 2 Scaladoc has no
-`-dynamic-side-menu` option. It is safe to add to settings shared by Scala 2 and
-Scala 3 builds.
+On Scala 2, the setting does nothing, so you can add it to settings shared by Scala 2 and Scala 3
+builds.
 
 ### `minimizeJavadoc`: link Scala.js and Native artifacts to the JVM Scaladoc
 
@@ -75,14 +60,12 @@ lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .nativeSettings(minimizeJavadoc)
 ```
 
-For a Scala.js or Scala Native artifact whose JVM artifact is also published, the
-jar holds only `index.html` and `README.md`. They link to the JVM artifact's
-Scaladoc on javadoc.io (`https://javadoc.io/doc/<organization>/<name>_<scala
-binary version>/<version>`) and to `javadocSiteUrl`. Scaladoc does not run, so the
-release build gets faster too.
+For a Scala.js or Scala Native artifact whose JVM artifact is also published, the jar holds only
+`index.html` and `README.md`. They link to the JVM artifact's Scaladoc on javadoc.io and to
+`javadocSiteUrl`. Scaladoc doesn't run, so the release build is faster too.
 
-Do not add it to a module that is Scala.js or Native only: its Scaladoc is the only
-place its API is published.
+Don't add `minimizeJavadoc` to a module that is Scala.js or Native only. Its Scaladoc is the only
+place where its API is published.
 
 ### `minimizePluginJavadoc`: link to the guide and the source
 
@@ -92,9 +75,8 @@ lazy val plugin = project
   .settings(minimizePluginJavadoc)
 ```
 
-For sbt plugins and other artifacts that users learn from guides, the jar holds
-only `index.html` and `README.md` linking to `javadocSiteUrl` and
-`javadocSourceUrl`.
+For sbt plugins and other artifacts that users learn from guides, the jar holds only `index.html`
+and `README.md`, which link to `javadocSiteUrl` and `javadocSourceUrl`.
 
 To link to one guide page and one source directory, pass their paths:
 
@@ -106,9 +88,9 @@ lazy val plugin = project
   )
 ```
 
-This links to `<javadocSiteUrl>/build/my-plugin` and
-`<javadocSourceUrl>/tree/<ref>/my-plugin/src/main/scala`, the GitHub URL layout,
-where `<ref>` is `v<version>` for a release and `main` for a snapshot.
+This links to `<javadocSiteUrl>/build/my-plugin` and to
+`<javadocSourceUrl>/tree/<ref>/my-plugin/src/main/scala` in the GitHub URL layout. `<ref>` is
+`v<version>` for a release and `main` for a snapshot.
 
 ## Link settings
 
@@ -117,11 +99,11 @@ where `<ref>` is `v<version>` for a release and `main` for a snapshot.
 | `javadocSiteUrl`   | `homepage`            | The guides (website) link      |
 | `javadocSourceUrl` | `scmInfo` `browseUrl` | The source code link           |
 
-Set them when the defaults point elsewhere, for example when `homepage` is the
-repository rather than the website:
+Set them when the defaults point elsewhere, for example when `homepage` is the repository instead
+of the website:
 
 ```scala
 ThisBuild / javadocSiteUrl := "https://example.org/my-library/"
 ```
 
-A link whose setting and default are both unset is left out of the page.
+When a setting and its default are both unset, the page leaves out that link.

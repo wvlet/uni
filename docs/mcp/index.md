@@ -1,16 +1,15 @@
 # MCP Server (stdio)
 
-`wvlet.uni.ai.mcp` turns a plain Scala service trait into an [MCP (Model Context
-Protocol)](https://modelcontextprotocol.io/) server: every public method becomes
-a **tool** that AI agents (Claude Code, Claude Desktop, and other MCP clients)
-can discover and call. The server speaks JSON-RPC 2.0 over **stdio** and runs on
-all three platforms:
+`wvlet.uni.ai.mcp` turns a Scala service trait into an [MCP (Model Context
+Protocol)](https://modelcontextprotocol.io/) server. Every public method becomes
+a tool that AI agents, such as Claude Code and Claude Desktop, can discover and call.
+The server speaks JSON-RPC 2.0 over stdio or HTTP and runs on three platforms:
 
-- **JVM** — run with `sbt run` or package a jar
-- **Scala Native** — ship a single self-contained binary (no JVM, instant startup)
-- **Scala.js** — run on Node.js
+- **JVM.** Run it with `sbt run` or package a jar.
+- **Scala Native.** Ship one self-contained binary that needs no JVM.
+- **Scala.js.** Run it on Node.js.
 
-No extra dependency is needed beyond `uni` itself.
+You need no dependency other than `uni`.
 
 ## 1. Create a project
 
@@ -23,11 +22,10 @@ libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__"
 
 ## 2. Define a service trait
 
-Any trait works. Method parameters and return values are (de)serialized with
-Uni's [Weaver](/core/weaver), so primitives, `Option`, `Seq`, `Map`, and case
-classes are all supported. Add `@description` annotations — Surface does not
-capture Scaladoc, so this is how tool and parameter descriptions reach the
-client:
+Any trait works. Uni's [Weaver](/core/weaver) serializes method parameters and
+return values, so primitives, `Option`, `Seq`, `Map`, and case classes work.
+Scaladoc does not reach the client. Add `@description` annotations to describe
+tools and parameters:
 
 ```scala
 import wvlet.uni.surface.description
@@ -57,23 +55,22 @@ import wvlet.uni.ai.mcp.MCP
   .serveStdio()
 ```
 
-That's the whole server. `serveStdio()` reads newline-delimited JSON-RPC
-messages from stdin and writes responses to stdout. On JVM and Scala Native it
-blocks until the client closes stdin; on Scala.js (Node.js) it returns
-immediately and the server runs on the event loop.
+`serveStdio()` reads newline-delimited JSON-RPC messages from stdin and writes
+responses to stdout. On the JVM and Scala Native, it blocks until the client
+closes stdin. On Scala.js, it returns at once and the server runs on the Node.js
+event loop.
 
 ::: tip Logs go to stderr
-MCP reserves stdout for protocol messages. `serveStdio()` routes Uni's logging
-to stderr (on Scala.js it replaces the default `console.log` handler), so
-`info(...)` / `debug(...)` calls in your tools are safe.
+MCP reserves stdout for protocol messages. `serveStdio()` sends Uni's logging
+to stderr, so you can call `info(...)` and `debug(...)` in your tools.
 :::
 
 ## How methods become tools
 
-- Every **public method** of the registered trait is exposed as a tool named
-  after the method. Tool names must match `[a-zA-Z0-9_-]{1,128}` and be unique
-  across all registered services — violations fail at `withTools` time.
-- The tool's **input schema** is derived from the method signature:
+- Each public method of the registered trait is a tool with the method's name.
+  Tool names must match `[a-zA-Z0-9_-]{1,128}` and be unique across all
+  registered services. Otherwise `withTools` fails.
+- The method signature defines the tool's input schema:
 
   | Scala type | JSON Schema |
   |------------|-------------|
@@ -85,51 +82,48 @@ to stderr (on Scala.js it replaces the default `console.log` handler), so
   | `Map[String, A]` | `object` with `additionalProperties` |
   | case classes | nested `object` schemas |
 
-- Parameters with a **default value** or an **`Option` type** are optional;
-  everything else is listed in `required`.
-- A method returning `Rx[A]` is awaited and serialized like `A` — use it for
-  async tools.
-- Results are returned to the client as text content: `String` results as plain
-  text, everything else as JSON. Exceptions thrown by a tool become
-  `isError: true` results; malformed arguments are reported as JSON-RPC `-32602`
-  errors.
+- Parameters with a default value or an `Option` type are optional. The rest
+  are in `required`.
+- For an async tool, return `Rx[A]`. The server waits for it and serializes `A`.
+- The client gets results as text content. A `String` is plain text, and any
+  other type is JSON.
+- An exception from a tool becomes an `isError: true` result. Malformed
+  arguments return a JSON-RPC `-32602` error.
 
-Multiple services can be registered on one server with repeated
-`withTools[...]` calls.
+To register several services on one server, call `withTools[...]` once for each.
 
 ## 4. Package it
 
-**JVM** — point the client at sbt (simplest during development):
+**JVM.** During development, point the client at sbt:
 
 ```json
 { "command": "sbt", "args": ["--error", "run"] }
 ```
 
-**Scala Native** — build a single binary. With `sbt-scala-native` enabled
-(`enablePlugins(ScalaNativePlugin)`):
+**Scala Native.** Enable `sbt-scala-native` with `enablePlugins(ScalaNativePlugin)`,
+and build one binary:
 
 ```
 sbt> nativeLink
 ```
 
-The linked binary (path is printed by sbt) is a self-contained executable —
-copy it anywhere and use it as the `command` directly. This is the best
-distribution story: no JVM, no Node, millisecond startup.
+sbt prints the path of the linked binary. The binary is self-contained, so you
+can copy it anywhere and use it as the `command`.
 
-**Scala.js (Node.js)** — with `sbt-scalajs` enabled and
-`scalaJSUseMainModuleInitializer := true`:
+**Scala.js.** Enable `sbt-scalajs`, set `scalaJSUseMainModuleInitializer := true`,
+and link the script:
 
 ```
 sbt> fullLinkJS
 ```
 
-Run the emitted script (path printed by sbt) with `node`.
+Run the script that sbt prints with `node`.
 
 ## 5. Register with an MCP client
 
-Any MCP client can launch the server; each has its own registration flow.
+Any MCP client can launch the server. Each client has its own registration steps.
 
-**Claude Code** — register the command with the `claude mcp add` CLI:
+**Claude Code.** Register the command with `claude mcp add`:
 
 ```
 claude mcp add weather -- /path/to/weather-server
@@ -150,21 +144,22 @@ file at the project root:
 }
 ```
 
-**Claude Desktop** — add the same `mcpServers` entry to
-`claude_desktop_config.json` (Settings → Developer → Edit Config).
+**Claude Desktop.** Add the same `mcpServers` entry to
+`claude_desktop_config.json`. To open the file, select **Settings**, then
+**Developer**, then **Edit Config**.
 
-Other clients (VS Code, Cursor, ...) have equivalent settings; consult their
-documentation for the file location and exact schema.
+Other clients, such as VS Code and Cursor, have similar settings. See their
+documentation for the file location and schema.
 
 ## 6. Try it out
 
-The MCP Inspector gives you an interactive UI to list and call your tools:
+The MCP Inspector lists your tools and lets you call them:
 
 ```
 npx @modelcontextprotocol/inspector /path/to/weather-server
 ```
 
-Or drive a session by hand — the protocol is just JSON lines:
+You can also type a session by hand, since each message is one JSON line:
 
 ```
 $ ./weather-server
@@ -176,11 +171,9 @@ $ ./weather-server
 
 ## HTTP transport
 
-The same server can speak MCP's **Streamable HTTP** transport: one endpoint
-that answers each POSTed JSON-RPC message with `application/json` (202 for
-notifications). `httpHandler` exposes it as a standard Uni
-[`RxHttpHandler`](/http/server), so it mounts on the HTTP server of every
-platform:
+The same server also speaks the MCP Streamable HTTP transport. `httpHandler`
+returns a Uni [`RxHttpHandler`](/http/server) that answers each POSTed JSON-RPC
+message. Mount it on the HTTP server of any platform:
 
 ```scala
 val mcp = MCP.server
@@ -195,20 +188,20 @@ Http.server.withPort(8080).withRxHandler(mcp.httpHandler).start()
 Http.server.withPort(8080).withRxHandler(mcp.httpHandler).start()
 ```
 
-On the JVM, `Http.server` uses Uni's built-in server (JDK 24+), or Netty when
-the optional `uni-netty` module is on the classpath. To use Netty, add:
+On the JVM, `Http.server` uses Uni's built-in server, which needs JDK 24 or
+later. To use Netty, add `uni-netty`:
 
 ```scala
 libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"
 ```
 
-Register an HTTP server by its URL instead of a command — in Claude Code:
+Register an HTTP server by its URL. In Claude Code:
 
 ```
 claude mcp add --transport http weather http://localhost:8080/mcp
 ```
 
-or in a project-scope `.mcp.json`:
+In a project-scope `.mcp.json`:
 
 ```json
 {
@@ -222,24 +215,19 @@ or in a project-scope `.mcp.json`:
 ```
 
 ::: warning Origin checking
-As required by the MCP spec (DNS-rebinding protection), when a request carries
-an `Origin` header only localhost origins are accepted by default. Serving
-browser-based clients from another origin requires registering it explicitly:
+The MCP spec requires protection against DNS rebinding. By default, the server
+accepts a request with an `Origin` header only from localhost. To serve browser
+clients from another origin, register it:
 
 ```scala
 MCP.server.withAllowedOrigins("https://app.example.com")
 ```
 :::
 
-The server is stateless: no `Mcp-Session-Id` is issued, and since a tools-only
-server never initiates messages, the optional SSE streaming and GET event
-stream are not offered (GET returns 405).
-
 ## Call an MCP server from Scala
 
-Uni can also be the MCP **client**: `MCP.client` speaks the same Streamable HTTP transport, so any
-Scala program (JVM / Scala.js on Node.js / Scala Native) can discover and call the tools of any
-MCP server — Uni-built or third-party. No extra dependency is needed beyond `uni` itself.
+`MCP.client` speaks the Streamable HTTP transport. Use it to discover and call
+the tools of any MCP server from the JVM, Scala Native, or Scala.js on Node.js.
 
 ```scala
 import wvlet.uni.ai.mcp.MCP
@@ -264,19 +252,16 @@ import wvlet.uni.json.JSON.{JSONObject, JSONString}
   session.run()
 ```
 
-`MCP.client` returns an immutable `MCPClientConfig`, configured with `withXXX(...)` like
-`Http.client`. `connect` returns an `Rx[MCPClient]` once the handshake completes, so a whole session composes
-with Uni's reactive streams (`for` / `map` / `flatMap`). The client covers the same scope as the
-server — `tools/list`, `tools/call`, `ping` (the `initialize` handshake happens inside `connect`,
-as the spec allows only one per session) — and discovers tools **dynamically**, so no client code
-generation is needed: names, descriptions, and input schemas arrive from `tools/list` as
-`MCPToolInfo`.
+`connect` runs the `initialize` handshake and returns an `Rx[MCPClient]`. The
+client calls `tools/list`, `tools/call`, and `ping`. `listTools()` returns each
+tool's name, description, and input schema as `MCPToolInfo`, so you need no
+generated client code.
 
-Wrap `connect` in `RxResource.fromAutoCloseable(...).use { ... }` to make `close()` run even when
-the session fails (or an exception is thrown): the resource is released after `use`'s body
-completes, on both success and error paths. Each call performs a blocking HTTP POST when the
-returned `Rx` is run (Uni's synchronous HTTP channel), so `session.run()` drives a full session on
-the current thread.
+`RxResource.fromAutoCloseable(...).use { ... }` calls `close()` after the body
+completes or fails. Each call sends a blocking HTTP POST when its `Rx` runs, so
+`session.run()` runs the whole session on the current thread.
+
+`MCP.client` returns an `MCPClientConfig`. Set its options with `withXXX(...)`:
 
 | Method | Default | Purpose |
 |--------|---------|---------|
@@ -285,20 +270,16 @@ the current thread.
 | `withProtocolVersion(v)` | `2025-06-18` | MCP protocol version to request |
 | `withHttpClientConfig(config)` | `Http.client` | Timeouts, filters, and channel of the HTTP transport |
 
-HTTP retries are always disabled: `tools/call` is not idempotent, so a retry could run a tool
-twice.
+The client never retries, because a retried `tools/call` could run a tool twice.
 
-A `Mcp-Session-Id` issued by the server is captured from `initialize` and echoed on subsequent
-requests; session-less servers (such as Uni's own `MCPServer`) do not issue one. Errors follow the
-server's taxonomy: JSON-RPC errors and HTTP failures are thrown as
-`MCPClientException(code, message)`, while a failing tool returns `MCPToolResult(isError = true)`
-instead of throwing.
+JSON-RPC errors and HTTP failures throw `MCPClientException(code, message)`. A
+failing tool returns `MCPToolResult(isError = true)` and does not throw.
 
-## Scope and roadmap
+## Scope
 
-The current implementation covers the MCP **tools** capability over the
-**stdio** and **Streamable HTTP** transports (protocol version `2025-06-18`;
-`2025-03-26` clients are also accepted). Resources, prompts, and SSE streaming
-for server-initiated notifications are planned as follow-ups. Under the hood,
-dispatch reuses Uni's transport-neutral [RPC](/http/rpc) layer, so behavior
-(parameter matching, default values, error statuses) is identical to Uni RPC.
+Uni supports the MCP tools capability over stdio and Streamable HTTP, with
+protocol version `2025-06-18`. Resources and prompts are not supported. Tool
+dispatch uses Uni [RPC](/http/rpc), so parameter matching, default values, and
+error statuses work as in Uni RPC.
+
+To trace MCP calls, see [Telemetry](/http/telemetry#mcp-spans).

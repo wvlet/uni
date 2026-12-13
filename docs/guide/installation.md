@@ -8,7 +8,7 @@
   older compilers cannot read their TASTy.
 - sbt 1.9+ or sbt 2.x
 
-## Adding Dependencies
+## Adding dependencies
 
 Add the wvlet Maven repository and Uni to your `build.sbt`:
 
@@ -20,15 +20,14 @@ resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__"
 ```
 
-### HTTP Server
+### HTTP server
 
 `uni` includes an HTTP server on every platform: a built-in server on the JVM
 (JDK 24+) and Scala Native, and Node.js `http` on Scala.js. The annotation
 router and RPC handlers are in `uni` too, so no extra module is needed.
 
-On the JVM, you can optionally serve the same code on Netty, for Netty's
-tuning options or for a JDK older than 24. Add the Netty module (it pulls in
-`uni` transitively):
+On the JVM, you can serve the same code on Netty, for Netty's tuning options or
+for a JDK older than 24. Add the Netty module, which depends on `uni`:
 
 ```scala
 // Optional: serve Http.server on Netty (JVM only)
@@ -37,7 +36,7 @@ libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"
 
 See the [REST Server guide](../http/server.md) for usage.
 
-### Testing Framework
+### Testing framework
 
 Add [UniTest](../unitest/index.md) as a test dependency and register its
 test framework:
@@ -47,7 +46,7 @@ libraryDependencies += "org.wvlet.uni" %% "uni-test" % "__UNI_VERSION__" % Test
 testFrameworks += new TestFramework("wvlet.uni.test.Framework")
 ```
 
-## Cross-Platform Projects
+## Cross-platform projects
 
 For Scala.js or Scala Native projects on sbt 1.x, use `%%%`:
 
@@ -61,20 +60,18 @@ On sbt 2.x, `%%` resolves the platform-specific artifact for all
 platforms, so `%%%` is not needed.
 
 ::: tip Scala Native and libcurl
-No system libraries are needed to build a Scala Native binary against Uni. Only
-reaching for the HTTP client pulls in libcurl, which must then be present as a
-shared library — see
+A Scala Native binary that uses Uni needs no system libraries, except libcurl
+when it uses the HTTP client. See
 [Linking libcurl on Scala Native](../http/client.md#linking-libcurl-on-scala-native).
 :::
 
-## The wvlet Maven Repository
+## The wvlet Maven repository
 
 Every Uni release is published to the wvlet Maven repository,
 `https://repo.wvlet.org/maven2`, and the versions on this site are the
-newest ones there. Maven Central limits how much a project may publish
-each month, so only some releases are copied to Central; the newest one
-there is `__UNI_CENTRAL_VERSION__`. The artifacts and signatures are the
-same files that Maven Central gets, under the same coordinates.
+newest ones there. Only some releases are copied to Maven Central. The newest
+one there is `__UNI_CENTRAL_VERSION__`. Both repositories have the same files
+and signatures under the same coordinates.
 
 Add the repository to your build:
 
@@ -105,8 +102,8 @@ repositories {
 ```
 
 To use only Maven Central, pin a version that is on Central
-(`__UNI_CENTRAL_VERSION__` or older) and remove the resolver. Features
-added after that version, such as Parquet support, are not on Central yet.
+(`__UNI_CENTRAL_VERSION__` or older) and remove the resolver. That version lacks
+the features of newer releases.
 
 ::: tip Publishing a library that depends on Uni
 If your library is published to Maven Central, depend on a Uni version
@@ -139,9 +136,9 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.control.{Retry, CircuitBreaker, Resource}
 ```
 
-## Verifying Installation
+## Verifying the installation
 
-Create a simple test to verify the installation:
+Create a small program:
 
 ```scala
 import wvlet.uni.log.LogSupport
@@ -156,14 +153,12 @@ Run with:
 sbt run
 ```
 
-You should see log output with your message.
+The log output shows your message.
 
-## IDE Support
+## IDE support
 
-Uni works with all major Scala IDEs:
+Uni uses standard Scala 3 features, so it works in the usual Scala editors:
 
-- **IntelliJ IDEA** with Scala plugin
-- **VS Code** with Metals
-- **Neovim** with Metals
-
-The library uses standard Scala 3 features, so IDE support is seamless.
+- IntelliJ IDEA with the Scala plugin
+- VS Code with Metals
+- Neovim with Metals

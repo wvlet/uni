@@ -1,6 +1,6 @@
 # RPC
 
-Trait-based RPC framework with automatic route generation, type-safe serialization, and structured error handling.
+Uni RPC serves the methods of a Scala trait over HTTP and calls them from a typed client. The router builds the routes from the trait, Weaver encodes the arguments, and `ServiceStatus` codes report errors. RPC runs on the JVM, Scala.js, and Scala Native.
 
 ```scala
 import wvlet.uni.http.rpc.*
@@ -15,9 +15,9 @@ val router = RPCRouter.of[UserService](UserServiceImpl())
 // Generates: POST /<package>.UserService/getUser, POST /<package>.UserService/createUser
 ```
 
-## Defining an RPC Service
+## Defining an RPC service
 
-Define your service API as a Scala trait, then provide an implementation:
+Define your service API as a Scala trait, then write an implementation:
 
 ```scala
 case class User(id: Long, name: String, email: String)
@@ -38,7 +38,7 @@ class UserServiceImpl extends UserService:
     Seq(User(1L, "Alice", "alice@example.com"))
 ```
 
-Methods can return `Rx[T]` for asynchronous responses — the router unwraps the return type automatically:
+Methods can return `Rx[T]` for asynchronous responses. The router unwraps the return type:
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -47,9 +47,9 @@ trait AsyncUserService:
   def getUser(id: Long): Rx[User]
 ```
 
-## Creating an RPC Router
+## Creating an RPC router
 
-`RPCRouter.of[T]` uses compile-time reflection to extract method metadata and build routes:
+`RPCRouter.of[T]` reads the methods of `T` at compile time and builds the routes:
 
 ```scala
 val impl = UserServiceImpl()
@@ -69,16 +69,13 @@ val route = router.findRoute("getUser")
 
 All routes use `POST` with the path format `/{serviceName}/{methodName}`, where `serviceName` is the trait's fully qualified name.
 
-The type argument `T` decides both the route prefix and the endpoint set, so pass the service
-trait. `RPCRouter.of(impl)` also compiles, but `T` is then inferred from the argument's static
-type: given a `UserServiceImpl` value, the routes become `/com.example.api.UserServiceImpl/...`,
-and a client built with `RPCClient.of[UserService]` gets `404 Not Found` for every call. Writing
-`RPCRouter.of[UserService](impl)` keeps the two sides on the same path.
+The type argument `T` decides the route prefix and the endpoint set, so always pass the service
+trait. Without it, `RPCRouter.of(impl)` uses the implementation class name in the routes, and a
+client built with `RPCClient.of[UserService]` gets `404 Not Found` for every call.
 
-Every public method of `T` becomes an endpoint, including methods inherited from your own base
-traits (`trait UserService extends CrudApi[User]` serves the `CrudApi` methods too). Methods
-inherited from library traits (`scala.*`, `java.*`, Uni's logging mixins such as `LogSupport`) are
-never exposed. Annotate a method with `@rpcIgnore` to keep it out of the RPC endpoints:
+Every public method of `T` becomes an endpoint, including methods from your own base traits.
+Methods from library traits, such as `scala.*`, `java.*`, and `LogSupport`, are never exposed.
+Annotate a method with `@rpcIgnore` to keep it out of the RPC endpoints:
 
 ```scala
 trait UserService:
@@ -87,9 +84,9 @@ trait UserService:
   def cacheStats: String = "..." // callable in-process only
 ```
 
-`RPCClient` applies the same rules, so client and server agree on the endpoint set.
+`RPCClient` uses the same rules, so the client and the server have the same endpoints.
 
-### Request Format
+### Request format
 
 Parameters are sent as JSON in the request body:
 
@@ -101,11 +98,11 @@ Parameters are sent as JSON in the request body:
 }
 ```
 
-Parameter names are matched flexibly — `userId`, `user_id`, and `user-id` all match the same parameter. Missing optional parameters (`Option[T]`) default to `None`, and parameters with default values use those defaults.
+Parameter names match in any case style, so `userId`, `user_id`, and `user-id` match the same parameter. A missing `Option[T]` parameter is `None`, and a missing parameter with a default value uses the default.
 
 ## Serving RPC
 
-`withRPCHandler` serves a router with [`Http.server`](./server), which needs only the `uni` module on the JVM (JDK 24+), Scala.js, and Scala Native:
+`withRPCHandler` serves a router with [`Http.server`](./server). It needs only the `uni` module on the JVM (JDK 24+), Scala.js, and Scala Native:
 
 ```scala
 import wvlet.uni.http.Http
@@ -119,17 +116,16 @@ Http
   }
 ```
 
-With `uni-netty` on the classpath, the same code serves on Netty. `withRPCHandler(router)` is a shortcut for `withRxHandler(RPCHandler(router))`. Use `RPCHandler` (`wvlet.uni.http.rpc`) directly to configure it or to combine it with other handlers. `RPCHandler` wraps `RPCDispatcher`, the transport-neutral part that also serves [Electron IPC](./electron).
+`withRPCHandler(router)` is a shortcut for `withRxHandler(RPCHandler(router))`. Use `RPCHandler` (`wvlet.uni.http.rpc`) directly to configure it or to combine it with other handlers. `RPCHandler` wraps `RPCDispatcher`, which also serves [Electron IPC](./electron).
 
-## Generating a Client
+## Generating a client
 
-Instead of hand-writing request URLs and JSON, generate a **type-safe client**
-from the same service trait with the `sbt-uni` plugin. The generated client
-mirrors the trait's methods, so calls are checked by the compiler.
+Generate a typed client from the service trait with the `sbt-uni` plugin. The
+generated client has the trait's methods, so the compiler checks every call.
 
 ::: tip JVM build-time only
-Client generation runs at build time on the JVM via sbt. The *generated* client
-is ordinary code that compiles for any platform the trait supports.
+Client generation runs in sbt on the JVM. The generated client is ordinary code
+that compiles for any platform that the trait supports.
 :::
 
 ### Enable the plugin
@@ -155,10 +151,7 @@ lazy val app = project
   )
 ```
 
-`uniHttpClients` is wired into `Compile / sourceGenerators`, so clients are
-regenerated and compiled automatically on the next `compile`. Generation runs Uni's
-`HttpCodeGeneratorMain` in a forked JVM, from the Uni version the app depends on (also for Scala.js
-apps), and it skips files whose content is unchanged.
+`compile` regenerates the clients, with the Uni version that the app depends on.
 
 ### Target spec format
 
@@ -176,14 +169,14 @@ uniHttpClients := Seq(
 )
 ```
 
-Override the output directory with `uniHttpCodegenOutDir` (defaults to
-`Compile / sourceManaged`).
+To change the output directory, set `uniHttpCodegenOutDir`. The default is
+`Compile / sourceManaged`.
 
 ### Using the generated client
 
-Generation produces an `object <ServiceName>Client` containing a `SyncClient`
-and/or `AsyncClient`, each wrapping an [HTTP client](./client). Construct one
-over a configured client pointed at the server's base URL:
+Generation writes an `object <ServiceName>Client` with a `SyncClient`, an
+`AsyncClient`, or both. Each one wraps an [HTTP client](./client). Create one
+with an HTTP client that points at the server's base URL:
 
 ```scala
 import wvlet.uni.http.Http
@@ -202,17 +195,9 @@ val async = UserServiceClient.AsyncClient(
 async.getUser(42).map(user => println(user.name))
 ```
 
-A trait method that returns `Rx[A]` returns `A` from `SyncClient` and `Rx[A]` from `AsyncClient`.
-The generator reads types from compiled classes, where Scala erases primitive type arguments, so
-`Rx[Int]` or `Seq[Long]` come out as `Rx[Any]` or `Seq[Any]`; wrap such values in a case class to
-keep their type.
-A method that returns [`RxStream[A]`](#streaming-results) is streamed by `AsyncClient`, which
-returns `RxStream[A]` for it; `SyncClient` leaves such methods out.
-
-Under the hood the generated methods delegate to `RPCClient.of[UserService]`,
-which serializes arguments and decodes responses with [Weaver](../core/weaver) —
-the same wire format the [RPC router](#creating-an-rpc-router) expects, so client
-and server stay in sync.
+- A trait method that returns `Rx[A]` returns `A` from `SyncClient` and `Rx[A]` from `AsyncClient`.
+- Primitive type arguments come out as `Any`, so `Rx[Int]` becomes `Rx[Any]`. Wrap such values in a case class to keep their type.
+- `AsyncClient` returns `RxStream[A]` for a method that returns [`RxStream[A]`](#streaming-results). `SyncClient` leaves such methods out.
 
 ### Writing a client by hand
 
@@ -244,11 +229,9 @@ val rpc = RPCClient
 rpc.call[User]("getUser", 42L).map(user => println(user.name))
 ```
 
-An `RPCClient` has no connection state, so one instance can be shared by any
-number of bound clients. The lower-level `callSync(http, name, args)` and
-`callAsync(http, name, args)` take the HTTP client on every call.
+An `RPCClient` has no connection state, so bound clients can share one instance.
 
-## Streaming Results
+## Streaming results
 
 A method can deliver more than one value: a model's tokens, progress updates, or log lines.
 Declare it with the return type `RxStream[A]` (`wvlet.uni.rx.RxStream`), an `Rx` that marks the
@@ -270,26 +253,17 @@ val rpc = RPCClient.of[ChatApi].newAsyncClient(Http.client.newAsyncClient)
 rpc.stream[String]("streamReply", "Uni").run(token => print(token))
 ```
 
-`RxStream(rx)` runs exactly like `rx`. Rx operators such as `map` return a plain `Rx`, so wrap the
-finished chain. The router needs nothing more. `stream` sends `Accept: text/event-stream`, so the
-dispatcher answers with [Server-Sent Events](./sse): one `data:` event per value, carrying its
-JSON. The dispatcher streams only when `text/event-stream` is the first type in `Accept`. A plain
-`call` to the same method still gets one JSON value, the first one. If the server answers without
-streaming, because it predates streaming RPC, the `Rx` fails with `UNIMPLEMENTED_U8`.
+`RxStream(rx)` runs like `rx`. Rx operators such as `map` return a plain `Rx`, so wrap the
+finished chain. The server sends each value as one [Server-Sent Events](./sse) `data:` event with
+its JSON. A plain `call` to the same method gets the first value only.
 
-- **Errors.** A failure before the method returns gets the usual error response, which fails the
-  `Rx` with an `HttpException`, as a unary call does. A failure after the stream started is sent
-  as an `rpc-error` event carrying the [RPC error](#serviceexception) JSON. It ends the stream and
-  fails the `Rx` with that `ServiceException`.
-- **No retry.** A stream that has started cannot be replayed, so streaming calls are sent once.
-- **Cancellation.** Cancelling the `Rx` (an unsubscribe, or `take(n)`) stops the server stream:
-  the client aborts the request (`fetch`, the JVM client, and libcurl on Scala Native), and the
-  server cancels the method's `Rx` when the connection closes.
-  In Electron, the preload's cancel function tells the main process (see
-  [Electron](./electron#streaming-calls)).
-- **Transports.** HTTP servers stream on the JVM, Node.js, and Scala Native. Clients stream with
-  `fetch` (browser, Node.js), on the JVM, and on Scala Native. In Electron, the IPC transport streams too, once the
-  preload bridge exposes `stream` (see [Electron](./electron#streaming-calls)).
+- **Errors.** A failure before the method returns fails the `Rx` with an `HttpException`. A
+  failure after the stream starts ends the stream and fails the `Rx` with the
+  [`ServiceException`](#serviceexception).
+- **No retry.** The client sends a streaming call once.
+- **Cancellation.** Cancelling the `Rx`, by an unsubscribe or `take(n)`, stops the server stream.
+- **Platforms.** Servers and clients stream on the JVM, Scala.js, and Scala Native. For Electron,
+  see [Electron](./electron#streaming-calls).
 
 ### Generated clients
 
@@ -301,17 +275,14 @@ trait ChatApi:
   def streamReply(prompt: String): RxStream[String] // stream: every value
 ```
 
-The server and the wire format are the same for both: the dispatcher streams any `Rx` when the
-client asks, and a plain `call` of an `RxStream` method still gets the first value. A hand-written
-client picks `call` or `stream` itself. There is no synchronous stream call, so `SyncClient`
-leaves `RxStream` methods out.
+A hand-written client picks `call` or `stream` itself.
 
 The [uni-harness example](https://github.com/wvlet/uni/tree/main/examples/uni-harness) streams chat
 replies this way, in Electron and in the browser.
 
-## RPC Status Codes
+## RPC status codes
 
-`ServiceStatus` (in `wvlet.uni.http`) provides structured error codes organized by category. RPC, Electron IPC, and MCP servers share these statuses. Before version 2026.1.42 it was called `RPCStatus`, and the old names remain as deprecated aliases in `wvlet.uni.http.rpc`. The aliases keep source compatibility only: recompile libraries built against the old names.
+`ServiceStatus` (in `wvlet.uni.http`) has error codes grouped by category. RPC, Electron IPC, and MCP servers share these statuses.
 
 | Category | HTTP Status | Retryable | Description |
 |----------|-------------|-----------|-------------|
@@ -320,7 +291,7 @@ replies this way, in Electron and in the browser.
 | `INTERNAL_ERROR` (I) | 5xx | Yes | Server error |
 | `RESOURCE_EXHAUSTED` (R) | 429 | Yes (with backoff) | Rate/quota limits exceeded |
 
-### Common Status Codes
+### Common status codes
 
 ```scala
 import wvlet.uni.http.ServiceStatus
@@ -342,9 +313,9 @@ ServiceStatus.TIMEOUT_I3             // 504 - Timeout
 ServiceStatus.EXCEEDED_RATE_LIMIT_R2 // 429 - Rate limited
 ```
 
-## Error Handling
+## Error handling
 
-### Throwing RPC Errors
+### Throwing RPC errors
 
 ```scala
 import wvlet.uni.http.{ServiceException, ServiceStatus}
@@ -359,7 +330,7 @@ class UserServiceImpl extends UserService:
 
 ### ServiceException
 
-`ServiceException` carries a status code and serializes to JSON or MessagePack for wire transport:
+`ServiceException` carries a status code and serializes to JSON or MessagePack:
 
 ```scala
 val ex = ServiceStatus.NOT_FOUND_U5.newException("User not found")
@@ -377,11 +348,11 @@ val appEx = ServiceStatus.USER_ERROR_U0
   .newException("Insufficient balance", appErrorCode = Some(1001))
 ```
 
-### Stack Traces
+### Stack traces
 
-Error responses carry no stack trace by default, on every platform and transport. Stack frames reveal internal class names, file names, and line numbers, so a client sees only the status, message, and `appErrorCode`. The server still logs unexpected exceptions with their stack traces.
+Error responses carry no stack trace by default, so a client sees only the status, the message, and `appErrorCode`. The server logs unexpected exceptions with their stack traces.
 
-For development, create the handler or dispatcher with `withDetailedErrors(true)` (`withRxHandler(RPCHandler(router).withDetailedErrors(true))`) to add the server-side stack trace as a `stackTrace` array of frames (`className`, `methodName`, `fileName`, `lineNumber`), the same shape as Airframe RPC:
+For development, create the handler or dispatcher with `withDetailedErrors(true)` to add the server-side stack trace as a `stackTrace` array, in the same shape as Airframe RPC:
 
 ```scala
 val dispatcher = RPCDispatcher(router).withDetailedErrors(true) // development only
@@ -389,22 +360,18 @@ val dispatcher = RPCDispatcher(router).withDetailedErrors(true) // development o
 
 Electron IPC (`ElectronRPCServer`) has no such switch and never sends stack traces.
 
-In detailed mode `UNAUTHENTICATED_U13` and `PERMISSION_DENIED_U14` errors still omit stack traces, and so does an exception marked with `noStackTrace`:
+In detailed mode, `UNAUTHENTICATED_U13` and `PERMISSION_DENIED_U14` errors still omit stack traces. So does an exception marked with `noStackTrace`:
 
 ```scala
 throw ServiceStatus.INVALID_ARGUMENT_U2.newException("Invalid input").noStackTrace
 ```
 
-Unexpected (non-`ServiceException`) exceptions from a handler are wrapped as `INTERNAL_ERROR_I0` with no message or stack trace, unless detailed errors are enabled.
+Without detailed errors, other exceptions from a handler become `INTERNAL_ERROR_I0` with no message or stack trace. On the client, `ServiceException.fromJson`, `fromMsgPack`, and `fromResponse` restore the frames when the body has a `stackTrace` field.
 
-To always send the stack trace of one specific error, construct it with `ServiceException(status, message, includeStackTrace = Some(true))`. Do this only when every client may see server internals.
+## Tips
 
-On the client, `ServiceException.fromJson`, `fromMsgPack`, and `fromResponse` restore the frames when the body has a `stackTrace` field, so responses from older Uni servers and Airframe RPC servers still decode.
-
-## Best Practices
-
-1. **No method overloading** in RPC traits — the router rejects overloaded method names
-2. **Use specific status codes** (`NOT_FOUND_U5`) over generic ones (`USER_ERROR_U0`)
-3. **Keep service traits in a shared module** so clients can reference the same interface
-4. **Use `Rx[T]` return types** for async operations to avoid blocking server threads
-5. **Use default parameter values** to maintain backward compatibility when adding new parameters
+- Don't overload methods in an RPC trait. The router rejects overloaded method names.
+- Use specific status codes, such as `NOT_FOUND_U5`, rather than `USER_ERROR_U0`.
+- Keep service traits in a shared module, so the client and the server use the same trait.
+- Return `Rx[T]` from methods that wait on I/O, so they don't block server threads.
+- Give a new parameter a default value, so older clients keep working.

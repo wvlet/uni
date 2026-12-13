@@ -14,15 +14,14 @@ apps call most:
 | `wvlet.uni.ai.gemini` | `generateContent` and `streamGenerateContent` | Google AI Studio, Vertex AI |
 | `wvlet.uni.ai` | A vendor-neutral model and converters | |
 
-The types use Scala names, and their codecs write each vendor's exact JSON: `max_tokens`,
-`type: "tool_use"`, Gemini's `{"functionCall": ...}` parts, no `null` for absent fields. Block,
-item, and event types a release doesn't know yet decode to an `Unknown` case that keeps the raw
-JSON, and unmodeled request fields go in `extra`, so a newer payload passes through unchanged.
-It runs on the JVM, Scala.js, and Scala Native, and comes with the `uni` artifact
-([Installation](../guide/installation)); code you don't call is removed when Scala.js and Scala
-Native link.
+The types use Scala names, and their codecs write each vendor's exact JSON, such as `max_tokens`
+and `type: "tool_use"`. Unknown block, item, and event types decode to an `Unknown` case that keeps
+the raw JSON. Put request fields that the types don't model in `extra`.
 
-## Calling a vendor API
+The packages run on the JVM, Scala.js, and Scala Native, and come with the `uni` artifact. See
+[Installation](../guide/installation).
+
+## Call a vendor API
 
 Each vendor client returns an `Rx` of the response, or an `Rx` of stream events:
 
@@ -45,8 +44,8 @@ reply.map(r => println(r.text))
 val text: Rx[String] = claude.stream(request).flatMap(e => Rx.fromSeq(e.textDelta.toSeq))
 ```
 
-`MessageAccumulator` folds the events into the final `MessagesResponse`, joining text, thinking,
-and tool-input deltas. The other vendors have the same pair of calls:
+`MessageAccumulator` folds the events into the final `MessagesResponse`. The other vendors have
+the same pair of calls:
 
 ```scala
 import wvlet.uni.ai.openai.*
@@ -80,7 +79,7 @@ val vertex = GeminiClient(GeminiConfig(GeminiHost.Vertex("my-project", "global")
 
 Amazon Bedrock serves Claude through the Anthropic Messages API and its OpenAI models through
 the OpenAI API, both on `bedrock-runtime.<region>.amazonaws.com`. Use `AnthropicClient` or
-`OpenAIClient` with a Bedrock host; requests, streams, and converters are the same as on the
+`OpenAIClient` with a Bedrock host. Requests, streams, and converters are the same as on the
 vendors' own APIs:
 
 ```scala reset
@@ -96,27 +95,25 @@ val gpt = OpenAIClient(OpenAIConfig.bedrock("us-east-1"))
 gpt.streamResponses(ResponsesRequest("us.openai.gpt-5.6-sol", Seq(Item.user("Hello"))))
 ```
 
-Claude on Vertex AI also takes the Anthropic request body: use
-`AnthropicHost.Vertex(projectId, region)`, and the client moves the model into the URL and adds
-Vertex's `anthropic_version`. `countTokens` works on the Anthropic API only.
+For Claude on Vertex AI, use `AnthropicHost.Vertex(projectId, region)` with the same Anthropic
+request. `countTokens` works on the Anthropic API only.
 
-A failed call ends the `Rx` with an `LlmApiException` carrying the HTTP status, the vendor's error
-type (`overloaded_error`, `rate_limit_error`, `RESOURCE_EXHAUSTED`, `ThrottlingException`), and the
-body. The clients don't retry: a retried completion is billed twice, so retry where you know that
-is safe, with [Retry](../control/retry).
+A failed call ends the `Rx` with an `LlmApiException`. The exception has the HTTP status, the
+vendor's error type, such as `overloaded_error` or `RESOURCE_EXHAUSTED`, and the body. The clients
+don't retry, because a retried completion is billed twice. To retry where it is safe, use
+[Retry](../control/retry).
 
 To trace the calls, give a client an HTTP client with telemetry, and keep `noRetry`:
 `AnthropicClient(config, Http.client.noRetry.withTelemetry(telemetry).newAsyncClient)`. Each call
-is then an OpenTelemetry GenAI span such as `chat claude-sonnet-5-5`, with the model, token usage,
-and finish reasons, and the `gen_ai.client.inference.*` duration and token metrics. Prompts and
-completions are never recorded. See [Telemetry](../http/telemetry#llm-spans).
+then records an OpenTelemetry GenAI span and metrics. Prompts and completions are never recorded.
+See [Telemetry](../http/telemetry#llm-spans).
 
-## Converting between vendors
+## Convert between vendors
 
 `wvlet.uni.ai` has a vendor-neutral model: `LlmRequest`, `LlmResponse`, and a stream of
-`LlmStreamPart`s that open, grow, and close text, reasoning, and tool-input blocks. Each vendor
-package has a converter to and from it, so any vendor's request can be served by any other
-vendor. Every client also implements `LlmClient`, which takes an `LlmRequest`:
+`LlmStreamPart` values. Each vendor package has a converter to and from this model, so any vendor
+can serve any other vendor's request. Every client also implements `LlmClient`, which takes an
+`LlmRequest`:
 
 ```scala reset
 import wvlet.uni.ai.*
@@ -135,32 +132,17 @@ def serveWithOpenAI(body: String, openai: OpenAIClient): Rx[StreamEvent] =
     .concat(Rx.fromSeq(encoder.finish()))
 ```
 
-The encoder adds the framing Anthropic clients expect: `message_start` first, a start and stop
-around every block, and `message_delta` with the stop reason and usage at the end. Send the events
-with `Response.eventStream(events.map(_.toServerSentEvent))` from a [REST server](../http/server).
-The other directions work the same way, with `ResponsesConverter`, `ChatCompletionsConverter`,
-and `GeminiConverter`, each with a `StreamDecoder` and a `StreamEncoder`.
+The encoder adds the event framing that Anthropic clients expect. Send the events with
+`Response.eventStream(events.map(_.toServerSentEvent))` from a [REST server](../http/server).
+For the other vendors, use `ResponsesConverter`, `ChatCompletionsConverter`, and
+`GeminiConverter`. Each has a `StreamDecoder` and a `StreamEncoder`.
 
-What the converters take care of:
+The converters map token usage, stop reasons, reasoning signatures, and tool ids between vendors.
+Blocks that only one vendor understands, such as server tool results, pass through as
+`LlmPart.Raw` and `LlmTool.Provider`, and reach only the vendor they came from.
 
-- **Usage**: Anthropic counts input tokens without cache reads and writes; OpenAI and
-  Gemini include them. Gemini counts thoughts apart from output. `LlmUsage` always includes both,
-  and each converter adjusts.
-- **Stop reasons**: Gemini says `STOP` and Responses says `completed` even when the model called a
-  tool, so the converters derive `tool_use` / `tool_calls` from the content. Chat Completions sends
-  usage after the finish chunk, so its decoder waits for both before the final part.
-- **Reasoning across vendors**: Claude Code returns thinking blocks unchanged, signatures included.
-  The Anthropic encoder puts OpenAI encrypted reasoning and Gemini thought signatures in the
-  thinking `signature`, with a `wvlet.uni.ai:` prefix, and the decoder restores them on the next turn. The
-  OpenAI encoder carries Anthropic signatures in `encrypted_content` the same way. Gemini function
-  calls in history without a signature get Gemini's documented placeholder.
-- **Tool ids and schemas**: ids are rewritten deterministically where a vendor restricts them
-  (Anthropic). Gemini gets the JSON Schema unchanged through `parametersJsonSchema`.
-- **Vendor-only blocks**: server tool results, built-in tools, and unknown blocks travel as
-  `LlmPart.Raw` and `LlmTool.Provider`, and only reach the vendor they came from.
-
-Options only one vendor understands go in `providerOptions`, keyed by vendor name; the converter
-for that vendor merges them into the request body:
+Put options that only one vendor understands in `providerOptions`, keyed by vendor name. The
+converter for that vendor merges them into the request body:
 
 ```scala
 import wvlet.uni.json.JSON.JSONObject
@@ -170,7 +152,7 @@ val withOptions = LlmRequest("gpt-5.1", Seq(LlmMessage.user("Hi"))).copy(
 )
 ```
 
-## Serving an API
+## Serve an API
 
 The types also describe what a server sends. To stream Anthropic events from a handler, map them to
 SSE events:
@@ -184,5 +166,5 @@ def messagesHandler(openai: OpenAIClient)(req: Request): Rx[Response] =
 
 Chat Completions streams end with `ChatCompletionChunk.done` (`data: [DONE]`).
 
-Every model type has a `JsonCodec` with `toJson` and `fromJson`, and `codec.weaver` gives a
-[Weaver](../core/weaver) for returning the types from routers and RPC handlers.
+Every model type has a `JsonCodec` with `toJson` and `fromJson`. To return the types from routers
+and RPC handlers, use `codec.weaver`, which returns a [Weaver](../core/weaver).

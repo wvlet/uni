@@ -2,7 +2,7 @@
 description: Learn UniTest in one page. Set up the Scala 3 testing framework, then write assertions, fixtures, async tests, property tests, and fuzz tests, on the JVM, Scala.js, and Scala Native.
 ---
 
-# UniTest Quick Start
+# UniTest quick start
 
 UniTest is a testing framework for Scala 3. One dependency covers everyday
 assertions, test fixtures, async tests, property-based testing, and fuzz testing,
@@ -17,14 +17,14 @@ class HelloTest extends UniTest:
   }
 ```
 
-- **Small to learn:** extend `UniTest`, write `test("name") { ... }`, and compare with `shouldBe`.
-- **Nothing else to add:** generators, shrinking, and a fuzzer are built in.
-- **Only in your tests:** add `uni-test` in the `Test` scope. Your main code does not need Uni.
-- **Easy to try:** sbt runs several test frameworks in one project, so you can add UniTest suites
-  next to the tests you already have.
+- Extend `UniTest`, write `test("name") { ... }`, and compare with `shouldBe`.
+- Generators, shrinking, and a fuzzer are built in.
+- Add `uni-test` in the `Test` scope. Your main code does not need Uni.
+- sbt runs several test frameworks in one project, so UniTest suites can sit next to your
+  existing tests.
 
 This page sets up UniTest, lists [assertions](#assertion-cheat-sheet) and
-[sbt commands](#sbt-cheat-sheet) you can come back to, and walks through testing one small program.
+[sbt commands](#sbt-cheat-sheet), and tests one small program step by step.
 
 ## 1. Set up
 
@@ -84,25 +84,18 @@ Run these from your shell, or start `sbt` once and type the part in quotes at it
 | `sbt test` | All tests (on sbt 2, only those affected by changes) |
 | `sbt testFull` | All tests again, changed or not (sbt 2) |
 | `sbt "testOnly *CodeTest"` | Suites whose full name ends with `CodeTest` |
-| `sbt "testOnly com.example.*"` | All suites in a package |
-| `sbt "testOnly *CodeTest *LinkServiceTest"` | Several suites |
 | `sbt "testOnly * -- encode"` | Tests whose name contains `encode` |
-| `sbt "testOnly *CodeTest -- enc*ID"` | Tests of one suite, where `*` stands for any text |
-| `sbt 'testOnly * -- "encode an ID"'` | Tests whose name contains the words, quoted for the spaces |
 | `sbt "testOnly * -- outer/inner"` | Nested tests matching `inner`, inside tests matching `outer` |
 | `sbt "testOnly *CodeTest -- -l debug"` | One suite, showing debug logs |
-| `sbt "testOnly * -- -l:com.example.*=trace"` | All suites, showing trace logs of one package |
 | `sbt "testOnly * -- --tags slow"` | Tests tagged `slow` |
-| `sbt "testOnly * -- --exclude-tags slow"` | All tests except those tagged `slow` |
 | `sbt "~testOnly *CodeTest"` | One suite, again after every source change |
 
 UniTest options go after `--` and can be combined, as in
-`testOnly *CodeTest -- encode -l debug`. More: [Running Tests](./running)
+`testOnly *CodeTest -- encode -l debug`. For all options, see [Running Tests](./running).
 
 ## 2. The program to test
 
-A link shortener stores URLs and gives each one a short code. It is plain Scala.
-Save it as `src/main/scala/Links.scala`:
+A link shortener stores URLs and gives each one a short code. Save it as `src/main/scala/Links.scala`:
 
 ```scala
 object Code:
@@ -191,8 +184,8 @@ More: [Assertions](./assertions), [Organizing Tests](./organizing)
 
 ## 4. Share setup with fixtures
 
-`LinkService` needs a `LinkStore`. Instead of building them in every test, say
-which implementation to use, and take what you need as test arguments:
+`LinkService` needs a `LinkStore`. Bind the implementation once, and take what a test needs
+as test arguments:
 
 ```scala
 import wvlet.uni.test.*
@@ -211,20 +204,16 @@ class LinkServiceTest extends UniTest:
 ```
 
 UniTest builds the arguments from their constructors. `addTestDesign` gives each
-test its own objects, so one test cannot affect another. [Step 6](#_5-open-and-close-resources)
+test its own objects, so one test cannot affect another. [Step 5](#_5-open-and-close-resources)
 shows how to share objects across tests and close them.
 
 More: [Fixtures & Lifecycle](./fixtures)
 
 ## 5. Open and close resources
 
-Many tests need something that has to be opened before and closed after: a database,
-a server, a temp directory. Forgetting to close it leaks ports and files into the next
-test, above all when a test fails halfway.
-
-With UniTest you don't write that cleanup in each test. Make the resource a class that
-extends `AutoCloseable`, acquire it in the constructor, and release it in `close()`.
-Then bind it in the suite's **Design**, a description of how to build the objects your
+For a database, a server, or a temp directory, write a class that extends
+`AutoCloseable`. Acquire the resource in the constructor and release it in `close()`.
+Bind the class in the suite's **Design**, which describes how to build the objects your
 tests need, and take it as a test argument:
 
 ```scala
@@ -255,9 +244,8 @@ class DatabaseTest extends UniTest:
   }
 ```
 
-`Connection` needs a `TestDatabase`, and UniTest passes it the shared one. `info`
-comes from `LogSupport`, Uni's logger, and shows the source line of each message. The
-output, with timestamps removed and columns aligned, shows when each resource is opened and closed:
+UniTest passes the shared `TestDatabase` to each `Connection`. The log output, with
+timestamps removed, shows when each resource opens and closes:
 
 ```text
 info [TestDatabase] start database    - (DatabaseTest.scala:6)
@@ -273,11 +261,9 @@ info [TestDatabase] stop database     - (DatabaseTest.scala:7)
 | `addDesign` | Once, when a test first needs it | After the last test of the suite | Slow resources: servers, databases |
 | `addTestDesign` | For each test that needs it | After that test | Cheap or changeable state: connections, temp directories |
 
-- **Failing tests:** resources are closed when a test fails, too.
-- **Order:** resources close in reverse order of creation, so a connection closes before its database.
-- **Only when needed:** a resource that no test asks for is never opened.
-
-For a class that is not `AutoCloseable`, say how to release it:
+Resources close when a test fails, too, in reverse order of creation. A resource that no
+test asks for is never opened. For a class that is not `AutoCloseable`, bind its release
+with `onShutdown`:
 
 ```scala
 class EmbeddedServer extends LogSupport:
@@ -291,34 +277,25 @@ class ServerTest extends UniTest:
   }
 ```
 
-More: [Reusable Fixtures](./fixtures#reusable-fixtures), to share resources across suites
+To share resources across suites, see [Reusable Fixtures](./fixtures#reusable-fixtures).
 
 ## 6. Test async code
 
-Some code finishes later than the call that starts it: an HTTP request, a database
-query, or work on another thread. Testing it is tricky, because a test body can reach
-its end before the result arrives, and an assertion that runs after that is too late
-to fail the test.
+Uni represents work that finishes later, such as an HTTP request, as an **`Rx`**. Put
+the assertions in `map`, and **make the `Rx` the last expression of the test**. UniTest
+subscribes to it, waits for its first value, and reports the result.
 
-Uni represents such work as an **`Rx`**: a description of a value, or a stream of
-values, that arrives later. Use `map` to say what to do with the value. Nothing runs
-until someone subscribes to the `Rx`, and in a test, that someone is UniTest. So the rule is
-simple: **make the `Rx` the last expression of the test**. UniTest runs it, waits for
-its first value, and reports the result, with no blocking or `sleep`.
-
-Let's test a real HTTP client. Uni's HTTP client and server are in `uni`, so this step
-needs one more test dependency:
+This step tests Uni's HTTP client, so add `uni` as a test dependency:
 
 ```scala sbt
 libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__" % Test
 ```
 
-The test starts its own server on a free port, so it needs no network and cannot fail
-because some other site is down. The server is a resource like the database in step 5,
-and the client is built from it:
+The test starts its own server on a free port, as a resource like the database in step 5,
+and builds the client from it:
 
 ```scala
-import wvlet.uni.http.{Http, HttpAsyncClient, HttpException, Request, Response}
+import wvlet.uni.http.{Http, HttpAsyncClient, Request, Response}
 import wvlet.uni.log.LogSupport
 import wvlet.uni.test.*
 
@@ -353,65 +330,22 @@ class HttpClientTest extends UniTest:
       response.contentAsString shouldBe Some("Hello, Ann!")
     }
   }
-
-  test("send two requests, one after the other") { (client: HttpAsyncClient) =>
-    for
-      ann <- client.send(Request.get("/hello/Ann"))
-      bob <- client.send(Request.get("/hello/Bob"))
-    yield
-      ann.contentAsString shouldBe Some("Hello, Ann!")
-      bob.contentAsString shouldBe Some("Hello, Bob!")
-  }
-
-  test("expect an error") { (client: HttpAsyncClient) =>
-    client
-      .send(Request.get("/missing"))
-      .map(response => response.status.code)
-      .recover { case e: HttpException => e.statusCode.getOrElse(0) }
-      .map { status =>
-        status shouldBe 404
-      }
-  }
 ```
 
-- **The result:** `send` returns an `Rx` of the response, and the assertions go in `map`.
-- **Failures:** the test fails if an assertion fails or if the `Rx` itself fails. A 404
-  makes `send` fail, so the last test turns the error into a value with `recover`.
-- **Cleanup:** the client and the server stay open until the last `Rx` ends, and then close.
-- **Platforms:** this example runs on the JVM and Scala Native. On Node.js a server starts
-  in the background, so wait for its `whenReady` before using the port.
+The test fails if an assertion fails or if the `Rx` fails. The client and the server stay
+open until the `Rx` ends. This example runs on the JVM and Scala Native. On Node.js, wait for
+the server's `whenReady` before you use the port.
 
-Always end the test with the `Rx`: one that is left out of the result never runs, so its
-assertions are not checked.
+An `Rx` that is not the last expression never runs, so its assertions are not checked. A test
+can return a Scala `Future` in the same way.
 
-Code that uses Scala's `Future` works the same way: return the `Future`, and UniTest
-waits for it.
-
-```scala
-import scala.concurrent.Future
-import scala.concurrent.ExecutionContext.Implicits.global
-import wvlet.uni.test.*
-
-class AsyncLinkTest extends UniTest:
-  test("shorten in the background") {
-    val service = LinkService(InMemoryLinkStore())
-    Future(service.shorten("https://example.org")).map { code =>
-      code shouldBe "1"
-    }
-  }
-```
-
-More: [Async Tests](./async), and [Rx Basics](../rx/basics) if `Rx` is new to you
+For more, see [Async Tests](./async), and [Rx Basics](../rx/basics) if `Rx` is new to you.
 
 ## 7. Property-based testing: check a rule
 
-The tests so far are *example-based*: you choose an input and write the answer you
-expect. They only cover the inputs you thought of. In a *property-based* test, you
-write a rule that holds for every input, called a **property**, and UniTest makes up
-the inputs. Think of it as saying "whatever list you give me, ..." instead of
-"for this list, ...".
-
-Here is a function with a bug, and both kinds of test:
+The tests so far are *example-based*: you choose an input and the expected answer. In a
+*property-based* test, you write a rule that holds for every input, called a **property**,
+and UniTest generates the inputs. This function has a bug:
 
 ```scala
 import wvlet.uni.test.*
@@ -449,17 +383,15 @@ fails (lines wrapped here):
       (property input: List(-1), seed=976925048672291)
 ```
 
-Random inputs are hard to read, so UniTest then tries simpler and simpler versions
-of the failing input and reports the simplest one that still fails as
-`property input`. This is called **shrinking**. `List(-1)` points at the bug:
-`result` starts at 0, so a list of negative numbers returns 0. Start from the first
-number instead, and the test passes:
+UniTest then **shrinks** the failing input and reports the simplest one that still fails
+as `property input`. `List(-1)` points at the bug: `result` starts at 0, so a list of
+negative numbers returns 0. Start from the first number instead, and the test passes:
 
 ```scala skip
   var result = numbers.head
 ```
 
-You don't need to know the answer to write a property. These rules fit a lot of code:
+A property needs no expected answer. These rules fit many functions:
 
 | Rule | Example |
 |------|---------|
@@ -468,18 +400,16 @@ You don't need to know the answer to write a property. These rules fit a lot of 
 | Doing it twice changes nothing more | `normalize(normalize(s)) shouldBe normalize(s)` |
 | A simpler way agrees | `fastSum(xs) shouldBe xs.sum` |
 
-More: [Property-Based Testing](./property)
+For generators and configuration, see [Property-Based Testing](./property).
 
 ## 8. Fuzz testing: look for crashes
 
-Some code has to survive input that nobody planned for: text typed by a user, a file,
-a network message. **Fuzz testing** throws strange input at such code to see if it
-breaks. You give it a valid sample, called a **seed**, and UniTest keeps making random
-edits to it (deleting, inserting, and changing characters) and runs your code on each
-result. There is no expected answer to write. The test fails when the code throws an
-exception, or when an assertion you add fails.
+**Fuzz testing** checks code that reads outside input, such as user text, files, or
+network messages. You give a valid sample, called a **seed**. UniTest edits it at random
+and runs your code on each result. The test fails when the code throws an exception or an
+assertion fails.
 
-This function reads the port of an address, and should return `None` when there is none:
+This function reads the port of an address and returns `None` when there is none:
 
 ```scala
 import wvlet.uni.test.*
@@ -505,7 +435,7 @@ class ParsePortTest extends UniTest:
 ```
 
 `"parse-port"` names the fuzz test, `withSeeds` gives it valid samples, and the block is
-the code to fuzz. A normal run tries 1,000 edited inputs. This one fails after a few:
+the code to fuzz. A run tries 1,000 edited inputs. This one fails after a few:
 
 ```text
   - never throw on any text: Fuzz target parse-port failed on input 4
@@ -519,7 +449,7 @@ the code to fuzz. A normal run tries 1,000 edited inputs. This one fails after a
 | Line | Meaning |
 |------|---------|
 | `failed on input 4` | The fourth input made `parsePort` throw `NumberFormatException` |
-| `reduced from 21` | The failing input had 21 bytes; UniTest removed everything it could, and one byte was left (`3a`, in hex) |
+| `reduced from 21` | UniTest reduced the 21-byte failing input to one byte, `3a` in hex |
 | `as text: ":"` | The input to look at: an address that ends right after the colon |
 | `seed=...` | Set this environment variable to try the same inputs again |
 | `saved to ...` | The failing input as a file, which you can keep as a regression test |
@@ -538,10 +468,8 @@ The fix is to return `None` when the text after the colon is not a number:
 | Property-based | A rule about every input | Logic over typed values: lists, numbers, case classes |
 | Fuzz | A sample input | Parsers and anything that reads outside input |
 
-They work well together. Start with examples, then add a property or a fuzz test
-where a surprising input would hurt.
-
-More: [Fuzz Testing](./fuzzing)
+Start with examples, then add a property or a fuzz test where an unexpected input would
+cause harm. For corpus replay and options, see [Fuzz Testing](./fuzzing).
 
 ## Where to go next
 
@@ -560,7 +488,7 @@ More: [Fuzz Testing](./fuzzing)
 To test Scala.js UI components in a real browser, see [DOM Testing](../dom/testing)
 and the [sbt-uni-playwright Plugin](../build/sbt-uni-playwright).
 
-## Cross-Platform Support
+## Cross-platform support
 
 | Feature | JVM | Scala.js | Scala Native |
 |---------|:---:|:--------:|:------------:|

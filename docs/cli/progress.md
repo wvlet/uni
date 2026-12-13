@@ -1,10 +1,11 @@
-# Progress Indicators
+# Progress indicators
 
-Display progress bars and spinners for long-running operations.
+`ProgressBar` and `Spinner` show the progress of long-running work in a terminal. Use a progress
+bar when you know the total amount of work, and a spinner when you don't.
 
-## Progress Bar
+## Progress bar
 
-### Basic Usage
+### Show a progress bar
 
 ```scala
 import wvlet.uni.cli.ProgressBar
@@ -18,7 +19,7 @@ for i <- 1 to 100 do
 bar.finish()
 ```
 
-### Custom Styling
+### Style the bar
 
 ```scala
 import wvlet.uni.cli.{ProgressBar, Tint}
@@ -33,7 +34,7 @@ val bar = ProgressBar(total = 1000)
   .start()
 ```
 
-### Update Progress
+### Update progress
 
 ```scala
 val bar = ProgressBar(total = 100).start()
@@ -52,7 +53,7 @@ if bar.isComplete then
   bar.finish()
 ```
 
-### Success and Failure
+### Finish or fail
 
 ```scala
 val bar = ProgressBar(total = 100).start()
@@ -68,7 +69,7 @@ catch
     throw e
 ```
 
-## Configuration Options
+## Progress bar options
 
 | Option | Description | Default |
 |--------|-------------|---------|
@@ -85,7 +86,7 @@ catch
 
 ## Spinner
 
-For indeterminate operations:
+A spinner shows that work is running when you don't know how long it takes:
 
 ```scala
 import wvlet.uni.cli.Spinner
@@ -100,7 +101,7 @@ Thread.sleep(3000)
 spinner.stop()
 ```
 
-### Spinner Configuration
+### Spinner options
 
 ```scala
 import wvlet.uni.cli.{Spinner, SpinnerStyle, Tint}
@@ -113,7 +114,7 @@ val spinner = Spinner()
   .withHideCursor(true)
 ```
 
-### Spinner Styles
+### Spinner styles
 
 ```scala
 import wvlet.uni.cli.{Spinner, SpinnerStyle}
@@ -123,18 +124,9 @@ Spinner().withSpinner(SpinnerStyle.Default)
 Spinner().withSpinner(SpinnerStyle.Line)
 ```
 
-### Start with Text Override
+`spinner.start("Processing...")` replaces the text when the spinner starts.
 
-```scala
-val spinner = Spinner().withText("Original")
-
-// Override text when starting
-val running = spinner.start("Processing...")
-running.text shouldBe "Processing..."
-running.stop()
-```
-
-### Success and Failure States
+### Succeed or fail
 
 ```scala
 val spinner = Spinner().withText("Processing...").start()
@@ -146,21 +138,21 @@ spinner.succeed("Done!")
 spinner.fail("Error occurred")
 ```
 
-### Disabling Spinner
+### Turn off the spinner or its color
 
 ```scala
 // Disable spinner completely
 val spinner = Spinner().noSpinner.start("Test")
-spinner.isSpinning shouldBe true
 spinner.stop()
 
 // Disable color output
 val spinner = Spinner().noColor
 ```
 
-## Disabling Progress
+## Turn off progress output
 
-For non-interactive environments:
+In a non-interactive environment, such as CI, pass `withEnabled(false)`. The calls stay the same
+but print nothing:
 
 ```scala
 val isInteractive = System.console() != null
@@ -173,71 +165,3 @@ val bar = ProgressBar(total = 100)
 bar.increment()
 bar.finish()
 ```
-
-## Example: File Processing
-
-```scala
-import wvlet.uni.cli.{ProgressBar, Tint}
-import java.io.File
-
-def processFiles(files: List[File]): Unit =
-  val bar = ProgressBar(total = files.size)
-    .withPrefix("Processing: ")
-    .withShowCount(true)
-    .withColor(Tint.blue)
-    .start()
-
-  for file <- files do
-    processFile(file)
-    bar.increment()
-
-  bar.finish()
-  println(Tint.green("All files processed!"))
-```
-
-## Example: Download Progress
-
-```scala
-def downloadWithProgress(url: String, totalBytes: Long): Unit =
-  val bar = ProgressBar(total = totalBytes)
-    .withPrefix("Downloading: ")
-    .withWidth(50)
-    .start()
-
-  var downloaded = 0L
-  while downloaded < totalBytes do
-    val chunk = downloadChunk(url, downloaded)
-    downloaded += chunk.length
-    bar.update(downloaded)
-
-  bar.finish()
-```
-
-## Example: Spinner with Result
-
-```scala
-import wvlet.uni.cli.Spinner
-
-def fetchData(): Result =
-  val spinner = Spinner()
-    .withText("Fetching data...")
-    .start()
-
-  try
-    val result = api.fetchData()
-    spinner.succeed("Data fetched successfully")
-    result
-  catch
-    case e: Exception =>
-      spinner.fail(s"Failed: ${e.getMessage}")
-      throw e
-```
-
-## Best Practices
-
-1. **Set realistic totals** - Know the work upfront
-2. **Update frequently enough** - But not too often
-3. **Handle interruption** - Call finish() or fail()
-4. **Disable in CI** - Check for TTY
-5. **Use spinners** for unknown duration
-6. **Use succeed/fail** - Provide clear completion status

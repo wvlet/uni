@@ -5,13 +5,13 @@ description: Write and read Apache Arrow IPC streams and files in pure Scala on 
 # Arrow IPC
 
 `wvlet.uni.cloud.arrow` writes and reads [Apache Arrow IPC](https://arrow.apache.org/docs/format/Columnar.html#serialization-and-interprocess-communication-ipc)
-streams and files from the column batches that [Parquet](./parquet) reads. A server can then send
-query results to Python (pyarrow, pandas, polars), Node.js (Arrow JS), and ADBC clients. Those clients load the columns
-directly instead of decoding JSON rows. Like the rest of Uni, it is pure Scala with no dependencies,
-so the same code runs on the JVM, Scala.js, and Scala Native.
+streams and files from the column batches that [Parquet](./parquet) reads. A server can send
+query results to Python (pyarrow, pandas, polars), Node.js (Arrow JS), and ADBC clients. Those
+clients load the columns directly instead of decoding JSON rows. It is pure Scala with no
+dependencies, so the same code runs on the JVM, Scala.js, and Scala Native.
 
-Query engines use it the same way to exchange batches with GPU engines such as cuDF: write batches
-for the GPU to load, and read its results back.
+A query engine can also exchange batches with GPU engines such as cuDF. Write batches for the GPU
+to load, and read its results back.
 
 ## Write a stream
 
@@ -62,20 +62,20 @@ def send(path: String, out: java.io.OutputStream): Unit =
 ```
 
 `close()` writes the end-of-stream marker and closes the output. When a write fails, call `abort()`
-and fail the response instead. Readers accept a stream that ends between batches, so a closed stream
-would look like a complete, shorter result.
+and fail the response. Readers accept a stream that ends between batches, so a stream that you
+close after a failure looks like a complete, shorter result.
 
 ## Write a file
 
 `Arrow.newFileWriter(out, schema)` and `Arrow.toFileBytes(schema, batches)` write the file format
-(`.arrow`, also called Feather v2). It is the stream with a footer that lists every batch, so
-readers can seek to any batch: `pyarrow.ipc.open_file(path)`, `polars.read_ipc(path)`.
+(`.arrow`, also called Feather v2). A file is a stream with a footer that lists every batch, so
+readers such as `pyarrow.ipc.open_file(path)` and `polars.read_ipc(path)` can seek to any batch.
 
 ## Write from your own vectors
 
 A query engine with its own column arrays can describe its output as an `ArrowSchema` and write
-it as given, without going through Parquet types. `schema.toParquet` gives the field each column's
-`ColumnVector` takes; the vector uses your arrays without copying them:
+it as given, without Parquet types. `schema.toParquet` gives the field that each column's
+`ColumnVector` takes. The vector uses your arrays without copying them:
 
 ```scala
 import wvlet.uni.cloud.arrow.{ArrowField, ArrowSchema, ArrowTimeUnit, ArrowType}
@@ -104,8 +104,8 @@ def toArrow(ids: Array[Long], ts: Array[Long], scores: Array[Double], nulls: Arr
 ```
 
 The output keeps your names, nullability, field and schema metadata, and time zones. GPU engines
-read the stream directly, for example cuDF with `Table.readArrowIPCChunked`. Which vector holds
-each Arrow type:
+read the stream directly, for example cuDF with `Table.readArrowIPCChunked`. This table shows the
+vector that holds each Arrow type:
 
 | Arrow type | Vector |
 |:-----------|:-------|
@@ -119,13 +119,13 @@ each Arrow type:
 | null | `IntColumn` with every row null |
 | list, map, struct | `ListColumn`, `MapColumn`, `StructColumn` |
 
-`interval(month_day_nano)` and fields that Arrow or Parquet does not allow (a struct with no
-fields, a map with a nullable key) throw `ArrowException` when the writer is created.
+`interval(month_day_nano)` throws `ArrowException` when you create the writer. So do fields that
+Arrow or Parquet doesn't allow, such as a struct with no fields or a map with a nullable key.
 
 ## Read a stream or a file
 
-`Arrow.openStream(in)` reads the schema when it opens. Then `readBatches()` gives one `ColumnBatch`
-per record batch, as the bytes arrive:
+`Arrow.openStream(in)` reads the schema when it opens. `readBatches()` then gives one
+`ColumnBatch` per record batch, as the bytes arrive:
 
 ```scala
 import wvlet.uni.cloud.arrow.ArrowStreamReader
@@ -139,23 +139,19 @@ def totalRows(in: java.io.InputStream): Long =
 `Arrow.openFile(path)` reads a `.arrow` file through its footer. It also takes bytes or any
 `ByteSource`, as `Parquet.open` does, and gives `numBatches` and `readBatch(i)` for random access.
 
-- The batches hold the vectors `reader.schema.toParquet` describes, as in
-  [Write from your own vectors](#write-from-your-own-vectors). `getValue` gives Scala values (a
-  `BigDecimal` for a decimal, an `Instant` for a UTC timestamp), and engines read the arrays
-  directly.
-- ZSTD and LZ4 bodies are decompressed. large_utf8 and large_binary read as utf8 and binary when a
-  batch's values fit in 2 GB.
-- The supported types are the ones the writer writes. A column of another type (date64, duration,
-  dictionary-encoded, string views, fixed_size_list, unions, intervals) throws `ArrowException`
-  naming the column when the reader opens.
-- Corrupt data throws `ArrowException`, never reads out of bounds. A stream that ends between
-  batches reads as the batches it holds. Check `sawEndOfStream` when a complete result matters.
-- cuDF exports decimals at a fixed precision (18 or 38), not the column's own one, so reapply your
-  precision after reading.
+- The batches hold the vectors that `reader.schema.toParquet` describes, as in
+  [Write from your own vectors](#write-from-your-own-vectors). `getValue` gives Scala values, such
+  as a `BigDecimal` for a decimal or an `Instant` for a UTC timestamp.
+- The reader decompresses ZSTD and LZ4 bodies.
+- The reader supports the types that the writer writes. A column of another type, such as date64,
+  duration, or a dictionary-encoded column, throws `ArrowException` when the reader opens.
+- Corrupt data throws `ArrowException`. A stream that ends between batches reads as the batches it
+  holds. When you need a complete result, check `sawEndOfStream`.
+- cuDF exports decimals at a fixed precision of 18 or 38. Reapply your precision after reading.
 
 ## Types
 
-`ArrowSchema.fromParquet(schema)` returns the Arrow schema a writer writes:
+`ArrowSchema.fromParquet(schema)` returns the Arrow schema that a writer writes:
 
 | Parquet column | Arrow type |
 |:---------------|:-----------|
@@ -170,7 +166,7 @@ def totalRows(in: java.io.InputStream): Long =
 | TIME(MILLIS), TIME(MICROS/NANOS) | time32(ms), time64(us/ns) |
 | TIMESTAMP(unit), UTC-adjusted | timestamp(unit, "UTC") |
 | TIMESTAMP(unit), not UTC-adjusted | timestamp(unit) with no time zone |
-| INT96 | timestamp(ns, "UTC"); years outside 1677 to 2262 fail |
+| INT96 | timestamp(ns, "UTC"). Years outside 1677 to 2262 fail |
 | INTERVAL | interval(month_day_nano) |
 | DECIMAL(p, s) | decimal128(p, s), or decimal256 above precision 38 |
 | UNKNOWN | null |
@@ -178,12 +174,12 @@ def totalRows(in: java.io.InputStream): Long =
 | MAP | map |
 | other groups | struct |
 
-- OPTIONAL fields are nullable, and a validity bitmap is written only for a column that has nulls.
-- Strings are always plain utf8, even when Parquet stored them in a dictionary, so pandas gets
-  `object` (or `string`) columns rather than `category`.
-- A VARIANT column throws `ArrowException` when the writer is created, before any bytes are written.
-- A batch that does not fit the schema throws `ArrowException` before any of its bytes are written.
-  Examples are a missing column, a null in a required column, or a value outside an int8 column.
+- OPTIONAL fields are nullable.
+- Strings are always plain utf8, so pandas gets `object` or `string` columns, not `category`.
+- A VARIANT column throws `ArrowException` when you create the writer.
+- A batch that doesn't fit the schema throws `ArrowException` before the writer writes any of its
+  bytes. Examples are a missing column, a null in a required column, and a value outside an int8
+  column.
 
 ## Options
 
@@ -192,10 +188,10 @@ copy.
 
 | Option | Effect |
 |:-------|:-------|
-| `withCompression(ArrowCompression.ZSTD)` | ZSTD buffers; `withCompression(ArrowCompression.ZSTD, 9)` sets a level (1 to 22) |
+| `withCompression(ArrowCompression.ZSTD)` | ZSTD buffers. `withCompression(ArrowCompression.ZSTD, 9)` sets a level from 1 to 22 |
 | `withCompression(ArrowCompression.LZ4_FRAME)` | LZ4 frame buffers |
 | `withBinaryAsString(true)` | BYTE_ARRAY columns without a logical type as utf8, for files from Hive or Impala |
 | `withMetadata(map)` | Custom metadata of the schema |
-| `withAlignment(64)` | Starts every message body and buffer on a 64-byte boundary, as the Arrow spec recommends for SIMD and GPU readers (8 by default) |
+| `withAlignment(64)` | Starts every message body and buffer on a 64-byte boundary, as the Arrow spec recommends for SIMD and GPU readers. The default is 8 |
 
-A buffer that does not shrink is stored uncompressed, as the format allows.
+The writer stores a buffer uncompressed when compression doesn't make it smaller.

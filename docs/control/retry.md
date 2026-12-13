@@ -1,8 +1,9 @@
-# Retry Logic
+# Retry
 
-Handle transient failures by automatically retrying operations.
+`Retry` runs a block again when it fails, with a wait between attempts. Use it for calls that fail
+for a short time, such as network calls.
 
-## Basic Retry
+## Retry a call
 
 ```scala
 import wvlet.uni.control.Retry
@@ -13,9 +14,9 @@ val result = Retry.withBackOff(maxRetry = 3).run {
 }
 ```
 
-## Factory Methods
+## Choose a wait strategy
 
-### Exponential Backoff
+### Exponential backoff
 
 ```scala
 // Default exponential backoff
@@ -34,7 +35,7 @@ val result = Retry
 
 ### Jitter
 
-Add randomness to prevent thundering herd:
+`withJitter` adds a random part to each wait, so many clients don't retry at the same moment:
 
 ```scala
 val result = Retry.withJitter(maxRetry = 3).run {
@@ -42,9 +43,9 @@ val result = Retry.withJitter(maxRetry = 3).run {
 }
 ```
 
-### Bounded Backoff
+### Bounded backoff
 
-Limit total wait time:
+`withBoundedBackoff` limits the total wait time:
 
 ```scala
 val retry = Retry.withBoundedBackoff(
@@ -57,9 +58,9 @@ val result = retry.run {
 }
 ```
 
-## Retry on Specific Conditions
+## Retry on specific errors
 
-Use `retryOn` with a partial function returning `ResultClass`:
+`retryOn` takes a partial function that returns a `ResultClass`:
 
 ```scala
 import wvlet.uni.control.{Retry, ResultClass}
@@ -75,9 +76,9 @@ val result = Retry
   }
 ```
 
-## Error Classification
+## Classify errors
 
-Use `withErrorClassifier` for custom error handling:
+`withErrorClassifier` decides which errors to retry and how long to wait:
 
 ```scala
 import wvlet.uni.control.{Retry, ResultClass}
@@ -94,7 +95,7 @@ val result = Retry
   }
 ```
 
-### Extra Wait Options
+### Extra wait
 
 ```scala
 // Add fixed extra wait time
@@ -104,7 +105,7 @@ ResultClass.retryableFailure(e).withExtraWaitMillis(100)
 ResultClass.retryableFailure(e).withExtraWaitFactor(0.2)
 ```
 
-## Retry Configuration
+## Turn off retry logging
 
 ```scala
 val retry = Retry
@@ -117,22 +118,7 @@ val result = retry.run {
 }
 ```
 
-### Switching Strategies
-
-```scala
-// Start with jitter, switch to backoff
-val r = Retry.withJitter().withBackOff(initialIntervalMillis = 3)
-
-// Switch back to jitter
-val j = r.withJitter(initialIntervalMillis = 20)
-
-// Change max retry
-val m = j.withMaxRetry(100)
-```
-
-## Before Retry Hook
-
-Execute code before each retry:
+## Run code before each retry
 
 ```scala
 import wvlet.uni.control.Retry.RetryContext
@@ -147,9 +133,9 @@ val result = Retry
   }
 ```
 
-## Run with Context
+## Pass a context to each attempt
 
-Pass context through retry attempts:
+`runWithContext` makes a value available as `ctx.context` in each retry:
 
 ```scala
 import wvlet.uni.control.Retry.RetryContext
@@ -157,15 +143,16 @@ import wvlet.uni.control.Retry.RetryContext
 val result = Retry
   .withBackOff(initialIntervalMillis = 0)
   .beforeRetry { (ctx: RetryContext) =>
-    // Access the context
-    ctx.context shouldBe Some("hello world")
+    // ctx.context is Some("hello world")
   }
   .runWithContext("hello world") {
     operation()
   }
 ```
 
-## Handling Exhausted Retries
+## Handle exhausted retries
+
+After the last attempt fails, `run` throws `MaxRetryException`:
 
 ```scala
 import wvlet.uni.control.Retry.MaxRetryException
@@ -181,45 +168,4 @@ catch
     fallbackBehavior()
 ```
 
-## Best Practices
-
-1. **Set reasonable limits** - Don't retry forever
-2. **Use exponential backoff** - Give services time to recover
-3. **Add jitter** - Prevent synchronized retries with `withJitter`
-4. **Classify errors** - Only retry transient failures using `retryOn`
-5. **Log retries** - Use `beforeRetry` for debugging
-6. **Set timeouts** - Combine with request timeouts
-
-## Common Patterns
-
-### Retry with Fallback
-
-```scala
-import wvlet.uni.control.Retry.MaxRetryException
-
-val result = try
-  Retry.withBackOff(maxRetry = 3).run {
-    primaryService.call()
-  }
-catch
-  case _: MaxRetryException =>
-    fallbackService.call()
-```
-
-### Retry with Metrics
-
-```scala
-import wvlet.uni.control.Retry.RetryContext
-
-var attempts = 0
-val result = Retry
-  .withBackOff(maxRetry = 5)
-  .beforeRetry { (ctx: RetryContext) =>
-    metrics.recordRetry(ctx.retryCount)
-  }
-  .run {
-    attempts += 1
-    operation()
-  }
-metrics.recordTotalAttempts(attempts)
-```
+To stop calling a service that keeps failing, combine `Retry` with a [circuit breaker](./circuit-breaker).

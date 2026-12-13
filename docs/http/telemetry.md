@@ -84,8 +84,7 @@ Uni's built-in tracing covers the rows marked No.
 ## Built-in tracing
 
 A `Telemetry` instance starts spans and hands them to a `SpanExporter`. Without
-an exporter it is disabled, and the server filter and HTTP client skip it at
-no cost.
+an exporter, `Telemetry` is disabled, and the server filter and HTTP client skip it.
 
 ```scala
 import wvlet.uni.http.{Http, TelemetryFilter}
@@ -101,9 +100,9 @@ val telemetry = Telemetry()
 `/v1/metrics` under the endpoint. Port 4318 is where the Datadog Agent's
 [OTLP receiver](#opentelemetry-java-agent) and the OpenTelemetry Collector
 listen, so the `datadog.yaml` above works unchanged. Spans are buffered and sent
-every 5 seconds (`withFlushIntervalMillis`), in batches of up to 512
-(`withMaxBatchSize`). Past 4,096 buffered spans (`withMaxQueueSize`), new spans
-are dropped and the count is logged.
+in batches. `withFlushIntervalMillis` sets how often, `withMaxBatchSize` sets the
+batch size, and `withMaxQueueSize` sets how many spans to hold before new ones
+are dropped.
 
 At shutdown, stop the timer and send what is left. `shutdown()` returns an `Rx`
 that emits once the last send is done. On the JVM and Scala Native, wait for it,
@@ -120,7 +119,7 @@ sys.addShutdownHook {
 The exporter works on the JVM, Scala Native, and Node.js. In a browser, the
 endpoint must accept the page's origin, which the Datadog Agent does not.
 
-To print spans while developing, use `.withExporter(SpanExporter.log())`
+To print spans during development, use `.withExporter(SpanExporter.log())`
 instead.
 
 ### Server spans
@@ -210,12 +209,9 @@ The spans follow the OpenTelemetry
   without one becomes a child of the current span, such as the HTTP server span.
 - The server span is current while a tool runs, so the tool's own HTTP and LLM
   calls nest under it.
-- A JSON-RPC error sets `rpc.status_code` and `error.type` to its code; its
-  message is left out, since it can echo arguments. A tool result with
-  `isError` sets `error.type` to `tool_error`.
-- A method the server doesn't know is traced as `_OTHER`, and an unknown tool
-  gets no `gen_ai.tool.name`, so a caller can't fill metrics with made-up names.
-- Tool arguments and results are never recorded.
+- A JSON-RPC error sets `rpc.status_code` and `error.type` to its code. A tool
+  result with `isError` sets `error.type` to `tool_error`.
+- Tool arguments, results, and error messages are never recorded.
 
 ### LLM spans
 
@@ -241,16 +237,11 @@ The spans follow the OpenTelemetry
 - `gen_ai.provider.name` names the host: `anthropic`, `openai`, `gcp.gemini`,
   `gcp.vertex_ai`, or `aws.bedrock`. An OpenAI-compatible server reports
   `openai`, and `server.address` names it.
-- Attributes: `gen_ai.request.model`, `gen_ai.request.max_tokens`,
-  `temperature`, and `top_p`, `gen_ai.response.model`, `gen_ai.response.id`,
-  `gen_ai.response.finish_reasons` (joined with `,` when there are several
-  choices), and `gen_ai.usage.input_tokens`, `output_tokens`, and the cache and
-  reasoning token counts.
+- Attributes include the request and response model, `gen_ai.response.finish_reasons`,
+  and `gen_ai.usage.*` token counts.
 - A streaming call's span ends when the stream ends, fails, or is cancelled.
-  Usage comes from the stream's final events.
 - A failed call sets `error.type` to the vendor's error type, e.g.
-  `overloaded_error`, or else to the HTTP status. An error event inside a
-  stream, or a failed OpenAI response, marks the span failed too.
+  `overloaded_error`, or else to the HTTP status.
 - Prompts, messages, system instructions, and completions are never recorded.
 - The span starts when the returned `Rx` runs, as a child of the span that was
   current when you called the method.
@@ -273,10 +264,6 @@ conventions:
 | `gen_ai.client.inference.operation.input_tokens` | {token} | the same, without `error.type` |
 | `gen_ai.client.inference.operation.output_tokens` | {token} | the same, without `error.type` |
 
-What is recorded:
-
-- Durations are measured for every request, including traces that aren't
-  sampled.
 - Histograms use delta temporality, which Datadog reads directly.
 - To record metrics without traces, set only a metric exporter, e.g.
   `Telemetry().withMetricExporter(OtlpExporter(config))`. Its HTTP clients then
@@ -327,7 +314,7 @@ does the request's `TelemetryFilter.CurrentSpan` attribute.
   other's current span. The `traceparent` header still keeps both sets of spans
   in one trace, but some spans may show as siblings instead of parent and child.
 - **A failed send is logged once and dropped.** Telemetry never blocks or fails
-  a request. The HTTP client's usual retries for 5xx and 429 still apply.
-- To send spans somewhere other than OTLP, implement `SpanExporter.exportSpan`,
-  which runs on the thread that ended the span. An exporter that does I/O should
-  buffer spans and send them from its own thread, as `OtlpExporter` does.
+  a request.
+- To send spans somewhere other than OTLP, implement `SpanExporter.exportSpan`.
+  It runs on the thread that ended the span, so buffer spans and send I/O from
+  your own thread.

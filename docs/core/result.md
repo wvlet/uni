@@ -1,9 +1,7 @@
 # Result
 
-`Result[A]` is Uni's standard container for "a value that may have failed". It
-is a Rust-flavored counterpart to `scala.util.Try`: the error channel is
-always a `Throwable`, and the combinators match [`Rx`](/rx/)'s vocabulary so
-interop is mechanical.
+`Result[A]` holds either a value or the `Throwable` that stopped it. It has the same method
+names as [`Rx`](/rx/), so you can convert between the two.
 
 ```scala
 import wvlet.uni.util.Result
@@ -12,15 +10,10 @@ import wvlet.uni.util.Result
 `Result` lives in `uni-core` and is available on the JVM, Scala.js, and
 Scala Native.
 
-## When to Use Result
+## When to use Result
 
-Use `Result[A]` at API boundaries where failure is an expected outcome that
-callers need to handle as a value — parsers, external lookups, settled
-`Rx` evaluations — while keeping `throw` / `try` / `catch` inside internal
-code. Uni deliberately does **not** introduce a type-level error channel
-(like ZIO's `E` parameter): Scala's exception mechanism already carries the
-error type, and fixing `E = Throwable` keeps the shape single-parameter like
-`Option[A]` and `Rx[A]`.
+Use `Result[A]` in a public API when callers must handle a failure as a value, such as from a
+parser or an external lookup. Inside internal code, throw and catch exceptions.
 
 | Situation                                              | Recommended type        |
 |--------------------------------------------------------|-------------------------|
@@ -28,11 +21,10 @@ error type, and fixing `E = Throwable` keeps the shape single-parameter like
 | Public API that distinguishes "failed" from "returned" | `Result[A]`             |
 | Async stream that produces zero or more values         | `Rx[A]`                 |
 
-## Constructing a Result
+## Constructing a result
 
-`Result.apply` evaluates a block and wraps any non-fatal exception. Fatal
-errors (e.g. `InterruptedException`, `VirtualMachineError`) escape — this
-matches `scala.util.control.NonFatal`.
+`Result.apply` evaluates a block and wraps any non-fatal exception. Fatal errors, such as
+`InterruptedException` and `VirtualMachineError`, are thrown as usual.
 
 ```scala
 val parsed: Result[Int] = Result(Integer.parseInt("42"))
@@ -42,7 +34,7 @@ val failed: Result[Int] = Result(Integer.parseInt("not-a-number"))
 // Result.Failure(java.lang.NumberFormatException: For input string: "not-a-number")
 ```
 
-Direct constructors and conversions are also available:
+To build a `Result` from a value, an error, or another type, use these methods:
 
 ```scala
 Result.success(1)                           // Result.Success(1)
@@ -53,12 +45,9 @@ Result.fromEither(Right[Throwable, Int](42))
 Result.fromOption(Option.empty[Int], new NoSuchElementException("empty"))
 ```
 
-## Composing Results
+## Composing results
 
-`map`, `flatMap`, and `filter` work like any other monadic container, and
-they **catch any exceptions thrown inside the supplied function**, turning
-them into `Failure`. This is the "Rx-like propagation" property: exceptions
-never bypass the wrapper.
+`map`, `flatMap`, and `filter` turn an exception thrown inside the function into a `Failure`.
 
 ```scala
 val r: Result[Int] =
@@ -70,13 +59,12 @@ val r: Result[Int] =
 // Result.Success(30)
 ```
 
-A `Failure` anywhere in the chain short-circuits the rest — no need to
-thread the error manually.
+A `Failure` anywhere in the chain skips the rest of the chain.
 
-## Handling Failure
+## Handling failure
 
-`recover` and `recoverWith` mirror the same-named methods on `Rx` and only
-fire when the partial function matches the wrapped throwable:
+`recover` and `recoverWith` work as on `Rx`. They run only when the partial function matches the
+error:
 
 ```scala
 val recovered: Result[Int] =
@@ -92,7 +80,7 @@ val retried: Result[Int] =
 // Result.Success(42)
 ```
 
-Other handlers:
+`Result` also has these handlers:
 
 ```scala
 Result.failure(boom).mapError(new IllegalStateException(_))  // rewrap
@@ -103,7 +91,7 @@ result.orElse(Result.success(0))
 
 ## Conversions
 
-`Result` interoperates with the standard Scala types:
+`Result` converts to the standard Scala types:
 
 ```scala
 result.toOption     // Option[A] — Failure becomes None
@@ -112,10 +100,10 @@ result.toTry        // scala.util.Try[A]
 result.get          // A; rethrows on Failure
 ```
 
-## Rx Interop
+## Rx interop
 
-`Rx[A].materialize` reifies each upstream event as a `Result[A]`, so errors
-are delivered as values instead of terminating the stream:
+`Rx[A].materialize` turns each upstream event into a `Result[A]`. Errors arrive as values and
+don't end the stream:
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -125,8 +113,7 @@ val events: Rx[Result[Int]] =
 // Emits Result.Failure(RuntimeException("boom"))
 ```
 
-To go the other way, use `Rx.fromResult` (or the `toRx` extension on
-`Result`, available after importing `wvlet.uni.rx.*`):
+To convert a `Result` to an `Rx`, use `Rx.fromResult`, or `toRx` after you import `wvlet.uni.rx.*`:
 
 ```scala
 import wvlet.uni.rx.*
@@ -135,5 +122,4 @@ val rx1: Rx[Int] = Rx.fromResult(Result.success(1))
 val rx2: Rx[Int] = Result.success(1).toRx
 ```
 
-`Result.Failure(e)` converts to an `Rx` that ends with
-`OnFailure(e)`, as any failed source does.
+`Result.Failure(e)` converts to an `Rx` that ends with `OnFailure(e)`.

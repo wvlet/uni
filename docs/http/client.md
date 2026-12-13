@@ -1,10 +1,13 @@
-# HTTP Client
+# HTTP client
 
-Uni provides both synchronous and asynchronous HTTP clients.
+`Http.client` sends HTTP requests from the JVM, Scala.js, and Scala Native with
+one API. It builds a synchronous client, which returns the response, or an
+asynchronous client, which returns an `Rx`. The client retries transient
+failures by default. See [HTTP retry](./retry).
 
-## Creating Clients
+## Creating clients
 
-### Sync Client
+### Sync client
 
 ```scala
 import wvlet.uni.http.Http
@@ -12,17 +15,13 @@ import wvlet.uni.http.Http
 val client = Http.client.newSyncClient
 ```
 
-### Async Client
+### Async client
 
 ```scala
 val asyncClient = Http.client.newAsyncClient
 ```
 
-## Platform Backends
-
-The same `Http.client` API runs on all three Scala platforms. Uni selects the
-right transport for the runtime automatically — you write the request once and
-it works on JVM, Scala.js, and Scala Native.
+## Platform backends
 
 | Platform | Sync (`newSyncClient`) | Async (`newAsyncClient`) | Underlying transport |
 |----------|------------------------|--------------------------|----------------------|
@@ -30,29 +29,16 @@ it works on JVM, Scala.js, and Scala Native.
 | **Scala.js** | `NodeSyncHttpChannel` *(Node.js only)* | `FetchChannel` | Fetch API (browser + Node), Node `worker_threads` for sync |
 | **Scala Native** | `CurlChannel` | `CurlAsyncChannel` | libcurl |
 
-Both client types share the same `send` / `sendStreaming` interface, so most
-code is platform-agnostic. A few platform constraints are worth knowing:
+- Browsers have no synchronous HTTP. In a browser, `newSyncClient` throws
+  `NotImplementedError`. Use `newAsyncClient` there, and use it everywhere when
+  the same code must compile for every platform.
+- Scala Native needs libcurl. See
+  [Linking libcurl on Scala Native](#linking-libcurl-on-scala-native).
+- On Scala Native, each `send` of the async client blocks the thread that runs
+  it. `sendStreaming` and `sendSSE` run on the blocking scheduler.
 
-- **Browsers have no synchronous HTTP.** On Scala.js, `newSyncClient` works
-  only under Node.js (it uses `worker_threads` + `Atomics.wait` on a
-  `SharedArrayBuffer`). In a browser, calling it throws `NotImplementedError` —
-  use `newAsyncClient`, which returns `Rx[HttpResponse]`, instead. For the
-  background on the Node sync implementation, see
-  [PR #546](https://github.com/wvlet/uni/pull/546).
-- **Scala Native requires libcurl**, both to link and at runtime; the factory
-  initializes it globally the first time a client is created. See
-  [Linking libcurl on Scala Native](#linking-libcurl-on-scala-native) below.
-- **The Scala Native async client wraps the blocking libcurl call.** Each `send`
-  attempt blocks the thread that runs it (the subscriber for the first attempt,
-  the Rx scheduler for retries). `sendStreaming` and `sendSSE` run on the
-  blocking scheduler instead and emit chunks as they arrive; cancelling the
-  subscription closes the connection.
-- **The async client is the cross-platform common denominator.** If you target
-  the browser, prefer the async API everywhere so the same code compiles for
-  every platform.
-
-To plug in a custom transport (testing, a different HTTP library), set a
-channel factory globally:
+To plug in a custom transport, such as a test double or another HTTP library,
+set a channel factory:
 
 ```scala
 import wvlet.uni.http.Http
@@ -62,24 +48,15 @@ Http.setDefaultChannelFactory(myChannelFactory)
 
 ## Linking libcurl on Scala Native
 
-You need libcurl **only if your binary actually uses the HTTP client.** The
-`@link("curl")` annotation that pulls libcurl in rides on `CurlBindings`, which
-Scala Native's dead-code elimination drops when nothing reaches it. A Native
-project that only uses, say, `LogSupport` links with no libcurl installed at all.
-
-When you do use the client, install libcurl as a **shared library** and Scala
-Native adds `-lcurl` for you — no `nativeConfig` entry needed.
+You need libcurl only when your binary uses the HTTP client. A Native project
+that uses only, for example, `LogSupport` links without libcurl. Install libcurl
+as a shared library, and Scala Native adds `-lcurl` for you.
 
 ::: warning libcurl must be dynamically linked
-Uni looks `curl_easy_setopt` and `curl_easy_getinfo` up at runtime, among the
-modules already loaded into the process. A statically linked libcurl (`libcurl.a`,
-or vcpkg's `*-windows-static` triplets) exports no symbols to find, so the binary
-links but aborts on its first request with `uni_curl_shim: libcurl symbol
-'curl_easy_setopt' not found in this process`. Use the shared library.
-
-Why the lookup happens at runtime rather than through an ordinary `extern` is the
-subject of [PR #636](https://github.com/wvlet/uni/pull/636)
-— in short, it is what lets curl-free Native projects link at all.
+A statically linked libcurl (`libcurl.a`, or vcpkg's `*-windows-static`
+triplets) links, but the binary aborts on its first request with
+`uni_curl_shim: libcurl symbol 'curl_easy_setopt' not found in this process`.
+Use the shared library.
 :::
 
 ### Installing libcurl
@@ -114,14 +91,13 @@ $env:PATH = "$root\bin;$env:PATH"
 
 :::
 
-Alpine and other musl images need `curl-dev`. Distroless or `scratch` runtime
-images must still carry `libcurl.so` and its TLS dependencies, since the lookup
-resolves against the loaded shared library — statically linking your Scala Native
-binary does not fold libcurl into it.
+Alpine and other musl images need `curl-dev`. Distroless and `scratch` runtime
+images must still carry `libcurl.so` and its TLS dependencies. A statically
+linked Scala Native binary does not include libcurl.
 
-## Making Requests
+## Making requests
 
-### GET Request
+### GET request
 
 ```scala
 import wvlet.uni.http.Request
@@ -131,7 +107,7 @@ println(response.status)           // HttpStatus
 println(response.contentAsString)  // Response body
 ```
 
-### POST Request
+### POST request
 
 ```scala
 val request = Request
@@ -141,7 +117,7 @@ val request = Request
 val response = client.send(request)
 ```
 
-### With Headers
+### With headers
 
 ```scala
 val request = Request
@@ -152,11 +128,11 @@ val request = Request
 val response = client.send(request)
 ```
 
-### Multipart Upload (multipart/form-data)
+### Multipart upload
 
-Use `withMultipart` to upload files alongside form fields in a single request.
-The boundary and `Content-Type: multipart/form-data; boundary=...` header are
-generated automatically.
+Use `withMultipart` to upload files and form fields in one
+`multipart/form-data` request. The client sets the boundary and the
+`Content-Type` header.
 
 ```scala
 import wvlet.uni.http.{Request, MultipartPart, ContentType}
@@ -173,51 +149,15 @@ val request = Request
 val response = client.send(request)
 ```
 
-`MultipartPart.file` defaults to `application/octet-stream` when no content
-type is given. `MultipartPart.field` is a plain form value serialized as
-UTF-8. To add custom per-part headers, construct the case classes directly:
+`MultipartPart.file` defaults to `application/octet-stream` when you give no
+content type. The client holds all parts in memory, so use multipart for form
+fields and files of a few MB. Large or resumable uploads, such as S3 multipart,
+use other protocols. For per-part headers, build `MultipartPart.FilePart`
+directly. For a fixed boundary, use `Multipart.builder()`.
 
-```scala
-val request = Request
-  .post("https://api.example.com/upload")
-  .withMultipart(Seq(
-    MultipartPart.FilePart(
-      name = "report",
-      filename = "q1.pdf",
-      bytes = pdfBytes,
-      contentType = ContentType.ApplicationPdf,
-      headers = HttpMultiMap("X-Checksum-Sha256" -> checksum)
-    )
-  ))
-```
+## Content types and headers
 
-For a fixed boundary (for example in snapshot tests), use the builder:
-
-```scala
-import wvlet.uni.http.Multipart
-
-val mp = Multipart
-  .builder()
-  .withBoundary("----fixed-boundary")
-  .addField("name", "alice")
-  .addFile("avatar", "avatar.png", avatarBytes, ContentType.ImagePng)
-  .build()
-
-val request = Request.post("/upload").withMultipartContent(mp)
-```
-
-**Scope note**: `multipart/form-data` is intended for bundling form fields and
-small-to-moderate files (avatars, PDFs, a few MB at most) in a single
-request. All parts are held in memory. Large-file or resumable uploads (S3
-multipart, tus.io) use separate protocols and are out of scope for this
-API.
-
-## Content Types and Headers
-
-The examples above use two small helper types.
-
-`ContentType` is an `application/...`-style media type. It provides named
-constants for the common ones, so you avoid typo-prone string literals:
+`ContentType` has constants for common media types:
 
 ```scala
 import wvlet.uni.http.ContentType
@@ -232,9 +172,8 @@ ContentType.TextEventStream    // "text/event-stream" (SSE)
 ContentType("application/vnd.api+json")  // any custom type
 ```
 
-`HttpMultiMap` is the case-insensitive multi-valued map used for headers and
-form fields (a header can legitimately appear more than once). Build one from
-pairs, and add to it without mutating the original:
+`HttpMultiMap` is the case-insensitive, multi-valued map for headers and form
+fields. Adding a pair returns a new map:
 
 ```scala
 import wvlet.uni.http.HttpMultiMap
@@ -243,11 +182,7 @@ val headers = HttpMultiMap("Accept" -> "application/json")
 val more    = headers + ("X-Request-Id" -> "abc123")
 ```
 
-You rarely construct an `HttpMultiMap` directly — request builders like
-`withBearerToken` and `withAccept` manage headers for you — but it's the type
-you reach for when adding custom per-part headers to a multipart upload.
-
-## Response Handling
+## Response handling
 
 ```scala
 val response = client.send(request)
@@ -264,7 +199,7 @@ response.contentAsString     // Option[String]
 response.contentAsBytes      // Option[Array[Byte]]
 ```
 
-## Async Requests
+## Async requests
 
 ```scala
 val asyncClient = Http.client.newAsyncClient
@@ -279,9 +214,9 @@ asyncClient
   }
 ```
 
-## Streaming Responses
+## Streaming responses
 
-Stream large responses as byte chunks:
+Stream a large response as byte chunks:
 
 ```scala
 asyncClient
@@ -291,7 +226,7 @@ asyncClient
   }
 ```
 
-## Client Configuration
+## Client configuration
 
 ```scala
 val client = Http.client
@@ -301,24 +236,22 @@ val client = Http.client
   .newSyncClient
 ```
 
-## Disabling Retry
+To turn retries off, use `noRetry`:
 
 ```scala
-// Create a client with no retries
 val clientNoRetry = Http.client.noRetry.newSyncClient
-
-// Or configure zero retries
-val clientNoRetry2 = Http.client.withMaxRetry(0).newSyncClient
 ```
 
-## Error Handling
+See [Retry](./retry) for the backoff settings.
+
+## Error handling
 
 `send` returns only 2xx responses and throws for any other status:
 
 - A non-retryable status (most 4xx) throws `HttpException`.
-- A retryable status (5xx, 408, 429, and others) is retried, then throws
-  `HttpMaxRetryException`, which is not a subclass of `HttpException`. This
-  happens with `noRetry` too.
+- A retryable status, such as 5xx, 408, or 429, is retried. The client then
+  throws `HttpMaxRetryException`, which is not a subclass of `HttpException`.
+  The client throws it with `noRetry` too.
 
 Both exceptions carry the response, including its body:
 
@@ -334,15 +267,9 @@ catch
     println(s"Gave up after retries: ${e.response.status}")
 ```
 
-## Best Practices
+## Example: REST client
 
-1. **Reuse clients** - Create once, use many times
-2. **Close clients** - Call `close()` when done
-3. **Set timeouts** - Prevent hanging requests
-4. **Handle errors** - Check status codes
-5. **Use async** - For non-blocking operations
-
-## Example: REST Client
+Create a client once, reuse it, and call `close()` when you are done:
 
 ```scala
 class ApiClient(baseUrl: String):

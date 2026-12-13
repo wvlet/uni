@@ -1,30 +1,28 @@
-# Rate Limiter
+# Rate limiter
 
-Control the rate at which operations are performed. Unlike a semaphore that limits
-*concurrent* operations, `RateLimiter` caps the *throughput* (e.g. 100 ops/sec).
+`RateLimiter` caps how many operations run per second, for example 100 calls per second to an
+external API. To cap how many operations run at the same time, use a semaphore instead.
 
-`RateLimiter` is JVM-only and lives in `wvlet.uni.control`.
+`RateLimiter` is in `wvlet.uni.control` and runs on the JVM only.
 
 ```scala
 import wvlet.uni.control.RateLimiter
 ```
 
-## Choosing an Algorithm
+## Choose an algorithm
 
 | Algorithm      | Bursts         | Best For                                              |
 |----------------|----------------|-------------------------------------------------------|
-| Token Bucket   | Allowed        | Smooth average rate with occasional bursts (default)  |
-| Fixed Window   | At boundaries  | Simple per-window quotas (e.g. "100 requests/minute") |
-| Sliding Window | None           | Strict rolling-window guarantees                      |
+| Token bucket   | Allowed        | Steady average rate with occasional bursts (default)  |
+| Fixed window   | At boundaries  | Quotas per window, such as 100 requests per minute    |
+| Sliding window | None           | A strict limit over any rolling window                |
 
-When in doubt, start with **token bucket** — it is the most flexible and the
-cheapest (lock-free).
+Start with the token bucket unless you need a fixed quota per window.
 
-## Token Bucket
+## Token bucket
 
-Tokens refill at a steady rate up to a bucket capacity (`burstSize`). Each
-operation consumes one or more tokens. Permits bursts up to the bucket size and
-then enforces the steady rate.
+Tokens refill at a steady rate, up to a capacity of `burstSize`. Each operation takes one or more
+tokens. The limiter allows a burst up to `burstSize` and then holds the steady rate.
 
 ```scala
 val limiter = RateLimiter
@@ -41,7 +39,7 @@ if limiter.tryAcquire() then
   callExternalService()
 ```
 
-### Run a Block under a Limit
+### Run a block under the limit
 
 ```scala
 val result = limiter.withLimit {
@@ -49,9 +47,9 @@ val result = limiter.withLimit {
 }
 ```
 
-### Acquire Multiple Permits
+### Acquire several permits
 
-Useful when operations have different costs (e.g. a bulk API call):
+Use this when operations have different costs, such as a bulk API call:
 
 ```scala
 limiter.acquireN(5)
@@ -60,7 +58,7 @@ limiter.withLimitN(10) {
 }
 ```
 
-### Builder Options
+### Builder options
 
 ```scala
 val limiter = RateLimiter
@@ -71,10 +69,10 @@ val limiter = RateLimiter
   .build()
 ```
 
-### Steady Output (Leaky-Bucket Behavior)
+### Steady output
 
-A token bucket with `burstSize = 1` refuses to burst, producing the smooth,
-drain-at-constant-rate behavior commonly associated with a leaky bucket:
+With `burstSize = 1`, the token bucket allows no burst and runs operations at a constant rate, like
+a leaky bucket:
 
 ```scala
 val smooth = RateLimiter.newBuilder
@@ -83,10 +81,10 @@ val smooth = RateLimiter.newBuilder
   .build()
 ```
 
-## Fixed Window
+## Fixed window
 
-Allows up to `maxOperations` per discrete window; the counter resets at window
-boundaries. Simple and memory-efficient, but can spike at boundaries.
+The fixed window allows up to `maxOperations` in each window. The counter resets at each window
+boundary, so traffic can spike around a boundary.
 
 ```scala
 import java.util.concurrent.TimeUnit
@@ -98,10 +96,10 @@ val limiter = RateLimiter.fixedWindow(
 )
 ```
 
-## Sliding Window
+## Sliding window
 
-Allows up to `maxOperations` in any rolling `windowDuration`. More accurate than
-fixed window, at the cost of tracking per-request timestamps.
+The sliding window allows up to `maxOperations` in any rolling `windowDuration`. It keeps a
+timestamp for each request.
 
 ```scala
 val limiter = RateLimiter.slidingWindow(
@@ -111,17 +109,17 @@ val limiter = RateLimiter.slidingWindow(
 )
 ```
 
-## Unlimited (No-op)
+## Unlimited
 
-Useful as a default or in tests:
+`RateLimiter.unlimited` never waits. Use it as a default or in tests:
 
 ```scala
 val limiter = RateLimiter.unlimited
 ```
 
-## Inspecting State
+## Inspect the state
 
-All algorithms expose:
+Every algorithm has these methods:
 
 ```scala
 limiter.ratePerSecond          // configured rate
@@ -129,11 +127,10 @@ limiter.availablePermits       // current permits available
 limiter.estimatedWaitTimeMillis // projected wait for the next permit
 ```
 
-## Testing with a Manual Ticker
+## Test with a manual ticker
 
-Inject `Ticker.manualTicker` to advance virtual time deterministically. Exercise
-the limiter via `tryAcquire` / `availablePermits` — the ticker controls token
-refill, not blocking:
+Pass `Ticker.manualTicker` to move time by hand. The ticker controls token refill, not blocking, so
+test the limiter with `tryAcquire` and `availablePermits`:
 
 ```scala
 import wvlet.uni.control.{RateLimiter, Ticker}
@@ -153,15 +150,13 @@ ticker.advance(1_000_000_000L) // advance 1 second
 limiter.tryAcquire() shouldBe true
 ```
 
-> **Note:** `acquire` / `acquireN` / `withLimit` still block on real wall clock
-> time via `Thread.sleep`, even with a manual ticker. Test the blocking path
-> with a system ticker and short intervals, or stick to `tryAcquire` for fully
-> deterministic tests.
+`acquire`, `acquireN`, and `withLimit` wait on the wall clock, even with a manual ticker. Test them
+with the system ticker and short intervals.
 
-## Composing with Retry and Circuit Breaker
+## Combine with retry and a circuit breaker
 
-`RateLimiter` composes naturally with the other control primitives. A common
-pattern for calling a rate-limited external API:
+To call a rate-limited external API, wrap the limiter in a [`CircuitBreaker`](./circuit-breaker)
+and a [`Retry`](./retry):
 
 ```scala
 import wvlet.uni.control.{CircuitBreaker, RateLimiter, Retry}
@@ -177,16 +172,3 @@ val result = Retry.withBackOff(maxRetry = 3).run {
   }
 }
 ```
-
-## Best Practices
-
-1. **Pick the right algorithm** — token bucket for throughput smoothing, sliding
-   window for strict quotas, fixed window when memory is tight.
-2. **Size the burst deliberately** — a large burst increases tail pressure on
-   downstream services; `burstSize = 1` enforces strict smoothing.
-3. **Prefer `tryAcquire` at system boundaries** — shed load explicitly instead
-   of blocking caller threads indefinitely.
-4. **Inject a `Ticker` in tests** — use `Ticker.manualTicker` with `tryAcquire`
-   to drive refill deterministically; note that `acquire` still uses real sleeps.
-5. **Combine with `CircuitBreaker` and `Retry`** — rate limiting alone does not
-   protect against downstream outages.

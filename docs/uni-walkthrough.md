@@ -1,17 +1,16 @@
 # Uni Walkthrough
 
 ::: info This walkthrough has moved
-The single-page walkthrough has been replaced by two maintained, deeper
-resources:
+The walkthrough topics are in two places:
 
-- **[The Uni Book](/book/)** — a narrative, front-to-back guide to building
-  applications with Uni (the *how* and *why*).
-- **The module references** — exhaustive, verified API docs for each module.
+- **[The Uni Book](/book/)** is a guide to building applications with Uni, read
+  from front to back.
+- **The module references** document the API of each module.
 
-The map below points each old section to its new home.
+The table below points each topic to its page.
 :::
 
-## Where each topic lives now
+## Where each topic lives
 
 | Topic | Narrative (Book) | Reference |
 |-------|------------------|-----------|

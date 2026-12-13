@@ -17,6 +17,8 @@ This page owns the traps of shared code that compiles everywhere but fails on on
 - A `Ptr[Long]` load assumes 8-byte alignment. For an unaligned word read, load the two aligned words and shift them together with `runtime.Intrinsics`, as Native `Word8` does.
 - On Windows, Scala Native quotes an argument containing `"` as `\"`, which `cmd.exe` rejects. Pass a command line through an environment variable that `cmd /C %VAR%` expands, as `AwsProfiles` does for `credential_process`.
 - `IOPath.isWindows` and `IOPath.separator` are set by the platform `FileSystem` on its first use. Code that branches on them must touch `FileSystem` first (`ParquetDataset.isWindows` does).
+- Servers need Scala Native 0.5.13+ on Immix: earlier Immix could corrupt live objects under concurrent allocation (scala-native#5046, #5160), and the server runs handlers on worker threads. Uncapped Immix grows far past live data (266 MB RSS on 18 cores in `examples/rpc-native/bench`, 74 MB with a 64 MB cap), so the docs and examples cap the heap. For apps on Boehm, Uni sets one marker thread (`GC_MARKERS`) and a 16 MB initial Native server heap (`GC_INITIAL_HEAP_SIZE`).
+- The HTTP client looks up `curl_easy_setopt` and `curl_easy_getinfo` at run time (`uni_curl_shim`), not through an `extern`, so `@link("curl")` rides on `CurlBindings` alone and Native projects that never reach the client link without libcurl (PR #636). The cost is that a statically linked libcurl fails on the first request.
 - Tests that throw from several threads at once use exceptions without stack traces: a 0xc0000374 crash on Windows Native was traced to concurrent stack-trace symbol lookup (suspected, not proven).
 
 ## CI jobs

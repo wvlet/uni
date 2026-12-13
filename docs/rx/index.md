@@ -1,19 +1,20 @@
-# Reactive Streams (Rx)
+# Reactive streams (Rx)
 
-Uni provides a lightweight reactive streams implementation for handling asynchronous data flows.
+`wvlet.uni.rx` handles values that arrive over time, such as UI state, timers, and the results of
+asynchronous calls. It runs on the JVM, Scala.js, and Scala Native.
 
 ## Overview
 
 | Component | Description |
 |-----------|-------------|
 | [Basics](./basics) | Creating and subscribing to streams |
-| [Stream Events](./events) | What a stream emits, how it ends, and how errors work |
+| [Stream events](./events) | What a stream emits, how it ends, and how errors work |
 | [Operators](./operators) | Transforming and combining streams |
 | [Concurrency](./concurrency) | `RxRef`, `RxDeferred`, fibers, and semaphores |
 
-## What is Rx?
+## Example
 
-Rx (Reactive Extensions) provides a way to work with asynchronous data streams using functional operators like `map`, `filter`, and `flatMap`.
+An `Rx` stream emits values, and operators such as `map`, `filter`, and `flatMap` transform them:
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -28,7 +29,7 @@ val result = numbers
   .subscribe(println)  // Print: 20, 40, 60, 80, 100
 ```
 
-## Key Concepts
+## Key types
 
 ### Rx[A]
 
@@ -40,7 +41,7 @@ val stream: Rx[Int] = Rx.fromSeq(1 to 5)
 
 ### RxVar[A]
 
-A mutable variable that emits updates:
+A variable that emits each new value:
 
 ```scala
 val counter = Rx.variable(0)
@@ -62,9 +63,9 @@ maybeValue.subscribe {
 }
 ```
 
-## Quick Examples
+## More examples
 
-### Interval Timer
+### Interval timer
 
 ```scala
 import java.util.concurrent.TimeUnit
@@ -72,11 +73,9 @@ import java.util.concurrent.TimeUnit
 val ticker = Rx.interval(1, TimeUnit.SECONDS)
   .take(5)
   .subscribe(i => println(s"Tick: ${i}"))
-
-// Prints: Tick: 0, Tick: 1, ... Tick: 4
 ```
 
-### Combining Streams
+### Combine streams
 
 ```scala
 val a = Rx.variable(1)
@@ -90,7 +89,7 @@ a := 10  // Prints: Sum: 12
 b := 20  // Prints: Sum: 30
 ```
 
-### Error Handling
+### Handle errors
 
 ```scala
 Rx.single(riskyOperation())

@@ -1,19 +1,21 @@
-# CLI Utilities
+# CLI utilities
 
-Uni provides utilities for building command-line applications with styled output, progress indicators, and command launching.
+`wvlet.uni.cli` builds command-line applications. It styles terminal output, shows progress, edits
+input lines, and parses arguments. It runs on the JVM, Scala.js, and Scala Native. On Scala.js,
+colors and progress output render in Node.js and are turned off in a browser.
 
 ## Overview
 
 | Component | Description |
 |-----------|-------------|
-| [Terminal Styling](./tint) | Colorful terminal output with Tint |
-| [Progress Indicators](./progress) | Progress bars and spinners |
-| [Line Editing](./line-reader) | Line editing, history, and completion for REPLs |
-| [Command Launcher](./launcher) | Type-safe CLI argument parsing |
+| [Terminal styling](./tint) | Colored terminal output with `Tint` |
+| [Progress indicators](./progress) | Progress bars and spinners |
+| [Line editing](./line-reader) | Line editing, history, and completion for REPLs |
+| [Command launcher](./launcher) | Typed command-line argument parsing |
 
-## Quick Start
+## Examples
 
-### Colored Output
+### Colored output
 
 ```scala
 import wvlet.uni.cli.Tint
@@ -23,7 +25,7 @@ println(Tint.red.bold("Error!"))
 println(Tint.yellow.bgBlue("Warning"))
 ```
 
-### Progress Bar
+### Progress bar
 
 ```scala
 import wvlet.uni.cli.ProgressBar
@@ -35,7 +37,7 @@ for i <- 1 to 100 do
 bar.finish()
 ```
 
-### Command Launcher
+### Command launcher
 
 ```scala
 import wvlet.uni.cli.launcher.*
@@ -52,14 +54,6 @@ val app = Launcher.execute[MyApp](args)
 if app.verbose then println(s"Running with name: ${app.name}")
 println(s"Hello, ${app.name}!")
 ```
-
-## Features
-
-- **Cross-Platform** - Works on JVM, Scala.js, and Scala Native. On Scala.js, colors and
-  progress output render in Node.js; in a browser, they are turned off
-- **Automatic Detection** - Detects terminal capabilities
-- **Fluent API** - Method chaining for styling
-- **Type-Safe** - Compile-time argument validation
 
 ## Package
 

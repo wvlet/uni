@@ -1,8 +1,8 @@
 # Cron
 
-`wvlet.uni.text.cron` parses cron expressions, computes when a schedule fires next, and describes it in English. It works on JVM, Scala.js, and Scala Native.
+`wvlet.uni.text.cron` parses cron expressions, computes when a schedule fires next, and describes it in English. It runs on the JVM, Scala.js, and Scala Native.
 
-## Next Run Times
+## Next run times
 
 ```scala
 import wvlet.uni.text.cron.{Cron, UtcOffset}
@@ -17,7 +17,7 @@ cron.matches(Instant.parse("2026-11-02T09:30:00Z"))  // true
 
 `next` returns the first time strictly after the given instant. Fractions of a second are ignored.
 
-## Describing a Schedule
+## Describe a schedule
 
 `describe` renders the schedule in English, in the style of [cronstrue](https://github.com/bradymholt/cRonstrue), with 24-hour times:
 
@@ -28,7 +28,7 @@ Cron.parse("*/5 9-17 * * *").describe // Every 5 minutes, between 09:00 and 17:5
 Cron.parse("@yearly").describe        // At 00:00, on day 1 of the month, only in January
 ```
 
-`toString` returns the expression exactly as given, so a parsed `Cron` can be stored and shown back unchanged:
+`toString` returns the expression exactly as given, so you can store a parsed `Cron` and show it unchanged:
 
 ```scala
 Cron.parse("30 9 * * mon-fri").toString // 30 9 * * mon-fri
@@ -61,11 +61,11 @@ Each field is a comma-separated list of items:
 
 Names are case-insensitive and also work in ranges (`MON-FRI`). The macros `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, and `@hourly` stand for their usual five-field schedules.
 
-When both day of month and day of week are restricted, a day matches if **either** one matches, as in Vixie cron and most Unix crontabs: `0 0 13 * FRI` runs on the 13th and on every Friday. A field that starts with `*` or `?` counts as unrestricted, so `0 0 */2 * FRI` runs on Fridays that fall on odd days.
+When both day of month and day of week are restricted, a day matches if **either** one matches, as in Vixie cron and most Unix crontabs. For example, `0 0 13 * FRI` runs on the 13th and on every Friday. A field that starts with `*` or `?` counts as unrestricted, so `0 0 */2 * FRI` runs on Fridays that fall on odd days.
 
 Quartz extensions (`L`, `W`, `#`, a year field) are not supported.
 
-## Time Zones
+## Time zones
 
 Fields are read in UTC by default. Pass a fixed offset to read them in local time:
 
@@ -75,7 +75,7 @@ Cron.parse("0 9 * * *").next(Instant.parse("2026-10-28T01:00:00Z"), tokyo)
 // 2026-10-29T00:00:00Z, which is 09:00 in +09:00
 ```
 
-Named time zones such as `Asia/Tokyo` need `java.time.ZoneId`, which Scala.js doesn't provide, so `next` takes only a fixed offset. To follow daylight saving time, resolve the zone's offset yourself (on the JVM, `ZoneId.of(name).getRules.getOffset(instant)`) and pass it in. For full time-zone support on the JVM, [cron-utils](https://github.com/jmrozanec/cron-utils) is a good choice and also covers Quartz and Spring cron dialects.
+`next` takes only a fixed offset, because Scala.js has no `java.time.ZoneId` for named time zones such as `Asia/Tokyo`. To follow daylight saving time, resolve the zone's offset yourself and pass it in. On the JVM, use `ZoneId.of(name).getRules.getOffset(instant)`. For full time-zone support on the JVM, [cron-utils](https://github.com/jmrozanec/cron-utils) is a good choice and also covers Quartz and Spring cron dialects.
 
 ## Errors
 

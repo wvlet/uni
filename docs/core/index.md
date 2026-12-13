@@ -1,7 +1,7 @@
 # Core
 
-The `uni` module provides essential utilities for Scala application development. This
-section covers the building blocks most applications start with.
+The `uni` module has the parts that most Scala applications start with: object wiring, logging,
+type information, error values, settings, IDs, and value types.
 
 ## Overview
 
@@ -10,7 +10,7 @@ section covers the building blocks most applications start with.
 | [Design](./design) | Object wiring with lifecycle management |
 | [Logging](./logging) | Structured logging with LogSupport |
 | [Type Introspection](./surface) | Compile-time type introspection with Surface |
-| [Result](./result) | A value that may have failed, with a typed error channel |
+| [Result](./result) | A value, or the error that stopped it |
 | [SettingStore](./settings) | User settings that survive restarts |
 | [Utilities](./utilities) | IDs (UUIDv7, ULID, NanoId), encodings (Base62, CrockfordBase32), value types (DataSize, Count, ElapsedTime), timing (StopWatch, Timer) |
 
@@ -18,7 +18,7 @@ The same module also has [Data & Serialization](../text/) (Weaver, JSON, Message
 Markdown, Cron), [Files & Memory](./io) (IO, FileSystem, Canvas), and the
 [UniTest](../unitest/) test framework. See [All Modules](../modules) for the full list.
 
-## Quick Start
+## Quick start
 
 ```scala
 import wvlet.uni.design.Design
@@ -45,7 +45,7 @@ val json = JSON.parse("""{"name": "Alice", "age": 30}""")
 val name = json("name").toStringValue  // "Alice"
 ```
 
-## Package Structure
+## Package structure
 
 ```
 wvlet.uni.design   - Object wiring framework
@@ -59,9 +59,9 @@ wvlet.uni.canvas   - Off-heap memory buffers
 wvlet.uni.util     - ID generators and value types
 ```
 
-## Cross-Platform Support
+## Cross-platform support
 
-All core utilities work across JVM, Scala.js, and Scala Native platforms.
+All core utilities work on the JVM, Scala.js, and Scala Native.
 
 | Feature | JVM | JS | Native |
 |---------|-----|-----|--------|

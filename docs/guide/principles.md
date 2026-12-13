@@ -1,18 +1,18 @@
-# Design Principles
+# Design principles
 
-Uni is built on a set of core principles that guide its design and implementation.
+These principles guide the design of Uni's APIs.
 
-## Minimal Dependencies
+## Minimal dependencies
 
-Uni avoids heavy external dependencies. The core module has minimal dependencies, making it suitable for:
+Uni avoids heavy external dependencies. Its few dependencies make it fit:
 
 - Applications with strict dependency requirements
 - Libraries that don't want to impose dependencies on users
 - Environments where classpath size matters (Scala.js, Native)
 
-## Cross-Platform First
+## Cross-platform first
 
-Every feature is designed to work across:
+Uni's features work on these platforms:
 
 | Platform | Support |
 |----------|---------|
@@ -24,20 +24,20 @@ Platform-specific code is isolated in `.jvm`, `.js`, and `.native` directories.
 
 ## Latest LTS JDK
 
-On the JVM, Uni targets the latest LTS release of the JDK or above, currently **JDK 25**, to
-maximize the developer experience. Uni is tested on that release, so it can build on what a
-modern JDK offers instead of carrying extra dependencies for older ones:
+On the JVM, Uni targets the latest LTS release of the JDK or above, currently **JDK 25**.
+Uni is tested on that release, so it uses what a modern JDK offers instead of extra
+dependencies for older ones:
 
-- **Virtual threads:** code that blocks stays simple and still scales. The built-in HTTP server
+- **Virtual threads.** Blocking code stays simple and still scales. The built-in HTTP server
   runs one virtual thread per connection, with no Netty needed.
-- **Foreign memory:** off-heap buffers larger than 2 GB come from the JDK's own API.
+- **Foreign memory.** Off-heap buffers larger than 2 GB come from the JDK's own API.
 
 When a new LTS release arrives, Uni moves to it. Scala.js and Scala Native need no JDK at
 run time.
 
-## Compile-Time Safety
+## Compile-time safety
 
-Uni leverages Scala 3's type system for compile-time guarantees:
+Uni uses Scala 3's type system to catch errors at compile time:
 
 ```scala
 // Object wiring is type-safe
@@ -48,7 +48,7 @@ val design = Design.newDesign
 val surface = Surface.of[User]
 ```
 
-## Composable Design
+## Composable design
 
 Small, focused utilities that combine well:
 
@@ -67,9 +67,9 @@ Rx.interval(1, TimeUnit.SECONDS)
   .subscribe(println)
 ```
 
-## Lifecycle Management
+## Lifecycle management
 
-Proper resource lifecycle through Design sessions:
+Design sessions start and close resources:
 
 ```scala
 val design = Design.newDesign
@@ -84,9 +84,9 @@ design.withSession { session =>
 } // Automatically closed
 ```
 
-## Functional Patterns
+## Functional patterns
 
-Embrace functional programming patterns:
+Uni follows functional programming patterns:
 
 - Immutable data structures
 - Pure functions where possible
@@ -106,7 +106,7 @@ Rx.single(riskyOperation())
   .subscribe(handleResult)
 ```
 
-## Configuration Classes
+## Configuration classes
 
 Config classes use a `withXXX` pattern for immutable updates:
 
@@ -125,7 +125,7 @@ val config = HttpClientConfig()
   .noLogging        // Disable request logging
 ```
 
-## Avoid Try[A] Return Types
+## No Try[A] return types
 
 Instead of returning `Try[A]`, Uni uses:
 
@@ -133,4 +133,4 @@ Instead of returning `Try[A]`, Uni uses:
 - `Either[Error, A]` for expected failures
 - `Rx[A]` for async operations with error handling
 
-This makes error handling explicit while avoiding the overhead of wrapping every result.
+Error handling stays explicit, and results are not wrapped.

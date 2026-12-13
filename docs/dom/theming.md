@@ -6,13 +6,13 @@ description: Theme uni-ui with light and dark color schemes and --uni-* CSS vari
 
 `uni-ui.css` draws every component from `--uni-*` CSS variables: colors, corner radii, and fonts.
 Set the variables in your own CSS to restyle the whole app, with no Scala changes. The examples on
-this page are live; open one in the [gallery](/gallery/index.html#/theming){target="_self"} to see
-its code.
+this page are live. To see their code, open them in the
+[gallery](/gallery/index.html#/theming){target="_self"}.
 
 ## Light and dark
 
-`uni-ui.css` reads `data-theme` on `<html>`: `light` or `dark` forces a scheme, and no attribute
-follows the OS setting. `ColorScheme` sets the attribute from an `Rx`:
+`uni-ui.css` reads `data-theme` on `<html>`. `light` or `dark` sets the scheme. Without the
+attribute, the scheme follows the OS setting. `ColorScheme` sets the attribute from an `Rx`:
 
 ```scala
 import wvlet.uni.dom.all.*
@@ -29,7 +29,7 @@ scheme := ColorScheme.Dark
 ## Your brand color
 
 Set the accent variables after `uni-ui.css`. `color-mix` derives the soft halo and the focus ring
-from the accent, so one color drives them all:
+from the accent, so one color sets them all:
 
 ```css
 :root {
@@ -47,9 +47,9 @@ halo of a focused field follow the accent too:
 
 ## Dark values
 
-A plain `:root` rule applies in both schemes, because your CSS sits outside the `uni` layer and
-wins over both of uni-ui's blocks. To give the dark scheme its own colors, repeat uni-ui.css's
-selectors: one for the OS preference, one for `data-theme="dark"`:
+A plain `:root` rule applies in both schemes, because your CSS is outside the `uni` layer and
+overrides both of uni-ui's blocks. To give the dark scheme its own colors, repeat the two
+selectors of `uni-ui.css`, one for the OS preference and one for `data-theme="dark"`:
 
 ```css
 @media (prefers-color-scheme: dark) {
@@ -69,9 +69,9 @@ selectors: one for the OS preference, one for `data-theme="dark"`:
 
 ## Themed regions
 
-Custom properties inherit, so variables set on an element theme only the components inside it: a
-dark sidebar in a light app, or a highlighted panel. Each card below sets its own surface, text,
-and accent variables:
+Custom properties inherit, so variables set on an element theme only the components inside it,
+such as a dark sidebar in a light app. Each card below sets its own surface, text, and accent
+variables:
 
 ```css
 .sidebar {
@@ -86,13 +86,13 @@ and accent variables:
 
 <UiGallery story="theming/palettes" embed height="420px" />
 
-A variable defined with `var()`, such as the `color-mix` halo above, is resolved where it is
-declared. When a region changes `--uni-accent`, declare `--uni-accent-soft` and `--uni-focus` on
+The browser resolves a variable defined with `var()`, such as the `color-mix` halo above, where
+it is declared. When a region changes `--uni-accent`, declare `--uni-accent-soft` and `--uni-focus` on
 the region too.
 
 ## Code colors
 
-`CodeEditor` and `SyntaxHighlighter` output color each token with a `--uni-code-*` variable. To
+`CodeEditor` and `SyntaxHighlighter` color each token with a `--uni-code-*` variable. To
 switch all of them at once, set `data-code-theme` on `<html>`, or on any element around your
 editors:
 
@@ -104,7 +104,7 @@ editors:
 |-------|---------|
 | (none) | Uni's default colors |
 | `vivid` | Saturated colors, close to common desktop-editor defaults |
-| `solarized` | Solarized-inspired: Ethan Schoonover's accent hues, deepened in light for contrast |
+| `solarized` | Based on Ethan Schoonover's Solarized accent hues, darker in light mode for contrast |
 | `quiet` | Low-chroma colors that keep comments, strings, and keywords apart |
 
 Each preset has light and dark values and follows `data-theme` like the rest of uni-ui. Presets set
@@ -150,7 +150,7 @@ Radii and font sizes are variables too:
 ## Variables
 
 The gallery's [Colors](/gallery/index.html#/colors){target="_self"} page shows each color variable
-below as a swatch, in light and dark side by side, with its value; click one to copy its `var()`.
+below as a swatch, in light and dark, with its value. Click a swatch to copy its `var()`.
 
 | Variable | Used for |
 |----------|----------|
@@ -163,16 +163,16 @@ below as a swatch, in light and dark side by side, with its value; click one to 
 | `--uni-success`, `--uni-success-soft` | Success toasts |
 | `--uni-overlay-shadow`, `--uni-backdrop` | Overlay shadows and the dialog backdrop |
 | `--uni-tooltip-bg`, `--uni-tooltip-fg` | Tooltip colors |
-| `--uni-code-keyword`, `--uni-code-string`, and the other `--uni-code-*` colors | Code token colors, the cursor line, and matching brackets; see [Code colors](#code-colors) |
+| `--uni-code-keyword`, `--uni-code-string`, and the other `--uni-code-*` colors | Code token colors, the cursor line, and matching brackets. See [Code colors](#code-colors) |
 | `--uni-z-popover`, `--uni-z-dialog`, `--uni-z-toast` | Stacking order of popovers and menus, dialogs, and toasts and tooltips |
 | `--uni-radius-sm`, `--uni-radius`, `--uni-radius-lg` | Corner radii |
 | `--uni-font-sans`, `--uni-font-mono`, `--uni-font-size`, `--uni-font-size-sm` | Fonts |
 
 ## Style one part
 
-Every rule in `uni-ui.css` sits in the `uni` cascade layer, so your own CSS overrides it without
-`!important` (see [Loading uni-ui.css](./#loading-uni-ui-css)). To style one part of a component,
-select its [`data-slot`](./changes#parts), and its state through ARIA or `data-state` attributes:
+Every rule in `uni-ui.css` is in the `uni` cascade layer, so your own CSS overrides it without
+`!important`. See [Loading uni-ui.css](./#loading-uni-ui-css). To style one part of a component,
+select its [`data-slot`](./changes#parts). Select its state through ARIA or `data-state` attributes:
 
 ```css
 [data-slot='button'] {

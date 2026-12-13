@@ -1,11 +1,11 @@
 # SettingStore
 
 `SettingStore` keeps user settings, such as a theme, recent files, or window size, across restarts.
-It is an `RxVar`: read it with `get`, change it with `set` or `update`, and subscribe to it like
-any other Rx value. Every change is saved as JSON through [Weaver](./weaver).
+It is an `RxVar`. Read it with `get`, change it with `set` or `update`, and subscribe to it like
+any other Rx value. Each change is saved as JSON with [Weaver](./weaver).
 
-If you have used zustand's `persist` middleware in a JavaScript app, `SettingStore` covers the
-same ground: a reactive store, a storage backend, a version number, and migrations.
+If you have used the `persist` middleware of zustand in a JavaScript app, `SettingStore` has the
+same parts: a reactive store, a storage backend, a version number, and migrations.
 
 ```scala
 import wvlet.uni.util.settings.SettingStore
@@ -22,10 +22,11 @@ settings.update(_.copy(theme = "dark")) // saved to ~/.config/my-app/settings.js
 val cancelable = settings.map(_.fontSize).subscribe { size => println(s"font size: ${size}") }
 ```
 
-Start from `SettingStore.of[A]`, chain `withXXX(...)` options, and finish with `load(fileName)`. `load()` reads `settings.json`; pass another name to keep a
-second file. The
-store starts from the case-class default values. Use `withDefault(...)` for another starting value,
-or for a type with a field that has no default value:
+Start from `SettingStore.of[A]`, chain `withXXX(...)` options, and finish with `load(fileName)`.
+`load()` reads `settings.json`. Pass another name to keep a second file.
+
+The store starts from the default values of the case class. To start from another value, or for a
+type with a field that has no default value, use `withDefault(...)`:
 
 ```scala
 case class Credentials(user: String, token: String) derives Weaver
@@ -44,7 +45,7 @@ val credentials = SettingStore
 | JVM, Scala Native, Node.js | `~/.config/<app>/<fileName>`, or `$XDG_CONFIG_HOME/<app>/<fileName>` when that variable is set |
 | Browser (Scala.js) | `localStorage`, under the item key `<app>/<fileName>` |
 
-Use `withLocation` to pick another directory:
+To use another directory, call `withLocation`:
 
 ```scala
 import wvlet.uni.io.IOPath
@@ -72,8 +73,7 @@ val custom = SettingStore
   .load()
 ```
 
-Each write goes to a temporary file first and then replaces the target file, so a crash during a
-write never leaves a half-written settings file.
+A crash during a write never leaves a partly written settings file.
 
 ## Schema changes
 
@@ -83,11 +83,11 @@ The stored file records a schema version:
 {"version": 2, "state": {"theme": "dark", "fontSize": 14}}
 ```
 
-- **Adding a field**: give it a default value in the case class. Older files load, and the new
+- To add a field, give it a default value in the case class. Older files load, and the new
   field takes its default.
-- **Removing a field**: unknown fields in the stored file are ignored.
-- **Renaming or reshaping a field**: raise the version and convert the old JSON in `withMigrate`.
-  The migrated value is written back, so each migration runs once.
+- To remove a field, delete it. The store ignores unknown fields in the stored file.
+- To rename or reshape a field, raise the version and convert the old JSON in `withMigrate`.
+  The store writes the migrated value back, so each migration runs once.
 
 ```scala
 import wvlet.uni.json.JSON.{JSONObject, JSONValue}
@@ -112,12 +112,12 @@ val migrating = SettingStore
   .load()
 ```
 
-If the stored data cannot be read, `SettingStore` logs a warning, keeps the data for inspection
-(the file is renamed to `<fileName>.corrupt-<timestamp>`), and starts from the default value.
+If `SettingStore` cannot read the stored data, it logs a warning and starts from the default value.
+It renames the unreadable file to `<fileName>.corrupt-<timestamp>`, so you can inspect it.
 
 ## Changes from other processes
 
-By default, a store reads its value once, when it is created. With `withWatchChanges(true)` it
+By default, a store reads its value once, when you create it. With `withWatchChanges(true)`, it
 also reloads when another process changes the file, or when another browser tab changes
 `localStorage`:
 
@@ -132,7 +132,7 @@ val shared = SettingStore
 
 ## Tests
 
-Use `InMemoryStoreBackend` so tests do not touch the real settings directory:
+To keep tests away from the real settings directory, use `InMemoryStoreBackend`:
 
 ```scala
 import wvlet.uni.util.settings.InMemoryStoreBackend
@@ -144,5 +144,5 @@ val inMemory = SettingStore
   .load()
 ```
 
-`withBackend` also accepts your own `StoreBackend`, for example one that stores settings in a
+`withBackend` also accepts your own `StoreBackend`, such as one that stores settings in a
 database.

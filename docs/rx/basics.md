@@ -1,10 +1,11 @@
-# Rx Basics
+# Rx basics
 
-Learn the fundamentals of reactive streams in Uni.
+An `Rx` stream emits values over time. A variable holds state and emits each change to its
+subscribers.
 
-## Creating Streams
+## Create a stream
 
-### Single Value
+### Single value
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -19,20 +20,20 @@ val deferred = Rx.single {
 }
 ```
 
-### From Sequence
+### From a sequence
 
 ```scala
 val numbers = Rx.fromSeq(1 to 10)
 val items = Rx.sequence("a", "b", "c")
 ```
 
-### Empty Stream
+### Empty stream
 
 ```scala
 val empty = Rx.empty[Int]
 ```
 
-### From Try
+### From a Try
 
 ```scala
 import scala.util.{Success, Failure}
@@ -41,7 +42,7 @@ val fromSuccess = Rx.fromTry(Success(42))
 val fromFailure = Rx.fromTry(Failure(Exception("error")))
 ```
 
-### From Future
+### From a Future
 
 ```scala
 import scala.concurrent.Future
@@ -53,23 +54,23 @@ val fromFuture = Rx.future(Future {
 })
 ```
 
-## Reactive Variables
+## Variables
 
-### Creating Variables
+### Create a variable
 
 ```scala
 val counter = Rx.variable(0)
 val name = Rx.variable("Alice")
 ```
 
-### Updating Variables
+### Update a variable
 
 ```scala
 counter := 5        // Set to 5
 counter.update(_ + 1) // Increment
 ```
 
-### Subscribing to Changes
+### Subscribe to changes
 
 ```scala
 counter.subscribe { value =>
@@ -80,10 +81,10 @@ counter := 1  // Prints: Counter is now: 1
 counter := 2  // Prints: Counter is now: 2
 ```
 
-## Derived State
+## Derived state
 
-`Rx.computed` derives a value from variables and other computed values. Its inputs are listed, and
-its function runs once per change however many subscribers there are:
+`Rx.computed` derives a value from variables and other computed values. You list its inputs. Its
+function runs once per change, however many subscribers there are:
 
 ```scala
 val price    = Rx.variable(10)
@@ -94,16 +95,18 @@ total.get // 10
 total.subscribe(t => info(s"Total: ${t}"))
 ```
 
-A subscriber receives a value when it differs from the last one, and never a mix of old and new
-inputs. A computed holds no subscription of its own, so there is nothing to dispose of. Its function
-only computes: writing state, or reading state that isn't listed, throws `RxStateException` to the
-caller of `get` or to the code that wrote the input.
+A subscriber receives a value when it differs from the last one. It never sees a mix of old and new
+inputs. A computed value holds no subscription of its own, so you have nothing to dispose of.
+
+The function must only compute. If it writes state, or reads state that isn't listed, it throws
+`RxStateException` to the caller of `get` or to the code that wrote the input.
 
 Equality (`==`) decides whether a value changed, so keep state immutable.
 
 ### State that changes together
 
-Keep it in one variable. An update is one value, so subscribers see the fields change together:
+Keep such state in one variable. An update is one value, so subscribers see the fields change
+together:
 
 ```scala
 case class Order(price: Int = 10, quantity: Int = 1)
@@ -114,15 +117,15 @@ val total = Rx.computed(order)(o => o.price * o.quantity)
 order.update(_.copy(price = 20, quantity = 3)) // total emits 60 once
 ```
 
-Inputs are read together, so `Rx.computed` also combines values derived from the same variable.
-Subscribers are called in the order they subscribed, so an outer DOM section updates before the
+`Rx.computed` reads its inputs together, so it can also combine values derived from the same
+variable. Subscribers run in the order they subscribed, so an outer DOM section updates before the
 sections inside it.
 
-Use `computed` for state, which always has a current value, and `join` to combine event streams.
+Use `computed` for state, which always has a current value. Use `join` to combine event streams.
 
-## Subscribing to Streams
+## Subscribe to a stream
 
-### Basic Subscription
+### Subscribe
 
 ```scala
 val cancelable = Rx.fromSeq(1 to 5).subscribe { value =>
@@ -130,7 +133,7 @@ val cancelable = Rx.fromSeq(1 to 5).subscribe { value =>
 }
 ```
 
-### Canceling Subscriptions
+### Cancel a subscription
 
 ```scala
 val cancelable = stream.subscribe(println)
@@ -139,7 +142,7 @@ val cancelable = stream.subscribe(println)
 cancelable.cancel
 ```
 
-### Running to Completion
+### Run to completion
 
 ```scala
 // Run and handle each value
@@ -148,21 +151,21 @@ stream.run { value =>
 }
 ```
 
-### Awaiting Result (JVM only)
+### Await the result (JVM only)
 
 ```scala
 val result = Rx.single(computeValue()).await
 ```
 
-## Stream Events
+## Stream events
 
-A stream emits values as `OnNext`, reports errors it continues past as `OnError`, and ends at most
-once, with `OnCompletion` or `OnFailure`. See [Stream Events](./events) for the rules, event traces
-of common streams, and what each way of running a stream delivers.
+A stream emits values as `OnNext` and reports errors that it continues past as `OnError`. It ends
+at most once, with `OnCompletion` or `OnFailure`. [Stream events](./events) has the rules, event
+traces of common streams, and what each way of running a stream delivers.
 
-## Timers and Intervals
+## Timers and intervals
 
-### One-time Delay
+### One-time delay
 
 ```scala
 import java.util.concurrent.TimeUnit
@@ -172,7 +175,7 @@ val delayed = Rx.timer(1, TimeUnit.SECONDS)
 delayed.subscribe(_ => println("Timer fired!"))
 ```
 
-### Periodic Interval
+### Periodic interval
 
 ```scala
 // Emit every 500ms: each tick is the milliseconds since the previous one
@@ -181,21 +184,21 @@ val ticker = Rx.interval(500, TimeUnit.MILLISECONDS)
   .subscribe(ms => println(s"Tick after ${ms} ms"))
 ```
 
-Each new value pushed into a variable that feeds `flatMap` cancels the inner
-stream still running, so only the newest request answers:
+When a variable feeds `flatMap`, each new value cancels the inner stream that is still running.
+Only the newest request answers:
 
 <UiGallery story="rx-async/switch" embed height="460px" />
 
-## Option Streams
+## Option streams
 
-### Creating RxOption
+### Create an RxOption
 
 ```scala
 val maybeValue = Rx.option(Some(42))
 val noValue = Rx.none
 ```
 
-### Converting to RxOption
+### Convert to an RxOption
 
 ```scala
 val optionStream = Rx.variable[Option[Int]](None).toOption
@@ -203,7 +206,7 @@ val optionStream = Rx.variable[Option[Int]](None).toOption
 
 ## Queues
 
-Push values manually:
+`Rx.queue` lets you push values by hand:
 
 ```scala
 val queue = Rx.queue[Int]()
@@ -214,11 +217,3 @@ queue.put(1)  // Prints: 1
 queue.put(2)  // Prints: 2
 queue.put(3)  // Prints: 3
 ```
-
-## Best Practices
-
-1. **Cancel subscriptions** when no longer needed
-2. **Use variables** for mutable state
-3. **Prefer lazy evaluation** with `Rx.single`
-4. **Handle errors** with `recover`
-5. **Limit infinite streams** with `take`

@@ -1,23 +1,18 @@
 ---
-description: Async tests in UniTest — return an Rx or a Future from a test body on the JVM, Scala.js, and Scala Native, and check for leaked Rx subscriptions.
+description: "Async tests in UniTest: return an Rx or a Future from a test body on the JVM, Scala.js, and Scala Native, and check for leaked Rx subscriptions."
 ---
 
 # Async Tests
 
-Some code finishes later than the call that starts it: an HTTP request, a database
-query, or work on another thread. A test body can reach its end before the result
-arrives, and an assertion that runs after that is too late to fail the test.
-
-Uni represents such work as an `Rx`. To test it, return the `Rx` from the test body.
-UniTest runs it and reports its result on the JVM, Scala.js, and Scala Native, so a
-test needs no blocking `await` and runs unchanged in a browser. Tests of code that uses
-Scala's `Future` [work the same way](#future).
+To test code that finishes later, such as an HTTP request, return an `Rx` from the test
+body. UniTest runs it and reports its result on the JVM, Scala.js, and Scala Native. The
+test needs no blocking `await`, so it runs unchanged in a browser. A test can also
+[return a `Future`](#future).
 
 ## Rx
 
-An `Rx` is a description of work, and nothing runs until it is subscribed. UniTest
-subscribes to the returned `Rx`, waits for its first value, and then cancels the
-subscription:
+An `Rx` runs only when something subscribes to it. UniTest subscribes to the returned
+`Rx`, waits for its first value, and then cancels the subscription:
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -46,12 +41,11 @@ class RxTest extends UniTest:
   }
 ```
 
-- **Return it:** an `Rx` that is not the last expression of the body never runs, so its
-  assertions are not checked.
-- **Failures:** the test fails if the `Rx` ends with an exception. Use `recover` when you
-  expect one.
-- **No value:** an `Rx` that completes without a value fails the test, because the
-  assertions in its `map` or `flatMap` never ran. To test that a stream is empty, return
+- An `Rx` that is not the last expression of the body never runs, so its assertions are
+  not checked.
+- The test fails if the `Rx` ends with an exception. Use `recover` when you expect one.
+- An `Rx` that completes without a value fails the test, because the assertions in its
+  `map` or `flatMap` never ran. To test that a stream is empty, return
   `rx.lastOption.toRx` with an assertion on the `Option`.
 
 ### Checking every value of a stream
@@ -75,8 +69,8 @@ class RxStreamTest extends UniTest:
 
 ## Future
 
-Use this for code that returns a Scala `Future`. The test passes when the
-returned `Future` succeeds, and fails when the `Future` or an assertion inside it fails:
+For code that returns a Scala `Future`, return the `Future`. The test passes when it
+succeeds, and fails when the `Future` or an assertion inside it fails:
 
 ```scala
 import scala.concurrent.Future
@@ -114,18 +108,17 @@ class FutureFailureTest extends UniTest:
   }
 ```
 
-Only the value the body returns is awaited. A `Future` that is not the last
-expression of the body is not, so combine several with `flatMap` or
-`Future.sequence`.
+UniTest waits only for the value that the body returns. Combine several `Future`s with
+`flatMap` or `Future.sequence`.
 
-Tests of one suite run one at a time, so the next test starts after the returned
-`Future` or `Rx` ends. Objects passed as [test arguments](./fixtures#design-integration)
-stay open until then.
+Tests of one suite run one at a time. The next test starts after the returned `Future` or
+`Rx` ends, and [test arguments](./fixtures#design-integration) stay open until then.
 
-## Rx Subscription Leaks
+## Rx subscription leaks
 
-`assertNoRxLeaks` fails when its block leaves an Rx subscription active, one
-that was neither cancelled nor ended with `OnCompletion` / `OnFailure`:
+`assertNoRxLeaks` fails when its block leaves an Rx subscription active. An active
+subscription is one that was not cancelled and did not end with `OnCompletion` or
+`OnFailure`:
 
 ```scala test
 test("cancels its binding") {
@@ -137,5 +130,5 @@ test("cancels its binding") {
 }
 ```
 
-It tracks the subscriptions the block starts on the test thread. See
+It tracks the subscriptions that the block starts on the test thread. See
 [Finding Leaked Subscriptions](../rx/operators#finding-leaked-subscriptions).

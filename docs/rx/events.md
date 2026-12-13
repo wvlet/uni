@@ -2,13 +2,12 @@
 description: What an Uni Rx stream emits and in what order. OnNext carries values, OnError reports an error the stream continues past, and a stream ends at most once, with OnCompletion or OnFailure.
 ---
 
-# Stream Events
+# Stream events
 
 An Rx stream talks to its subscriber with four events. `OnNext` carries a value, and `OnError`
 reports an error that the stream continues past. The stream ends at most once: with
 `OnCompletion` when it completed, or with `OnFailure` when it failed. Read this page when you
-write a handler that sees events, rather than just values, or when you need to know whether and
-how a stream ends.
+write a handler that sees events instead of values, or when you need to know how a stream ends.
 
 ```scala
 import wvlet.uni.rx.*
@@ -25,7 +24,7 @@ RxRunner.runContinuously(Rx.fromSeq(Seq(1, 2, 3))) {
 // completed
 ```
 
-## The Four Events
+## The four events
 
 | Event | Meaning | What comes after it |
 |-------|---------|---------------------|
@@ -37,7 +36,7 @@ RxRunner.runContinuously(Rx.fromSeq(Seq(1, 2, 3))) {
 `OnCompletion` and `OnFailure` share the parent type `OnEnd`. Match `case end: OnEnd` when you
 only need to know that the stream ended.
 
-## The Rules
+## The rules
 
 1. **Values and errors arrive in any order, then at most one end.** A stream's events always
    follow the shape `(OnNext | OnError)* (OnCompletion | OnFailure)?`.
@@ -47,7 +46,7 @@ only need to know that the stream ended.
 4. **An end carries no value.** Values arrive only as `OnNext`. For the last value, use
    `lastOption`, which emits `Some(last)`, or `None` for an empty stream, before it completes.
 
-## Two Kinds of Errors
+## Two kinds of errors
 
 An error that happens inside the stream doesn't end it. A throwing `map` reports an `OnError`, and
 the next value still arrives:
@@ -77,13 +76,13 @@ val fallback = failed.recover { case _: IllegalStateException => -1 }
 // OnNext(-1), OnCompletion
 ```
 
-In the gallery, each lane draws the events of one stream: the throwing `map` goes on past its
-error, while `Rx.exception` and a failed `Rx.future` end, and `recover` replaces each error with a
-value. A failed `RxVar` ends the same way; see [recoverWith](./operators#recoverwith).
+In the gallery, each lane draws the events of one stream. The throwing `map` goes on past its
+error, and `Rx.exception` and a failed `Rx.future` end. `recover` replaces each error with a
+value. A failed `RxVar` ends the same way. See [recoverWith](./operators#recoverwith).
 
 <UiGallery story="rx-events/kinds" embed height="500px" />
 
-## Event Traces
+## Event traces
 
 What a handler of `RxRunner.runContinuously` receives, where `boom` is a `map` that throws on `2`:
 
@@ -120,8 +119,8 @@ Each lane in the gallery runs one of these streams. Press **Replay** to run them
 ## Variables
 
 An `Rx.variable` sends its current value to each new subscriber. After that, it sends each new
-value; setting the same value again sends nothing (use `forceSet` to send it anyway). It has no
-end until you call `stop()` or `setException(e)`:
+value. Setting the same value again sends nothing. Use `forceSet` to send it anyway. The variable
+has no end until you call `stop()` or `setException(e)`:
 
 ```scala
 val counter = Rx.variable(0)
@@ -137,13 +136,13 @@ gallery. **Subscribe again** starts a new subscription, which gets the current v
 
 <UiGallery story="rx-events/variable" embed height="380px" />
 
-## Ways to Run a Stream
+## Ways to run a stream
 
 Each entry point decides what your code sees:
 
 | Entry point | Your code receives | At an `OnError` | At the end |
 |-------------|--------------------|-----------------|------------|
-| `rx.subscribe(f)` | Values | Logged as a warning, and the stream goes on | Stops; an `OnFailure` is logged as a warning |
+| `rx.subscribe(f)` | Values | Logged as a warning, and the stream goes on | Stops. An `OnFailure` is logged as a warning |
 | `RxRunner.runContinuously(rx)(f)` | Every `RxEvent` | Delivered, and the stream goes on | Delivered, then stops |
 | `RxRunner.run(rx)(f)` | `OnNext`, `OnCompletion`, `OnFailure` | Delivered as `OnFailure(e)`, and the run stops | Delivered, then stops |
 | `RxRunner.runOnce(rx)(f)` | The first event only | Delivered as `OnFailure(e)` if it comes first | Delivered if it comes first |
@@ -176,14 +175,14 @@ the caller of `:=`. Handle errors in the chain with `recover` or `tapOnFailure`,
 `OnError` or an `OnFailure` as a warning and shows nothing. After an `OnError`, it renders the next
 value.
 
-## How Operators End
+## How operators end
 
 | Operator | Completes when |
 |----------|----------------|
 | `map`, `filter`, `tap` | Its upstream ends |
 | `take(n)` | It has emitted `n` values (it cancels its upstream), or its upstream ends first |
-| `concat(other)` | `other` ends; an `OnFailure` of the first stream ends it at once |
-| `flatMap(f)` | Both its input and the current inner stream have ended; a new input value cancels the inner stream still running |
+| `concat(other)` | `other` ends. An `OnFailure` of the first stream ends it at once |
+| `flatMap(f)` | Both its input and the current inner stream have ended. A new input value cancels the inner stream still running |
 | `zip(...)` | One of its sources has ended and has no buffered value left to pair |
 | `join(...)` | Every source has ended |
 | `recover(f)` | Its upstream completes, or after the replacement value for an `OnFailure` |
@@ -191,7 +190,7 @@ value.
 An `OnFailure` of an inner stream of `flatMap`, or of any source of `merge`, ends the operator
 with the same failure.
 
-## Compared With Other Rx Libraries
+## Compared with other Rx libraries
 
 Uni's events follow [R3](https://github.com/Cysharp/R3) for .NET, which also separates errors a
 stream continues past from the end of a stream:

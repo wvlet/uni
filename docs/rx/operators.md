@@ -1,6 +1,7 @@
-# Stream Operators
+# Stream operators
 
-Uni provides a rich set of operators for transforming and combining reactive streams.
+Operators transform, combine, time, and cache `Rx` streams. For what each operator emits and when
+it ends, see [Stream events](./events).
 
 ## Transformation
 
@@ -39,7 +40,7 @@ val handled = stream.transform {
 }
 ```
 
-## Combining Streams
+## Combine streams
 
 ### zip
 
@@ -83,7 +84,7 @@ first.concat(second).subscribe(println)
 // 1, 2, 3, 4, 5, 6
 ```
 
-## Error Handling
+## Handle errors
 
 ### recover
 
@@ -105,12 +106,8 @@ val withFallback = primary.recoverWith {
 }
 ```
 
-`recover` and `recoverWith` handle both an `OnError` (the stream goes on) and a
-failed end (`recover` emits its value, then completes; `recoverWith` continues
-as the recovery stream). After an `OnError`, `recoverWith` completes once both the
-stream and its current fallback have ended, so an asynchronous fallback delivers its
-value or failure. The stream's next value replaces a running fallback. Inside `flatMap`, a failed inner stream ends the
-`flatMap`; put `recover` on the inner stream to keep going.
+Inside `flatMap`, a failed inner stream ends the `flatMap`. To keep going, put `recover` on the
+inner stream.
 
 <UiGallery story="rx-errors/terminal" embed height="500px" />
 
@@ -124,7 +121,7 @@ val mapped = stream.transformFailure {
 }
 ```
 
-## Flow Control
+## Flow control
 
 ### take
 
@@ -147,7 +144,7 @@ val throttled = clicks.throttleFirst(500, TimeUnit.MILLISECONDS)
 
 ### throttleLast / sample
 
-Emit the last value in each time window. A window without a new value emits nothing; a new value is
+Emit the last value in each time window. A window without a new value emits nothing. A new value is
 emitted even when it equals the previous one:
 
 ```scala
@@ -164,8 +161,7 @@ value restarts the wait, so a burst yields one value after it ends:
 val results = query.debounce(300, TimeUnit.MILLISECONDS).flatMap(q => search(q))
 ```
 
-Use `throttleLast` to also emit during a long burst. When the source ends, a
-value still waiting is emitted first; cancelling drops it.
+Use `throttleLast` to also emit during a long burst.
 
 Click the button to see all three on a timeline:
 
@@ -202,7 +198,6 @@ frame is a `requestAnimationFrame` callback, so a burst of updates renders once:
 val position = pointer.sampleFrame
 ```
 
-When the source ends, a value still waiting for its frame is emitted first.
 `Rx.everyFrame` emits the frame number (0, 1, 2, ...) on every frame, and
 `Rx.nextFrame` emits `()` once on the next frame. Outside a browser a frame is a
 16 ms timer.
@@ -211,7 +206,7 @@ Send a burst of updates to compare it with `throttleLast`:
 
 <UiGallery story="rx-time/frame" embed height="420px" />
 
-## Testing Time
+## Test time operators
 
 The time operators (`Rx.interval`, `Rx.timer`, `throttleFirst`, `throttleLast`,
 `sample`, `debounce`, `timeout`) read the clock from a `given RxTimeProvider`, and the frame
@@ -237,10 +232,9 @@ counter := 2
 frames.advanceFrame() // out: Seq(2)
 ```
 
-The provider is captured when the operator is built. `RxFrameProvider.fromTime(16)`
-makes frames from a time provider, manual or not.
+The provider is captured when the operator is built.
 
-## Finding Leaked Subscriptions
+## Finding leaked subscriptions
 
 `RxTracker` records the subscriptions that are still active: neither cancelled
 nor ended by `OnCompletion` / `OnFailure`. A `subscribe` keeps running until it is
@@ -258,8 +252,7 @@ tracker.activeCount         // 0
 
 `trace` tracks what its block starts on the current thread. To watch the whole
 process, for example from a debug panel, use `RxTracker.startGlobal()` and
-`RxTracker.stopGlobal()`. Pass `captureStackTrace = false` to skip the stack
-traces that locate each subscription's `origin`. In a `UniTest`,
+`RxTracker.stopGlobal()`. In a `UniTest`,
 `assertNoRxLeaks { ... }` fails when its block leaves a subscription active.
 
 <UiGallery story="rx-lifecycle/tracker" embed height="440px" />
@@ -285,7 +278,7 @@ TTL cache:
 val ttlCache = stream.cache.expireAfterWrite(5, TimeUnit.MINUTES)
 ```
 
-## Side Effects
+## Side effects
 
 ### tap
 
@@ -293,17 +286,6 @@ Observe without modifying:
 
 ```scala
 val logged = stream.tap(v => logger.debug(s"Value: ${v}"))
-```
-
-### tapOn
-
-Observe with Try:
-
-```scala
-val logged = stream.tapOn {
-  case Success(v) => logger.info(s"Success: ${v}")
-  case Failure(e) => logger.error("Failed", e)
-}
 ```
 
 ### tapOnFailure
@@ -328,7 +310,7 @@ val c     = ticks.run()
 c.cancel // logs "The subscriber left"
 ```
 
-## Starting Values
+## Starting values
 
 ### startWith
 
@@ -338,20 +320,12 @@ Prepend a value:
 val withDefault = stream.startWith(0)
 ```
 
-### startWith (Seq)
-
-Prepend multiple values:
-
-```scala
-val withDefaults = stream.startWith(Seq(-2, -1, 0))
-```
-
 ## Aggregation
 
 ### scan
 
-Emit a running value: `f(acc, a)` for each upstream value, starting from `init`. `init` itself
-isn't emitted; add `startWith(init)` when you need it. Each subscription keeps its own
+Emit a running value, `f(acc, a)`, for each upstream value, starting from `init`. `init` itself
+isn't emitted. Add `startWith(init)` when you need it. Each subscription keeps its own
 accumulator:
 
 ```scala
@@ -385,13 +359,9 @@ val messages = Rx.variable(Seq(Message("1", "hi")))
 val rows: Rx[Seq[(String, Rx[Message])]] = messages.split(_.id)
 ```
 
-- The list emits only when its keys change (added, removed, or reordered). A changed item under
-  a kept key goes to that key's `Rx`, which emits only when the value differs (`!=`).
-- A key keeps the same `Rx` instance while it stays in the list, so consumers can tell a row
-  apart from a new one.
-- A key's `Rx` completes when the key leaves the list, when the upstream completes, or when the
-  subscription is cancelled. A key that comes back gets a new `Rx`.
-- A repeated key keeps only its first item. Each subscription keeps its own key table.
+The list emits only when keys are added, removed, or reordered. A changed item under a kept key
+goes to that key's `Rx`. That `Rx` stays the same instance while the key stays in the list. A
+repeated key keeps only its first item.
 
 In uni-dom, `each(messages.split(_.id))(_._1)((id, current) => li(current.map(_.text)))`
 renders each row once and updates it in place.
@@ -413,26 +383,3 @@ Collect all values:
 ```scala
 val all: Seq[Int] = Rx.fromSeq(1 to 10).toSeq
 ```
-
-## Operator Chaining
-
-Combine operators fluently:
-
-```scala
-val result = Rx.interval(100, TimeUnit.MILLISECONDS)
-  .take(100)
-  .filter(_ % 2 == 0)
-  .map(_ * 10)
-  .throttleLast(500, TimeUnit.MILLISECONDS)
-  .tap(v => logger.debug(s"Processing: ${v}"))
-  .recover { case _ => -1 }
-  .cache
-```
-
-## Best Practices
-
-1. **Order matters** - filter before map when possible
-2. **Use throttle** for UI events
-3. **Cache expensive** computations
-4. **Handle errors** at appropriate levels
-5. **Clean up** subscriptions to avoid leaks, and check with `RxTracker`

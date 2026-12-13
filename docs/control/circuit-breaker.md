@@ -1,14 +1,15 @@
-# Circuit Breaker
+# Circuit breaker
 
-Prevent cascade failures by stopping requests to failing services.
+`CircuitBreaker` stops calls to a service that keeps failing, so one failing service doesn't slow
+down or break its callers.
 
-## How It Works
+## States
 
-The circuit breaker has three states:
+A circuit breaker is in one of three states:
 
-1. **Closed** - Requests flow normally
-2. **Open** - Requests are rejected immediately
-3. **Half-Open** - Limited requests allowed to test recovery
+- **Closed.** Calls run as usual.
+- **Open.** Calls fail at once with `CircuitBreakerOpenException`.
+- **Half-open.** A few calls run to test whether the service has recovered.
 
 ```
      ┌─────────┐
@@ -31,9 +32,9 @@ The circuit breaker has three states:
        Closed  Open
 ```
 
-## Factory Methods
+## Create a circuit breaker
 
-### Default Circuit Breaker
+### Default
 
 ```scala
 import wvlet.uni.control.CircuitBreaker
@@ -45,9 +46,11 @@ val result = cb.run {
 }
 ```
 
-### Failure Threshold
+`run` records an exception from the block as a failure and rethrows it.
 
-Open circuit when failures exceed threshold within a window:
+### Failure threshold
+
+To open the circuit when too many recent calls fail, use `withFailureThreshold`:
 
 ```scala
 // Open when 2 out of 5 recent calls fail
@@ -58,9 +61,9 @@ val result = cb.run {
 }
 ```
 
-### Consecutive Failures
+### Consecutive failures
 
-Open circuit after consecutive failures:
+To open the circuit after a number of failures in a row, use `withConsecutiveFailures`:
 
 ```scala
 // Open after 2 consecutive failures
@@ -71,41 +74,15 @@ val result = cb.run {
 }
 ```
 
-### Always Closed (Disabled)
+### Always closed
 
-Disable circuit breaker for testing:
+To turn the circuit breaker off, for example in tests, use `alwaysClosed`:
 
 ```scala
 val cb = CircuitBreaker.alwaysClosed
-
-// Never opens, even with many failures
-for i <- 0 to 10 do
-  cb.recordFailure(new Exception())
-  cb.isConnected shouldBe true
 ```
 
-## Running Code with Circuit Breaker
-
-Use `run` to execute code through the circuit breaker:
-
-```scala
-val cb = CircuitBreaker.withFailureThreshold(1, 2)
-
-// Successful execution
-cb.run {
-  operation()
-}
-
-// If the operation throws, it's recorded as a failure
-try
-  cb.run[Any] {
-    throw new TimeoutException()
-  }
-catch
-  case e: TimeoutException => // Handle exception
-```
-
-## Handling Open Circuit
+## Handle an open circuit
 
 ```scala
 import wvlet.uni.control.{CircuitBreaker, CircuitBreakerOpenException}
@@ -122,9 +99,7 @@ catch
     fallbackResponse()
 ```
 
-## Circuit State
-
-Check and control the current state:
+## Read the state
 
 ```scala
 val cb = CircuitBreaker.default
@@ -143,33 +118,24 @@ if cb.isConnected then
   println("Circuit breaker allows connections")
 ```
 
-### Manual State Control
+### Set the state
 
 ```scala
 val cb = CircuitBreaker.default
 
-cb.state shouldBe CircuitBreaker.CLOSED
-cb.isConnected shouldBe true
-
 // Manually open the circuit
 cb.open()
-cb.state shouldBe CircuitBreaker.OPEN
-cb.isConnected shouldBe false
 
 // Set to half-open for probing
 cb.halfOpen()
-cb.state shouldBe CircuitBreaker.HALF_OPEN
-cb.isConnected shouldBe true
 
 // Close the circuit
 cb.close()
-cb.state shouldBe CircuitBreaker.CLOSED
-cb.isConnected shouldBe true
 ```
 
-## Standalone Usage
+## Record results yourself
 
-Record successes and failures manually:
+To use the circuit breaker without `run`, check the connection and record each result:
 
 ```scala
 val cb = CircuitBreaker.default
@@ -187,9 +153,9 @@ catch
     throw e
 ```
 
-## With Retry
+## Combine with retry
 
-Combine circuit breaker with retry:
+Put `cb.run` inside a [`Retry`](./retry):
 
 ```scala
 import wvlet.uni.control.{CircuitBreaker, Retry}
@@ -202,50 +168,3 @@ val result = Retry.withBackOff(maxRetry = 3).run {
   }
 }
 ```
-
-## Use Cases
-
-### External Service Protection
-
-```scala
-class PaymentService(cb: CircuitBreaker):
-  def processPayment(payment: Payment): Result =
-    cb.run {
-      paymentGateway.charge(payment)
-    }
-```
-
-### Database Protection
-
-```scala
-val dbBreaker = CircuitBreaker.withConsecutiveFailures(3)
-
-def queryDatabase(sql: String): Result =
-  dbBreaker.run {
-    database.execute(sql)
-  }
-```
-
-### API Gateway
-
-```scala
-val apiBreaker = CircuitBreaker.withFailureThreshold(2, 5)
-
-def callApi(request: Request): Response =
-  try
-    apiBreaker.run {
-      httpClient.send(request)
-    }
-  catch
-    case _: CircuitBreakerOpenException =>
-      Response.serviceUnavailable()
-```
-
-## Best Practices
-
-1. **Tune thresholds** - Based on normal failure rates
-2. **Use failure threshold** - For services with variable error rates
-3. **Use consecutive failures** - For services where any failure is significant
-4. **Monitor state changes** - Alert on frequent opens
-5. **Use fallbacks** - Provide degraded functionality
-6. **Test failure scenarios** - Verify circuit behavior
