@@ -34,6 +34,23 @@ class HttpExceptionClassifierTest extends UniTest:
     HttpExceptionClassifier.classifyHttpResponse(response) shouldBe ResultClass.Succeeded
   }
 
+  test("classify followable redirects as Succeeded, so the client can follow them") {
+    Seq(
+      HttpStatus.MovedPermanently_301,
+      HttpStatus.Found_302,
+      HttpStatus.SeeOther_303,
+      HttpStatus.TemporaryRedirect_307,
+      HttpStatus.PermanentRedirect_308
+    ).foreach { status =>
+      HttpExceptionClassifier.classifyHttpResponse(Response(status).withLocation("/next")) shouldBe
+        ResultClass.Succeeded
+    }
+    HttpExceptionClassifier.classifyHttpResponse(
+      Response(HttpStatus.MultipleChoices_300)
+    ) shouldMatch { case ResultClass.Failed(false, _, _) =>
+    }
+  }
+
   test("classify 5xx as retryable failure") {
     val response = Response.internalServerError("Error")
     val result   = HttpExceptionClassifier.classifyHttpResponse(response)

@@ -38,6 +38,22 @@ class NativeCurlClientTest extends UniTest:
       }
   }
 
+  test("curl client follows a redirect") {
+    NativeServerConfig()
+      .withHandler(req =>
+        if req.path == "/old" then
+          Response.redirect("new")
+        else
+          Response.ok(s"Hello from ${req.path}")
+      )
+      .withPort(0)
+      .start { server =>
+        val response = client(server).send(Request.get("/old"))
+        response.statusCode shouldBe 200
+        response.contentAsString shouldBe Some("Hello from /new")
+      }
+  }
+
   test("curl client sends a POST body") {
     NativeServerConfig()
       .withHandler(req => Response.ok(s"Received: ${req.content.toContentString}"))

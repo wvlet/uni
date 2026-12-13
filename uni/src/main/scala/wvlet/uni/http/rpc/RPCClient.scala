@@ -134,6 +134,9 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
     Request.post(s"/${serviceName}/${methodName}").withJsonContent(codec.encodeParams(args))
 
   private def decodeResponse(codec: MethodCodec, resp: HttpResponse): Any =
+    // The client returns an unfollowed redirect instead of throwing
+    if !resp.isSuccessful then
+      throw HttpException.fromResponse(resp)
     if codec.method.returnType.rawType == classOf[Unit] then
       ()
     else
