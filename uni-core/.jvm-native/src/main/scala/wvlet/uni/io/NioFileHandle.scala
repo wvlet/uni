@@ -89,9 +89,13 @@ private[io] object NioFileHandle:
           Array(READ, WRITE, CREATE, TRUNCATE_EXISTING)
     FileErrors.guard(path, forWrite = writable) {
       val nioPath = Paths.get(path.path)
-      // Linux and macOS open a directory for reading without an error
-      if !writable && Files.isDirectory(nioPath) then
-        throw IOOperationException(s"Is a directory: ${path.path}", FileErrorCode.IsDirectory)
+      // Linux and macOS open a directory for reading without an error, and Windows reports any
+      // open of one, CREATE_NEW included, as access denied
+      if Files.isDirectory(nioPath) then
+        if options.mode == OpenMode.CreateNew then
+          throw FileAlreadyExistsException(s"Already exists: ${path.path}")
+        else
+          throw IOOperationException(s"Is a directory: ${path.path}", FileErrorCode.IsDirectory)
       if writable then
         NioDurableFiles.createParentDirectories(nioPath)
       NioFileHandle(path, FileChannel.open(nioPath, openOptions*), writable)
