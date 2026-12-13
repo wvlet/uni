@@ -711,6 +711,7 @@ class CodeEditor(
   private def readOnly: Boolean = input.readOnly
 
   private def onKeyDown(e: dom.KeyboardEvent): Unit =
+    completion.keyDown(e)
     if Keyboard.isComposing(e) then
       return
     val docsWereOpen = hover.isOpen

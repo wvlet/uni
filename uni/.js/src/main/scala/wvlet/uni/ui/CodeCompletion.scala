@@ -67,11 +67,16 @@ private[ui] class CodeCompletion(
 
   def visible: Boolean = completionOpen && shownItems.nonEmpty
 
-  /** The keys an open list takes; true when the key was handled */
-  def key(e: dom.KeyboardEvent): Boolean =
-    // Esc or another non-text key during the pause drops the pending open
+  /**
+    * Esc, another non-text key, or an input method's key during the pause drops the pending open.
+    * Call before the editor skips composing keys.
+    */
+  def keyDown(e: dom.KeyboardEvent): Unit =
     if e.key.length != 1 || e.ctrlKey || e.metaKey || e.altKey then
       dom.window.clearTimeout(suggestTimer)
+
+  /** The keys an open list takes; true when the key was handled */
+  def key(e: dom.KeyboardEvent): Boolean =
     if !visible || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey then
       false
     else
