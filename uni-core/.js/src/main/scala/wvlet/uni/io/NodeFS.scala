@@ -48,6 +48,17 @@ private[io] object NodeFSModule extends js.Object:
   def fsyncSync(fd: Int): Unit                                                = js.native
   def closeSync(fd: Int): Unit                                                = js.native
   def linkSync(existingPath: String, newPath: String): Unit                   = js.native
+  def openSync(path: String, flags: Int, mode: Int): Int                      = js.native
+  def fstatSync(fd: Int): NodeStats                                           = js.native
+  def ftruncateSync(fd: Int, len: Double): Unit                               = js.native
+  def fdatasyncSync(fd: Int): Unit                                            = js.native
+  def constants: js.Dynamic                                                   = js.native
+
+  def readSync(fd: Int, buffer: Uint8Array, offset: Int, length: Int, position: Double): Int =
+    js.native
+
+  def writeSync(fd: Int, buffer: Uint8Array, offset: Int, length: Int, position: Double): Int =
+    js.native
 
   // Promises API
   val promises: NodeFSPromises = js.native

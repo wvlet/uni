@@ -174,6 +174,58 @@ itself, so Scala.js code can share one implementation with the JVM and Native:
 | `renameSync` | `atomicReplace` |
 | `openSync(dir, 'r')` + `fsyncSync` | `syncDirectory` |
 
+### File Handles
+
+An append-only log keeps its file open and forces each group commit to disk. `IO.openFile` returns a
+`FileHandle` for that:
+
+```scala
+import wvlet.uni.control.Control
+import wvlet.uni.io.{IO, OpenMode, OpenOptions}
+
+Control.withResource(IO.openFile("data/log/segment-0001.log")) { log =>
+  val pos = log.append(record)      // returns the position the record starts at
+  log.datasync()                    // fdatasync: the record and the file size are durable
+
+  val header = log.read(0L, 16)      // positional read (pread)
+  log.truncate(validLength)          // drop a torn record at the end
+}
+```
+
+- `OpenOptions.default` opens for reading and writing and creates the file if it is missing.
+  `withMode(OpenMode.CreateNew)` fails if the file exists, `OpenMode.Truncate` empties it, and
+  `OpenOptions.readOnly` opens an existing file for reading only.
+- `append` writes at the end of the file, and `write(position, data)` writes at a given position.
+  Both take a whole array or a slice.
+- `read(position, buffer, offset, length)` reads without a shared file position, and `readFully`
+  throws `EOFException` when the file ends early.
+- `datasync()` forces the data and the size (fdatasync). `sync()` also forces the other metadata
+  (fsync). On Windows, both call `FlushFileBuffers`.
+- A handle is not thread-safe, and `append` expects the handle to be the file's only writer.
+
+| Node.js `fs` | uni `FileHandle` |
+|--------------|------------------|
+| `openSync(path, flags)` | `IO.openFile(path, options)` |
+| `writeSync(fd, buf, off, len, pos)` | `write(position, data, offset, length)` |
+| `readSync(fd, buf, off, len, pos)` | `read(position, buffer, offset, length)` |
+| `ftruncateSync` | `truncate` |
+| `fsyncSync` / `fdatasyncSync` | `sync()` / `datasync()` |
+
+### Checksums
+
+`CRC32` computes the gzip and zip checksum. It uses the CPU's CRC instructions on the JVM, zlib on
+Scala Native, and Node's `zlib.crc32` where it exists. For data that arrives in pieces, update a
+`CRC32()` as each piece is written; the value matches `CRC32.compute` on the whole:
+
+```scala
+import wvlet.uni.io.CRC32
+
+val crc = CRC32()
+crc.update(header)
+crc.update(block, 0, blockLength)
+val checksum: Int = crc.value
+```
+
 ### Errors
 
 Every operation, sync or async, reports the same failure with the same exception on the JVM, Scala
@@ -371,6 +423,7 @@ explicit type annotations.
 | File metadata | Yes | Yes | Yes | In memory | No |
 | Temporary files | Yes | Yes | Yes | In memory | No |
 | Durable and atomic writes | Yes | Yes | Yes | No | No |
+| File handles (`openFile`) | Yes | Yes | Yes | No | No |
 
 On a browser page, `IO` keeps files in the page's memory, for both sync and async operations. They are
 lost when the page reloads or closes, and other tabs don't see them. To keep files, use

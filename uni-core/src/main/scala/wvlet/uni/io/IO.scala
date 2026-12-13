@@ -275,6 +275,7 @@ object IO extends IOCompat:
     moveIfAbsent,
     atomicReplace,
     syncDirectory,
+    openFile,
     createTempFile,
     createTempDirectory,
     readStringAsync,

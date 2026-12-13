@@ -102,8 +102,44 @@ trait ZipApi:
 end ZipApi
 
 /**
+  * An incremental CRC32 with the standard (gzip and zip) polynomial, for data that arrives in
+  * pieces. Feeding the pieces in order gives the same value as [[CRC32.compute]] on the whole.
+  *
+  * {{{
+  * val crc = CRC32()
+  * crc.update(header)
+  * crc.update(body, 0, bodyLength)
+  * val checksum: Int = crc.value
+  * }}}
+  *
+  * Not thread-safe.
+  */
+final class CRC32:
+  private val state = CRC32Compat.Incremental()
+
+  /** Adds `data(offset until offset + length)` to the checksum. */
+  def update(data: Array[Byte], offset: Int, length: Int): this.type =
+    if offset < 0 || length < 0 || offset > data.length - length then
+      throw IndexOutOfBoundsException(
+        s"offset ${offset} and length ${length} are out of an array of ${data.length}"
+      )
+    state.update(data, offset, length)
+    this
+
+  /** Adds all of `data` to the checksum. */
+  def update(data: Array[Byte]): this.type = update(data, 0, data.length)
+
+  /** The CRC32 of the bytes added since creation or the last [[reset]]; 0 when none were added. */
+  def value: Int = state.value
+
+  /** Starts over, as if no bytes were added. */
+  def reset(): Unit = state.reset()
+
+end CRC32
+
+/**
   * CRC32 checksums with the standard (gzip and zip) polynomial: the platform's implementation where
-  * there is one, and [[TableCRC32]] elsewhere.
+  * there is one, and [[TableCRC32]] elsewhere. Use `CRC32()` for data that arrives in pieces.
   */
 object CRC32:
   def compute(data: Array[Byte]): Int = compute(data, 0, data.length)
@@ -144,9 +180,12 @@ private[io] object TableCRC32:
       i += 1
     t
 
-  def compute(data: Array[Byte], offset: Int, length: Int): Int =
+  def compute(data: Array[Byte], offset: Int, length: Int): Int = update(0, data, offset, length)
+
+  /** Continues the CRC32 `previous` of earlier bytes over `data(offset until offset + length)` */
+  def update(previous: Int, data: Array[Byte], offset: Int, length: Int): Int =
     val t    = Tables
-    var crc  = 0xffffffff
+    var crc  = ~previous
     var i    = offset
     val end  = offset + length
     val end8 = offset + (length & ~7)

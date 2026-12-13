@@ -433,6 +433,11 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
   override def syncDirectory(path: IOPath): Unit = NioDurableFiles.syncDirectory(path)
 
+  override def openFile(path: IOPath, options: OpenOptions): FileHandle = NioFileHandle.open(
+    path,
+    options
+  )
+
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
     val dir = directory.map(toNioPath).getOrElse(Paths.get(System.getProperty("java.io.tmpdir")))
     FileErrors.guard(fromNioPath(dir), forWrite = true, opensFile = false) {
