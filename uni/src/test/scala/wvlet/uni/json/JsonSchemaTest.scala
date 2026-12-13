@@ -54,7 +54,7 @@ class JsonSchemaTest extends UniTest:
   private val methods = Surface.methodsOf[SchemaFixture].map(m => m.name -> m).toMap
 
   private def schemaOf(methodName: String): JSONObject = JsonSchema.ofMethodArgs(
-    methods(methodName),
+    methods(methodName).args,
     Some(SchemaFixtureImpl)
   )
 

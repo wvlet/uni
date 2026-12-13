@@ -13,9 +13,9 @@
  */
 package wvlet.uni.ai.mcp
 
-import wvlet.uni.http.{HttpHeader, HttpMethod, Request, Response}
+import wvlet.uni.http.{HttpHeader, HttpMethod, Request, RequestAttributes, Response}
 import wvlet.uni.http.{ServiceException, ServiceStatus}
-import wvlet.uni.http.rpc.{RPCDispatcher, RPCRoute, RPCRouter}
+import wvlet.uni.http.rpc.{MethodCodec, RPCDispatcher, RPCRoute, RPCRouter}
 import wvlet.uni.json.{JSON, JsonSchema}
 import wvlet.uni.json.JSON.{JSONArray, JSONBoolean, JSONObject, JSONString, JSONValue}
 import wvlet.uni.log.LogSupport
@@ -122,7 +122,7 @@ case class MCPServer(
       MCPTool(
         name = route.methodName,
         description = description.value(method.findAnnotation("description")),
-        inputSchema = JsonSchema.ofMethodArgs(method, Some(instance)),
+        inputSchema = JsonSchema.ofMethodArgs(route.codec.wireParameters, Some(instance)),
         route = route
       )
     }
@@ -135,27 +135,41 @@ case class MCPServer(
     */
   def handleMessage(line: String): Rx[Option[String]] = handleMessage(line, None)
 
-  /** [[handleMessage]] for a transport, reported as `network.transport` (`pipe`, `tcp`). */
-  private[mcp] def handleMessage(line: String, transport: Option[String]): Rx[Option[String]] =
+  /**
+    * [[handleMessage]] for a transport, reported as `network.transport` (`pipe`, `tcp`).
+    *
+    * @param attributes
+    *   server-side attributes of the transport's request (e.g. the identity an authentication
+    *   filter stored), passed to tools that take [[RequestAttributes]]
+    */
+  private[mcp] def handleMessage(
+      line: String,
+      transport: Option[String],
+      attributes: RequestAttributes = RequestAttributes.empty
+  ): Rx[Option[String]] =
     try
       val request = JsonRpc.parseRequest(line)
       if telemetry.isEnabled then
-        traced(request, transport)
+        traced(request, transport, attributes)
       else
-        respond(request).map(_.map(_.json))
+        respond(request, attributes).map(_.map(_.json))
     catch
       case e: JsonRpc.JsonRpcParseException =>
         Rx.single(Some(JsonRpc.errorResponse(e.id, e.code, e.message)))
 
-  private def respond(request: JsonRpcRequest): Rx[Option[Outcome]] =
+  private def respond(request: JsonRpcRequest, attributes: RequestAttributes): Rx[Option[Outcome]] =
     request.id match
       case None =>
         // Notifications (e.g. notifications/initialized) expect no response, even on error
         Rx.single(None)
       case Some(id) =>
-        handleRequest(id, request).map(Some(_))
+        handleRequest(id, request, attributes).map(Some(_))
 
-  private def traced(request: JsonRpcRequest, transport: Option[String]): Rx[Option[String]] =
+  private def traced(
+      request: JsonRpcRequest,
+      transport: Option[String],
+      attributes: RequestAttributes
+  ): Rx[Option[String]] =
     // Names come from the request, so keep metric attributes to known methods and tools
     val method =
       if MCPServer.KnownMethods.contains(request.method) then
@@ -175,7 +189,7 @@ case class MCPServer(
     MCPTelemetry.describe(trace, method, request.id, tool, transport)
     try
       // Current while a tool runs its synchronous part, so the tool's own calls nest under it
-      val rx = Telemetry.withSpan(trace.span)(respond(request))
+      val rx = Telemetry.withSpan(trace.span)(respond(request, attributes))
       trace.endWith(
         rx.map { outcome =>
           outcome.foreach { o =>
@@ -201,7 +215,11 @@ case class MCPServer(
   private lazy val toolsByName: Map[String, MCPTool] = tools.map(t => t.name -> t).toMap
   private val emptyObject: JSONObject                = JSONObject(Seq.empty)
 
-  private def handleRequest(id: JSONValue, request: JsonRpcRequest): Rx[Outcome] =
+  private def handleRequest(
+      id: JSONValue,
+      request: JsonRpcRequest,
+      attributes: RequestAttributes
+  ): Rx[Outcome] =
     try
       request.method match
         case "initialize" =>
@@ -211,7 +229,7 @@ case class MCPServer(
         case "tools/list" =>
           Rx.single(Outcome.result(id, toolsListResult))
         case "tools/call" =>
-          handleToolCall(id, request.params)
+          handleToolCall(id, request.params, attributes)
         case other =>
           Rx.single(Outcome.error(id, JsonRpc.MethodNotFound, s"Unknown method: ${other}"))
     catch
@@ -254,7 +272,11 @@ case class MCPServer(
     )
   )
 
-  private def handleToolCall(id: JSONValue, params: Option[JSONObject]): Rx[Outcome] =
+  private def handleToolCall(
+      id: JSONValue,
+      params: Option[JSONObject],
+      attributes: RequestAttributes
+  ): Rx[Outcome] =
     val toolName = params
       .flatMap(_.get("name"))
       .collect { case JSONString(v) =>
@@ -278,9 +300,9 @@ case class MCPServer(
           .getOrElse(emptyObject)
         // Wrap the MCP arguments in the RPC envelope and reuse the shared dispatcher, exactly
         // like the Electron IPC transport does
-        val request = Request(HttpMethod.POST, tool.route.path).withJsonContent(
-          JSONObject(Seq("request" -> arguments)).toJSON
-        )
+        val request = Request(HttpMethod.POST, tool.route.path)
+          .withJsonContent(JSONObject(Seq("request" -> arguments)).toJSON)
+          .withAttributes(attributes)
         dispatcher
           .dispatch(request)
           .map(response => toolCallResponse(id, response))
@@ -405,6 +427,7 @@ object MCPServer:
       )
     method
       .args
+      .filterNot(MethodCodec.isServerProvided)
       .foreach { p =>
         if Weaver.fromSurfaceOpt(p.surface).isEmpty then
           throw IllegalArgumentException(

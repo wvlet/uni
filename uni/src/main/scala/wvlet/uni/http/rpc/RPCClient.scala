@@ -14,8 +14,6 @@
 package wvlet.uni.http.rpc
 
 import wvlet.uni.http.*
-import wvlet.uni.json.JSON
-import wvlet.uni.json.JSON.JSONObject
 import wvlet.uni.rx.Rx
 import wvlet.uni.surface.{MethodSurface, Surface}
 import wvlet.uni.weaver.Weaver
@@ -32,6 +30,9 @@ import wvlet.uni.weaver.Weaver
   *   private val rpc = RPCClient.of[UserService].newSyncClient(http)
   *   def getUser(id: Long): User = rpc.call("getUser", id)
   * }}}
+  *
+  * Calls take the method's arguments in declaration order, leaving out [[RequestAttributes]]
+  * parameters, which the server fills in. A wrong number of arguments fails the call.
   */
 class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
 
@@ -53,7 +54,7 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
     * @param methodName
     *   Name of the RPC method
     * @param args
-    *   Method arguments in order
+    *   Method arguments in order, without [[RequestAttributes]] parameters
     * @return
     *   Decoded return value
     */
@@ -130,18 +131,7 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
   )
 
   private def buildRequest(methodName: String, codec: MethodCodec, args: Seq[Any]): Request =
-    val paramFields = codec
-      .method
-      .args
-      .zip(args)
-      .map { (param, value) =>
-        val weaver = Weaver.fromSurface(param.surface)
-        // Use parseAny so scalar parameters (String, Int, Boolean, ...) serialize correctly:
-        // their JSON form is a bare value (e.g. "world", 42), which strict JSON.parse rejects.
-        param.name -> JSON.parseAny(weaver.asInstanceOf[Weaver[Any]].toJson(value))
-      }
-    val requestBody = JSONObject(Seq("request" -> JSONObject(paramFields)))
-    Request.post(s"/${serviceName}/${methodName}").withJsonContent(requestBody)
+    Request.post(s"/${serviceName}/${methodName}").withJsonContent(codec.encodeParams(args))
 
   private def decodeResponse(codec: MethodCodec, resp: HttpResponse): Any =
     if codec.method.returnType.rawType == classOf[Unit] then
@@ -208,21 +198,7 @@ object RPCClient:
   def build(serviceSurface: Surface, methods: Seq[MethodSurface]): RPCClient =
     val filteredMethods = RPCMethodFilter.rpcMethods(methods)
 
-    val codecs =
-      filteredMethods
-        .map { m =>
-          val paramWeavers     = m.args.map(p => Weaver.fromSurface(p.surface)).toIndexedSeq
-          val actualReturnType =
-            if classOf[Rx[?]].isAssignableFrom(m.returnType.rawType) &&
-              m.returnType.typeArgs.nonEmpty
-            then
-              m.returnType.typeArgs.head
-            else
-              m.returnType
-          val returnWeaver = Weaver.fromSurface(actualReturnType)
-          m.name -> MethodCodec(m, paramWeavers, returnWeaver)
-        }
-        .toMap
+    val codecs = filteredMethods.map(m => m.name -> MethodCodec(m)).toMap
 
     RPCClient(serviceSurface.fullName, codecs)
 

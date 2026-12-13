@@ -29,6 +29,9 @@ trait TestUserService:
 trait TestHealthService:
   def ping(): String
 
+trait TestIdentityService:
+  def whoAmI(attrs: wvlet.uni.http.RequestAttributes, verbose: Boolean): String
+
 trait TestStreamService:
   def findUser(id: Long): Rx[Option[User]]
   def countUsers(): Rx[Int]
@@ -55,6 +58,11 @@ class ServiceScannerTest extends UniTest:
 
     val deleteUser = service.methods.find(_.name == "deleteUser").get
     deleteUser.returnType.isUnit shouldBe true
+  }
+
+  test("leave RequestAttributes parameters out of client methods") {
+    val service = ServiceScanner.scan("wvlet.uni.http.codegen.TestIdentityService", cl)
+    service.methods.head.params.map(_.name) shouldBe Seq("verbose")
   }
 
   test("scan TestHealthService trait") {

@@ -86,7 +86,38 @@ Http
   .start()
 ```
 
-A REST controller method can take `RequestAttributes` and read the identity from it.
+A REST controller method can take `RequestAttributes` and read the identity from it. So can an RPC method, as the next section shows.
+
+### Identity in RPC methods
+
+An RPC method reads the identity from a `RequestAttributes` parameter. The server fills this parameter from the request that `AuthFilter` checked, so a caller can't set it:
+
+```scala
+import wvlet.uni.http.{RequestAttributes, ServiceStatus}
+import wvlet.uni.http.rpc.RPCRouter
+
+trait ProjectApi:
+  def listProjects(attrs: RequestAttributes): Seq[String]
+
+class ProjectApiImpl extends ProjectApi:
+  def listProjects(attrs: RequestAttributes): Seq[String] =
+    val user = attrs
+      .get(Auth.Identity)
+      .getOrElse(throw ServiceStatus.UNAUTHENTICATED_U13.newException("Login required"))
+    Seq(s"${user.id}/default")
+
+Http
+  .server
+  .withPort(8080)
+  .withFilter(auth)
+  .withRPCHandler(RPCRouter.of[ProjectApi](ProjectApiImpl()))
+  .start()
+```
+
+- Clients leave the parameter out: `rpc.call[Seq[String]]("listProjects")`. Generated clients and MCP tool schemas don't show it.
+- A field with the same name in the JSON body is ignored.
+- A request without an identity, e.g. on an optional-auth path, gets attributes without `Auth.Identity`. The method decides what that means.
+- `MCPServer.httpHandler` passes the HTTP request's attributes to its tools, so MCP tools behind `AuthFilter` read the identity the same way. Over stdio, the attributes are empty.
 
 `AuthFilter` accepts three kinds of verifier:
 

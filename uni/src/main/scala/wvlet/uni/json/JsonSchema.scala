@@ -27,7 +27,7 @@ import wvlet.uni.surface.{
   EnumSurface,
   JavaEnumSurface,
   LazySurface,
-  MethodSurface,
+  MethodParameter,
   Parameter,
   Primitive,
   Surface,
@@ -50,22 +50,21 @@ import wvlet.uni.weaver.WeaverConfig
 private[uni] object JsonSchema:
 
   /**
-    * Schema for a tool's input: one JSON object whose properties are the method's parameters.
+    * Schema for a tool's input: one JSON object whose properties are the given method parameters.
     *
+    * @param params
+    *   the parameters a caller sends, e.g. an RPC codec's `wireParameters`
     * @param methodOwner
     *   the service instance, needed to detect method-argument default values (compiled as instance
     *   methods) so defaulted parameters are not marked required
     */
-  def ofMethodArgs(method: MethodSurface, methodOwner: Option[Any] = None): JSONObject =
-    val properties = method
-      .args
-      .map { p =>
-        p.name -> withDescription(ofSurface(p.surface, Set.empty), descriptionOf(p))
-      }
+  def ofMethodArgs(params: Seq[MethodParameter], methodOwner: Option[Any] = None): JSONObject =
+    val properties = params.map { p =>
+      p.name -> withDescription(ofSurface(p.surface, Set.empty), descriptionOf(p))
+    }
     // A parameter is required when the decoder cannot fill it in: no default value and not
     // Option (mirrors MethodCodec.decodeFromMap)
-    val required = method
-      .args
+    val required = params
       .filter(p => p.resolveDefaultValue(methodOwner).isEmpty && !p.surface.isOption)
       .map(p => JSONString(p.name))
     objectSchema(properties, required)

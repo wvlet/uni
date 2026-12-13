@@ -103,6 +103,17 @@ Parameters are sent as JSON in the request body:
 
 Parameter names are matched flexibly — `userId`, `user_id`, and `user-id` all match the same parameter. Missing optional parameters (`Option[T]`) default to `None`, and parameters with default values use those defaults.
 
+### Server-provided parameters
+
+A `RequestAttributes` parameter is not part of the request body. The server fills it from the request, e.g. with the identity that [`AuthFilter`](./auth#identity-in-rpc-methods) stored:
+
+```scala
+trait ProjectApi:
+  def listProjects(attrs: RequestAttributes, limit: Int): Seq[Project]
+```
+
+Clients send only `limit`, and a body field named `attrs` is ignored. RPC methods can't take a `Request` parameter; `RPCRouter.of` refuses one.
+
 ## Serving RPC
 
 `withRPCHandler` serves a router with [`Http.server`](./server), which needs only the `uni` module on the JVM (JDK 24+), Scala.js, and Scala Native:
@@ -219,7 +230,8 @@ and server stay in sync.
 Without codegen, write the client with `RPCClient` directly. `RPCClient.of[T]`
 holds the method codecs for `T`, and `newSyncClient(http)` or
 `newAsyncClient(http)` binds them to an HTTP client. `call` takes the method name
-followed by its arguments in declaration order:
+followed by its arguments in declaration order, leaving out `RequestAttributes`
+parameters. A wrong number of arguments fails the call:
 
 ```scala
 import wvlet.uni.http.{Http, HttpSyncClient}

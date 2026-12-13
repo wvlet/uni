@@ -14,9 +14,12 @@
 package wvlet.uni.http.rpc
 
 import wvlet.uni.http.{ServiceException, ServiceStatus}
+import wvlet.uni.http.Request
+import wvlet.uni.http.RequestAttributes
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.JSONObject
 import wvlet.uni.json.JSON.JSONValue
+import wvlet.uni.rx.Rx
 import wvlet.uni.surface.CName
 import wvlet.uni.surface.MethodParameter
 import wvlet.uni.surface.MethodSurface
@@ -26,29 +29,50 @@ import wvlet.uni.weaver.Weaver
   * Codec for RPC method parameters and return values. Combines Weavers for each parameter to decode
   * JSON request bodies and encode response values.
   *
+  * A [[RequestAttributes]] parameter is server-provided: the dispatcher fills it from the request,
+  * e.g. with the identity an authentication filter stored. It has no weaver and no JSON field, so a
+  * caller can never set it. A [[Request]] parameter is refused.
+  *
   * @param method
   *   The method surface containing parameter metadata
-  * @param paramWeavers
-  *   Weavers for each parameter, derived from Weaver.fromSurface
-  * @param returnWeaver
-  *   Weaver for the return type
   */
-case class MethodCodec(
-    method: MethodSurface,
-    paramWeavers: IndexedSeq[Weaver[?]],
-    returnWeaver: Weaver[?]
-):
+final class MethodCodec(val method: MethodSurface):
+  method
+    .args
+    .find(_.surface.rawType == classOf[Request])
+    .foreach { p =>
+      throw IllegalArgumentException(
+        s"RPC method ${method.name} takes a Request parameter '${p.name}', which RPC does not " +
+          "support. Take RequestAttributes to read what a server filter stored"
+      )
+    }
+
+  /** The parameters sent as JSON, with their positions in the method's argument list. */
+  private val wireParams: IndexedSeq[(Int, MethodParameter, Weaver[?])] =
+    method
+      .args
+      .zipWithIndex
+      .collect {
+        case (p, i) if !MethodCodec.isServerProvided(p) =>
+          (i, p, Weaver.fromSurface(p.surface))
+      }
+      .toIndexedSeq
+
+  /** The parameters a client sends, in declaration order. */
+  def wireParameters: Seq[MethodParameter] = wireParams.map(_._2)
+
+  /** Weaver for the return value, the element type for an `Rx[A]` method. */
+  val returnWeaver: Weaver[?] =
+    val r = method.returnType
+    if classOf[Rx[?]].isAssignableFrom(r.rawType) && r.typeArgs.nonEmpty then
+      Weaver.fromSurface(r.typeArgs.head)
+    else
+      Weaver.fromSurface(r)
+
   // Pre-compute canonical name lookup for flexible param matching
   // Allows userId, user_id, user-id to all match the same parameter
   private val paramsByCanonicalName: Map[String, (Int, MethodParameter, Weaver[?])] =
-    method
-      .args
-      .zip(paramWeavers)
-      .zipWithIndex
-      .map { case ((p, w), i) =>
-        CName.toCanonicalName(p.name) -> (i, p, w)
-      }
-      .toMap
+    wireParams.map(e => CName.toCanonicalName(e._2.name) -> e).toMap
 
   /**
     * Decode request body to method parameters.
@@ -68,17 +92,23 @@ case class MethodCodec(
     * @param methodOwner
     *   the service instance, used to evaluate method-argument default values (e.g. `def f(x: Int =
     *   10)` on a trait), which are compiled as instance methods and unreachable without it
+    * @param attributes
+    *   the server-side attributes of the request, passed to [[RequestAttributes]] parameters
     */
-  def decodeParams(json: String, methodOwner: Option[Any] = None): Seq[Any] =
+  def decodeParams(
+      json: String,
+      methodOwner: Option[Any] = None,
+      attributes: RequestAttributes = RequestAttributes.empty
+  ): Seq[Any] =
     if json == null || json.isBlank then
-      decodeFromMap(Map.empty, methodOwner)
+      decodeFromMap(Map.empty, methodOwner, attributes)
     else
       try
         JSON.parse(json) match
           case obj: JSONObject =>
             obj.get("request") match
               case Some(req: JSONObject) =>
-                decodeFromMap(req.v.toMap, methodOwner)
+                decodeFromMap(req.v.toMap, methodOwner, attributes)
               case Some(_) =>
                 throw ServiceStatus
                   .INVALID_REQUEST_U1
@@ -116,7 +146,29 @@ case class MethodCodec(
     else
       returnWeaver.asInstanceOf[Weaver[Any]].toJsonBytes(value)
 
-  private def decodeFromMap(map: Map[String, JSONValue], methodOwner: Option[Any]): Seq[Any] =
+  /**
+    * Encode the client's arguments, given for [[wireParameters]] in order, as the RPC request body.
+    */
+  private[rpc] def encodeParams(args: Seq[Any]): JSONObject =
+    if args.size != wireParams.size then
+      throw IllegalArgumentException(
+        s"RPC method ${method.name} takes ${wireParams.size} argument(s) " +
+          s"(${wireParameters.map(_.name).mkString(", ")}), but got ${args.size}"
+      )
+    val fields = wireParams
+      .zip(args)
+      .map { case ((_, param, weaver), value) =>
+        // Use parseAny so scalar parameters (String, Int, Boolean, ...) serialize correctly:
+        // their JSON form is a bare value (e.g. "world", 42), which strict JSON.parse rejects.
+        param.name -> JSON.parseAny(weaver.asInstanceOf[Weaver[Any]].toJson(value))
+      }
+    JSONObject(Seq("request" -> JSONObject(fields)))
+
+  private def decodeFromMap(
+      map: Map[String, JSONValue],
+      methodOwner: Option[Any],
+      attributes: RequestAttributes
+  ): Seq[Any] =
     val numParams = method.args.size
     val results   = Array.ofDim[Any](numParams)
     val found     = new Array[Boolean](numParams)
@@ -141,7 +193,9 @@ case class MethodCodec(
     // Fill missing with defaults or throw error
     var i = 0
     while i < numParams do
-      if !found(i) then
+      if MethodCodec.isServerProvided(method.args(i)) then
+        results(i) = attributes
+      else if !found(i) then
         val param = method.args(i)
         param.resolveDefaultValue(methodOwner) match
           case Some(default) =>
@@ -164,4 +218,12 @@ case class MethodCodec(
 end MethodCodec
 
 object MethodCodec:
+  /**
+    * Whether the server fills this parameter from the request instead of the caller's JSON. Every
+    * place that derives RPC parameters (clients, MCP tool schemas, code generation) must skip it.
+    */
+  def isServerProvided(p: MethodParameter): Boolean = isServerProvidedType(p.surface.rawType)
+
+  def isServerProvidedType(cls: Class[?]): Boolean = cls == classOf[RequestAttributes]
+
   private[http] val NullJson: Array[Byte] = Array('n'.toByte, 'u'.toByte, 'l'.toByte, 'l'.toByte)
