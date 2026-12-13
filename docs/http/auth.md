@@ -144,6 +144,60 @@ Each path matches itself and the paths below it. For example, `/assets` matches 
 
 Add `AuthFilter` after `CorsFilter`, so browsers' CORS preflights, which carry no token, are answered first. Server filters don't run on WebSocket connections, so `AuthFilter` doesn't protect WebSocket routes.
 
+## Log in from a client
+
+`OAuthClient` gets tokens for a user from the provider, as a public client (no client secret). `TokenStore` keeps them fresh with the refresh token, and its `bearerFilter` attaches the access token to your HTTP or RPC client:
+
+```scala
+import wvlet.uni.auth.OAuthClient
+import wvlet.uni.http.Http
+import wvlet.uni.log.LogSupport
+
+object Login extends LogSupport:
+  val api = "https://api.example.com"
+
+  // A CLI: the device authorization grant (RFC 8628)
+  val tokens = OAuthClient
+    .discover("https://dev-123456.okta.com/oauth2/default", clientId = "my-cli")
+    .flatMap { client =>
+      val store = client.tokenStore.withFile(s"${sys.props("user.home")}/.my-cli/tokens.json")
+      client
+        .deviceLogin(Seq("openid", "offline_access"))
+        .flatMap { login =>
+          info(s"Open ${login.verificationUri} and enter ${login.userCode}")
+          login.tokens
+        }
+        .map { tokens =>
+          store.save(tokens)
+          Http.client.withAsyncRequestFilter(store.bearerFilter(api)).newAsyncClient
+        }
+    }
+```
+
+- `deviceLogin` returns the code to show the user; `tokens` polls the provider until the user approves, as RFC 8628 describes (`authorization_pending`, `slow_down`). It fails with `access_denied` or `expired_token` when the user declines or waits too long.
+- `withFile` saves the tokens for later runs, readable only by the owner (0600). A later run builds the same store and skips the login while `store.hasTokens`. Ask for `offline_access` (or your provider's equivalent) to get a refresh token.
+- `bearerFilter(api)` refreshes the access token when it expires within 60 seconds, and attaches it only to requests for the origin of `api`. When the provider refuses the refresh token, the store clears the tokens and fails with `login_required`: run the login again. A network failure keeps the tokens.
+- `store.clear()` logs out on this device.
+
+In a browser (Scala.js), `BrowserLogin` runs the authorization code flow with PKCE:
+
+```scala skip
+import wvlet.uni.auth.BrowserLogin
+
+// On the login button: keeps the PKCE verifier in sessionStorage and leaves for the provider
+BrowserLogin.start(client, redirectUri = "https://app.example.com/callback")
+
+// On the page at redirectUri
+if BrowserLogin.isCallback then
+  BrowserLogin.complete(client).map(tokens => client.tokenStore.save(tokens))
+```
+
+`complete` checks `state` (and `iss` when the provider sends it, RFC 9207), exchanges the code, and removes the code from the address bar. The browser keeps tokens in memory only, so a reload logs in again; a refresh token in `localStorage` would be readable by any injected script.
+
+Token requests follow no redirects and are not retried, and every endpoint must be HTTPS (plain HTTP only to loopback). `OAuthException.error` is the provider's error code; messages never include tokens or the provider's error description. The ID token is passed through unverified; verify it with `Oidc.verifier(issuer).withAudience(clientId)` before trusting its claims.
+
+An async request filter (`HttpClientConfig.withAsyncRequestFilter`) runs on each attempt. The sync client waits for it on the JVM and Scala Native, and refuses it on Scala.js; use the async client there.
+
 ## Verify a JWT
 
 With keys you already have, `JwtVerifier` checks tokens synchronously.

@@ -33,9 +33,19 @@ Rules for `wvlet.uni.auth` that every change must keep. The user-facing page is 
 - RPC refuses a `Request` anywhere in a parameter type (`Option[Request]`, a case-class field). Binding one would hand the `Authorization` header to service code, and a JSON-decoded `Request` would be caller-built.
 - A transport that builds its own `Request` before dispatch passes the outer request's attributes on (MCP over HTTP) or none (stdio, Electron IPC), never attributes taken from the message.
 
+## Client login
+
+- Public clients only: no client secret. The authorization code flow always uses PKCE S256 with a fresh 32-byte `state` and verifier from `SecureRandom`; there is no plain-challenge, implicit, or password flow.
+- `completeAuthorization` checks `state` before anything else in the response, then the provider's `error`, then `iss` against the client's issuer when the response has one (RFC 9207). Parameters the client sets (`state`, `code_challenge`, `redirect_uri`, ...) can't be overridden through `params`.
+- Token, authorization, and device endpoints, redirect URIs, and verification URIs must be HTTPS or loopback HTTP. Token requests go through `AuthHttp`: no redirects, no retries, 1 MiB bodies. Only the `Bearer` token type is accepted.
+- `OAuthException` carries the provider's `error` only when it is a plain code (`[A-Za-z0-9_.-]{1,64}`), never `error_description`.
+- `TokenStore` runs one refresh at a time. Only `invalid_grant` clears the tokens (`login_required`); any other failure keeps them, so an outage doesn't log the user out. `save` and `clear` win over a refresh that finishes after them, and callers waiting on that refresh get their result. Before refreshing, and before clearing on `invalid_grant`, the store rereads its file, so CLI runs sharing it don't log each other out when the provider rotates refresh tokens.
+- `bearerFilter` attaches the token only to its API's origin. The HTTP clients drop `Authorization`, `Cookie`, and `Proxy-Authorization` when a redirect leaves the origin (`HttpOrigin.redirectRequest`).
+- The token file is restricted to 0600 before the tokens are written, then renamed into place. Browsers keep tokens in memory; only the pending request (with its verifier) goes to `sessionStorage`, and `complete` removes it before the exchange.
+
 ## No secrets in output
 
-- `toString` of keys, verifiers, and verified tokens never shows a secret, the raw token, or a signature. `JwtException` messages never include the token, and header values they echo (`alg`, `kid`) are cut and JSON-quoted, so servers may log them or return them to clients.
+- `toString` of keys, verifiers, verified tokens, `OAuthTokens`, `AuthorizationRequest`, and `DeviceLogin` never shows a secret, the raw token, or a signature. `JwtException` messages never include the token, and header values they echo (`alg`, `kid`) are cut and JSON-quoted, so servers may log them or return them to clients.
 - HMAC comparison runs in time that depends only on the lengths.
 
 ## Pure Scala
