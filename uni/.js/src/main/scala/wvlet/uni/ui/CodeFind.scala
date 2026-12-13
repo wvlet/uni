@@ -49,26 +49,27 @@ private[ui] class CodeFind(
 
   private val bar         = el("div", "uni-code-find")
   private val toggle      = button("Toggle replace", "▸")
-  private val query       = textInput("Find")
+  private var query       = textInput("Find")
   private val count       = el("span", "uni-code-find-count")
   private val caseButton  = button("Match case", "Aa")
   private val prevButton  = button("Previous match (Shift+Enter)", "↑")
   private val nextButton  = button("Next match (Enter)", "↓")
   private val closeBtn    = button("Close (Escape)", "×")
-  private val replacement = textInput("Replace")
+  private var replacement = textInput("Replace")
   private val replaceOne  = button("Replace (Enter)", "Replace")
   private val replaceAll  = button("Replace all", "All")
   private val matchEls    = ArrayBuffer.empty[dom.HTMLElement]
 
   // Matches as (line, column), in text order
-  private var matches       = IndexedSeq.empty[(Int, Int)]
-  private var current       = -1
-  private var matchCase     = false
-  private var anchor        = 0
-  private var lineOffsets   = Array.emptyIntArray
-  private var openState     = false
-  private var replaceOpen   = false
-  private var replaceForbid = false
+  private var matches     = IndexedSeq.empty[(Int, Int)]
+  private var current     = -1
+  private var matchCase   = false
+  private var anchor      = 0
+  private var lineOffsets = Array.emptyIntArray
+  private var openState   = false
+  private var replaceOpen = false
+  // Typed in a find field since the fields were last made new
+  private var fieldsTyped = false
 
   locally {
     val findRow = row(query, count, caseButton, prevButton, nextButton, closeBtn)
@@ -85,7 +86,20 @@ private[ui] class CodeFind(
     toggle.setAttribute("aria-expanded", "false")
     root.appendChild(bar)
 
-    on(query, "input")(_ => search(select = true))
+    on(bar, "input") { e =>
+      fieldsTyped = true
+      if e.target eq query then
+        search(select = true)
+    }
+    // Chromium keeps one undo history for the page. Replacing the fields drops their typing from it,
+    // so undo in the text undoes the text's edits.
+    on(input, "focus")(_ => dropFieldHistory())
+    // ...and undo in a field doesn't reach the text's edits
+    on(input, "beforeinput") { e =>
+      val ie = e.asInstanceOf[dom.InputEvent]
+      if ie.inputType.startsWith("history") && isField(dom.document.activeElement) then
+        e.preventDefault()
+    }
     // On the bar, so Esc and Mod-F work from its buttons too
     on(bar, "keydown")(e => onKey(e.asInstanceOf[dom.KeyboardEvent]))
     on(toggle, "click") { _ =>
@@ -110,24 +124,23 @@ private[ui] class CodeFind(
     * Show the bar and focus its query, seeded with a one-line selection of the text. With
     * `withReplace`, also show the replace row, unless the editor is read-only.
     */
-  def open(withReplace: Boolean, readOnly: Boolean): Unit =
-    replaceForbid = readOnly
-    val sel = input.value.substring(input.selectionStart, input.selectionEnd)
+  def open(withReplace: Boolean): Unit =
+    val readOnly = input.readOnly
+    val sel      = input.value.substring(input.selectionStart, input.selectionEnd)
     anchor = input.selectionStart
     if sel.nonEmpty && !sel.contains('\n') then
       query.value = sel
     openState = true
     bar.setAttribute("data-state", "open")
-    setReplace(withReplace || (replaceOpen && !readOnly), focusField = withReplace)
     toggle.style.display =
       if readOnly then
         "none"
       else
         ""
+    setReplace(withReplace || replaceOpen, focusField = withReplace)
     if !withReplace then
       query.focus()
       query.select()
-    makeRoom()
     search(select = sel.isEmpty || sel.contains('\n'))
 
   /** Hide the bar and its match boxes, and return focus to the text with the current match */
@@ -153,7 +166,7 @@ private[ui] class CodeFind(
       draw()
 
   private def setReplace(show: Boolean, focusField: Boolean): Unit =
-    replaceOpen = show && !replaceForbid
+    replaceOpen = show && !input.readOnly
     if replaceOpen then
       bar.setAttribute("data-replace", "true")
     else
@@ -181,19 +194,15 @@ private[ui] class CodeFind(
     val inReplace = e.target eq replacement
     // Enter on a button clicks it
     val inField = inReplace || (e.target eq query)
+    val p       = press(e)
     if !Keyboard.isComposing(e) then
-      val mod =
-        if mac then
-          e.metaKey
-        else
-          e.ctrlKey
-      if e.key == "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey then
+      if escapeKey.matches(p, mac) then
         e.preventDefault()
         close()
-      else if e.key == "Enter" && inReplace && mod && e.altKey then
+      else if inReplace && replaceAllKey.matches(p, mac) then
         e.preventDefault()
         replaceEvery()
-      else if e.key == "Enter" && inField && !mod && !e.altKey then
+      else if inField && (enterKey.matches(p, mac) || shiftEnterKey.matches(p, mac)) then
         e.preventDefault()
         if inReplace then
           replaceCurrent()
@@ -210,6 +219,7 @@ private[ui] class CodeFind(
   /** Find the matches of the query; with `select`, select the first one at or after the anchor */
   private def search(select: Boolean): Unit =
     val q      = query.value
+    val needle = lowerUnless(q, matchCase)
     val starts = ArrayBuffer.empty[(Int, Int)]
     lineOffsets = new Array[Int](lines.size)
     var off = 0
@@ -217,7 +227,7 @@ private[ui] class CodeFind(
     while i < lines.size do
       lineOffsets(i) = off
       if q.nonEmpty then
-        starts ++= find(lines(i), q, matchCase).map((i, _))
+        starts ++= findIn(lines(i), needle, matchCase).map((i, _))
       off += lines(i).length + 1
       i += 1
     matches = starts.toIndexedSeq
@@ -226,6 +236,10 @@ private[ui] class CodeFind(
         anchor
       else
         input.selectionStart
+    pick(from, select)
+
+  /** Make the first match at or after `from` current; with `select`, select it */
+  private def pick(from: Int, select: Boolean): Unit =
     current = matches.indexWhere(m => offsetOf(m) >= from)
     if current < 0 && matches.nonEmpty then
       current = 0
@@ -256,18 +270,19 @@ private[ui] class CodeFind(
 
   /** Replace the current match, then select the next one */
   private def replaceCurrent(): Unit =
-    if replaceOpen && current >= 0 then
+    if canReplace && current >= 0 then
       val s   = offsetOf(matches(current))
       val e   = s + query.value.length
       val rep = replacement.value
+      // The input event of the edit found the matches again
       edit(s, e, rep, s + rep.length) {
         anchor = s + rep.length
-        search(select = true)
+        pick(anchor, select = true)
       }
 
   /** Replace every match in one undo step */
   private def replaceEvery(): Unit =
-    if replaceOpen && matches.nonEmpty then
+    if canReplace && matches.nonEmpty then
       val qlen  = query.value.length
       val rep   = replacement.value
       val first = offsetOf(matches.head)
@@ -283,7 +298,6 @@ private[ui] class CodeFind(
       val n = matches.size
       edit(first, last, sb.toString, first + sb.length) {
         anchor = input.selectionStart
-        search(select = false)
       }
       count.textContent = s"Replaced ${n}"
 
@@ -293,14 +307,51 @@ private[ui] class CodeFind(
     */
   private def edit(start: Int, end: Int, s: String, caret: Int)(after: => Unit): Unit =
     val back = dom.document.activeElement
+    // Focusing the text may make the fields new, so remember which one had focus
+    val backField =
+      if back eq query then
+        1
+      else if back eq replacement then
+        2
+      else
+        0
     input.focus()
     replace(start, end, s, caret)
     after
-    back match
-      case b: dom.HTMLElement if b ne input =>
-        b.focus()
+    backField match
+      case 1 =>
+        query.focus()
+      case 2 =>
+        replacement.focus()
       case _ =>
-        ()
+        back match
+          case b: dom.HTMLElement if b ne input =>
+            b.focus()
+          case _ =>
+            ()
+
+  /** Replace only while the row is open and the editor is editable now */
+  private def canReplace: Boolean =
+    if replaceOpen && input.readOnly then
+      setReplace(false, focusField = false)
+    replaceOpen
+
+  private def isField(e: dom.Element): Boolean = (e eq query) || (e eq replacement)
+
+  /**
+    * Put new find fields with the same text in place of the typed ones, dropping their undo steps
+    */
+  private def dropFieldHistory(): Unit =
+    if fieldsTyped then
+      fieldsTyped = false
+      query = renew(query)
+      replacement = renew(replacement)
+
+  private def renew(old: dom.html.Input): dom.html.Input =
+    val n = textInput(old.getAttribute("aria-label"))
+    n.value = old.value
+    old.parentNode.replaceChild(n, old)
+    n
 
   private def showCount(): Unit =
     count.textContent =
@@ -470,16 +521,25 @@ private[ui] object CodeFind:
   private val maxBoxes = 2000
 
   /** The columns where `query` starts in `line`, without overlaps */
-  def find(line: String, query: String, matchCase: Boolean): Seq[Int] =
-    if query.isEmpty || line.length < query.length then
+  def find(line: String, query: String, matchCase: Boolean): Seq[Int] = findIn(
+    line,
+    lowerUnless(query, matchCase),
+    matchCase
+  )
+
+  // Lowering char by char keeps every column where it was
+  private def lowerUnless(s: String, matchCase: Boolean): String =
+    if matchCase then
+      s
+    else
+      s.map(_.toLower)
+
+  /** [[find]] with a query already lowered unless `matchCase` */
+  private def findIn(line: String, q: String, matchCase: Boolean): Seq[Int] =
+    if q.isEmpty || line.length < q.length then
       Seq.empty
     else
-      // Lowering char by char keeps every column where it was
-      val (l, q) =
-        if matchCase then
-          (line, query)
-        else
-          (line.map(_.toLower), query.map(_.toLower))
+      val l   = lowerUnless(line, matchCase)
       val out = ArrayBuffer.empty[Int]
       var i   = l.indexOf(q)
       while i >= 0 do
@@ -487,23 +547,29 @@ private[ui] object CodeFind:
         i = l.indexOf(q, i + q.length)
       out.toSeq
 
+  private val findKey       = KeyStroke("f", mod = true)
+  private val replaceKey    = KeyStroke("f", mod = true, alt = true)
+  private val ctrlHKey      = KeyStroke("h", ctrl = true)
+  private val escapeKey     = KeyStroke("Escape")
+  private val enterKey      = KeyStroke("Enter")
+  private val shiftEnterKey = KeyStroke("Enter", shift = true)
+  private val replaceAllKey = KeyStroke("Enter", mod = true, alt = true)
+
+  private def press(e: dom.KeyboardEvent): KeyPress = KeyPress(
+    e.key,
+    e.code,
+    e.metaKey,
+    e.ctrlKey,
+    e.shiftKey,
+    e.altKey
+  )
+
   /** Mod-F: ⌘F on macOS, Ctrl-F elsewhere (Ctrl-F moves the caret on macOS) */
-  def isFindKey(e: dom.KeyboardEvent, mac: Boolean): Boolean =
-    val mod =
-      if mac then
-        e.metaKey
-      else
-        e.ctrlKey
-    mod && !e.altKey && !e.shiftKey && (e.key == "f" || e.key == "F")
+  def isFindKey(e: dom.KeyboardEvent, mac: Boolean): Boolean = findKey.matches(press(e), mac)
 
   /** Alt-Mod-F, and Ctrl-H outside macOS, where ⌘H hides the app */
   def isReplaceKey(e: dom.KeyboardEvent, mac: Boolean): Boolean =
-    val mod =
-      if mac then
-        e.metaKey
-      else
-        e.ctrlKey
-    (mod && e.altKey && !e.shiftKey && (e.code == "KeyF" || e.key == "f" || e.key == "ƒ")) ||
-    (!mac && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.key == "h" || e.key == "H"))
+    val p = press(e)
+    replaceKey.matches(p, mac) || (!mac && ctrlHKey.matches(p, mac))
 
 end CodeFind

@@ -750,7 +750,7 @@ class CodeEditor(
           relayout,
           macPlatform
         )
-      find.open(replaceKey, readOnly)
+      find.open(replaceKey)
       true
     else
       if e.key == "Escape" && find != null && find.isOpen then

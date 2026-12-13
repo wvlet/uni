@@ -71,11 +71,14 @@ and shows the match count. Enter and Shift-Enter step to the next and previous m
 selected in the text, so Esc returns to the text with the match selected.
 
 Alt-Mod-F (and Ctrl-H outside macOS) also opens the replace row. **Replace** (or Enter in the
-replace field) replaces the selected match and selects the next one; **All** (or Mod-Alt-Enter)
+replace field) replaces the current match and selects the next one; **All** (or Alt-Mod-Enter)
 replaces every match in one undo step. A read-only editor has no replace row.
 
+Undo in the text undoes the text's edits only, never typing in the find fields, and undo in a find
+field never reaches the text.
+
 The bar is `.uni-code-find`, with `data-state="open"` and `data-replace="true"` while each part
-shows. While it is open, the editor has `data-find="open"` and its text starts below the bar, so
+shows, and `data-results="none"` when the query has no match. While it is open, the editor has `data-find="open"` and its text starts below the bar, so
 the bar never covers the first line. Matches are `.uni-code-find-match` boxes in the decorations layer, the selected one with
 `data-state="current"`; their colors are the `--uni-code-find-match` and
 `--uni-code-find-match-current` tokens.

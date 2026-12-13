@@ -2009,7 +2009,7 @@
   .uni-code-find-input:focus {
     border-color: var(--uni-focus);
   }
-  .uni-code-find[data-results='none'] .uni-code-find-input:first-child {
+  .uni-code-find[data-results='none'] .uni-code-find-row:first-child .uni-code-find-input {
     border-color: var(--uni-danger);
   }
   .uni-code-find-count {

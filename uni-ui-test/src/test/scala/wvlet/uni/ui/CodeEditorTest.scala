@@ -323,6 +323,9 @@ class CodeEditorTest extends DomTestSupport:
       }
   }
 
+  // The find keys take the platform's Mod key only
+  private val mac = dom.window.navigator.platform.toUpperCase.contains("MAC")
+
   private def findBar(m: Mounted): dom.Element = m.get(".uni-code-find")
 
   private def findFields(m: Mounted): Seq[dom.html.Input] =
@@ -343,7 +346,7 @@ class CodeEditorTest extends DomTestSupport:
     settle().map { _ =>
       val ta = editorOf(m)
       ta.focus()
-      typeKey(ta, "f", ctrl = true, meta = true)
+      typeKey(ta, "f", ctrl = !mac, meta = mac)
       findBar(m).getAttribute("data-state") shouldBe "open"
       // Without the replace row
       findBar(m).hasAttribute("data-replace") shouldBe false
@@ -381,7 +384,7 @@ class CodeEditorTest extends DomTestSupport:
       ta.setSelectionRange(0, 0)
       dom.document.execCommand("insertText", false, "foo ")
       matchStates(m).size shouldBe 3
-      typeKey(ta, "f", ctrl = true, meta = true)
+      typeKey(ta, "f", ctrl = !mac, meta = mac)
       fireEvent.keyDown(findFields(m).head, "Escape")
       findBar(m).hasAttribute("data-state") shouldBe false
       matchStates(m) shouldBe Seq.empty
@@ -395,7 +398,7 @@ class CodeEditorTest extends DomTestSupport:
     settle().map { _ =>
       val ta = editorOf(m)
       ta.focus()
-      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = true, meta = true)
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
       findBar(m).getAttribute("data-replace") shouldBe "true"
       val Seq(query, replacement) = findFields(m)
       dom.document.activeElement shouldBe replacement
@@ -426,7 +429,7 @@ class CodeEditorTest extends DomTestSupport:
     settle().map { _ =>
       val ta = editorOf(m)
       ta.focus()
-      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = true, meta = true)
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
       val Seq(query, replacement) = findFields(m)
       fireEvent.input(query, "a")
       replacement.value = "b"
@@ -441,13 +444,37 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("undo in the text skips typing in the find fields") {
+    val text = Rx.variable("a b")
+    val m    = mount(div(style := "width: 400px; height: 160px;", CodeEditor(text)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
+      val Seq(query, replacement) = findFields(m)
+      fireEvent.input(query, "a")
+      replacement.value = "x"
+      fireEvent.keyDown(replacement, "Enter")
+      text.get shouldBe "x b"
+      // Typing in a field after the replace goes on the page's one undo history
+      val field = findFields(m)(1)
+      field.focus()
+      dom.document.execCommand("insertText", false, "y")
+      field.value shouldBe "xy"
+      ta.focus()
+      dom.document.execCommand("undo")
+      text.get shouldBe "a b"
+      findFields(m)(1).value shouldBe "xy"
+    }
+  }
+
   test("a read-only editor finds text but has no replace row") {
     val text = Rx.variable("abc abc")
     val m    = mount(div(style := "height: 100px;", CodeEditor(text).withReadOnly(true)))
     settle().map { _ =>
       val ta = editorOf(m)
       ta.focus()
-      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = true, meta = true)
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
       findBar(m).getAttribute("data-state") shouldBe "open"
       findBar(m).hasAttribute("data-replace") shouldBe false
       fireEvent.input(findFields(m).head, "abc")
