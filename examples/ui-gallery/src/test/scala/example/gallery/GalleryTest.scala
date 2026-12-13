@@ -653,7 +653,8 @@ class GalleryTest extends DomTestSupport:
   test("a file's extension picks its language") {
     CodeHighlight.languageOf("build.sbt") shouldBe Language.scala
     CodeHighlight.languageOf("app/Main.scala") shouldBe Language.scala
-    CodeHighlight.languageOf("web/index.html") shouldBe Language.plainText
+    CodeHighlight.languageOf("web/index.html") shouldBe Language.html
+    CodeHighlight.languageOf("notes.unknown") shouldBe Language.plainText
     CodeHighlight.languageOf("layout") shouldBe Language.plainText
   }
 
