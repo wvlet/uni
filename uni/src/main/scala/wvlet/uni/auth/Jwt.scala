@@ -253,12 +253,18 @@ case class JwtVerifier(
     *   when the issuer or audience check is on but has no expected value
     */
   def verify(token: String): Jwt =
+    checkConfigured()
+    val parsed = Jwt.parse(token, maxTokenLength)
+    verifyParsed(parsed, keys)
+
+  private[auth] def checkConfigured(): Unit =
     if checkIssuer && issuer.isEmpty then
       throw IllegalStateException("Set withIssuer(...) or call noIssuerCheck()")
     if checkAudience && audiences.isEmpty then
       throw IllegalStateException("Set withAudience(...) or call noAudienceCheck()")
 
-    val parsed     = Jwt.parse(token, maxTokenLength)
+  /** Checks a parsed token against `keys` instead of the configured ones */
+  private[auth] def verifyParsed(parsed: Jwt.Parsed, keys: Seq[JwtKey]): Jwt =
     val candidates = JwtVerifier.selectKeys(keys, parsed)
     if candidates.isEmpty then
       throw JwtException(
@@ -276,7 +282,7 @@ case class JwtVerifier(
     checkClaims(claims)
     Jwt(parsed.header, claims)
 
-  end verify
+  end verifyParsed
 
   private def checkClaims(claims: JSONObject): Unit =
     val now = Math.floorDiv(clock(), 1000L)
