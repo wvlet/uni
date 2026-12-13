@@ -14,7 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
-import wvlet.uni.text.syntax.{LanguageSupport, TokenKind}
+import wvlet.uni.text.syntax.{CompletionItem, LanguageSupport, TokenKind}
 
 import scala.scalajs.js
 
@@ -34,6 +34,16 @@ private[ui] object SuggestWhileTyping:
       s
     else
       found.asInstanceOf[SuggestWhileTyping]
+
+  /**
+    * The items to show for `word`: none when the only one is the word as typed, so Enter after a
+    * finished word (such as `from`) starts a new line instead of accepting it
+    */
+  def unlessTyped(items: Seq[CompletionItem], word: String): Seq[CompletionItem] =
+    if items.size == 1 && items.head.label == word then
+      Seq.empty
+    else
+      items
 
   /**
     * The start of the word that ends at `caret`, when typing it may open the list: the word starts

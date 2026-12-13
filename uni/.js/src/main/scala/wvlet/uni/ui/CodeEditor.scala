@@ -1210,7 +1210,8 @@ class CodeEditor(
     val word = input.value.substring(completionStart, input.selectionStart)
     if word != shownWord then
       shownWord = word
-      shownItems = CompletionItem.filter(completionItems, word).take(maxCompletionItems)
+      val items = CompletionItem.filter(completionItems, word).take(maxCompletionItems)
+      shownItems = SuggestWhileTyping.unlessTyped(items, word)
       activeItem = 0
       renderCompletion()
 

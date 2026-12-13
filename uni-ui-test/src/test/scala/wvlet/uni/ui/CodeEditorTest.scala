@@ -977,6 +977,18 @@ class CodeEditorTest extends DomTestSupport:
       .flatMap { _ =>
         listOpen shouldBe true
         shownLabels shouldBe Seq("name")
+        // The word as typed hides the list, so Enter starts a new line
+        typeText("me")
+        listOpen shouldBe false
+        typeKey(ta, "Enter")
+        text.get shouldBe "select name\n"
+        // Back on the first line, which the small test editor shows
+        dom.document.execCommand("delete")
+        typeText(" na")
+        pause()
+      }
+      .flatMap { _ =>
+        listOpen shouldBe true
         typeKey(ta, "Escape")
         // Esc during the pause drops the pending open
         typeText(" na")
@@ -991,7 +1003,7 @@ class CodeEditorTest extends DomTestSupport:
       }
       .map { _ =>
         listOpen shouldBe false
-        support.requests shouldBe 2
+        support.requests shouldBe 3
       }
   }
 
