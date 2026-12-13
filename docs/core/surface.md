@@ -1,8 +1,10 @@
-# Type Introspection
+# Type introspection
 
-Surface provides compile-time type reflection for Scala 3, enabling introspection of types without runtime reflection.
+`Surface` describes a type at compile time: its name, constructor parameters, methods, and
+annotations. It needs no runtime reflection and works on the JVM, Scala.js, and Scala Native.
+[Design](./design) and [Weaver](./weaver) use it to build and serialize objects.
 
-## Basic Usage
+## Basic usage
 
 ```scala
 import wvlet.uni.surface.Surface
@@ -15,7 +17,7 @@ println(surface.name)       // "User"
 println(surface.fullName)   // "com.example.User"
 ```
 
-## Inspecting Parameters
+## Inspecting parameters
 
 ```scala
 val surface = Surface.of[User]
@@ -27,9 +29,9 @@ for param <- surface.params do
 // email: Option[String]
 ```
 
-## Generic Types
+## Generic types
 
-Surface handles generic types:
+A `Surface` keeps the type arguments:
 
 ```scala
 val listSurface = Surface.of[List[String]]
@@ -39,9 +41,9 @@ val mapSurface = Surface.of[Map[String, Int]]
 println(mapSurface.name)   // "Map[String,Int]"
 ```
 
-## Type Aliases
+## Type aliases
 
-Surface resolves type aliases:
+A type alias resolves to its underlying type:
 
 ```scala
 type UserId = Long
@@ -52,7 +54,7 @@ println(surface.name)  // "Long"
 
 ## Methods
 
-Inspect method signatures:
+`Surface.methodsOf` lists the methods of a type:
 
 ```scala
 trait UserService:
@@ -66,9 +68,9 @@ for m <- methods do
 // createUser(name, email): User
 ```
 
-## Zero Values
+## Zero values
 
-Surface can provide zero/default values:
+`Zero.zeroOf` returns the zero value of a type:
 
 ```scala
 import wvlet.uni.surface.{Surface, Zero}
@@ -80,51 +82,9 @@ Zero.zeroOf(Surface.of[List[String]])     // Nil
 Zero.zeroOf(Surface.of[Map[String, Int]]) // Map.empty
 ```
 
-## Use Cases
-
-### Object Wiring
-
-Surface powers Uni's Design system:
-
-```scala
-import wvlet.uni.design.Design
-
-// Design uses Surface to understand type structure
-val design = Design.newDesign
-  .bindImpl[UserService, UserServiceImpl]
-```
-
-### Serialization
-
-Weaver uses Surface for automatic serialization:
-
-```scala
-import wvlet.uni.weaver.Weaver
-
-// Surface describes the structure for serialization
-val json = Weaver.toJson(user)
-val restored = Weaver.fromJson[User](json)
-```
-
-### Validation
-
-Build validators based on type structure:
-
-```scala
-import scala.collection.mutable.ListBuffer
-
-def validate[T](value: T)(using surface: Surface): List[String] =
-  val errors = ListBuffer[String]()
-  for param <- surface.params do
-    val fieldValue = param.get(value)
-    if param.surface.name == "String" && fieldValue == "" then
-      errors += s"${param.name} cannot be empty"
-  errors.toList
-```
-
 ## Annotations
 
-Surface captures annotations, with their literal arguments, on parameters, methods, and classes
+`Surface` records annotations and their literal arguments on parameters, methods, and classes
 with a public constructor:
 
 ```scala
@@ -148,18 +108,3 @@ for param <- surface.params do
 // Class-level annotations, matched by simple or full name
 surface.findAnnotation("label").flatMap(_.getAs[String]("value")) // Some("account")
 ```
-
-## Performance
-
-Surface uses compile-time macros, so:
-
-- **No runtime reflection** - Fast at runtime
-- **Compile-time verification** - Errors caught during compilation
-- **Cross-platform** - Works on JVM, JS, Native
-
-## Best Practices
-
-1. **Cache Surface instances** when used repeatedly
-2. **Use at compile time** when possible
-3. **Prefer Surface.of[T]** over runtime reflection
-4. **Leverage Zero** for default values in serialization

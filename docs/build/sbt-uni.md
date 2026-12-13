@@ -1,25 +1,20 @@
-# sbt-uni Plugin
+# sbt-uni plugin
 
-`sbt-uni` is Uni's sbt 2.x plugin. It does four jobs:
+`sbt-uni` is Uni's sbt 2.x plugin. It has four tasks:
 
-1. **HTTP/RPC client generation** — turn a Scala 3 service trait into a type-safe
-   client at build time (see [RPC](/http/rpc) for the full guide).
-2. **Background fork-run** — start your application in a forked JVM and relaunch
-   it on every code change with `~uniRestart`.
-3. **OpenAPI generation** — write `openapi.yaml` for your `@Endpoint` routers with
-   `uniOpenAPI`.
-4. **uni-ui stylesheet** — copy `uni-ui.css` of the [uni-ui](/dom/ui) components
-   into your web assets with `uniUiCss`.
+- **HTTP and RPC client generation.** Turn a Scala 3 service trait into a typed client at build
+  time. See [RPC](/http/rpc) for the full guide.
+- **Background fork-run.** Start your application in a forked JVM, and relaunch it on every code
+  change with `~uniRestart`.
+- **OpenAPI generation.** Write `openapi.yaml` for your `@Endpoint` routers with `uniOpenAPI`.
+- **uni-ui stylesheet.** Copy `uni-ui.css` of the [uni-ui](/dom/ui) components into your web
+  assets with `uniUiCss`.
 
 ::: tip sbt 2.x
-The plugin targets **sbt 2.x** (the metabuild runs on Scala 3, which lets the
-plugin call Uni directly as a library). It is not published for sbt 1.x.
+The plugin runs on sbt 2.x only. It isn't published for sbt 1.x.
 
-The Uni build the plugin loads in-process is pinned to a release built with sbt
-2.0.x's metabuild Scala (3.8), independently of the Uni and Scala versions your
-project depends on. Declare `uni` only in `build.sbt`: adding it to
-`project/plugins.sbt` would replace the plugin's pinned Uni with one sbt's
-metabuild cannot load.
+Declare the `uni` library only in `build.sbt`. If you add it to `project/plugins.sbt`, it replaces
+the Uni version that the plugin loads, and sbt can't load the build.
 :::
 
 ## Installation
@@ -32,50 +27,45 @@ resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 addSbtPlugin("org.wvlet.uni" % "sbt-uni" % "__UNI_VERSION__")
 ```
 
-`UniPlugin` is not a triggered plugin, so enable it explicitly on each project
-that should use it:
+`UniPlugin` isn't a triggered plugin, so enable it on each project that uses it:
 
 ```scala
 lazy val app = project
   .enablePlugins(UniPlugin)
 ```
 
-## Background Fork-Run
+## Background fork-run
 
-`uniRestart` runs your application in a **forked JVM in the background**, so the
-sbt shell stays free. It is a port of [sbt-revolver](https://github.com/spray/sbt-revolver)'s
-`reStart` for sbt 2.x. Starting a new run stops the previous one first, which
-makes it ideal under sbt's file watch:
+`uniRestart` runs your application in a forked JVM in the background, so the sbt shell stays free.
+It works like the `reStart` task of [sbt-revolver](https://github.com/spray/sbt-revolver). A new
+run stops the previous one first, so it fits sbt's file watch:
 
 ```
 sbt> ~app/uniRestart
 ```
 
-`~uniRestart` recompiles and relaunches the process whenever a source file
-changes — a tight edit/run loop for servers and long-running apps. Without the
-`~`, `uniRestart` starts (or restarts) the app once.
+`~uniRestart` recompiles and relaunches the process whenever a source file changes. Without the
+`~`, `uniRestart` starts or restarts the app once.
 
 | Task         | Description                                              |
 | ------------ | -------------------------------------------------------- |
-| `uniRestart` | (Re)start the app in a background forked JVM             |
+| `uniRestart` | Start or restart the app in a background forked JVM      |
 | `uniStop`    | Stop the running app (kills the forked JVM)              |
 | `uniStatus`  | Report whether the app is currently running              |
 
-The forked JVM is also stopped automatically when you `reload` the build or quit
-sbt, so it never leaks.
+sbt also stops the forked JVM when you `reload` the build or quit sbt.
 
 ### Passing arguments
 
-Everything after `uniRestart` is passed to your application's `main`. Arguments
-after a `---` separator become **JVM options** for the forked process instead:
+The arguments after `uniRestart` go to your application's `main`. Arguments after a `---`
+separator become JVM options for the forked process instead:
 
 ```
 sbt> app/uniRestart --port 8080 --- -Xmx512m -Dconfig.file=dev.conf
 ```
 
-Here `--port 8080` reaches `main(args)`, while `-Xmx512m` and the `-D` property
-configure the forked JVM. Defaults that should always apply can be set with
-`uniRestartArgs`:
+Here `--port 8080` reaches `main(args)`, and `-Xmx512m` and the `-D` property configure the
+forked JVM. To set default arguments, use `uniRestartArgs`:
 
 ```scala
 uniRestartArgs := Seq("--port", "8080")
@@ -83,9 +73,8 @@ uniRestartArgs := Seq("--port", "8080")
 
 ### Working directory
 
-By default the forked process starts from the project's base directory. Override
-`uniRestart / baseDirectory` when the app must run from somewhere else (for
-example a directory holding config or static assets):
+The forked process starts from the project's base directory. To run the app from another
+directory, such as one that holds config or static assets, set `uniRestart / baseDirectory`:
 
 ```scala
 uniRestart / baseDirectory := baseDirectory.value / "server"
@@ -93,8 +82,8 @@ uniRestart / baseDirectory := baseDirectory.value / "server"
 
 ### Main class
 
-The main class is auto-detected from `Compile / run / mainClass`. When a project
-has several `main` methods, pin the one to fork:
+The plugin finds the main class from `Compile / run / mainClass`. When a project has several
+`main` methods, set the one to fork:
 
 ```scala
 uniRestart / mainClass := Some("com.example.MyServer")
@@ -113,16 +102,15 @@ uniRestart / mainClass := Some("com.example.MyServer")
 | `uniRestartLogTag`          | `String`      | project name                     | Prefix tagging the forked app's console output       |
 | `uniRestartColors`          | `Seq[String]` | basic colors + underlined        | Console colors assigned to background apps           |
 
-::: tip Migrating from sbt-revolver
-The tasks are intentionally uni-prefixed (`uniRestart` vs `reStart`) so both
-plugins can coexist on a build while you migrate. Map `reStart` → `uniRestart`,
-`reStop` → `uniStop`, `reStatus` → `uniStatus`.
+::: tip Moving from sbt-revolver
+The task names differ from sbt-revolver's, so both plugins can run in one build. `reStart` maps to
+`uniRestart`, `reStop` to `uniStop`, and `reStatus` to `uniStatus`.
 :::
 
-## HTTP/RPC Client Generation
+## HTTP/RPC client generation
 
-Enable `UniPlugin`, depend on the project that defines the service trait, and
-list your generation targets:
+Enable `UniPlugin`, depend on the project that defines the service trait, and list your generation
+targets:
 
 ```scala
 lazy val app = project
@@ -133,12 +121,9 @@ lazy val app = project
   )
 ```
 
-`uniHttpClients` is wired into `Compile / sourceGenerators`, so clients are
-regenerated and compiled on the next `compile`. Generation forks a JVM that runs
-Uni's `HttpCodeGeneratorMain` from the JVM Uni release your app depends on, also
-for Scala.js and Scala Native apps. The fork runs only when the service classes or
-targets changed, and it skips files whose content is unchanged. See [RPC](/http/rpc) for
-the target spec format and generated client API.
+The next `compile` generates and compiles the clients. The generator runs the Uni release that your
+app depends on, also for Scala.js and Scala Native apps. See [RPC](/http/rpc) for the target format
+and the generated client API.
 
 | Setting                | Type          | Default                  | Description                            |
 | ---------------------- | ------------- | ------------------------ | -------------------------------------- |
@@ -146,9 +131,9 @@ the target spec format and generated client API.
 | `uniHttpCodegenOutDir` | `File`        | `Compile / sourceManaged`| Output directory for generated code    |
 | `uniHttpCodegenVersion` | `String`     | Uni in `libraryDependencies` | Uni release that runs the generator |
 
-## OpenAPI Generation
+## OpenAPI generation
 
-`uniOpenAPI` writes an OpenAPI document for your `@Endpoint` routers. It forks a JVM that runs Uni's generator on the project's runtime classpath, so it uses the Uni version your app depends on, and the build never loads your classes.
+`uniOpenAPI` writes an OpenAPI document for your `@Endpoint` routers. It runs the Uni version that your app depends on.
 
 ```scala
 lazy val server = project
@@ -163,7 +148,7 @@ lazy val server = project
 
 | Setting | Default | Description |
 |---|---|---|
-| `uniOpenAPIRouters` | empty (the task does nothing) | Scala object members (or objects) that return a `Router` |
+| `uniOpenAPIRouters` | Empty. The task does nothing | Scala objects, or object members, that return a `Router` |
 | `uniOpenAPITitle` | project `name` | `info.title` |
 | `uniOpenAPIVersion` | project `version` | `info.version` |
 | `uniOpenAPISchemaPackagePrefix` | `None` | Package prefix stripped from schema names |
@@ -171,11 +156,11 @@ lazy val server = project
 | `uniOpenAPIFormat` | `yaml` | `yaml` or `json` |
 | `uniOpenAPITargetDir` | `target/openapi` | Output directory |
 
-## uni-ui Stylesheet
+## uni-ui stylesheet
 
-`uniUiCss` copies `uni-ui.css` of the [uni-ui](/dom/ui) components into a file
-your app's stylesheet can `@import`. Enable `UniPlugin` on the Scala.js project
-that depends on `uni`, and set `uniUiCssFile`:
+`uniUiCss` copies `uni-ui.css` of the [uni-ui](/dom/ui) components into a file that your app's
+stylesheet can `@import`. Enable `UniPlugin` on the Scala.js project that depends on `uni`, and set
+`uniUiCssFile`:
 
 ```scala
 lazy val app = project
@@ -186,11 +171,9 @@ lazy val app = project
   )
 ```
 
-The task runs after every `compile`, and Vite's Scala.js plugin compiles on
-`vite dev` and `vite build`, so the copy always matches the Uni version the
-app links. It rewrites the file only when the content changes, and does nothing
-when `uniUiCssFile` is not set.
+The task runs after every `compile`, so the copy matches the Uni version that the app links. With
+Vite's Scala.js plugin, `vite dev` and `vite build` compile and so update the copy too.
 
 | Setting | Default | Description |
 |---|---|---|
-| `uniUiCssFile` | not set (nothing is copied) | Where the stylesheet is copied |
+| `uniUiCssFile` | Not set. Nothing is copied | Where the stylesheet is copied |

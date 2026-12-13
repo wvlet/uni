@@ -1,8 +1,8 @@
 # CSV and TSV
 
-`wvlet.uni.text.csv` reads and writes CSV and TSV, and decodes rows into case classes with [Weaver](../core/weaver). It works on JVM, Scala.js, and Scala Native with no extra dependencies.
+`wvlet.uni.text.csv` reads and writes CSV and TSV, and decodes rows into case classes with [Weaver](../core/weaver). It runs on the JVM, Scala.js, and Scala Native with no extra dependencies.
 
-## Reading Rows
+## Read rows
 
 ```scala
 import wvlet.uni.text.csv.CSV
@@ -14,9 +14,9 @@ val people = CSV.read[Person]("name,age,email\nAlice,30,alice@example.com\nBob,2
 // Seq(Person(Alice, 30, Some(alice@example.com)), Person(Bob, 25, None))
 ```
 
-Columns map to fields by the header names, in any order. Weaver converts each text value to the field's type, so `Int`, `Double`, `Boolean`, `LocalDate`, and `Instant` fields read as you would expect.
+Columns map to fields by the header names, in any order. Weaver converts each text value to the field's type, such as `Int`, `Double`, `Boolean`, `LocalDate`, or `Instant`.
 
-An unquoted empty field is a missing value. The field then takes its default value or `None`, and a missing required field is an error. A quoted `""` is an empty string. Use `withNullString("NA")` when the file marks missing values another way, or `noNullString()` to read every field as text.
+An unquoted empty field is a missing value. The field then takes its default value or `None`. A missing required field is an error. A quoted `""` is an empty string. Use `withNullString("NA")` when the file marks missing values another way, or `noNullString()` to read every field as text.
 
 `parse` returns every line as text, including the header:
 
@@ -24,9 +24,9 @@ An unquoted empty field is a missing value. The field then takes its default val
 CSV.parse("a,b\n1,\"x, y\"\n") // Seq(Vector(a, b), Vector(1, x, y))
 ```
 
-## Streaming Large Files
+## Stream large files
 
-`readFile` reads a file one row at a time, so a large export never has to fit in memory. The reader closes the file at the end of input or on an error. If you stop reading early, close it yourself:
+`readFile` reads a file one row at a time, so a large file doesn't have to fit in memory. The reader closes the file at the end of input or on an error. If you stop reading early, close it yourself:
 
 ```scala
 import wvlet.uni.io.IOPath
@@ -38,9 +38,9 @@ finally reader.close()
 
 `reader` streams from any `Iterator[String]` of chunks. Use `CSVReader.decodeUTF8` to read bytes, for example an object downloaded from S3 or an HTTP response body. A field, a quote, or a UTF-8 character may span chunks.
 
-Files stream on the JVM and Native. On Node.js, `readFile` reads the whole file first, and in a browser it can't read files; pass the chunks to `reader` instead.
+Files stream on the JVM and Native. On Node.js, `readFile` reads the whole file first. In a browser, `readFile` can't read files, so pass the chunks to `reader` instead.
 
-## Writing
+## Write rows
 
 ```scala
 CSV.write(Seq(Person("Alice", 30, Some("a@example.com")), Person("Bob", 25)))
@@ -49,11 +49,11 @@ CSV.write(Seq(Person("Alice", 30, Some("a@example.com")), Person("Bob", 25)))
 // Bob,25,
 ```
 
-The header comes from the field names. A field is quoted only when it has to be: when it holds the delimiter, a quote, or a line break, has a leading or trailing space, or would otherwise read back as a missing value. With `TSV` or `noQuote()`, a value that would read back as missing can't be written, and `write` throws `IllegalArgumentException`. Nested values (lists and objects) are written as JSON. Lines end with `\n`.
+The header comes from the field names. A field is quoted only when it holds the delimiter, a quote, or a line break, has a leading or trailing space, or would otherwise read back as a missing value. With `TSV` or `noQuote()`, `write` throws `IllegalArgumentException` for a value that would read back as missing. Nested values, such as lists and objects, are written as JSON. Lines end with `\n`.
 
-`writeRecords` writes lines of strings, and `writeFile` / `writeRecordsFile` write to a file in chunks.
+`writeRecords` writes lines of strings. `writeFile` and `writeRecordsFile` write to a file in chunks.
 
-When people will open the file in a spreadsheet, turn on `withFormulaEscape()`. A field that starts with `=`, `+`, `-`, or `@` then gets a leading `'`, so the spreadsheet doesn't run it as a formula. Numbers such as `-5` are written as they are.
+If people open the file in a spreadsheet, turn on `withFormulaEscape()`. A field that starts with `=`, `+`, `-`, or `@` then gets a leading `'`, so the spreadsheet doesn't run it as a formula. Numbers such as `-5` are written as they are.
 
 ## TSV
 
@@ -69,7 +69,7 @@ TSV.parse("name\tnote\nA\tline 1\\nline 2\nB\t\\N\n")
 
 `TSV.quoted` reads TSV that is quoted like CSV, which is how spreadsheets save it.
 
-## Other Dialects
+## Other dialects
 
 Every setting has a `withXXX` method, and an optional one has a `noXXX` method too:
 
@@ -82,7 +82,7 @@ Every setting has a `withXXX` method, and an optional one has a `noXXX` method t
 | `withColumns("a", "b")` | from the header | Names the columns, replacing the header line if there is one |
 | `withNullString("NA")` / `noNullString()` | unquoted empty | The text of a missing value |
 | `withRaggedRows()` | off | Accepts rows with too few fields (treated as missing) or too many (ignored) |
-| `withLenient()` / `noLenient()` | off | Reads malformed quotes as text instead of failing; see [Errors](#errors) |
+| `withLenient()` / `noLenient()` | off | Reads malformed quotes as text instead of failing. See [Errors](#errors) |
 | `withFormulaEscape()` | off | Escapes spreadsheet formulas on write |
 
 The reader also accepts CRLF line endings, a leading byte order mark, and a file with no final line break, and it skips blank lines. In a one-column file, an empty line is a missing value instead.
@@ -100,7 +100,7 @@ A row that can't be decoded into the target type is reported with its line too.
 
 To read files with stray quotes, as DuckDB and spreadsheets do, turn on `withLenient()`. Well-formed fields read as before, and malformed ones are kept as text:
 
-- A quote inside an unquoted field stays in the value: `1"2"3` reads as `1"2"3`.
+- A quote inside an unquoted field stays in the value. `1"2"3` reads as `1"2"3`.
 - A quoted field with text after its closing quote, or with no closing quote, is read again from its opening quote as an unquoted field. `"x"y` reads as `"x"y`. An unclosed `"open,1` reads as `"open` and `1`, and the next line is a new row.
 - With backslash escapes, a backslash at the end of input is kept.
 
@@ -113,6 +113,6 @@ CSV.withLenient().withRaggedRows().parse("a,b\n\"open,1\n1\"2\"3\n")
 
 When a stray quote never closes, the reader holds the rest of the input in memory before it reads it again.
 
-## Other CSV Libraries
+## Other CSV libraries
 
-On the JVM, [kantan.csv](https://nrinaudo.github.io/kantan.csv/), [scala-csv](https://github.com/tototoshi/scala-csv), [fs2-data](https://fs2-data.gnieh.org/) and Jackson's CSV module are mature choices, and they fit well in apps built on their ecosystems. `wvlet.uni.text.csv` is for code that wants the same CSV support on all three platforms, combined with Weaver and Uni's file system API.
+On the JVM, [kantan.csv](https://nrinaudo.github.io/kantan.csv/), [scala-csv](https://github.com/tototoshi/scala-csv), [fs2-data](https://fs2-data.gnieh.org/) and Jackson's CSV module are mature choices, and they fit well in apps built on their ecosystems. Use `wvlet.uni.text.csv` when you want the same CSV support on all three platforms, with Weaver and Uni's file system API.

@@ -1,8 +1,8 @@
 # HTTP & RPC
 
-Uni provides a cross-platform HTTP client and server, with automatic retry,
-streaming support, and reactive integration. The client runs on the JVM
-(`java.net.http`), Scala.js (Fetch / Node.js), and Scala Native (libcurl). The
+The `uni` module has an HTTP client, an HTTP server, and typed RPC for the JVM,
+Scala.js, and Scala Native. The client runs on the JVM
+(`java.net.http`), Scala.js (Fetch and Node.js), and Scala Native (libcurl). The
 server is built into `uni` on the JVM (JDK 24+) and Scala Native, uses Node.js
 `http` on Scala.js, and can run on Netty on the JVM with the optional `uni-netty`
 module.
@@ -11,19 +11,19 @@ module.
 
 | Component | Description |
 |-----------|-------------|
-| [HTTP Client](./client) | Sync and async HTTP clients |
-| [REST Server](./server) | Cross-platform HTTP server (built-in / Netty / Node.js) with routing |
+| [HTTP client](./client) | Sync and async HTTP clients |
+| [REST server](./server) | Cross-platform HTTP server (built-in, Netty, or Node.js) with routing |
 | [Router](./router) | Type-safe route definitions |
 | [RPC](./rpc) | Type-safe remote calls over HTTP, with client code generation |
-| [Server-Sent Events](./sse) | One-way server→client streaming |
+| [Server-Sent Events](./sse) | One-way streaming from server to client |
 | [Authentication](./auth) | Verify JWTs from identity providers |
-| [WebSocket Client](./websocket) | Cross-platform bidirectional WebSocket client |
+| [WebSocket client](./websocket) | Cross-platform bidirectional WebSocket client |
 | [OpenAPI](./openapi) | OpenAPI 3.0 documents from `@Endpoint` routes |
-| [HTTP Retry Strategies](./retry) | Automatic retry for transient failures |
+| [HTTP retry](./retry) | Automatic retry for transient failures |
 | [MCP Server (stdio)](../mcp/) | A Scala trait as an MCP server that AI agents call as tools |
-| [Desktop Apps (Electron)](./electron) | Typed RPC between an Electron main process and a Scala.js renderer |
+| [Desktop apps (Electron)](./electron) | Typed RPC between an Electron main process and a Scala.js renderer |
 
-## Quick Start
+## Quick start
 
 ```scala
 import wvlet.uni.http.{Http, Request}
@@ -39,7 +39,7 @@ println(response.contentAsString)
 client.close()
 ```
 
-## Async Client with Rx
+## Async client with Rx
 
 ```scala
 import wvlet.uni.http.Http
@@ -53,21 +53,6 @@ asyncClient
     println(s"Received: ${content}")
   }
 ```
-
-## Key Features
-
-- **Cross-Platform** - Works on JVM, Scala.js, and Scala Native
-- **Automatic Retry** - Built-in retry with exponential backoff
-- **Streaming** - Stream response bodies as byte chunks
-- **Reactive** - Async client returns `Rx[HttpResponse]`
-- **Configurable** - Timeouts, retries, headers
-
-## Client Types
-
-| Type | Method | Use Case |
-|------|--------|----------|
-| Sync | `newSyncClient` | Simple blocking requests |
-| Async | `newAsyncClient` | Non-blocking with Rx |
 
 ## Package
 

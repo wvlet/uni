@@ -1,14 +1,12 @@
 ---
-description: Test Scala.js UI components in a real browser with uni-test's DomTestSupport — mount, query, fireEvent, wait for onMount — and check widgets against WAI-ARIA patterns with checkPattern.
+description: Test Scala.js UI components in a real browser with uni-test's DomTestSupport (mount, query, fireEvent, and wait for onMount), and check widgets against WAI-ARIA patterns with checkPattern.
 ---
 
-# DOM Testing
+# DOM testing
 
-`uni-test` on Scala.js includes a component testing kit in
-`wvlet.uni.dom.testing`: render a component into a real DOM, fire user events,
-and query the result. Run the tests in a real browser with the
-[sbt-uni-playwright Plugin](../build/sbt-uni-playwright), which uses headless
-Chromium, the same engine as the Electron renderer.
+`uni-test` on Scala.js includes a component testing kit in `wvlet.uni.dom.testing`. It renders
+a component into a real DOM, fires user events, and queries the result. Run the tests in headless
+Chromium with the [sbt-uni-playwright plugin](../build/sbt-uni-playwright).
 
 ```scala
 import org.scalajs.dom
@@ -32,9 +30,8 @@ class CounterTest extends DomTestSupport:
   }
 ```
 
-`DomTestSupport` extends `UniTest` and unmounts every element `mount` rendered
-after each test, so tests don't leak DOM into one another. Outside `UniTest`,
-call `m.unmount()` yourself, or mix in `DomTestSession` and call
+`DomTestSupport` extends `UniTest`. After each test, it unmounts every element that `mount`
+rendered. Outside `UniTest`, call `m.unmount()` yourself, or mix in `DomTestSession` and call
 `cleanupMounted()`.
 
 ## Querying
@@ -44,14 +41,14 @@ call `m.unmount()` yourself, or mix in `DomTestSession` and call
 | Method | Returns |
 |--------|---------|
 | `get(css)` / `query(css)` / `queryAll(css)` | The first match (or fail), `Option`, or all matches |
-| `getByText(text)` / `queryByText(text)` / `queryAllByText(text)` | Elements whose trimmed text equals a `String` or matches a `Regex`; the deepest match wins |
+| `getByText(text)` / `queryByText(text)` / `queryAllByText(text)` | Elements whose trimmed text equals a `String` or matches a `Regex`. The deepest match wins |
 | `getByTestId(id)` / `queryByTestId(id)` | Elements with `data-testid="id"` |
 | `text` / `html` | The rendered `textContent` / `innerHTML` |
 
 ## Firing events
 
-`fireEvent` dispatches bubbling, cancelable events, the way real input does,
-and returns `false` if a handler called `preventDefault()`:
+`fireEvent` dispatches bubbling, cancelable events, as real input does. It returns `false` if a
+handler called `preventDefault()`:
 
 | Kind | Methods |
 |------|---------|
@@ -62,9 +59,9 @@ and returns `false` if a handler called `preventDefault()`:
 | Focus | `focus`, `blur` |
 | Other | `custom(target, eventType)`, or `dispatch(target, event)` for an event you built |
 
-Enter and leave events don't bubble, as in the browser. To simulate a drag,
-send `pointerDown` to the handle and `pointerMove`/`pointerUp` to whatever
-listens for them (often `dom.window`):
+Enter and leave events don't bubble, as in the browser. To simulate a drag, send `pointerDown`
+to the handle, and send `pointerMove` and `pointerUp` to the element that listens for them, often
+`dom.window`:
 
 ```scala skip
 fireEvent.pointerDown(m.get("[role=separator]"), clientX = 300)
@@ -74,21 +71,18 @@ fireEvent.pointerUp(dom.window, clientX = 350)
 
 ## Waiting
 
-`Rx` updates re-render synchronously, so assert right after `fireEvent`. Two
-cases need a wait; return the `Rx` from the test body:
+`Rx` updates re-render synchronously, so assert right after `fireEvent`. Two cases need a wait.
+For both, return the `Rx` from the test body:
 
-- `onMount` runs a step after `mount` returns (the renderer learns about
-  attachment from a `MutationObserver`). `settle()` emits once those callbacks
-  have run:
+- `onMount` runs a step after `mount` returns. `settle()` emits after those callbacks run:
 
   ```scala skip
   val m = mount(AutoFocusInput())
   settle().map { _ => dom.document.activeElement shouldBe m.get("input") }
   ```
 
-- Values that come from browser events, such as `resize` or a media-query
-  change, arrive later. `awaitValue(rx)(p)` emits the first value that
-  satisfies `p`, or fails after `timeoutMillis` (2 s by default).
+- Values from browser events, such as `resize` or a media-query change, arrive later.
+  `awaitValue(rx)(p)` emits the first value that satisfies `p`, or fails after `timeoutMillis`.
 
 ## Testing uni-ui components
 
@@ -110,8 +104,8 @@ class SendButtonTest extends DomTestSupport:
 
 `checkPattern(root, pattern)` checks a widget against its
 [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) pattern and emits the
-violations it finds. uni-ui runs it on every component in its own tests; run it on your widgets
-too, including ones built from the [behaviors](./behaviors).
+violations it finds. uni-ui runs it on every component. Run it on your widgets too, including
+the ones built from the [behaviors](./behaviors).
 
 ```scala
 import org.scalajs.dom
@@ -132,14 +126,12 @@ class MorePatternTest extends DomTestSupport:
 A failing check lists each violation on one line, with a rule id you can filter on:
 `[menu/item-name] div[role=menuitem]: needs an accessible name (aria-label, aria-labelledby, or text)`.
 
-- **Structure:** roles and the roles they own, required states (`aria-selected`, `aria-expanded`,
-  `aria-checked`, `aria-level`), one focus model (a single tab stop, or `aria-activedescendant` on a
-  focusable container), and, stricter than the APG, an accessible name on every widget and id
-  references (`aria-controls`, `aria-labelledby`, ...) that point to an element in the document.
-- **Keyboard:** then it presses the keys the pattern requires and checks where the focus or the
-  active item went. These keys change state (Escape closes a dialog), so call `checkPattern` last;
-  pass `keyboard = false` to check the structure only. In a right-to-left layout it expects
-  ArrowLeft and ArrowRight mirrored.
+- **Structure.** `checkPattern` checks roles, required states such as `aria-selected`, one focus
+  model, an accessible name on every widget, and id references that point to an element in the
+  document.
+- **Keyboard.** `checkPattern` then presses the keys that the pattern requires, and checks where
+  the focus or the active item went. These keys change state, so call `checkPattern` last. To
+  check the structure only, pass `keyboard = false`.
 
 | Pattern | Pass | uni-ui component |
 |---------|------|------------------|

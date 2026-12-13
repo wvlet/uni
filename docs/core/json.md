@@ -1,6 +1,7 @@
 # JSON
 
-Uni includes a pure Scala JSON parser with a convenient DSL for querying and manipulating JSON data.
+`wvlet.uni.json` parses JSON and JSONC into `JSONValue` trees, reads values by path, and writes JSON
+and YAML. To map JSON to case classes, use [Weaver](./weaver).
 
 ## Parsing JSON
 
@@ -24,9 +25,9 @@ val jsonString = """
 val json = JSON.parse(jsonString)
 ```
 
-## Extracting Values
+## Extracting values
 
-### Direct Access
+### Direct access
 
 ```scala
 // Access nested values
@@ -37,9 +38,9 @@ val userName = json("user")("name").toStringValue // "Alice"
 val firstPost = json("posts")(0)("title").toStringValue // "Hello World"
 ```
 
-### Path Navigation
+### Path navigation
 
-Use `/` for path-based navigation:
+To read values by path, use `/`:
 
 ```scala
 val email = (json / "user" / "email").toStringValue
@@ -50,16 +51,16 @@ val titles = (json / "posts" / "title").values
 // Seq("Hello World", "Scala Tips")
 ```
 
-### Safe Access with Option
+### Optional values
 
 ```scala
 // `/` returns an empty Seq when a field is missing
 val email: Option[String] = (json / "user" / "email").headOption.map(_.toStringValue)
 ```
 
-## Value Types
+## Value types
 
-JSON values have specific types:
+Match on the `JSONValue` subtypes:
 
 ```scala
 import wvlet.uni.json.JSON.*
@@ -76,7 +77,7 @@ json match
 
 ## Creating JSON
 
-### Programmatic Construction
+### Building values
 
 ```scala
 import wvlet.uni.json.JSON.*
@@ -93,14 +94,14 @@ val userJson = JSONObject(Seq(
 ))
 ```
 
-### Converting to String
+### Converting to a string
 
 ```scala
 val jsonStr = userJson.toJSON
 // {"id":456,"name":"Bob","active":true,"scores":[95,87,92]}
 ```
 
-## Working with Arrays
+## Working with arrays
 
 ```scala
 val posts = json("posts")
@@ -117,9 +118,9 @@ val filteredPosts = allPosts.filter(p =>
 )
 ```
 
-## Error Handling
+## Error handling
 
-JSON parsing can fail:
+`JSON.parse` throws `JSONParseException` for invalid input:
 
 ```scala
 try
@@ -129,20 +130,9 @@ catch
     println(s"Parse error: ${e.getMessage}")
 ```
 
-Safe parsing with Try:
+## JSONC support
 
-```scala
-import scala.util.Try
-
-val result = Try(JSON.parse(maybeInvalidJson))
-result match
-  case scala.util.Success(json) => // Use json
-  case scala.util.Failure(e) => // Handle parse failure
-```
-
-## JSONC Support
-
-Uni's JSON parser supports [JSONC](https://jsonc.org/) (JSON with Comments) out of the box. Line comments (`//`), block comments (`/* */`), and trailing commas are all accepted by `JSON.parse`:
+`JSON.parse` also reads [JSONC](https://jsonc.org/) (JSON with comments). It accepts line comments (`//`), block comments (`/* */`), and trailing commas:
 
 ```scala
 val config = JSON.parse("""
@@ -159,9 +149,9 @@ val config = JSON.parse("""
 """)
 ```
 
-### Comment Round-Tripping
+### Keeping comments
 
-Comments are preserved as mutable metadata on value nodes for round-tripping:
+The parser attaches comments to value nodes, so `JSON.format` can write them back:
 
 ```scala
 val v = JSON.parse("""{
@@ -182,23 +172,12 @@ JSON.format(v)
 // }
 ```
 
-### Comment Attachment Rules
+A comment on its own line goes to `leadingComments` of the next value. A comment at the end of a
+line goes to `trailingComment` of the value before it.
 
-- **New-line comments** are attached as `leadingComments` on the **next** value node
-- **Inline comments** (same line) are attached as `trailingComment` on the **previous** value node
+## YAML output
 
-### JSONComment
-
-```scala
-val comment = JSONComment("// server host")
-comment.commentBody    // "server host"
-comment.isLineComment  // true
-comment.isBlockComment // false
-```
-
-## YAML Output
-
-Convert JSON to YAML format:
+To convert JSON to YAML, call `YAMLFormatter.toYaml`:
 
 ```scala
 import wvlet.uni.json.YAMLFormatter
@@ -210,10 +189,3 @@ val yaml = YAMLFormatter.toYaml(jsonString)
 //   name: Alice
 //   email: alice@example.com
 ```
-
-## Best Practices
-
-1. **Use path navigation** for nested access
-2. **Handle missing keys** with `get` or `Option`
-3. **Validate structure** before deep traversal
-4. **Use pattern matching** for type-safe extraction

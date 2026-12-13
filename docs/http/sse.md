@@ -1,8 +1,8 @@
 # Server-Sent Events
 
-Server-Sent Events (SSE) enable streaming server push over HTTP. Uni provides a model for creating, parsing, and handling SSE streams.
+Server-Sent Events (SSE) stream events from a server to a client over HTTP. Use `ServerSentEvent` to build events and `ServerSentEventParser` to read an SSE stream.
 
-## ServerSentEvent Model
+## ServerSentEvent model
 
 ```scala
 import wvlet.uni.http.ServerSentEvent
@@ -26,12 +26,12 @@ val withRetry = ServerSentEvent
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `data` | `String` | Event payload (required). Multiline supported. |
-| `event` | `Option[String]` | Event type (None if omitted) |
+| `data` | `String` | Event payload (required). May span several lines. |
+| `event` | `Option[String]` | Event type |
 | `id` | `Option[String]` | Event identifier for resumption |
 | `retry` | `Option[Long]` | Reconnection time in milliseconds |
 
-### Wire Format
+### Wire format
 
 `toContent` converts an event to the SSE wire format:
 
@@ -51,11 +51,11 @@ println(event.toContent)
 //
 ```
 
-Multiline data is automatically split into separate `data:` lines per the SSE specification.
+`toContent` writes each line of the data as its own `data:` line, as the SSE specification requires.
 
-### Builder Methods
+### Builder methods
 
-All fields support fluent builder methods:
+Each field has `withXXX` and, for optional fields, `noXXX` methods:
 
 ```scala
 val event = ServerSentEvent.data("payload")
@@ -70,11 +70,11 @@ event.noEvent
 event.noRetry
 ```
 
-## Parsing SSE Streams
+## Parsing SSE streams
 
 `ServerSentEventParser` parses the SSE wire format into `ServerSentEvent` objects.
 
-### One-Shot Parsing
+### One-shot parsing
 
 ```scala
 import wvlet.uni.http.ServerSentEventParser
@@ -94,9 +94,9 @@ val events = ServerSentEventParser.parse(raw)
 // )
 ```
 
-### Incremental Parsing
+### Incremental parsing
 
-For streaming data, create a parser instance and feed chunks as they arrive:
+For streaming data, create a parser and feed chunks as they arrive:
 
 ```scala
 import wvlet.uni.http.ServerSentEventParser
@@ -117,11 +117,12 @@ val last: Option[ServerSentEvent] = parser.flush()
 parser.reset()
 ```
 
-The parser handles comments (lines starting with `:`), multi-line `data:` fields, and unknown fields gracefully.
+The parser skips comments (lines that start with `:`) and unknown fields, and reads multi-line `data:` fields.
 
-## Best Practices
+## Tips
 
-1. **Use `id` for resumable streams** — clients can send `Last-Event-ID` to resume after disconnection
-2. **Set `retry`** to control client reconnection behavior
-3. **Use `event` types** to multiplex different message kinds on a single stream
-4. **Keep payloads small** — SSE is text-based; for large binary data, send a reference and fetch separately
+- Set `id` on events of a resumable stream. A client sends `Last-Event-ID` to resume after a disconnect.
+- Use `event` types to send several kinds of messages on one stream.
+- SSE is text. For large binary data, send a reference and fetch the data separately.
+
+For streaming RPC results over SSE, see [Streaming results](./rpc#streaming-results).

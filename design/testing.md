@@ -9,7 +9,9 @@ This page owns what belongs in uni-test, how to run the integration tests that n
 ## Running tests
 
 - sbt 2 can replay test results from its disk cache: a full run that reports `cached N` equal to the total ran nothing. After changing shared code, run the affected suites with `testOnly` and check that `cached` is 0.
+- The nightly Fuzz workflow (`.github/workflows/fuzz.yml`) runs every `*FuzzTest` suite of `uniJVM` for two minutes each with a fresh seed, and uploads crash files as an artifact. Name a new fuzz suite `*FuzzTest` so that it joins the nightly run.
 - In a full `projectJVM/test` run, `MiniReplTest` can fail with `NoClassDefFoundError` for a Scala library class and stop the run. Run it alone to confirm, then run the remaining projects separately.
+- `MarkdownRoundTripTest` runs every CommonMark and GFM spec example with `\n`, `\r\n`, and `\r` line breaks and with no final line break. Unedited output must match the input byte for byte, and fully rewritten output must render the same HTML. The three examples where one tab is shared between a container prefix and an indented code block are known exceptions.
 
 ## Object store integration tests
 
@@ -29,6 +31,7 @@ Each suite runs only when its environment variables are set; CI's JVM job starts
 
 - `RxElement.onMount` runs from a MutationObserver after insertion. Wait before interacting with anything that `onMount` sets.
 - Wait for the event the code depends on, such as `waitFrame()` for frame operators, never a fixed delay: CI runners can take over 100 ms to draw a frame.
+- The `Playwright` element commands of uni-test wait 5 s by default, shorter than Playwright's 30 s, because a waiting command pauses the test run's console output.
 - Tests load no app CSS such as `gallery.css`, so geometry that depends on it differs from the real page.
 - Headless Chromium uses overlay scrollbars, so a scrollbar strip that users see is invisible there. Assert computed styles (`scrollbar-width`) instead of headless geometry, and check scroll layouts with real scrollbars (launch with `ignoreDefaultArgs: ['--hide-scrollbars']`).
 - To check ui-gallery docs embeds, run `./sbt exampleUiGallery/galleryDocs` before `pnpm docs:build` (otherwise the build fails on a dead `/gallery/index` link), and restart `pnpm docs:preview` after a rebuild (the old server answers 404 for new asset hashes).

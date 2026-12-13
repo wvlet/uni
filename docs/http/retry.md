@@ -1,10 +1,10 @@
-# HTTP Retry Strategies
+# HTTP retry
 
-Uni's HTTP client includes automatic retry for transient failures.
+The [HTTP client](./client) retries transient failures by default. This page covers what it retries, how to change the retry count, and how to add your own retry logic.
 
-## Default Retry Behavior
+## Default retry behavior
 
-Retry is enabled by default: up to 3 retries with exponential backoff.
+The client retries up to 3 times with exponential backoff.
 
 ```scala
 import wvlet.uni.http.{Http, HttpRequest}
@@ -16,7 +16,7 @@ val request = HttpRequest.get("https://api.example.com/users")
 val response = client.send(request)
 ```
 
-## Configuring Retries
+## Configuring retries
 
 ```scala
 // Set max retry count for every request from this client
@@ -26,7 +26,7 @@ val client = Http.client.withMaxRetry(5).newSyncClient
 val response = client.withMaxRetry(3).send(request)
 ```
 
-## Disabling Retry
+## Disabling retry
 
 ```scala
 // Disable for specific request
@@ -36,31 +36,31 @@ val response = client.noRetry.send(request)
 val noRetryClient = Http.client.noRetry.newSyncClient
 ```
 
-## Retryable Conditions
+## Retryable conditions
 
 The HTTP client retries on:
 
 | Condition | Description |
 |-----------|-------------|
-| Connection errors | `EOFException`; connection refused, closed channel, protocol errors (JVM) |
-| Timeouts | `TimeoutException`; `SocketTimeoutException` (JVM) |
-| 5xx Server errors | All 5xx statuses; 503 adds extra wait |
+| Connection errors | `EOFException`, and on the JVM connection refused, closed channel, and protocol errors |
+| Timeouts | `TimeoutException`, and `SocketTimeoutException` on the JVM |
+| 5xx server errors | All 5xx statuses. 503 adds an extra wait |
 | 408, 410, 429, 499 | Request timeout, gone, rate limiting, client closed request |
 
-## Non-Retryable Conditions
+## Non-retryable conditions
 
-The following are not retried:
+The client does not retry these conditions:
 
 | Condition | Description |
 |-----------|-------------|
-| Other 4xx Client errors | 400, 401, 403, 404, etc. |
+| Other 4xx client errors | Such as 400, 401, 403, and 404 |
 | SSL errors | Handshake, key, and peer verification failures (JVM) |
 | `CircuitBreakerOpenException` | Circuit breaker is open |
 
-A non-retryable status is thrown immediately as an `HttpException`; a non-retryable
-exception (for example an SSL handshake failure) is rethrown as is.
+The client throws a non-retryable status at once as an `HttpException`. It rethrows a
+non-retryable exception, such as an SSL handshake failure, unchanged.
 
-## Exception Classification
+## Exception classification
 
 ```scala
 import wvlet.uni.http.HttpExceptionClassifier
@@ -71,18 +71,18 @@ HttpExceptionClassifier.classifyExecutionFailure(exception).isRetryable match
   case false => // Will not be retried
 ```
 
-## Backoff Strategy
+## Backoff strategy
 
 The default client uses exponential backoff without jitter:
 
 1. First retry: 1s
 2. Second retry: 1.5s
 3. Third retry: ~2.3s
-4. ...growing 1.5x per retry, capped at 30s
+4. Each later wait grows 1.5x, up to 30s
 
-## Handling Max Retry Exceeded
+## Handling max retry exceeded
 
-`HttpMaxRetryException` is not an `HttpException`; catch it separately:
+`HttpMaxRetryException` is not an `HttpException`, so catch it separately:
 
 ```scala
 import wvlet.uni.http.HttpMaxRetryException
@@ -96,12 +96,12 @@ catch
     // Use fallback or fail
 ```
 
-## Custom Retry Logic
+## Custom retry logic
 
-For more control, use the control module:
-
-A `noRetry` client reports each retryable failure (connection errors, 429, 5xx)
-as an `HttpMaxRetryException` whose cause is the original error:
+For your own retry rules, use [`Retry`](../control/retry) from `wvlet.uni.control`
+around a `noRetry` client. A `noRetry` client reports each retryable failure,
+such as a connection error, 429, or 5xx, as an `HttpMaxRetryException` whose
+cause is the original error:
 
 ```scala
 import java.io.IOException
@@ -127,9 +127,9 @@ val response = Retry
   }
 ```
 
-## Rate Limiting
+## Rate limiting
 
-Handle rate limits gracefully:
+Wait longer before a retry after a 429:
 
 ```scala
 import wvlet.uni.control.Retry
@@ -150,7 +150,7 @@ val response = Retry
   }
 ```
 
-## Combining with Circuit Breaker
+## Combining with a circuit breaker
 
 ```scala
 import wvlet.uni.control.CircuitBreaker
@@ -161,11 +161,3 @@ val response = breaker.run {
   client.send(request)  // Has built-in retry
 }
 ```
-
-## Best Practices
-
-1. **Use default retry** for most cases
-2. **Disable for idempotent checks** like auth validation
-3. **Monitor retry rates** to detect service issues
-4. **Set reasonable limits** to avoid long waits
-5. **Log retry attempts** for debugging

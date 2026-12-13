@@ -8,6 +8,11 @@ This page owns how Uni's modules are laid out, the settings a new module needs, 
 - A new cross-built module with a published JVM artifact adds `minimizeJavadoc` to its `.jsSettings` and `.nativeSettings`, to stay within Maven Central's size limit per organization. A JS-only or Native-only module keeps its full Scaladoc.
 - Code in `wvlet.uni.ui` adds no `@JSExportTopLevel`, so applications that don't use the components link none of them.
 
+## sbt plugins
+
+- `sbt-uni` loads Uni in process from a release pinned to the Scala of sbt 2.0.x's metabuild (3.8), separate from the Uni and Scala versions of the user's project. A user who adds `uni` to `project/plugins.sbt` replaces that pinned Uni with one the metabuild can't load, so the plugin guide tells users to declare `uni` only in `build.sbt`.
+- `minimizeScaladoc` patches `scripts/ux.js` in the jar with the side-menu link fix of [scala/scala3#27403](https://github.com/scala/scala3/pull/27403) (Scaladoc up to 3.10 breaks the links when docs aren't served from the host root, as on javadoc.io), and warns once a Scaladoc version no longer needs the patch.
+
 ## Compiler traps
 
 - Scala compiles `VarHandle.get(arr, i)` with an `Object` result, so every load boxes, even with `.asInstanceOf[Long]`. Keep `VarHandle` access in a small Java class with exact signatures, as `uni/.jvm/src/main/java/wvlet/uni/io/codec/Word8.java` does.

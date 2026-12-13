@@ -1,16 +1,18 @@
 ---
-description: Compare query results and datasets in UniTest with shouldBeInAnyOrder and ResultCompare — any row order, NULL equality, and float tolerance.
+description: "Compare query results and datasets in UniTest with shouldBeInAnyOrder and ResultCompare: any row order, NULL equality, and float tolerance."
 ---
 
 # Comparing Results
 
 `shouldBeInAnyOrder` checks rows whose order is not fixed, such as a dataset
-read across files or the rows of a query, without sorting them first. It
-compares the way query results compare: rows match in any order with the same
-multiplicities, NULL (`null` or `None`) equals NULL, numbers compare by value
-across types (`1`, `1L`, and `BigDecimal(1)` are equal), and when either side is
-a `Float` or `Double`, within a small tolerance. Nested `Seq`, `Array`, `Map`,
-and case class values compare element-wise by the same rules.
+read across files or the rows of a query. It compares rows the way query results
+compare:
+
+- Rows match in any order, with the same number of copies.
+- NULL (`null` or `None`) equals NULL.
+- Numbers compare by value across types, so `1`, `1L`, and `BigDecimal(1)` are equal.
+- A `Float` or `Double` matches within a small tolerance.
+- Nested `Seq`, `Array`, `Map`, and case class values compare element by element.
 
 ```scala test
 test("rows in any order") {
@@ -21,15 +23,14 @@ test("rows in any order") {
 ```
 
 For other rules, use `ResultCompare` from `wvlet.uni.test.result` with a
-`ResultCompareConfig`. `ResultCompare.diff` returns the difference as text
-(missing and unexpected rows), and `assertSame` throws it as a `ResultMismatch`,
-its own exception class, so a [fuzz target](./fuzzing) reduces a mismatch
-as one bug.
+`ResultCompareConfig`. `ResultCompare.diff` returns the missing and unexpected rows
+as text. `assertSame` throws the difference as a `ResultMismatch`, so a
+[fuzz target](./fuzzing) reduces a mismatch as one bug.
 
 | Config | Description |
 |--------|-------------|
 | `withOrdered` | Rows must also come in the same order |
-| `withOrderedBy(key)` | Rows must come in the order of `key`, as under ORDER BY; rows with equal keys (ties) compare in any order |
+| `withOrderedBy(key)` | Rows must come in the order of `key`, as under ORDER BY. Rows with equal keys compare in any order |
 | `withRowCountOnly` | Compare only the number of rows, for results that are not determined (LIMIT without a total order, sampling) |
 | `withAbsTolerance(t)`, `withRelTolerance(t)`, `noFloatTolerance` | Tolerance for floating numbers (defaults: 1e-12 absolute, 1e-9 relative) |
 | `withNormalize(f)` | Map every value, nested ones included, to a common form first, such as a day count to a date string |
@@ -49,7 +50,5 @@ test("rows ordered by a key") {
 }
 ```
 
-Tolerance is not transitive (a can be close to b and b to c while a and c are
-not), so rows that differ only within the tolerance are paired by a matching,
-not by sorting or rounding. On Scala.js a `Float` is a `Double` at run time, so
-`0.1f` equals `0.1` on the JVM and Scala Native only.
+On Scala.js, a `Float` is a `Double` at run time. `0.1f` equals `0.1` only on the JVM
+and Scala Native.

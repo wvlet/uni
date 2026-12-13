@@ -2,18 +2,17 @@
 description: Read and write MPC1 files, the column-oriented MessagePack format of PlazmaDB partitions, in pure Scala on the JVM, Scala.js, and Scala Native, with column projection over range reads from local files, HTTP, and object storage.
 ---
 
-# MPC1 Files
+# MPC1 files
 
 `wvlet.uni.cloud.plazma` reads and writes MPC1 files, the column-oriented MessagePack format of
-PlazmaDB partitions. MPC1 stores rows of any shape (MessagePack maps without a fixed schema) by
-column. Each column is its own compressed block of MessagePack values, one per row, so a reader
-fetches only the columns it needs. Like the rest of Uni, it is pure Scala, so the same code runs on
-the JVM, Scala.js, and Scala Native.
+PlazmaDB partitions. MPC1 stores MessagePack maps without a fixed schema, column by column. Each
+column is its own compressed block of MessagePack values, one per row, so a reader fetches only the
+columns it needs. It is pure Scala, so the same code runs on the JVM, Scala.js, and Scala Native.
 
 ## Write a file
 
-Columns come from the rows. Each distinct key becomes a column, and a row without a value for a
-column (an absent key or nil) stores nil there.
+Columns come from the rows. Each distinct key becomes a column. A row with an absent key or a nil
+value stores nil in that column.
 
 ```scala
 import wvlet.uni.cloud.plazma.*
@@ -39,10 +38,9 @@ val options = MPC1WriteOptions
 val tagged = MPC1.newWriter(options)
 ```
 
-Other MPC1 readers always gunzip the column-name block, so keep GZIP for files other tools will
-read. Uni reads both codecs. The writer holds the uncompressed columns in memory until it writes
-the file, so split large outputs into several files. It keeps rarely set columns as (row, value)
-pairs, so wide, sparse rows don't fill memory with nils.
+Other MPC1 readers always gunzip the column-name block, so keep GZIP for files that other tools
+read. Uni reads both codecs. The writer holds the columns in memory until it writes the file, so
+split large outputs into several files.
 
 ## Read a file
 
@@ -66,9 +64,9 @@ val times = file.readColumn("time").toSeq
 ## Read typed columns
 
 `readColumn` builds a MessagePack `Value` per row. For columnar processing, the typed readers
-decode a column into unboxed arrays instead. They return the Parquet column vectors of
-[Parquet](./parquet) (`LongColumn`, `DoubleColumn`, `BooleanColumn`, `BinaryColumn`), so code that
-reads Parquet column batches reads MPC1 columns too:
+decode a column into unboxed arrays. They return the column vectors of [Parquet](./parquet):
+`LongColumn`, `DoubleColumn`, `BooleanColumn`, and `BinaryColumn`. Code that reads Parquet column
+batches reads MPC1 columns too:
 
 ```scala
 file.columnType("time") // MPC1ColumnType.LONG
@@ -88,8 +86,7 @@ file.columnType(0)
 file.readColumn(0)
 ```
 
-MPC1 has no schema, so `columnType` finds the type from the values. It reads only the format byte
-of each value, without decoding the values:
+MPC1 has no schema, so `columnType` finds the type from the values without decoding them:
 
 | `MPC1ColumnType` | Values | Reader |
 |---|---|---|
@@ -101,15 +98,14 @@ of each value, without decoding the values:
 | `NIL` | only nils, or no rows | any reader (every row is null) |
 | `ANY` | arrays, maps, extension values such as timestamps, or other mixes | `readColumn`, or a typed reader that nulls the other values |
 
-MPC1 is schema-on-read: a reader takes the values of its type, and every other row is null, both
-nil rows and values of another type. A stray value never fails the read, so a query over a column
-with a few odd values keeps running. `readLongs` on a column of `1, "x", 3` returns `1, null, 3`.
-An unsigned 64-bit integer over `Long.MaxValue` is null for `readLongs`; `readDoubles` reads it.
-Call `columnType` to pick the reader that keeps every value, and use `readColumn` for `ANY` when you
-need the values of every type. Only a corrupt block fails, with an `MPC1Exception`.
+MPC1 is schema-on-read. A typed reader takes the values of its type and returns null for every
+other row, both nil rows and values of another type. `readLongs` on a column of `1, "x", 3`
+returns `1, null, 3`. An unsigned 64-bit integer over `Long.MaxValue` is null for `readLongs`, and
+`readDoubles` reads it. Call `columnType` to pick the reader that keeps every value. For `ANY`
+columns, use `readColumn`. Only a corrupt block fails, with an `MPC1Exception`.
 
-`columnType` and each reader read the column block once. To probe and decode one block read, call
-`MPC1Decoder` on the decompressed block:
+`columnType` and each reader read the column block once. To find the type and decode the column
+from one block read, call `MPC1Decoder` on the decompressed block:
 
 ```scala
 val block = file.readColumnBlock(file.column("time").get)
@@ -123,7 +119,7 @@ file.close()
 
 `MPC1.openUrl(url)` reads over HTTP range requests. `MPC1.openS3("s3://bucket/key")`,
 `MPC1.openGcs("gs://bucket/key")`, and `MPC1.openAzure("az://container/key")` read from object
-storage with the credential chains of [Object Storage](./storage). For a projected read, they
+storage with the credential chains of [Object storage](./storage). For a projected read, they
 fetch the header and then only the selected column blocks.
 
 ## Format
@@ -134,10 +130,10 @@ c6 'M' 'P' 0a | header size (int32, big-endian) | header | column-name block | c
 
 The header is the MessagePack array `["MPC1", [codec or nil], metadata, 0]`, followed by the size
 of every block in a variable-byte code. The column-name block lists the column names as MessagePack
-strings. Each column block holds one MessagePack value per row. Each block is compressed separately.
+strings. Each column block holds one MessagePack value per row. The writer compresses each block
+separately.
 
 ## Platforms
 
-Reading works on every platform, browsers included. Writing gzip files needs a gzip codec. It is
-available on the JVM, Scala Native, and Node.js, but not in browsers, where
-`MPC1Compression.NONE` still works.
+Reading works on every platform, including browsers. Writing gzip files needs a gzip codec, which
+the JVM, Scala Native, and Node.js have. In browsers, write with `MPC1Compression.NONE`.

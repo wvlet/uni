@@ -1,14 +1,14 @@
 ---
-description: Wire UniTest suites with Design — test arguments, lifecycle hooks, reusable fixture traits, and resources opened for each test.
+description: "Wire UniTest suites with Design: test arguments, lifecycle hooks, reusable fixture traits, and resources opened for each test."
 ---
 
 # Fixtures & Lifecycle
 
-This page covers how tests get the objects they need, and how those are opened and
-closed. For a first example with `AutoCloseable` resources, see
+This page shows how tests get the objects they need, and when UniTest opens and closes
+them. For a first example with `AutoCloseable` resources, see
 [Open and close resources](./#_5-open-and-close-resources) in the Quick Start.
 
-## Design Integration
+## Design integration
 
 A test whose body takes typed parameters gets them from the suite's
 [Design](../core/design). Add bindings with `addDesign`, and list what the test needs
@@ -34,29 +34,24 @@ class UserServiceTest extends UniTest:
   }
 ```
 
-- **Shared or per test:** objects bound with `addDesign` are built once and
-  shared by the tests of the suite. Objects bound with `addTestDesign`, and
-  objects that are not bound at all, are built for each test and closed after
-  it.
-- **Sessions:** the suite's Design session starts when the first such test
-  runs, and shuts down after `afterAll`. Each test gets a child session, which
-  shuts down after `after`, once a returned `Future` or `Rx` completes. Shutting
-  a session down closes the objects it built (`AutoCloseable` or `onShutdown`)
-  in reverse creation order.
-- **Arguments:** a test can take up to as many arguments as a Scala function
-  literal allows, and can take `(session: Session)` to get the session itself.
-- **Plain tests:** a body without parameters is a plain test and opens no
-  session.
+- Objects bound with `addDesign` are built once and shared by the tests of the
+  suite. They close after `afterAll`.
+- Objects bound with `addTestDesign`, and objects that are not bound at all, are
+  built for each test. They close after `after`, once a returned `Future` or `Rx`
+  completes.
+- Objects close in reverse creation order, through `AutoCloseable` or `onShutdown`.
+- A test can take `(session: Session)` to get the Design session itself.
+- A body without parameters is a plain test and builds no objects.
 
-## Lifecycle Hooks
+## Lifecycle hooks
 
 Override these protected hooks to run code around tests:
 
 | Hook | Runs | If it throws |
 |------|------|--------------|
-| `beforeAll` | Once, before the first test | The suite fails and no test runs; `afterAll` still runs |
+| `beforeAll` | Once, before the first test | The suite fails and no test runs. `afterAll` still runs |
 | `afterAll` | Once, after the last test, also after a failed `beforeAll` | Reported as a suite error |
-| `before` | Before each test, including each nested test | The test fails and its body does not run; `after` still runs |
+| `before` | Before each test, including each nested test | The test fails and its body does not run. `after` still runs |
 | `after` | After each test, once its `Future` or `Rx` result completes, also when the test or `before` fails | The test fails, unless it already failed |
 
 ```scala
@@ -76,24 +71,22 @@ class CacheTest extends UniTest:
 ```
 
 Tests in a suite run one at a time, in the order they are registered. Nested
-tests are queued after the tests already registered and run only when their
-parent passed, each with its own `before` and `after`.
+tests run after the tests already registered, and only when their parent passed.
+Each nested test gets its own `before` and `after`.
 
-The hooks are synchronous. To open and close resources such as servers or
-clients, prefer binding them in a Design (see
-[Reusable Fixtures](#reusable-fixtures)) over writing hooks.
+The hooks are synchronous. To open and close servers or clients, bind them in a
+Design instead, as [Reusable Fixtures](#reusable-fixtures) shows.
 
-## Reusable Fixtures
+## Reusable fixtures
 
-A fixture is a trait that adds bindings for resources such as a server, a
-client, or a temp directory, so that many suites can mix it in. Each fixture
-calls `addDesign` (or `addTestDesign`) from its body; the calls compose in trait
-initialization order, and a later binding of the same type wins:
+A fixture is a trait that binds resources such as a server, a client, or a temp
+directory, so that many suites can mix it in. Each fixture calls `addDesign` or
+`addTestDesign` from its body. The calls compose in trait initialization order,
+and a later binding of the same type wins:
 
 ```scala
 import wvlet.uni.test.*
 import wvlet.uni.http.{Http, HttpHandler, HttpServer, HttpSyncClient, Request, Response}
-import wvlet.uni.http.Http
 
 // Starts a server on a free port for the HttpHandler that each suite binds
 trait HttpServerFixture extends UniTest:
@@ -123,19 +116,15 @@ class GreetingApiTest extends HttpClientFixture:
   }
 ```
 
-- **Shutdown order:** the session closes objects in reverse creation order, so
-  dependencies decide the order. If one `close()` throws, the session still
-  closes the rest and the error is reported.
-- **Startup failures:** an object that fails to build fails the test that needs
-  it; the objects already built are still closed.
-- **When to call:** call `addDesign` and `addTestDesign` from the body of the
-  test class or a fixture trait. Calling them once the tests run throws.
+- Objects close in reverse creation order, so a client closes before the server
+  it depends on. If one `close()` throws, UniTest still closes the rest and
+  reports the error.
+- An object that fails to build fails the test that needs it. UniTest still
+  closes the objects already built.
+- Call `addDesign` and `addTestDesign` from the body of the test class or a
+  fixture trait. A call made while the tests run throws an exception.
 
-These fixtures, with tests that check startup, reuse, and shutdown against a
-real server, are in
-[`HttpClientFixtureTest.scala`](https://github.com/wvlet/uni/blob/main/uni-netty/src/test/scala/wvlet/uni/http/netty/HttpClientFixtureTest.scala).
-
-### Per-Test Resources
+### Per-test resources
 
 Bind what each test needs fresh with `addTestDesign`:
 
@@ -161,18 +150,17 @@ trait TempDirFixture extends UniTest:
   addTestDesign(_.bindSingleton[TempDir])
 ```
 
-- **Async tests:** a test's objects stay open until its `Future` or `Rx`
-  completes. A loan helper such as `withTempDir { dir => ... }` closes them as
-  soon as the body returns, which is too early when the body returns a
-  `Future`.
-- **Nested tests:** each nested test that takes arguments gets its own session.
-  Take the arguments in the nested test; do not capture the parent's.
+- A test's objects stay open until its `Future` or `Rx` completes. A loan helper
+  such as `withTempDir { dir => ... }` closes them when the body returns, which is
+  too early for a body that returns a `Future`.
+- Each nested test that takes arguments gets its own objects. Take the arguments
+  in the nested test instead of capturing the parent's.
 
-### Combining Fixtures
+### Combining fixtures
 
-Mix fixtures with `extends A with B`. Their bindings are added in trait
-initialization order: a trait's after those of the traits it extends, and B's
-after A's.
+Mix fixtures with `extends A with B`. UniTest adds the bindings in trait
+initialization order. A trait's bindings come after those of the traits it
+extends, and the bindings of `B` come after those of `A`.
 
 ```scala
 class UploadApiTest extends HttpClientFixture with TempDirFixture:
@@ -184,16 +172,10 @@ class UploadApiTest extends HttpClientFixture with TempDirFixture:
   }
 ```
 
-The fixtures in
-[`DesignTestTest.scala`](https://github.com/wvlet/uni/blob/main/uni-test/src/test/scala/wvlet/uni/test/DesignTestTest.scala)
-run on all platforms. They and
-[`DesignLifecycleTest.scala`](https://github.com/wvlet/uni/blob/main/uni-test/.jvm/src/test/scala/wvlet/uni/test/DesignLifecycleTest.scala)
-check the behavior above with the sbt runner and the JUnit engine used by IDEs.
+### Hooks in fixtures
 
-### Hooks in Fixtures
-
-When a fixture also overrides a lifecycle hook, write `override` and call
-`super`, so that the hooks of the other fixtures still run:
+When a fixture overrides a lifecycle hook, call `super`, so that the hooks of the
+other fixtures still run:
 
 ```scala
 trait AuditFixture extends UniTest:

@@ -1,13 +1,10 @@
 # Weaver
 
-`Weaver[A]` is Uni's derivation-based serialization framework. A single `Weaver`
-instance can read and write a value of type `A` as **MessagePack**, **JSON**, or
-a loosely-typed `Map[String, Any]` — so you derive the codec once and pick the
-wire format at the call site.
+`Weaver[A]` reads and writes values of type `A` as MessagePack, JSON, or a
+`Map[String, Any]`. You derive the codec once and pick the format at the call site.
 
-Weaver is the engine behind JSON/MessagePack serialization in the
-[HTTP client](../http/client) and [RPC](../http/rpc) layers, and it builds on
-[Surface](./surface) for compile-time type information.
+The [HTTP client](../http/client) and [RPC](../http/rpc) use `Weaver` for JSON and
+MessagePack. `Weaver` gets its type information from [Surface](./surface).
 
 ```scala
 import wvlet.uni.weaver.Weaver
@@ -20,27 +17,22 @@ val back = Weaver.fromJson[Person](json)         // Person(Alice,30)
 
 ## Deriving a Weaver
 
-A `Weaver[A]` is derived at compile time for case classes, enums, and sealed
-traits. There are three equivalent ways to obtain one:
+The compiler derives a `Weaver[A]` for case classes, enums, and sealed traits.
+For types you own, add a `derives` clause. For other types, define a `given`:
 
 ```scala
-// 1. derives clause (recommended for types you own)
+// derives clause, for types you own
 case class Person(name: String, age: Int) derives Weaver
 
-// 2. Weaver.of for an explicit given
+// Weaver.of for an explicit given
 given Weaver[Person] = Weaver.of[Person]
-
-// 3. Inline at the call site
-val w: Weaver[Person] = Weaver.of[Person]
 ```
 
-Most API methods take the `Weaver[A]` as a `using` parameter, so a `derives`
-clause or a `given` in scope is all you need.
+Most methods take the `Weaver[A]` as a `using` parameter.
 
-## Serialization Formats
+## Serialization formats
 
-The same derived `Weaver` exposes every format. The companion-object methods
-resolve the `Weaver[A]` implicitly:
+The methods of the `Weaver` companion object find the `Weaver[A]` in scope:
 
 ```scala
 import wvlet.uni.weaver.Weaver
@@ -56,13 +48,12 @@ val u1: User     = Weaver.fromJson[User](json)
 val bytes = Weaver.weave(user)            // Array[Byte]
 val u2    = Weaver.unweave[User](bytes)
 
-// Map[String, Any] — handy with YAML/HOCON-style parsers
+// Map[String, Any], such as for YAML or HOCON parsers
 val map: Map[String, Any] = Weaver.toMap(user)
 val u3                     = Weaver.fromMap[User](map)
 ```
 
-The instance methods on `Weaver[A]` mirror these and add a couple of
-lower-overhead entry points when you already hold a `Weaver`:
+A `Weaver[A]` instance has the same methods, and a few more:
 
 | Method | Direction | Format |
 |--------|-----------|--------|
@@ -73,29 +64,25 @@ lower-overhead entry points when you already hold a `Weaver`:
 | `fromJSONValue(v)` | decode | parsed [`JSONValue`](./json) (no string roundtrip) |
 | `pack(p, v, c)` / `unpack(u, c)` | encode / decode | low-level [MessagePack](./msgpack) packer/unpacker |
 
-## Supported Types
+## Supported types
 
-Weaver resolves codecs for these out of the box (cross-platform):
+`Weaver` has codecs for these types on every platform:
 
-- **Primitives**: `Int`, `Long`, `Short`, `Byte`, `Double`, `Float`, `Boolean`,
+- Primitives: `Int`, `Long`, `Short`, `Byte`, `Double`, `Float`, `Boolean`,
   `Char`, `String`, `BigInt`, `BigDecimal`
-- **Common value types**: `UUID`, `java.time.Instant`, `java.time.LocalDate`
-  (an ISO-8601 string such as `"2026-11-21"`; an integer also reads as days since 1970-01-01),
-  `java.time.LocalTime` (an ISO-8601 string such as `"09:30:15"`; an integer also reads as
-  nanoseconds of the day),
+- Value types: `UUID`, `java.time.Instant`, `java.time.LocalDate` (an ISO-8601 string
+  such as `"2026-11-21"`), `java.time.LocalTime` (an ISO-8601 string such as `"09:30:15"`),
   [`ULID`](./utilities#ulid), [`ElapsedTime`](./utilities#elapsedtime),
   `scala.concurrent.duration.Duration`, `java.net.URI`
-- **Collections**: `Option`, `Seq`/`List`/`Vector`/`IndexedSeq`, `Set`, `Map`,
+- Collections: `Option`, `Seq`/`List`/`Vector`/`IndexedSeq`, `Set`, `Map`,
   `ListMap`, `Array`, `Either`, tuples
-- **Java collections**: `java.util.List`, `java.util.Set`, `java.util.Map`
-- **Case classes** with any combination of the above
-- **Enums and sealed traits** (see [ADTs](#enums-and-sealed-traits))
+- Java collections: `java.util.List`, `java.util.Set`, `java.util.Map`
+- Case classes with fields of the types above
+- Enums and sealed traits (see [Enums and sealed traits](#enums-and-sealed-traits))
 
 ### JVM-only types
 
-On the JVM, additional `given` weavers are available by importing them
-explicitly (they live in `JvmWeaver` because they depend on JDK types not
-available on Scala.js / Native):
+On the JVM, import `JvmWeaver.given` for JDK types that Scala.js and Scala Native don't have:
 
 ```scala
 import wvlet.uni.weaver.codec.JvmWeaver.given
@@ -104,10 +91,9 @@ import wvlet.uni.weaver.codec.JvmWeaver.given
 //       java.nio.file.Path, java.util.Optional[A]
 ```
 
-## Enums and Sealed Traits
+## Enums and sealed traits
 
-Scala 3 enums whose cases have no parameters encode as their **case name**
-string:
+An enum whose cases have no parameters encodes each case as its name:
 
 ```scala
 enum Color derives Weaver:
@@ -117,8 +103,8 @@ Weaver.toJson(Color.Green)            // "Green"
 Weaver.fromJson[Color](""""Blue"""")  // Color.Blue
 ```
 
-Sealed traits (ADTs) encode as a **flat object with a discriminator field**
-added alongside the case's own fields. The default discriminator is `@type`:
+A sealed trait encodes each case as an object with its fields and a discriminator field.
+The default discriminator is `@type`:
 
 ```scala
 sealed trait Shape derives Weaver
@@ -132,12 +118,11 @@ Weaver.toJson[Shape](Circle(1.0))   // {"@type":"Circle","radius":1.0}
 Weaver.toJson[Shape](Unknown)       // {"@type":"Unknown"}
 ```
 
-Children without their own `derives Weaver` are derived along with the trait,
-and recursive types work: a child may refer back to the trait through `Seq`,
-`Option`, or any other field type.
+A case without its own `derives Weaver` is derived with the trait. A case can refer back to
+the trait through `Seq`, `Option`, or any other field type.
 
-An enum with a **parameterized case** uses the same discriminator format, so the
-case's fields are kept. Its cases without parameters encode as `{"@type":"Name"}`:
+An enum with a case that has parameters uses the same discriminator format. Its cases without
+parameters encode as `{"@type":"Name"}`:
 
 ```scala
 enum Layout derives Weaver:
@@ -149,27 +134,16 @@ Weaver.toJson[Layout](Layout.Split(Seq(Layout.Empty), Seq(1.0)))
 // {"@type":"Split","children":[{"@type":"Empty"}],"sizes":[1.0]}
 ```
 
-Codecs built at runtime with `Weaver.fromSurface`, which RPC and HTTP use, write
-the same format. When reading, a case without parameters may also be a bare
-string (`"Empty"`).
-
-Change the discriminator via [`WeaverConfig`](#configuration):
-
-```scala
-import wvlet.uni.weaver.WeaverConfig
-
-val cfg = WeaverConfig().withDiscriminatorFieldName("kind")
-Weaver.toJson[Shape](Circle(1.0), cfg)   // {"kind":"Circle","radius":1.0}
-```
+`Weaver.fromSurface` writes the same format. When reading, a case without parameters may also
+be a plain string such as `"Empty"`. To change the discriminator, see [Configuration](#configuration).
 
 ## Configuration
 
-`WeaverConfig` is an optional last argument on every method (it defaults to
-`WeaverConfig()`):
+Every method takes an optional last `WeaverConfig` argument. The default is `WeaverConfig()`:
 
 | Field | Default | Effect |
 |-------|---------|--------|
-| `discriminatorFieldName` | `"@type"` | Field name used to tag sealed-trait cases |
+| `discriminatorFieldName` | `"@type"` | Field name of the case name in sealed-trait objects |
 
 ```scala
 import wvlet.uni.weaver.WeaverConfig
@@ -178,11 +152,9 @@ val config = WeaverConfig().withDiscriminatorFieldName("type")
 val json   = Weaver.toJson(shape, config)
 ```
 
-## Runtime Weavers from Surface
+## Runtime weavers from Surface
 
-When you only have a [`Surface`](./surface) — for example deriving a codec for a
-method's parameter types in the RPC layer — build a `Weaver` at runtime instead
-of compile time:
+When you have only a [`Surface`](./surface), build a `Weaver` at runtime:
 
 ```scala
 import wvlet.uni.weaver.Weaver
@@ -192,20 +164,14 @@ val surface = Surface.of[Person]
 val weaver  = Weaver.fromSurface(surface)   // Weaver[?]
 ```
 
-`fromSurface` caches results, supports self-recursive types (e.g.
-`class Tree(children: List[Tree])`), and is what the RPC framework uses to wire
-up codecs without compile-time type information.
+`fromSurface` supports recursive types such as `class Tree(children: List[Tree])`. For a type
+it doesn't support, it writes an empty object and loses the value. To detect that case, call
+`Weaver.fromSurfaceOpt(surface)`. It returns `None` when any part of the type is unsupported.
 
-For types that aren't directly supported, `fromSurface` falls back to a lossy
-empty-object weaver. Use `Weaver.fromSurfaceOpt(surface)`, which returns `None`
-when the resulting weaver tree contains that fallback at any position, if you
-want to detect the gap and choose a different encoding.
+## Custom weavers
 
-## Custom Weavers
-
-Provide a `given Weaver[A]` to control encoding for a type Weaver can't derive
-(or shouldn't derive losslessly — e.g. an open abstract type). Implement `pack`
-and `unpack` against the low-level [MessagePack](./msgpack) packer/unpacker:
+To control the encoding of a type, such as an opaque type, define a `given Weaver[A]`.
+Implement `pack` and `unpack` with the [MessagePack](./msgpack) packer and unpacker:
 
 ```scala
 import wvlet.uni.weaver.{Weaver, WeaverConfig, WeaverContext}
@@ -220,10 +186,9 @@ given Weaver[Email] with
     context.setObject(u.unpackString)
 ```
 
-Once in scope, the custom weaver participates in derivation: any case class with
-an `Email` field will use it automatically.
+Derived weavers use the custom weaver in scope, so a case class with an `Email` field uses it.
 
-## Cross-Platform Support
+## Cross-platform support
 
-Weaver works on JVM, Scala.js, and Scala Native. The core type set is identical
-on all three; only the `JvmWeaver` extras above are JVM-specific.
+`Weaver` works on the JVM, Scala.js, and Scala Native with the same types. Only the `JvmWeaver`
+types are JVM-only.

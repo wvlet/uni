@@ -1,8 +1,9 @@
-# Resource Management
+# Resource management
 
-Safely acquire and release resources with automatic cleanup.
+`Control.withResource` passes a resource to your function and closes the resource afterward, even
+when the function throws. It works with any `AutoCloseable`.
 
-## Basic Usage
+## Close one resource
 
 ```scala
 import wvlet.uni.control.Control
@@ -12,7 +13,10 @@ Control.withResource(openFile("data.txt")) { file =>
 } // File is automatically closed
 ```
 
-## Multiple Resources
+## Close several resources
+
+`withResources` closes both resources in the order given. It closes the second one even when the
+first one fails to close:
 
 ```scala
 Control.withResources(
@@ -20,12 +24,10 @@ Control.withResources(
   openFile("config.txt")
 ) { (db, file) =>
   processWithResources(db, file)
-} // Both resources are closed in reverse order
+}
 ```
 
-## AutoCloseable Support
-
-Works with any `AutoCloseable`:
+## Use any AutoCloseable
 
 ```scala
 import java.io.{BufferedReader, FileReader}
@@ -35,21 +37,9 @@ Control.withResource(BufferedReader(FileReader("data.txt"))) { reader =>
 }
 ```
 
-## Nested Resources
+## Handle errors
 
-```scala
-Control.withResource(openConnection()) { conn =>
-  Control.withResource(conn.createStatement()) { stmt =>
-    Control.withResource(stmt.executeQuery(sql)) { rs =>
-      processResultSet(rs)
-    }
-  }
-}
-```
-
-## Error Handling
-
-Resources are closed even if an exception occurs:
+The resource is closed before the exception reaches your `catch`:
 
 ```scala
 try
@@ -64,29 +54,7 @@ catch
     logger.error("Error", e)
 ```
 
-## Custom Resource Types
-
-Implement `AutoCloseable` for custom types:
-
-```scala
-class DatabasePool extends AutoCloseable:
-  private val connections = scala.collection.mutable.ListBuffer[Connection]()
-
-  def getConnection(): Connection = ???
-
-  def close(): Unit =
-    // Release all connections
-    connections.foreach(_.close())
-
-Control.withResource(DatabasePool()) { pool =>
-  val conn = pool.getConnection()
-  // Use connection
-}
-```
-
-## Resource in Rx
-
-Combine with reactive streams:
+## Close a resource inside Rx
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -99,25 +67,10 @@ def readLines(path: String): Rx[String] =
   }.flatMap(lines => Rx.fromSeq(lines))
 ```
 
-## Loan Pattern
+## Close application resources with Design
 
-The `withResource` method implements the loan pattern:
-
-```scala
-def withDatabase[T](f: Database => T): T =
-  Control.withResource(Database.connect()) { db =>
-    f(db)
-  }
-
-// Usage
-val users = withDatabase { db =>
-  db.query("SELECT * FROM users")
-}
-```
-
-## Resource with Design
-
-Integrate with Design for lifecycle management:
+For resources that live as long as the application, bind them in a [`Design`](../core/design) and
+close them with a shutdown hook:
 
 ```scala
 import wvlet.uni.design.Design
@@ -132,20 +85,3 @@ design.withSession { session =>
   // Pool is initialized and will be closed
 }
 ```
-
-## Best Practices
-
-1. **Always use withResource** for closeable resources
-2. **Handle exceptions** appropriately
-3. **Close in reverse order** for nested resources
-4. **Prefer Design lifecycle** for application-scoped resources
-5. **Log cleanup failures** but don't mask original errors
-
-## Common Resources
-
-| Resource | Usage |
-|----------|-------|
-| Files | `BufferedReader`, `BufferedWriter` |
-| Database | `Connection`, `Statement`, `ResultSet` |
-| Network | `Socket`, `HttpClient` |
-| Streams | `InputStream`, `OutputStream` |

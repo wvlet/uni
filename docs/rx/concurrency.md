@@ -1,10 +1,13 @@
-# Rx Concurrency
+# Rx concurrency
 
-Lightweight concurrency primitives for Rx, inspired by cats-effect. All primitives are non-blocking and work across JVM, Scala.js, and Scala Native.
+These types share state and coordinate work between `Rx` computations, in the style of
+cats-effect. None of them blocks a thread, and all of them run on the JVM, Scala.js, and Scala
+Native.
 
 ## RxRef
 
-Atomic mutable reference with lock-free compare-and-swap semantics. Unlike `Rx.variable`, RxRef does **not** emit change events to subscribers — it is purely a concurrent state container.
+`RxRef` is an atomic reference that updates with compare-and-swap. Unlike `Rx.variable`, `RxRef`
+emits no change events. Use `Rx.variable` when you need change notifications.
 
 ```scala
 import wvlet.uni.rx.{Rx, RxRef}
@@ -40,7 +43,8 @@ ref.unsafeGet  // Int
 
 ## RxDeferred
 
-Single-value synchronization primitive. A `RxDeferred` starts empty and can be completed exactly once. Callers of `get` suspend until a value is available.
+`RxDeferred` holds one value that arrives later. It starts empty, and you can complete it once.
+Callers of `get` wait until the value is available, without blocking a thread.
 
 ```scala
 import wvlet.uni.rx.{Rx, RxDeferred}
@@ -61,7 +65,7 @@ deferred.isCompleted // Rx[Boolean]
 deferred.completeWithError(Exception("failed"))  // Rx[Boolean]
 ```
 
-### Example: Coordinating Async Work
+### Example: hand a result from a producer to a consumer
 
 ```scala
 val result = RxDeferred[Int]()
@@ -80,7 +84,8 @@ val consumer = result.get.map { value =>
 
 ## RxFiber
 
-Lightweight fiber for concurrent computation. Fibers are much cheaper than OS threads and are managed by the Rx scheduler.
+`RxFiber` runs an `Rx` computation concurrently on an `RxScheduler`. A fiber costs much less than an
+OS thread.
 
 ```scala
 import wvlet.uni.rx.{Rx, RxFiber}
@@ -103,7 +108,9 @@ fiber.flatMap(_.poll)  // Rx[Option[Try[Int]]]
 fiber.flatMap(_.isCancelled)  // Rx[Boolean]
 ```
 
-### Extension Methods
+### Start a fiber
+
+Use `evalOnBlocking` for file I/O, network calls, and other blocking work:
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -125,7 +132,8 @@ computation.evalOnBlocking     // Rx[A]
 
 ## RxSemaphore
 
-Permit-based concurrency control. Limits the number of concurrent operations without blocking OS threads.
+`RxSemaphore` limits how many operations run at the same time, without blocking OS threads. Prefer
+`withPermit` to manual `acquire` and `release`, because it releases the permit on errors too.
 
 ```scala
 import wvlet.uni.rx.RxSemaphore
@@ -155,7 +163,7 @@ sem.available    // Rx[Long] — current available permits
 sem.waiting      // Rx[Int] — number of waiting acquires
 ```
 
-### Example: Rate-Limiting Concurrent Requests
+### Example: limit concurrent requests
 
 ```scala
 val limiter = RxSemaphore(5) // Max 5 concurrent requests
@@ -169,7 +177,7 @@ def fetchUrl(url: String): Rx[String] =
 val results = urls.map(fetchUrl)
 ```
 
-## Parallel Operators
+## Parallel operators
 
 `RxParallel` (also reachable as `Rx.parallel`) and the extension methods from `wvlet.uni.rx.*` run several streams at once:
 
@@ -191,9 +199,10 @@ Rx.parallel.parTraverseN(4)(1 to 10)(i => Rx.single(i * 10)) // Rx[Seq[Int]]
 Rx.parallel.race(Rx.single(1), Rx.single(2))                // first result wins
 ```
 
-- `merge` and `parFlatMap` report the first error and cancel the other streams; if the downstream recovers (`recover`), only the failing stream ends. `take` and cancellation cancel every running stream, but `parMapN` cannot interrupt an `f` that has already started: its result is dropped.
-- `parFlatMap` adds no threads: a nested stream runs where it is subscribed, so use an asynchronous one (`evalOnBlocking`, `start`, an HTTP call) to overlap work. `parMapN` does this for you.
-- `race`, `parSequence`, `parTraverse`, and `parZip` run each computation as a fiber on `RxScheduler.default` and take its first value. `parSequence` fails with the first error and cancels the rest; `race` cancels the slower computations. All of these work on every platform, including Scala.js.
+- `merge` and `parFlatMap` report the first error and cancel the other streams. If the downstream recovers with `recover`, only the failing stream ends.
+- `take` and cancellation cancel every running stream. `parMapN` can't interrupt an `f` that has already started, so it drops that result.
+- `parFlatMap` adds no threads. A nested stream runs where it is subscribed, so use an asynchronous stream, such as `evalOnBlocking`, `start`, or an HTTP call, to overlap work. `parMapN` does this for you.
+- `race`, `parSequence`, `parTraverse`, and `parZip` run each computation as a fiber on `RxScheduler.default` and take its first value. `parSequence` fails with the first error and cancels the rest. `race` cancels the slower computations. All of them run on every platform, including Scala.js.
 
 ::: tip Plain blocking code
 For code written with blocking calls rather than `Rx`, [`Fiber`](../control/fiber) gives `join`, `parMap`, `race`, and scopes on the JVM and Scala Native.
@@ -201,7 +210,7 @@ For code written with blocking calls rather than `Rx`, [`Fiber`](../control/fibe
 
 ## RxScheduler
 
-Platform-specific execution environment for Rx computations.
+`RxScheduler` runs Rx computations and timed tasks. Each platform has its own default.
 
 ```scala
 import wvlet.uni.rx.RxScheduler
@@ -234,20 +243,10 @@ cancel.cancel
 periodic.cancel
 ```
 
-### Platform Behavior
+### Platform behavior
 
-| Platform | Default Scheduler | Blocking Scheduler |
+| Platform | Default scheduler | Blocking scheduler |
 |----------|------------------|--------------------|
-| JVM | Work-stealing thread pool | A virtual thread per task on JDK 24+; cached thread pool on JDK 17–23 |
-| Scala.js | Microtask queue | Same (single-threaded) |
+| JVM | Work-stealing thread pool | A virtual thread per task on JDK 24 and later. A cached thread pool on JDK 17 to 23 |
+| Scala.js | Microtask queue | Same as the default. Scala.js has one thread |
 | Scala Native | Fixed-size thread pool | Fixed-size thread pool |
-
-## Best Practices
-
-1. **Use `withPermit`** over manual acquire/release — it guarantees cleanup on errors
-2. **Use `RxDeferred`** for one-time signaling between producers and consumers
-3. **Use `evalOnBlocking`** for file I/O, network calls, and other blocking operations
-4. **Keep fibers lightweight** — avoid long-running blocking calls inside fibers
-5. **Use `RxRef`** for shared mutable state; use `Rx.variable` when you need change notifications
-
-For the reasoning behind this design, see the [uni-rx concurrency design note](../design/rx-concurrency).

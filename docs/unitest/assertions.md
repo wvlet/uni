@@ -1,5 +1,5 @@
 ---
-description: UniTest assertions for Scala 3 — shouldBe, shouldContain, shouldMatch, intercept, floating-point deltas, null and emptiness checks.
+description: "UniTest assertions for Scala 3: shouldBe, shouldContain, shouldMatch, intercept, floating-point deltas, null and emptiness checks."
 ---
 
 # Assertions
@@ -26,7 +26,7 @@ test("equality assertions") {
 }
 ```
 
-## Null Checks
+## Null checks
 
 ```scala test
 test("null checks") {
@@ -38,7 +38,7 @@ test("null checks") {
 }
 ```
 
-## Defined and Empty
+## Defined and empty
 
 | Syntax | Description |
 |--------|-------------|
@@ -65,7 +65,7 @@ test("defined and empty") {
 }
 ```
 
-## Collection Assertions
+## Collection assertions
 
 | Syntax | Description |
 |--------|-------------|
@@ -81,7 +81,7 @@ test("collection assertions") {
 }
 ```
 
-## String Assertions
+## String assertions
 
 ```scala test
 test("string assertions") {
@@ -94,9 +94,9 @@ test("string assertions") {
 }
 ```
 
-## Pattern Matching
+## Pattern matching
 
-Use `shouldMatch` for type-safe pattern matching assertions:
+Use `shouldMatch` to check a value against a pattern:
 
 ```scala test
 case class User(name: String, age: Int)
@@ -116,7 +116,7 @@ test("pattern matching") {
 
 Prefer `shouldMatch` over `asInstanceOf` for type-safe assertions.
 
-## Reference Equality
+## Reference equality
 
 ```scala test
 test("reference equality") {
@@ -129,7 +129,7 @@ test("reference equality") {
 }
 ```
 
-## Floating Point Comparisons
+## Floating-point comparisons
 
 ```scala test
 test("floating point with delta") {
@@ -138,7 +138,7 @@ test("floating point with delta") {
 }
 ```
 
-## Exception Testing
+## Exceptions
 
 ```scala test
 test("exception handling") {
@@ -149,9 +149,9 @@ test("exception handling") {
 }
 ```
 
-## Boolean Assertions
+## Comparisons
 
-For comparisons, use boolean expressions with `shouldBe true`:
+For comparisons, write a Boolean expression and check it with `shouldBe true`:
 
 ```scala test
 test("comparisons") {

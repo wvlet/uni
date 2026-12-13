@@ -1,10 +1,11 @@
 # Logging
 
-Uni provides a comprehensive logging framework with structured logging support.
+`wvlet.uni.log` writes log messages with the source location of each call. It works on the JVM,
+Scala.js, and Scala Native.
 
-## LogSupport Trait
+## LogSupport trait
 
-The easiest way to add logging is to extend `LogSupport`:
+To add logging to a class, extend `LogSupport`:
 
 ```scala
 import wvlet.uni.log.LogSupport
@@ -21,11 +22,11 @@ class MyService extends LogSupport:
         error("Operation failed", e)
 ```
 
-## Log Levels
+## Log levels
 
-Available log levels in order of severity:
+The log levels, from the most severe:
 
-| Level | Method | Use Case |
+| Level | Method | Use case |
 |-------|--------|----------|
 | ERROR | `error()` | Errors requiring attention |
 | WARN | `warn()` | Potential issues |
@@ -33,9 +34,9 @@ Available log levels in order of severity:
 | DEBUG | `debug()` | Debugging details |
 | TRACE | `trace()` | Fine-grained tracing |
 
-## Logger Configuration
+## Logger configuration
 
-### Setting Log Levels
+### Setting log levels
 
 ```scala
 import wvlet.uni.log.{Logger, LogLevel}
@@ -47,7 +48,7 @@ Logger.setDefaultLogLevel(LogLevel.DEBUG)
 Logger("MyService").setLogLevel(LogLevel.TRACE)
 ```
 
-### Creating Named Loggers
+### Creating named loggers
 
 ```scala
 val logger = Logger("MyApp")
@@ -55,51 +56,30 @@ logger.info("Application started")
 logger.debug("Configuration loaded")
 ```
 
-## Logging with Exceptions
+## Zero-overhead logging with Scala macros
 
-Include stack traces in error logs:
-
-```scala
-import java.io.IOException
-
-try
-  riskyOperation()
-catch
-  case e: IOException =>
-    error("IO operation failed", e)
-  case e: Exception =>
-    error(s"Unexpected error: ${e.getMessage}", e)
-```
-
-## Zero-Overhead Logging with Scala Macros
-
-The logging methods use Scala 3 `inline` macros, which means:
-
-1. **Automatic lazy evaluation**: The message is only evaluated if the log level is enabled
-2. **Zero overhead**: If the log level is disabled, there is no runtime cost for creating log messages
+The logging methods are `inline` macros. A message is evaluated only when its log level is enabled,
+so you don't need to wrap expensive messages in level checks:
 
 ```scala
 // expensiveComputation() is only called if DEBUG is enabled
 debug(s"Result: ${expensiveComputation()}")
 ```
 
-Unlike traditional logging frameworks, you don't need to wrap expensive computations with level checks.
+## Source location
 
-## Source Location
-
-Log messages automatically include source location at the end of the message:
+Each log message ends with its source location:
 
 ```
 2024-01-15 10:30:45.123+0900  info [MyService] Processing: data - (MyService.scala:14)
 ```
 
-The source code location `(file:line)` is captured at compile time using Scala macros.
+The macros record the `(file:line)` location at compile time.
 
-## Writing Logs to a File
+## Writing logs to a file
 
-`FileLogHandler` writes log records to a file with automatic rotation.
-It runs unchanged on JVM, Scala.js (Node.js), and Scala Native, using
-the [FileSystem](/core/filesystem) abstraction underneath.
+`FileLogHandler` writes log records to a file and rotates the file. It works on the JVM,
+Scala.js (Node.js), and Scala Native.
 
 ```scala
 import wvlet.uni.log.{FileLogHandler, FileLogHandlerConfig, Logger}
@@ -108,14 +88,13 @@ val handler = FileLogHandler("app.log")
 Logger.setDefaultHandler(handler)
 ```
 
-By default, `FileLogHandler` rotates daily and whenever the active file
-exceeds 100 MB, keeps the most recent 100 rotated files, and gzips
-each rotated file. Rotated files are named
-`{stem}-YYYY-MM-DD.{index}.log.gz` and sit next to the active log.
+By default, `FileLogHandler` rotates the file daily and when it exceeds 100 MB. It keeps the
+newest 100 rotated files and compresses each one with gzip. Rotated files are named
+`{stem}-YYYY-MM-DD.{index}.log.gz`, in the folder of the active log.
 
 ### Tuning rotation
 
-Configure the handler through `FileLogHandlerConfig`:
+To change the rotation, pass a `FileLogHandlerConfig`:
 
 ```scala
 import wvlet.uni.log.{FileLogHandler, FileLogHandlerConfig}
@@ -129,24 +108,22 @@ val config =
 val handler = FileLogHandler(config)
 ```
 
-`FileLogHandlerConfig` ships with both `withXxx` setters and these
-escape hatches:
+`FileLogHandlerConfig` has these options:
 
-| Builder | Effect |
+| Option | Effect |
 |---------|--------|
 | `withPath(p)` | Change the active log file path. |
 | `withMaxSizeInBytes(n)` | Rotate once the active file exceeds `n` bytes. Default 100 MB. |
-| `withMaxNumberOfFiles(n)` | Keep at most `n` rotated files; oldest are deleted on rotation. Default 100. |
+| `withMaxNumberOfFiles(n)` | Keep at most `n` rotated files. Rotation deletes the oldest. Default 100. |
 | `withFormatter(f)` | Override the log formatter. Default `AppLogFormatter`. |
 | `withLogFileExt(ext)` | Override the active-log extension (default `".log"`). |
 | `withCompressRotated(b)` | Toggle gzip of rotated files. Default `true`. |
-| `noCompression` | Disable gzip; rotated files keep their configured extension (default `.log`). |
-| `noRotation` | Disable both size and count limits — write a single file forever. |
+| `noCompression` | Disable gzip. Rotated files keep their configured extension (default `.log`). |
+| `noRotation` | Disable the size and count limits, and write a single file. |
 
 ### Writing without rotation
 
-When you just want a plain file sink (for example, a short-lived CLI
-that appends to a debug log), use `noRotation`:
+To write one file with no rotation, such as a debug log of a short-lived CLI, use `noRotation`:
 
 ```scala
 val handler = FileLogHandler(
@@ -154,12 +131,10 @@ val handler = FileLogHandler(
 )
 ```
 
-## Combining Multiple Handlers
+## Combining multiple handlers
 
-A `Logger` can fan log records out to several handlers at once — each
-with its own formatter and (optionally) its own level. Use this when
-you want, say, terminal-friendly output for humans and a rotated file
-for forensics on the same logger.
+A `Logger` can send log records to several handlers. Each handler has its own formatter and
+level. For example, one logger can write colored output to the console and a rotated file.
 
 ```scala
 import wvlet.uni.log.{
@@ -178,69 +153,32 @@ root.addHandler(console)
 root.addHandler(file)
 ```
 
-`addHandler` accepts any `java.util.logging.Handler`, so the same
-pattern wires up `BufferedLogHandler` (for tests), `NullHandler`, or
-any custom handler you write.
+`addHandler` accepts any `java.util.logging.Handler`, such as `BufferedLogHandler` for tests,
+`NullHandler`, or your own handler.
 
 ### Different formats per sink
 
-Each handler carries its own `LogFormatter`. The bundled ones are:
+Each handler has its own `LogFormatter`. Uni has these formatters:
 
-| Formatter | Shape | Typical use |
+| Formatter | Output | Use |
 |-----------|-------|-------------|
 | `AppLogFormatter` | Color, timestamp, level, logger | Default for interactive consoles. |
-| `SourceCodeLogFormatter` | Adds the `(file:line)` source pin | Files / forensic logs where you'll grep later. |
+| `SourceCodeLogFormatter` | Adds the `(file:line)` source location | Log files you search later. |
 | `IntelliJLogFormatter` | Renders source as an IntelliJ-clickable link | Local dev runs inside IntelliJ. |
-| `PlainSourceCodeLogFormatter` | Like `SourceCodeLogFormatter` without ANSI color | Files / CI logs that mangle ANSI. |
-| `SimpleLogFormatter` | Level + message only | Smoke tests, prototypes. |
+| `PlainSourceCodeLogFormatter` | `SourceCodeLogFormatter` without ANSI color | Files and CI logs that don't show ANSI color. |
+| `SimpleLogFormatter` | Level and message | Smoke tests and prototypes. |
 | `BareFormatter` | Message only | When the surrounding tool already adds context. |
-| `TSVLogFormatter` | Tab-separated fields | Quick offline analysis with `cut` / `awk`. |
+| `TSVLogFormatter` | Tab-separated fields | Analysis with `cut` or `awk`. |
 | `ThreadLogFormatter` | Adds the thread name | Debugging concurrency. |
 
 ### Different levels per sink
 
-Handlers respect `java.util.logging.Handler#setLevel`, so you can let
-the logger itself be permissive and let each handler decide what to
-keep. `LogLevel.jlLevel` bridges to the underlying `java.util.logging`
-level:
+Set a low level on the logger, and let each handler filter with
+`java.util.logging.Handler#setLevel`. `LogLevel.jlLevel` returns the `java.util.logging` level:
 
 ```scala
 root.setLogLevel(LogLevel.DEBUG)   // permissive at the source
 
 console.setLevel(LogLevel.INFO.jlLevel)   // console stays quiet
 file.setLevel(LogLevel.DEBUG.jlLevel)     // file captures everything
-```
-
-This is the right way to keep a noisy `DEBUG` trail on disk without
-flooding the terminal a human is reading.
-
-## Best Practices
-
-1. **Use appropriate levels** - Don't log everything as INFO
-2. **Include context** - Log relevant data for debugging
-3. **Avoid sensitive data** - Don't log passwords, tokens, etc.
-4. **Use structured data** - Include key-value pairs for parsing
-5. **Keep messages concise** - Clear, actionable messages
-
-## Example: Service with Logging
-
-```scala
-import wvlet.uni.log.LogSupport
-
-class OrderService(db: Database) extends LogSupport:
-
-  def createOrder(userId: String, items: List[Item]): Order =
-    info(s"Creating order for user: ${userId}, items: ${items.size}")
-
-    val order = try
-      val order = db.createOrder(userId, items)
-      info(s"Order created: ${order.id}")
-      order
-    catch
-      case e: DatabaseException =>
-        error(s"Failed to create order for user: ${userId}", e)
-        throw e
-
-    debug(s"Order details: ${order}")
-    order
 ```

@@ -1,10 +1,12 @@
 # MessagePack
 
-MessagePack is a binary serialization format that's more compact and faster than JSON.
+`wvlet.uni.msgpack` reads and writes [MessagePack](https://msgpack.org/), a binary format that is
+smaller than JSON. Use the packer and unpacker for a custom wire format. To serialize case
+classes, use [Weaver](./weaver).
 
-## Basic Usage
+## Basic usage
 
-### Packing Data
+### Packing data
 
 ```scala
 import wvlet.uni.msgpack.spi.MessagePack
@@ -21,7 +23,7 @@ packer.packBoolean(true)
 val bytes = packer.toByteArray
 ```
 
-### Unpacking Data
+### Unpacking data
 
 ```scala
 // Create an unpacker
@@ -33,7 +35,7 @@ val age = unpacker.unpackInt       // 30
 val active = unpacker.unpackBoolean // true
 ```
 
-## Packing Complex Structures
+## Packing arrays and maps
 
 ### Arrays
 
@@ -60,7 +62,7 @@ packer.packString("age")
 packer.packInt(30)
 ```
 
-## Unpacking Complex Structures
+## Unpacking arrays and maps
 
 ### Arrays
 
@@ -84,9 +86,9 @@ val map = (0 until size).map { _ =>
 }.toMap
 ```
 
-## Supported Types
+## Supported types
 
-| Type | Pack Method | Unpack Method |
+| Type | Pack method | Unpack method |
 |------|-------------|---------------|
 | Boolean | `packBoolean` | `unpackBoolean` |
 | Int | `packInt` | `unpackInt` |
@@ -94,55 +96,21 @@ val map = (0 until size).map { _ =>
 | Float | `packFloat` | `unpackFloat` |
 | Double | `packDouble` | `unpackDouble` |
 | String | `packString` | `unpackString` |
-| Binary | `packBinaryHeader` + write | `unpackBinaryHeader` + read |
+| Binary | `packBinaryHeader`, then write the bytes | `unpackBinaryHeader`, then read the bytes |
 | Nil | `packNil` | `unpackNil` |
 
-## Object Weaving
+## Case classes
 
-For automatic serialization of case classes, use Weaver:
+To serialize case classes, derive a [Weaver](./weaver):
 
 ```scala
 import wvlet.uni.weaver.Weaver
 
-// Using derives clause
 case class User(name: String, age: Int) derives Weaver
-
-// Or explicit derivation
-case class Address(city: String, country: String)
-given Weaver[Address] = Weaver.of[Address]
 
 // Serialize to MessagePack bytes
 val userBytes = Weaver.weave(User("Alice", 30))
-val addressBytes = Weaver.weave(Address("Tokyo", "Japan"))
 
 // Deserialize from bytes
 val user = Weaver.unweave[User](userBytes)
-val address = Weaver.unweave[Address](addressBytes)
 ```
-
-## MessagePack vs JSON
-
-| Aspect | MessagePack | JSON |
-|--------|-------------|------|
-| Format | Binary | Text |
-| Size | Smaller | Larger |
-| Speed | Faster | Slower |
-| Human-readable | No | Yes |
-| Schema | Optional | None |
-
-Use MessagePack when:
-- Performance is critical
-- Bandwidth is limited
-- Human readability isn't needed
-
-Use JSON when:
-- Debugging/logging
-- API responses
-- Configuration files
-
-## Best Practices
-
-1. **Match pack/unpack order** - Data must be unpacked in the same order it was packed
-2. **Include length headers** - For arrays and maps
-3. **Use Weaver** - For automatic case class serialization
-4. **Handle format errors** - Wrap unpacking in try-catch

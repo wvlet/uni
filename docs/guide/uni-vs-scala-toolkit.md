@@ -26,13 +26,13 @@ Maven Central. Uni facts are from the current source.
 | Object wiring and lifecycle | Not included | [Design](../core/design): constructor wiring, singletons, `onStart`/`onShutdown` hooks |
 | Logging | Not included | [`LogSupport`](../core/logging): `info`/`debug`/`warn` with source locations |
 | JSON / MessagePack | [uPickle](https://com-lihaoyi.github.io/upickle/): `derives ReadWriter`, JSON and MessagePack | [Weaver](../core/weaver): `derives Weaver`, JSON and MessagePack |
-| HTTP client | [sttp client4](https://sttp.softwaremill.com/): JVM, Scala.js, Native | [`Http.client`](../http/client): sync and async, retries on by default; JVM, Scala.js (sync on Node.js only), Native (libcurl) |
-| HTTP server | Not in the artifact; the Toolkit tutorials add [Cask](https://docs.scala-lang.org/toolkit/web-server-intro.html) separately, JVM only | [REST Server](../http/server): a built-in server on the JVM (JDK 24+) and Scala Native, Netty on the JVM with `uni-netty`, and Node.js on Scala.js. Request handlers, the annotation router (`@Endpoint`), and RPC work on all three |
+| HTTP client | [sttp client4](https://sttp.softwaremill.com/): JVM, Scala.js, Native | [`Http.client`](../http/client): sync and async, retries on by default. JVM, Scala.js (sync on Node.js only), Native (libcurl) |
+| HTTP server | Not in the artifact. The Toolkit tutorials add [Cask](https://docs.scala-lang.org/toolkit/web-server-intro.html) separately, JVM only | [REST Server](../http/server): a built-in server on the JVM (JDK 24+) and Scala Native, Netty on the JVM with `uni-netty`, and Node.js on Scala.js. Request handlers, the annotation router (`@Endpoint`), and RPC work on all three |
 | RPC | Not included | [Typed RPC](../http/rpc) from a Scala trait (`RPCRouter`, `RPCClient`) |
 | MCP servers | Not included | [`uni.mcp`](../mcp/): a stdio MCP server on all three platforms |
 | Reactive streams | Not included | [Rx](../rx/): `Rx.variable`, `Rx.single`, `map`/`flatMap` |
-| CLI | No argument parser; os-lib runs subprocesses | [Command Launcher](../cli/launcher) for arguments and sub-commands, plus terminal colors, progress bars, and spinners. No subprocess API |
-| File I/O | [os-lib](https://github.com/com-lihaoyi/os-lib): JVM and Native; **not in the Scala.js artifact** | [`IO`](../core/filesystem): JVM, Scala.js (Node.js; [`Opfs`](../core/filesystem#origin-private-file-system) in browsers), Native |
+| CLI | No argument parser. os-lib runs subprocesses | [Command Launcher](../cli/launcher) for arguments and sub-commands, plus terminal colors, progress bars, and spinners. No subprocess API |
+| File I/O | [os-lib](https://github.com/com-lihaoyi/os-lib): JVM and Native. **Not in the Scala.js artifact** | [`IO`](../core/filesystem): JVM, Scala.js (Node.js, and [`Opfs`](../core/filesystem#origin-private-file-system) in browsers), Native |
 | Testing | [MUnit](https://scalameta.org/munit/) via `toolkit-test`: `assertEquals` | [UniTest](../unitest/): `shouldBe`, `shouldMatch`, property checks |
 | Scala versions | Scala 3 (built on 3.3 LTS) and Scala 2.13 | Scala 3.9 or later only |
 | Platforms | JVM, Scala.js, Scala Native 0.5 | JVM, Scala.js, Scala Native |
@@ -160,7 +160,7 @@ on Scala.js under Node.js.
 
 Uni and the Toolkit coexist. Their packages do not overlap (`wvlet.uni.*` vs.
 `sttp`, `upickle`, `os`, `munit`), and Uni has no dependency that conflicts with
-them. We checked this with Scala CLI, Toolkit 0.9.2, and Uni on Scala 3.9:
+them. With Scala CLI, Toolkit 0.9.2, and Uni on Scala 3.9:
 
 - One case class can derive both `ReadWriter` and `Weaver`.
 - A MUnit `FunSuite` can test Uni code, and MUnit and UniTest suites run in the

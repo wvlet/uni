@@ -1,31 +1,21 @@
-# sbt-uni-crossproject Plugin
+# sbt-uni-crossproject plugin
 
-`sbt-uni-crossproject` lets one source tree cross-build for **JVM, Scala.js, and
-Scala Native**. It is a small, uni-owned re-implementation of
-[portable-scala/sbt-crossproject](https://github.com/portable-scala/sbt-crossproject),
-which has not been ported to sbt 2.x.
-
-It provides just the surface Uni uses: `crossProject(...)` with the
-**`CrossType.Pure`** layout — shared sources in `<base>/src`, platform-specific
-code in `<base>/.jvm`, `.js`, and `.native`.
+`sbt-uni-crossproject` cross-builds one source tree for the JVM, Scala.js, and Scala Native on
+sbt 2.x. It follows the API of
+[portable-scala/sbt-crossproject](https://github.com/portable-scala/sbt-crossproject) and covers
+the parts that Uni uses: `crossProject(...)` with the `CrossType.Pure` layout. Shared sources go in
+`<base>/src`, and platform-specific code goes in `<base>/.jvm`, `.js`, and `.native`.
 
 ::: warning sbt 2.x only
-The plugin targets **sbt 2.x** (its metabuild runs on Scala 3). It is not
-published for sbt 1.x — if you are on sbt 1.x, use the original
-`sbt-crossproject` instead.
+The plugin runs on sbt 2.x only. On sbt 1.x, use `sbt-crossproject`.
 :::
 
-::: tip One plugin, all three platforms
-Unlike upstream's three separate artifacts (`sbt-crossproject` +
-`sbt-scalajs-crossproject` + `sbt-scala-native-crossproject`), this is a single
-plugin that depends on both `sbt-scalajs` and `sbt-scala-native` and defines all
-three platforms.
-:::
+One plugin defines all three platforms, so you don't add separate Scala.js and Scala Native
+cross-project plugins.
 
 ## Installation
 
-In `project/plugins.sbt`, add the Scala.js and Scala Native plugins (for their
-`scalaJSLinkerConfig` / `nativeConfig` settings) and this one:
+In `project/plugins.sbt`, add the Scala.js and Scala Native plugins and this one:
 
 ```scala
 // project/plugins.sbt
@@ -35,8 +25,8 @@ addSbtPlugin("org.scala-native" % "sbt-scala-native"     % "0.5.13")
 addSbtPlugin("org.wvlet.uni"    % "sbt-uni-crossproject" % "__UNI_VERSION__")
 ```
 
-The plugin is triggered automatically, so `crossProject`, the platforms, and
-`CrossType` are available in `build.sbt` without an explicit `enablePlugins`.
+The plugin is triggered automatically, so `crossProject`, the platforms, and `CrossType` are
+available in `build.sbt` without `enablePlugins`.
 
 ## Usage
 
@@ -55,11 +45,9 @@ lazy val app = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .dependsOn(core, core % "test")
 ```
 
-`crossProject` must be assigned directly to a `val` — it derives the project id
-from the **val name** (just like sbt's own `project`). So `val core = …` defines
-the sub-projects `coreJVM`, `coreJS`, and `coreNative`, which you reach as
-`core.jvm`, `core.js`, and `core.native` (e.g. when aggregating or depending on a
-single platform):
+Assign `crossProject` directly to a `val`. Like sbt's own `project`, it takes the project ID from
+the `val` name. So `val core = ...` defines the sub-projects `coreJVM`, `coreJS`, and `coreNative`.
+To aggregate or depend on one platform, use `core.jvm`, `core.js`, or `core.native`:
 
 ```scala
 lazy val root = project
@@ -70,9 +58,8 @@ sbt> coreJVM/test
 ```
 
 ::: tip sbt 2.x dependencies
-On sbt 2.x, `%%` already encodes the platform suffix (`_sjs1` for Scala.js,
-`_native0.5` for Native), so use `%%` (not the old `%%%`) for your cross-platform
-library dependencies inside `.settings(...)`.
+On sbt 2.x, `%%` adds the platform suffix, `_sjs1` for Scala.js and `_native0.5` for Native. Use
+`%%` for cross-platform library dependencies inside `.settings(...)`.
 :::
 
 ## Directory layout (`CrossType.Pure`)
@@ -86,13 +73,11 @@ core
              // core/src/main/scala-3, scala-2.13, ... — shared, version-specific
 ```
 
-Shared sources live under `<base>/src`. Scala-version-specific shared sources
-(`src/main/scala-3`, `src/main/scala-2.13`, …) are picked up too when `crossPaths`
-is enabled (the default). The same structure applies under `src/test` for tests.
+Shared sources live under `<base>/src`. When `crossPaths` is on, which is the default, the plugin
+also reads shared sources for one Scala version, such as `src/main/scala-3`. Tests follow the same
+structure under `src/test`.
 
 ## Supported API
-
-The cross-project value supports the methods Uni's own build relies on:
 
 | Method                                            | Description                                                    |
 | ------------------------------------------------- | ------------------------------------------------------------- |
@@ -101,13 +86,10 @@ The cross-project value supports the methods Uni's own build relies on:
 | `.settings(...)`                                  | Settings applied to every platform project                    |
 | `.jvmSettings` / `.jsSettings` / `.nativeSettings`| Settings applied to one platform only                         |
 | `.configure(...)` / `.jvmConfigure` / `.jsConfigure` / `.nativeConfigure` | Apply `Project => Project` transforms       |
-| `.enablePlugins(...)` / `.disablePlugins(...)`    | Enable/disable sbt plugins on every platform project          |
+| `.enablePlugins(...)` / `.disablePlugins(...)`    | Enable or disable sbt plugins on every platform project       |
 | `.dependsOn(other, other % "test")`               | Depend on another cross-project, optionally scoped to a config|
 | `.aggregate(other)`                               | Aggregate another cross-project                               |
 | `.jvm` / `.js` / `.native`                        | The underlying single-platform `Project` for that platform    |
 
-::: tip Scope
-Only the `CrossType.Pure` (and `CrossType.Full`) layouts are supported. Upstream
-features Uni does not use — partially-shared sources, the `Dummy` layout, and
-`withoutSuffixFor` — are intentionally omitted.
-:::
+The plugin supports the `CrossType.Pure` and `CrossType.Full` layouts. It doesn't support sources
+shared by only some platforms, the `Dummy` layout, or `withoutSuffixFor`.

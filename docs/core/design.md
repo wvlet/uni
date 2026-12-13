@@ -1,19 +1,15 @@
 # Design
 
-Design is a framework for building and wiring complex objects at runtime. It provides a declarative way to define how objects are constructed and connected, managing their lifecycles automatically.
+`Design` wires objects at runtime. You declare how to build each type, and Uni builds the objects, passes them to constructors, and runs their start and shutdown hooks. Use it to assemble an application or a test from replaceable parts.
 
-## Core Concepts
+- A `Design` is an immutable set of bindings from types to implementations or instances.
+- A `Session` builds objects from a `Design`, holds the singletons, and runs their lifecycle hooks.
 
-Design is built around two fundamental abstractions:
+Classes receive their dependencies as constructor parameters, so they don't depend on `Design` itself.
 
-- **Design**: An immutable configuration that maps types to their implementations or instances
-- **Session**: A runtime context that manages singleton instances and object lifecycles
+## Quick start
 
-The framework emphasizes constructor-based wiring - dependencies are provided through class constructors, keeping your application code decoupled from the framework itself.
-
-## Quick Start
-
-### Step 1: Define Classes with Dependencies
+### Step 1: Define classes with dependencies
 
 ```scala
 import wvlet.uni.design.Design
@@ -24,14 +20,14 @@ class MyApp(private val config: AppConfig):
   def greet(): String = s"Hello from ${config.appName}!"
 ```
 
-### Step 2: Create a Design
+### Step 2: Create a design
 
 ```scala
 val design = Design.newDesign
   .bindInstance[AppConfig](AppConfig("My Application"))
 ```
 
-### Step 3: Build and Use
+### Step 3: Build and use
 
 ```scala
 design.build[MyApp] { app =>
@@ -42,7 +38,7 @@ design.build[MyApp] { app =>
 
 ## Design
 
-Design is an immutable object for holding object bindings and their lifecycle hooks:
+A `Design` holds bindings and their lifecycle hooks:
 
 ```scala
 import wvlet.uni.design.Design
@@ -53,30 +49,24 @@ val design: Design =
     .bindInstance[B](B(1))                        // Bind to a specific instance
     .bindSingleton[S]                             // Bind S as a singleton
     .bindEagerSingleton[ES]                       // Eagerly initialized singleton
-    .bindProvider { (d1: D1) => P(d1) }            // Provider with 1 dependency
-    .bindProvider { (d1: D1, d2: D2) =>           // Provider with 2 dependencies
+    .bindProvider { (d1: D1, d2: D2) =>           // Provider with up to 5 dependencies
       P(d1, d2)
-    }
-    .bindProvider { (d1: D1, d2: D2, d3: D3) =>   // Up to 5 dependencies supported
-      P(d1, d2, d3)
     }
 ```
 
-### Binding Summary
+### Binding summary
 
 | Method | Description |
 |--------|-------------|
-| `bindImpl[A, AImpl]` | Bind interface A to implementation AImpl (singleton) |
+| `bindImpl[A, AImpl]` | Bind interface `A` to implementation `AImpl` (singleton) |
 | `bindInstance[A](obj)` | Bind to a specific pre-created instance |
-| `bindSingleton[A]` | Bind A as a lazily-initialized singleton |
-| `bindEagerSingleton[A]` | Bind A as an eagerly-initialized singleton |
+| `bindSingleton[A]` | Bind `A` as a singleton that is built on first use |
+| `bindEagerSingleton[A]` | Bind `A` as a singleton that is built when the session starts |
 | `bindProvider { (d1: D1) => A(d1) }` | Bind using a factory function with dependencies |
 
-## Lifecycle Management
+## Lifecycle management
 
-Design provides comprehensive lifecycle management for your objects.
-
-### Lifecycle Hooks
+### Lifecycle hooks
 
 ```scala
 val design = Design.newDesign
@@ -95,18 +85,20 @@ val design = Design.newDesign
   }
 ```
 
-### Complete Lifecycle Order
+### Lifecycle order
 
-1. `onInit`: Object initialization (called once when created)
-2. `onInject`: After object is injected
-3. `onStart`: When session starts
-4. `afterStart`: After all onStart hooks complete
-5. `beforeShutdown`: Before shutdown begins
-6. `onShutdown`: Session shutdown (cleanup)
+The hooks run in this order:
 
-### AutoCloseable Support
+1. `onInit` runs once, when the object is created.
+2. `onInject` runs after the object is passed to a constructor.
+3. `onStart` runs when the session starts.
+4. `afterStart` runs after all `onStart` hooks complete.
+5. `beforeShutdown` runs before the shutdown begins.
+6. `onShutdown` runs when the session shuts down.
 
-Classes implementing `AutoCloseable` are automatically closed on session shutdown:
+### AutoCloseable support
+
+The session closes objects that implement `AutoCloseable` when it shuts down:
 
 ```scala
 class MyDB(name: String) extends AutoCloseable:
@@ -117,13 +109,13 @@ class MyDB(name: String) extends AutoCloseable:
 design.bindSingleton[MyDB]
 ```
 
-## Session Management
+## Session management
 
-Sessions hold singleton instances and manage their lifecycles.
+A session holds singleton instances and runs their lifecycle hooks.
 
-### Automatic Session Management
+### Automatic session management
 
-The recommended approach - session lifecycle is handled automatically:
+Use `build` to start a session, use the object, and shut the session down:
 
 ```scala
 design.build[App] { app =>
@@ -133,9 +125,9 @@ design.build[App] { app =>
 // Session automatically shuts down here
 ```
 
-### Manual Session Control
+### Manual session control
 
-For more control over the session lifecycle:
+To start and shut down the session yourself, call `newSession`:
 
 ```scala
 val session = design.newSession
@@ -147,9 +139,9 @@ finally
   session.shutdown
 ```
 
-### Type-Safe Return Values
+### Return values
 
-Use `run` to return values from the session scope:
+To return a value from the session scope, call `run`:
 
 ```scala
 val result: Int = design.run { (service: ComputeService) =>
@@ -157,9 +149,9 @@ val result: Int = design.run { (service: ComputeService) =>
 }
 ```
 
-### Accessing the Session
+### Accessing the session
 
-Inject the session itself to register dynamically created resources:
+To add objects that you create at runtime to the session lifecycle, take the `Session` as a constructor parameter:
 
 ```scala
 import wvlet.uni.design.Session
@@ -171,9 +163,9 @@ class MyApp(session: Session):
     db
 ```
 
-### Child Sessions
+### Child sessions
 
-Create child sessions for request-scoped lifecycles:
+To give objects a lifecycle per request, create a child session:
 
 ```scala
 import wvlet.uni.design.Session
@@ -191,17 +183,14 @@ class MyServer(session: Session):
     // RequestContext is cleaned up here
 ```
 
-What a child session builds depends on where the type is bound:
+Where a type is bound decides which session builds it:
 
-- **Bound in the child's design, or not bound anywhere:** built in the child,
-  and closed when the child shuts down.
-- **Bound in a parent's design:** shared through the parent. A singleton gets its
-  dependencies from the session that binds it, so they live as long as it does,
-  even when a child session asks for it first.
+- A type bound in the child design, or not bound anywhere, is built in the child. The child closes it when the child shuts down.
+- A type bound in a parent design is shared through the parent. Its dependencies come from the parent session too.
 
-## Design Composition
+## Design composition
 
-Designs are immutable and can be combined:
+Combine designs with `+`:
 
 ```scala
 val loggingDesign = Design.newDesign
@@ -217,7 +206,7 @@ val serviceDesign = Design.newDesign
 val fullDesign = loggingDesign + databaseDesign + serviceDesign
 ```
 
-Later bindings override earlier ones:
+A later binding overrides an earlier one:
 
 ```scala
 val baseDesign = Design.newDesign
@@ -230,9 +219,9 @@ val redisDesign = Design.newDesign
 val combined = baseDesign + redisDesign
 ```
 
-## Production Mode
+## Production mode
 
-In production mode, all singletons are initialized eagerly at session start:
+In production mode, the session builds all singletons when it starts:
 
 ```scala
 design
@@ -243,11 +232,11 @@ design
   }
 ```
 
-This helps catch configuration errors early and ensures predictable startup behavior.
+A missing binding then fails at startup, not on first use.
 
-## Generic Type Binding
+## Generic type binding
 
-Design distinguishes between different generic type parameters:
+Each type argument makes a distinct binding:
 
 ```scala
 // These are distinct bindings
@@ -257,9 +246,9 @@ design
   .bindInstance[Map[String, Int]](Map("x" -> 1))
 ```
 
-## Tagged Type Binding
+## Tagged type binding
 
-Use tagged types to bind multiple instances of the same type:
+To bind several instances of the same type, tag the type:
 
 ```scala
 import wvlet.uni.surface.tag.*
@@ -288,27 +277,9 @@ design.build[MigrationService] { service =>
 }
 ```
 
-### Primitive Type Tagging
-
-Useful for configuration values:
-
-```scala
-import wvlet.uni.surface.tag.*
-
-trait Port
-trait Host
-
-class ServerConfig(host: String @@ Host, port: Int @@ Port):
-  def address: String = s"${host}:${port}"
-
-val design = Design.newDesign
-  .bindInstance[String @@ Host]("localhost")
-  .bindInstance[Int @@ Port](8080)
-```
-
 ## Testing
 
-Design makes testing straightforward by allowing you to override bindings:
+To test with other implementations, override bindings in a test design:
 
 ```scala
 // Production design
@@ -318,7 +289,6 @@ val prodDesign = Design.newDesign
 
 // Test design - override specific bindings
 val testDesign = prodDesign
-  .bindImpl[EmailService, MockEmailService]
   .bindImpl[UserRepository, InMemoryUserRepository]
 
 // Use in tests
@@ -330,19 +300,17 @@ testDesign.build[UserService] { service =>
 
 ## Debugging
 
-### Enable Debug Logging
+### Enable debug logging
 
-Add to your `log.properties`:
+To log how bindings resolve and objects are created, add this line to `log.properties`:
 
 ```
 wvlet.uni.design=debug
 ```
 
-This shows detailed information about binding resolution and object creation.
+### Suppress lifecycle logging
 
-### Suppress Lifecycle Logging
-
-For cleaner output in tests:
+To hide lifecycle log messages, such as in tests, call `noLifeCycleLogging`:
 
 ```scala
 design
@@ -350,101 +318,10 @@ design
   .build[App] { app => ... }
 ```
 
-## Best Practices
+## Type aliases
 
-1. **Use traits for interfaces** - Enables easy substitution in tests
-2. **Create designs at the entry point** - Main method or test setup
-3. **Pass dependencies through constructors** - Keeps classes testable and explicit
-4. **Use singletons for shared resources** - Database pools, HTTP clients, caches
-5. **Leverage lifecycle hooks** - For proper resource initialization and cleanup
-6. **Compose designs** - Build modular, reusable design configurations
-7. **Prefer tagged types over type aliases** - For type-safe multi-binding of same types
-
-## Common Patterns
-
-### Application Configuration
-
-```scala
-case class Config(host: String, port: Int)
-
-class Server(config: Config):
-  def start(): Unit =
-    println(s"Starting server on ${config.host}:${config.port}")
-
-val design = Design.newDesign
-  .bindInstance[Config](Config("localhost", 8080))
-  .bindSingleton[Server]
-
-// Override for testing
-val testDesign = design
-  .bindInstance[Config](Config("localhost", 18080))
-```
-
-### Resource Management
-
-```scala
-case class DbConfig(url: String)
-
-class DatabaseConnection(config: DbConfig) extends AutoCloseable:
-  private var conn: Connection = _
-
-  def connect(): Unit =
-    conn = DriverManager.getConnection(config.url)
-
-  def query(sql: String): ResultSet =
-    conn.createStatement().executeQuery(sql)
-
-  override def close(): Unit =
-    if conn != null then conn.close()
-
-val design = Design.newDesign
-  .bindSingleton[DatabaseConnection]
-  .onStart(_.connect())
-  // close() called automatically via AutoCloseable
-```
-
-### Multi-Handler Pattern
-
-```scala
-trait RequestHandler:
-  def handle(request: Request): Response
-
-class ApiHandler extends RequestHandler:
-  def handle(request: Request): Response = ???
-
-class StaticHandler extends RequestHandler:
-  def handle(request: Request): Response = ???
-
-class Router(apiHandler: ApiHandler, staticHandler: StaticHandler):
-  def route(path: String, request: Request): Response =
-    path match
-      case p if p.startsWith("/api") => apiHandler.handle(request)
-      case _ => staticHandler.handle(request)
-
-val design = Design.newDesign
-  .bindSingleton[ApiHandler]
-  .bindSingleton[StaticHandler]
-  .bindSingleton[Router]
-```
-
-## Known Limitations
-
-### Type Aliases in Provider Bindings
-
-Type aliases may not work correctly in provider bindings because they are resolved at compile time:
-
-```scala
-case class Service(value: String)
-
-// This may cause issues
-type MyString = String
-
-Design.newDesign
-  .bindInstance[MyString]("hello")
-  .bindProvider { (s: MyString) => Service(s) }  // May fail
-```
-
-**Solution**: Use tagged types instead:
+A type alias in a provider binding resolves to its underlying type at compile time. To bind a
+distinct value of a common type such as `String`, use a tagged type:
 
 ```scala
 import wvlet.uni.surface.tag.*
@@ -454,5 +331,5 @@ trait EnvTag
 
 Design.newDesign
   .bindInstance[String @@ EnvTag]("hello")
-  .bindProvider { (s: String @@ EnvTag) => Service(s) }  // Works correctly
+  .bindProvider { (s: String @@ EnvTag) => Service(s) }
 ```

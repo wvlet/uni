@@ -1,10 +1,10 @@
 # Router
 
-The router framework extracts endpoint definitions from controllers at compile-time and matches incoming requests to handler methods.
+`Router` reads the `@Endpoint` methods of controller classes at compile time and sends each request to the matching method. Serve a router with `RouterHandler` on the [REST server](./server).
 
-## Router Builder
+## Router builder
 
-### Creating a Router
+### Creating a router
 
 Use `Router.of[T]` to extract routes from a controller class:
 
@@ -28,9 +28,7 @@ println(router.routeSummary)
 //   GET /users/:id -> getUser
 ```
 
-The macro extracts all methods annotated with `@Endpoint` and creates route definitions.
-
-### Combining Routers
+### Combining routers
 
 Use `andThen` to combine multiple routers:
 
@@ -54,24 +52,13 @@ val router = Router.of[HealthController]
 
 Routes are matched in the order they are added.
 
-### Empty Router
+## Controller provider
 
-Create an empty router to combine with others:
-
-```scala
-val baseRouter = Router.empty
-val fullRouter = baseRouter
-  .andThen(Router.of[Controller1])
-  .andThen(Router.of[Controller2])
-```
-
-## Controller Provider
-
-The `ControllerProvider` interface determines how controller instances are created.
+A `ControllerProvider` creates the controller instances.
 
 ### SimpleControllerProvider
 
-The default provider creates instances using reflection:
+The default provider creates instances with reflection:
 
 ```scala
 import wvlet.uni.http.router.SimpleControllerProvider
@@ -88,7 +75,7 @@ Controllers must have a no-argument constructor.
 
 ### MapControllerProvider
 
-For pre-configured instances (useful for testing or object wiring):
+Use `MapControllerProvider` for instances that you create, for example in tests or with object wiring:
 
 ```scala
 import wvlet.uni.http.router.MapControllerProvider
@@ -106,7 +93,7 @@ val provider = MapControllerProvider(controller)
 val handler = RouterHandler(router, provider)
 ```
 
-Multiple controllers:
+For several controllers:
 
 ```scala
 val provider = MapControllerProvider(
@@ -116,15 +103,15 @@ val provider = MapControllerProvider(
 )
 ```
 
-### Custom Provider
+### Custom provider
 
-Implement `ControllerProvider` for custom instantiation logic:
+Implement `ControllerProvider` to create instances another way:
 
 ```scala
 import wvlet.uni.http.router.ControllerProvider
 import wvlet.uni.surface.Surface
 
-class DIControllerProvider(container: DIContainer) extends ControllerProvider:
+class ContainerControllerProvider(container: Container) extends ControllerProvider:
   override def get(surface: Surface): Any =
     container.getInstance(surface.rawType)
 
@@ -132,22 +119,22 @@ class DIControllerProvider(container: DIContainer) extends ControllerProvider:
     container.getInstance(surface.rawType)
 ```
 
-## Route Matching
+## Route matching
 
-### Match Order
+### Match order
 
-Routes are matched sequentially in the order they were added:
+The router tries routes in the order that you add them:
 
 ```scala
 val router = Router.of[SpecificController]  // Matched first
   .andThen(Router.of[GeneralController])    // Matched second
 ```
 
-More specific routes should be added before general ones.
+Add specific routes before general ones.
 
-### Path Matching
+### Path matching
 
-Routes match when:
+A route matches when all of these hold:
 1. HTTP method matches exactly
 2. Number of path segments matches
 3. Each segment matches (literal or parameter)
@@ -160,22 +147,7 @@ Routes match when:
 // No match: POST /users/123       (different method)
 ```
 
-### Path Components
-
-Paths are parsed into components:
-
-| Pattern | Component Type | Matches |
-|---------|---------------|---------|
-| `users` | Literal | Exact string "users" |
-| `:id` | Parameter | Any string (captured) |
-
-```scala
-// GET /users/:userId/posts/:postId
-// Matches: GET /users/1/posts/42
-// Extracted: userId = "1", postId = "42"
-```
-
-## Router with Filters
+## Router with filters
 
 Add filters that apply to the routes of a router:
 
@@ -195,9 +167,9 @@ val router = Router
   .andThen(Router.of[ProtectedController])
 ```
 
-The filter is instantiated using the same `ControllerProvider` as controllers.
+The same `ControllerProvider` that creates controllers creates the filter.
 
-A filter applies only to the routes it wraps, so you can compose public and protected routes, and nest filters. Nested filters run outer-to-inner on the request:
+A filter applies only to the routes it wraps, so you can combine public and protected routes and nest filters. Nested filters run from the outer to the inner filter on the request:
 
 ```scala
 val router = Router
@@ -213,7 +185,7 @@ val router = Router
   )
 ```
 
-Filters shared by every route also run for requests that match no route. Other filters run after their route is matched. A filter's exception reaches the outer filters as a failed `Rx`.
+Filters shared by every route also run for requests that match no route. Other filters run after the router matches their route. A filter's exception reaches the outer filters as a failed `Rx`.
 
 ## RouterHandler
 
@@ -233,13 +205,9 @@ Http
   .start()
 ```
 
-### With Custom Provider
+To pass a custom provider, use `RouterHandler(router, myControllerProvider)`.
 
-```scala
-val handler = RouterHandler(router, myControllerProvider)
-```
-
-### With Pre-registered Controllers
+### With pre-registered controllers
 
 ```scala
 val handler = RouterHandler.withControllers(
@@ -249,14 +217,14 @@ val handler = RouterHandler.withControllers(
 )
 ```
 
-## Request Mapping
+## Request mapping
 
-The `HttpRequestMapper` binds request data to method parameters in this order:
+The router binds request data to method parameters in this order:
 
-1. **Path parameters** - From URL path (`:id` -> value)
-2. **Query parameters** - From URL query string
-3. **Default values** - Method parameter defaults
-4. **Request object** - If parameter type is `Request`
+1. Path parameters, from the URL path (`:id`).
+2. Query parameters, from the URL query string.
+3. Default values of the method parameters.
+4. The `Request` object, for a parameter of type `Request`.
 
 ```scala
 @Endpoint(HttpMethod.GET, "/search/:category")
@@ -273,3 +241,5 @@ Request: `GET /search/books?query=scala&limit=20`
 - `query` = "scala"
 - `limit` = 20
 - `request` = full Request object
+
+For parameters read from the request body, see [Request body](./server#request-body).

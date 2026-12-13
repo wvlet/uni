@@ -1,8 +1,9 @@
-# Terminal Styling
+# Terminal styling
 
-Tint provides a fluent API for styling terminal text with colors and modifiers.
+`Tint` styles terminal text with colors and modifiers such as bold and underline. You chain the
+styles and apply the result to a string.
 
-## Basic Usage
+## Style text
 
 ```scala
 import wvlet.uni.cli.Tint
@@ -20,7 +21,7 @@ println(Tint.cyan.italic("Italic text"))
 
 ## Colors
 
-### Foreground Colors
+### Foreground colors
 
 ```scala
 Tint.black("text")
@@ -34,7 +35,7 @@ Tint.white("text")
 Tint.gray("text")
 ```
 
-### Bright Colors
+### Bright colors
 
 ```scala
 Tint.brightRed("text")
@@ -46,7 +47,7 @@ Tint.brightCyan("text")
 Tint.brightWhite("text")
 ```
 
-### Background Colors
+### Background colors
 
 ```scala
 Tint.bgRed("text")
@@ -58,7 +59,7 @@ Tint.bgCyan("text")
 Tint.bgWhite("text")
 ```
 
-## Text Modifiers
+## Text modifiers
 
 ```scala
 Tint.bold("Bold text")
@@ -70,9 +71,7 @@ Tint.inverse("Inverted colors")
 Tint.hidden("Hidden text")
 ```
 
-## Chaining Styles
-
-Combine multiple styles:
+## Chain styles
 
 ```scala
 Tint.red.bold("Red and bold")
@@ -81,16 +80,16 @@ Tint.yellow.bgBlue.bold("Yellow on blue, bold")
 Tint.cyan.italic.underline("Cyan italic underlined")
 ```
 
-## Extended Colors
+## Extended colors
 
-### RGB Colors
+### RGB colors
 
 ```scala
 Tint.rgb(255, 87, 51)("Custom RGB")
 Tint.bgRgb(100, 149, 237)("Custom background")
 ```
 
-### Hex Colors
+### Hex colors
 
 ```scala
 Tint.hex("#FF5733")("Orange-red")
@@ -98,16 +97,16 @@ Tint.hex("#00FF00")("Lime green")
 Tint.bgHex("#663399")("Purple background")
 ```
 
-### 256-Color Palette
+### 256-color palette
 
 ```scala
 Tint.ansi256(208)("Color 208")
 Tint.bgAnsi256(57)("Background 57")
 ```
 
-## Reusable Styles
+## Reuse a style
 
-Create style presets:
+A chained style is a value, so you can name it once and reuse it:
 
 ```scala
 val errorStyle = Tint.red.bold
@@ -121,9 +120,9 @@ println(warningStyle("Disk space low"))
 println(infoStyle("Processing..."))
 ```
 
-## Disabling Colors
+## Turn off colors
 
-For non-TTY output or CI environments:
+For output that isn't a terminal, such as a CI log, use `noColor`:
 
 ```scala
 val style = Tint.red.bold
@@ -136,40 +135,3 @@ println(plain("No colors"))
 val isInteractive = System.console() != null
 val tint = if isInteractive then Tint.red else Tint().noColor
 ```
-
-## Example: CLI Output
-
-```scala
-import wvlet.uni.cli.Tint
-
-object MyCLI:
-  val error = Tint.red.bold
-  val success = Tint.green
-  val highlight = Tint.cyan.bold
-  val dim = Tint.gray
-
-  def printStatus(name: String, status: String, ok: Boolean): Unit =
-    val statusStyle = if ok then success else error
-    val symbol = if ok then "✓" else "✗"
-    println(s"${dim("[")}${statusStyle(symbol)}${dim("]")} ${name}: ${statusStyle(status)}")
-
-  def main(args: Array[String]): Unit =
-    printStatus("Database", "Connected", true)
-    printStatus("Cache", "Timeout", false)
-    printStatus("API", "Ready", true)
-```
-
-Output:
-```
-[✓] Database: Connected
-[✗] Cache: Timeout
-[✓] API: Ready
-```
-
-## Best Practices
-
-1. **Define styles once** and reuse them
-2. **Detect terminal** support before using colors
-3. **Provide plain fallback** for non-TTY environments
-4. **Use semantic names** (errorStyle, not redBold)
-5. **Keep it readable** - don't overuse colors

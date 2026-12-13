@@ -8,11 +8,10 @@ servers, a browser UI toolkit, and testing: small, composable pieces that work
 the same on the **JVM**, in the **browser and Node.js** (Scala.js), and as
 **native binaries** (Scala Native), with minimal dependencies.
 
-It distills the most-used building blocks of the
-[Airframe](https://github.com/wvlet/airframe) ecosystem into one cohesive,
-Scala-3-first library.
+It collects the most-used building blocks of the
+[Airframe](https://github.com/wvlet/airframe) ecosystem into one Scala 3 library.
 
-::: tip Get going in 30 seconds
+::: tip Get started
 Add one dependency ([Installation](./installation)) and you have all of it,
 with no modules to assemble. For tests, add [`uni-test`](/unitest/).
 :::
@@ -76,7 +75,7 @@ to AI agents as an [MCP server](/mcp/).
   standard library.
 - **One codebase, three runtimes.** The same source compiles for the JVM,
   Scala.js, and Scala Native.
-- **Composable.** Small, focused APIs designed to combine, not to lock you in.
+- **Composable.** Small, focused APIs that combine with each other.
 - **Scala 3 first.** Built around `derives`, `given`, enums, and macros.
 - **Production-tested.** Refined from the Airframe ecosystem, and used by
   [Wvlet](https://github.com/wvlet/wvlet).
@@ -86,8 +85,8 @@ to AI agents as an [MCP server](/mcp/).
 Uni is the Scala 3 successor of [Airframe](https://github.com/wvlet/airframe).
 The two projects have different goals:
 
-- **Uni** supports only Scala 3. Dropping Scala 2 lets it make full use of
-  Scala 3 features in its APIs and implementation. It also bundles the core
+- **Uni** supports only Scala 3, so its APIs use Scala 3 features throughout.
+  It bundles the core
   utilities into a few modules (`uni`, `uni-netty`, `uni-test`) instead of
   many `airframe-*` artifacts.
 - **Airframe** supports both Scala 2 and Scala 3, and it remains maintained.
@@ -103,7 +102,7 @@ how APIs map between them.
 ## What's inside
 
 These come with the one `uni` dependency, except Testing and Build Tools, which are added on their
-own. The groups match the cards on the [home page](/); [All Modules](/modules) lists every page.
+own. The groups match the cards on the [home page](/). [All Modules](/modules) lists every page.
 
 #### Core
 
@@ -140,7 +139,7 @@ own. The groups match the cards on the [home page](/); [All Modules](/modules) l
 | [RPC](/http/rpc) | Scala traits as remote services, with [type-safe clients generated](/http/rpc#generating-a-client) at build time |
 | [OpenAPI](/http/openapi) | OpenAPI 3.0 documents from `@Endpoint` routes |
 | [Telemetry](/http/telemetry) | Traces and metrics for Datadog or any OpenTelemetry backend |
-| [Server-Sent Events](/http/sse) and [WebSocket](/http/websocket) | Server→client streaming and bidirectional connections |
+| [Server-Sent Events](/http/sse) and [WebSocket](/http/websocket) | Server-to-client streaming and bidirectional connections |
 
 #### Cloud Data
 
@@ -148,7 +147,7 @@ own. The groups match the cards on the [home page](/); [All Modules](/modules) l
 |--------|-------------|
 | [Object Storage](/cloud/storage) | S3, R2, MinIO, Google Cloud Storage, and Azure Blob without the cloud SDKs |
 | [Parquet](/cloud/parquet) | Read and write Parquet files and partitioned datasets |
-| [Iceberg](/cloud/iceberg) and [Delta Lake](/cloud/delta) | Read, write, update, and compact Iceberg tables; read Delta Lake tables |
+| [Iceberg](/cloud/iceberg) and [Delta Lake](/cloud/delta) | Read, write, update, and compact Iceberg tables. Read Delta Lake tables |
 | [MPC1](/cloud/plazma) | Read and write the column-oriented files of PlazmaDB |
 | [Arrow IPC](/cloud/arrow) | Send column batches to pyarrow, polars, and Arrow JS |
 

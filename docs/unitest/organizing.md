@@ -1,10 +1,10 @@
 ---
-description: Structure UniTest suites — nested tests, skip, pending, flaky, and cancelled tests, platform detection, and test tags selected from sbt.
+description: "Structure UniTest suites: nested tests, skip, pending, flaky, and cancelled tests, platform detection, and test tags selected from sbt."
 ---
 
 # Organizing Tests
 
-## Basic Test Structure
+## Basic test structure
 
 ```scala
 import wvlet.uni.test.UniTest
@@ -21,9 +21,9 @@ class CalculatorTest extends UniTest:
   }
 ```
 
-## Nested Tests
+## Nested tests
 
-Tests can be nested for better organization:
+Define a test inside another test to group related checks:
 
 ```scala
 class MathTest extends UniTest:
@@ -42,11 +42,11 @@ class MathTest extends UniTest:
 
 Nested test names include their parent context: `"arithmetic operations / addition"`.
 
-## Test Control
+## Test control
 
 All of these are in the [Assertion Cheat Sheet](./#assertion-cheat-sheet).
 
-### Skip Tests
+### Skip tests
 
 ```scala test
 test("platform-specific test") {
@@ -58,7 +58,7 @@ test("platform-specific test") {
 }
 ```
 
-### Pending Tests
+### Pending tests
 
 ```scala test
 test("future feature") {
@@ -70,9 +70,9 @@ test("blocked by issue") {
 }
 ```
 
-### Flaky Tests
+### Flaky tests
 
-Mark tests as flaky to convert failures to skipped status:
+Tag a test with `Flaky`, or wrap code in `flaky`, to report its failures as skipped:
 
 ```scala test
 test("network test", Flaky) {
@@ -92,7 +92,7 @@ test("partially flaky") {
 }
 ```
 
-### Cancel and Ignore
+### Cancel and ignore
 
 ```scala test
 test("requires setup") {
@@ -107,7 +107,7 @@ test("deprecated test") {
 }
 ```
 
-### Platform Detection
+### Platform detection
 
 ```scala test
 test("platform-specific behavior") {
@@ -125,12 +125,11 @@ test("platform-specific behavior") {
 }
 ```
 
-## Test Tags
+## Test tags
 
 Pass one or more tags after the test name to group tests, then run or skip a
-group from sbt. A single suite can then hold unit, integration, and UI tests
-and still run one testing layer at a time, as VSCode does with its separate
-unit, integration, and UI test commands.
+group from sbt. One suite can hold unit, integration, and UI tests and still run
+one kind at a time.
 
 ```scala test
 test("renders the toolbar", UI) {
@@ -181,7 +180,7 @@ test("legacy path", TestTag("legacy")) {
 A bare string also works, as in `test("x", "legacy")`, with
 `import scala.language.implicitConversions` at the call site.
 
-### Selecting Tests by Tag
+### Selecting tests by tag
 
 Pass `--tags` and `--exclude-tags` after `--`. Both refer to a tag's name:
 
@@ -192,18 +191,16 @@ sbt "testOnly * -- --exclude-tags slow"        # everything except slow tests
 sbt "testOnly * -- --exclude-tags flaky"       # skip known-flaky tests
 ```
 
-- Repeating `--tags` narrows the selection: a test must carry every listed tag
-  (AND), like GitHub label filters.
-- `--exclude-tags` drops tests carrying any listed tag, and wins over `--tags`.
+- With repeated `--tags`, a test must have every listed tag.
+- `--exclude-tags` drops tests that have any listed tag, and wins over `--tags`.
 - With no `--tags`, every test is included.
 - Tags apply to top-level tests. Nested tests run with their parent.
 
-## Best Practices
+## Best practices
 
-1. **Avoid mocks** - Use real implementations or in-memory versions
-2. **Use Design for wiring** - Bind test objects with `addDesign` / `addTestDesign` and take them as test arguments; share setup through fixture traits that extend `UniTest`. See [Reusable Fixtures](./fixtures#reusable-fixtures)
-3. **Prefer `shouldMatch`** - Use pattern matching for type checks instead of `asInstanceOf`
-4. **One behavior per test** - Keep tests focused on a single behavior
-5. **Descriptive names** - Test names should describe the expected behavior
-6. **Use boolean expressions** - For comparisons: `(x > 5) shouldBe true`
-7. **Capture expected errors** - Wrap code that fails on purpose in `captureLogs` and assert on the warning, instead of lowering log levels. See [Testing Error Paths](./logs)
+- Avoid mocks. Use real implementations or in-memory versions.
+- Bind test objects with `addDesign` or `addTestDesign`, and take them as test arguments. Share setup through fixture traits that extend `UniTest`. See [Reusable Fixtures](./fixtures#reusable-fixtures).
+- Check types with `shouldMatch` instead of `asInstanceOf`.
+- Test one behavior per test, and name the test after that behavior.
+- Write comparisons as Boolean expressions: `(x > 5) shouldBe true`.
+- Wrap code that fails on purpose in `captureLogs` and check the warning, instead of lowering log levels. See [Testing Error Paths](./logs).

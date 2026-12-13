@@ -29,16 +29,14 @@ The issuer must be exactly the `iss` value in the provider's tokens:
 | Microsoft Entra ID | `https://login.microsoftonline.com/{tenant-id}/v2.0` |
 | Keycloak | `https://{host}/realms/{realm}` |
 
-Entra ID needs the tenant-specific issuer: the multi-tenant `/common` discovery document has a `{tenantid}` placeholder as its issuer, which does not match any token.
+Entra ID needs the tenant-specific issuer. The multi-tenant `/common` discovery document has a `{tenantid}` placeholder as its issuer, and that placeholder matches no token.
 
-How keys are fetched and cached:
+The verifier fetches and caches keys as follows:
 
 - The discovery document's `issuer` must equal the configured issuer, and both URLs must use HTTPS. Plain HTTP is allowed only to `localhost` and other loopback addresses, for tests.
 - Keys are cached for the JWK Set response's `Cache-Control: max-age`, clamped to between 1 minute and 24 hours. When the header is absent, the cache lasts 1 hour.
-- A token whose `kid` is not cached causes one refetch, so a key rotation needs no restart. Such refetches happen at most once per 5 minutes (`withMinRefreshIntervalSeconds`), so tokens with made-up `kid`s can't flood the provider with requests.
-- Concurrent verifications share one fetch.
+- A token whose `kid` is not cached causes one refetch, so a key rotation needs no restart. These refetches happen at most once per 5 minutes (`withMinRefreshIntervalSeconds`).
 - If a refresh fails, the last keys stay in use for up to 24 hours past their expiry.
-- Fetches use short timeouts, no retries, and no redirects, and refuse responses over 1 MiB.
 
 For a provider without discovery, give the JWK Set URL and the issuer:
 
@@ -100,18 +98,18 @@ How the filter answers, following RFC 6750:
 |---|---|
 | No `Authorization` header, or a scheme other than `Bearer` | 401, `WWW-Authenticate: Bearer realm="api"` |
 | A `Bearer` value that is not a token, or several `Authorization` headers | 400, `WWW-Authenticate: Bearer realm="api", error="invalid_request"` |
-| A token that fails verification (expired, wrong audience, bad signature, ...) | 401, `WWW-Authenticate: Bearer realm="api", error="invalid_token"` |
+| A token that fails verification, such as an expired token or a bad signature | 401, `WWW-Authenticate: Bearer realm="api", error="invalid_token"` |
 | The provider's keys can't be fetched (`KeyFetchFailed`) | 503 `Identity provider unavailable` |
 | A valid token | The handler runs with the identity set |
 
-The response body is only the status text. It never contains the token, its claims, or the reason a token was refused; the filter logs the reason at debug level. A provider outage is a 503, not a 401, so clients keep their tokens and retry. An exception that the identity mapping throws, such as a `ServiceException` with `PERMISSION_DENIED_U14` for a user outside an allowed group, passes through and becomes its own response. Change the realm with `withRealm`.
+The response body is only the status text. It never contains the token, its claims, or the reason for a refusal. The filter logs the reason at debug level. A provider outage is a 503, not a 401, so clients keep their tokens and retry. An exception that the identity mapping throws, such as a `ServiceException` with `PERMISSION_DENIED_U14` for a user outside an allowed group, passes through and becomes its own response. Change the realm with `withRealm`.
 
 ### Public paths
 
-- `withPublicPaths(paths*)` serves these paths without reading `Authorization`, e.g. the UI's assets and a health check.
-- `withOptionalAuthPaths(paths*)` lets requests without an `Authorization` header through, with no identity attribute. A request that sends one is still verified: a bad token, or a scheme other than `Bearer`, gets 401.
+- `withPublicPaths(paths*)` serves these paths without reading `Authorization`, for example the UI's assets and a health check.
+- `withOptionalAuthPaths(paths*)` lets requests without an `Authorization` header through, with no identity attribute. The filter still verifies a request that sends one. A bad token, or a scheme other than `Bearer`, gets 401.
 
-Each path matches itself and the paths below it: `/assets` matches `/assets/app.js` but not `/assets2`. `/` matches only the root. A request path containing `%`, `\`, a control character, a `.` or `..` segment, or an empty segment (other than a trailing `/`) never matches, so such a request needs a token.
+Each path matches itself and the paths below it. For example, `/assets` matches `/assets/app.js` but not `/assets2`. `/` matches only the root. A request path containing `%`, `\`, a control character, a `.` or `..` segment, or an empty segment (other than a trailing `/`) never matches, so such a request needs a token.
 
 Add `AuthFilter` after `CorsFilter`, so browsers' CORS preflights, which carry no token, are answered first. Server filters don't run on WebSocket connections, so `AuthFilter` doesn't protect WebSocket routes.
 
@@ -164,7 +162,7 @@ object TokenCheck extends LogSupport:
 - `iss` equals the expected issuer.
 - `aud` (a string or an array) contains one of the expected audiences.
 
-The time checks allow 60 seconds of clock difference; change it with `withClockSkewSeconds`. Otherwise `verify` throws a `JwtException`, whose `code` says which check failed: `Malformed`, `UnsupportedAlgorithm`, `NoMatchingKey`, `InvalidSignature`, `Expired`, `NotYetValid`, `InvalidIssuer`, `InvalidAudience`, or (for `JwksVerifier`) `KeyFetchFailed`. Its message never contains the token, so you can log it.
+The time checks allow 60 seconds of clock difference. Change it with `withClockSkewSeconds`. When a check fails, `verify` throws a `JwtException`, whose `code` says which check failed: `Malformed`, `UnsupportedAlgorithm`, `NoMatchingKey`, `InvalidSignature`, `Expired`, `NotYetValid`, `InvalidIssuer`, `InvalidAudience`, or (for `JwksVerifier`) `KeyFetchFailed`. Its message never contains the token, so you can log it.
 
 ## Algorithms and keys
 
@@ -202,8 +200,8 @@ Turn off the audience check (`noAudienceCheck()`) only when the keys sign tokens
 | `issuer`, `subject` | `iss`, `sub` |
 | `audience` | `aud`, as a list |
 | `expiresAt`, `notBefore`, `issuedAt` | `exp`, `nbf`, `iat`, as `Instant` |
-| `stringClaim(name)` | A string claim, e.g. `email` |
-| `stringsClaim(name)` | A string or a string array, e.g. `groups` |
+| `stringClaim(name)` | A string claim, such as `email` |
+| `stringsClaim(name)` | A string or a string array, such as `groups` |
 | `claim(name)` | Any claim, as a `JSONValue` |
 
 `Jwt.toString` shows the algorithm, `kid`, issuer, and subject only, so logging a verified token does not print the token or other claims. Likewise, `JwtKey.hs256(...).toString` hides the secret.

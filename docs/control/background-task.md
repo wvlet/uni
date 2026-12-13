@@ -1,13 +1,11 @@
-# Background Task
+# Background task
 
-`BackgroundTask[A, P]` runs a unit of work on a background worker that is
-**cooperatively cancellable** and **progress-pollable** from another thread. It
-is the non-`Rx` counterpart to a fiber: the body is a plain side-effecting block
-(no effect monad), so it fits long-running, blocking work — a database query, a
-file scan, a REPL evaluation — that you want to cancel or report progress on.
+`BackgroundTask[A, P]` runs a unit of work on a background worker. Another thread can cancel the
+work and read its progress. The body is a plain block of code with no effect type, so it fits
+long-running, blocking work such as a database query, a file scan, or a REPL evaluation.
 
-- `A` — the result type the body returns
-- `P` — the progress type the body reports
+- `A` is the result type that the body returns.
+- `P` is the progress type that the body reports.
 
 ```scala
 import wvlet.uni.control.BackgroundTask
@@ -25,38 +23,34 @@ val result = task.await()       // Result[Int] — blocks until done
 println(result.getOrElse(0))    // 5050
 ```
 
-## Starting a Task
+## Start a task
 
-`BackgroundTask.start` takes a body `TaskContext[P] => A` and returns immediately
-with a handle:
+`BackgroundTask.start` takes a body `TaskContext[P] => A` and returns a handle at once:
 
 ```scala
 def start[A, P](body: TaskContext[P] => A): BackgroundTask[A, P]
 ```
 
-On **JVM** and **Scala Native** the body runs on a daemon thread, so the caller
-can poll, cancel, and block concurrently. On **Scala.js** there are no threads,
-so the body runs **inline during `start`** and has already completed when `start`
-returns — see [Platform behavior](#platform-behavior).
+On the JVM and Scala Native, the body runs on a daemon thread, so the caller can poll, cancel, and
+wait at the same time. Scala.js has no threads, so the body runs during `start` and has finished
+when `start` returns. See [Platform behavior](#platform-behavior).
 
-## The Task Context (body side)
+## The task context
 
-The body receives a `TaskContext[P]` to cooperate with the caller:
+The body receives a `TaskContext[P]`:
 
 | Method | Purpose |
 |--------|---------|
-| `isCancelled: Boolean` | `true` once `cancel()` was called — poll it in loops |
-| `checkCancelled(): Unit` | Throws `TaskCancelledException` if cancelled — call at safe points |
-| `reportProgress(p: P): Unit` | Publish the latest progress to the caller |
-| `onCancel(hook: () => Unit): Unit` | Register a hook to interrupt an in-flight blocking call |
+| `isCancelled: Boolean` | `true` after a call to `cancel()`. Poll it in loops |
+| `checkCancelled(): Unit` | Throws `TaskCancelledException` if the task is cancelled |
+| `reportProgress(p: P): Unit` | Publishes the latest progress to the caller |
+| `onCancel(hook: () => Unit): Unit` | Registers a hook that interrupts a blocking call in progress |
 
-Cancellation is **cooperative**: `cancel()` only sets a flag. The body must poll
-`isCancelled` / call `checkCancelled()` at safe points (typically loop
-iterations) for cancellation to take effect.
+`cancel()` only sets a flag. The body stops when it checks `isCancelled` or calls
+`checkCancelled()`, typically once per loop iteration.
 
-For a call already blocked in native/FFI code that can't poll a flag, register an
-`onCancel` hook — it runs on the caller's thread when `cancel()` is invoked, and
-is the escape hatch for interrupting work in flight:
+A call blocked in native or FFI code can't check a flag. For such a call, register an `onCancel`
+hook. The hook runs on the thread that calls `cancel()`:
 
 ```scala
 val task = BackgroundTask.start[QueryResult, Unit] { ctx =>
@@ -66,23 +60,22 @@ val task = BackgroundTask.start[QueryResult, Unit] { ctx =>
 }
 ```
 
-## The Task Handle (caller side)
+## The task handle
 
-| Method | Blocks? | Returns |
-|--------|---------|---------|
-| `progress: Option[P]` | no | latest reported progress, or `None` |
-| `progressStream: Rx[P]` | no | push stream of progress, completing when the task ends |
-| `poll: Option[Result[A]]` | no | `None` while running, `Some(result)` once finished |
-| `await(): Result[A]` | yes | the terminal result (blocks until done) |
-| `cancel(): Unit` | no | signals cooperative cancellation, runs `onCancel` hooks |
-| `isCancelled: Boolean` | no | whether `cancel()` was called |
-| `isDone: Boolean` | no | whether the task has terminated |
+| Method | Blocks | Returns |
+|--------|--------|---------|
+| `progress: Option[P]` | No | The latest reported progress, or `None` |
+| `progressStream: Rx[P]` | No | A stream of progress that completes when the task ends |
+| `poll: Option[Result[A]]` | No | `None` while the task runs, `Some(result)` after it ends |
+| `await(): Result[A]` | Yes | The final result |
+| `cancel(): Unit` | No | Sets the cancel flag and runs the `onCancel` hooks |
+| `isCancelled: Boolean` | No | Whether `cancel()` was called |
+| `isDone: Boolean` | No | Whether the task has ended |
 
 ### Results
 
-`await()` and `poll` return a [`Result[A]`](../core/result) — `Success(value)`
-or `Failure(error)`. The body's failures are **recorded, not rethrown**, so
-`await()` always returns rather than throwing:
+`await()` and `poll` return a [`Result[A]`](../core/result), either `Success(value)` or
+`Failure(error)`. `await()` returns a failure of the body as a `Failure` and doesn't throw it:
 
 ```scala
 import wvlet.uni.util.Result
@@ -92,13 +85,11 @@ task.await() match
   case Result.Failure(e)     => println(s"Failed: ${e.getMessage}")
 ```
 
-A cancelled task whose body calls `checkCancelled()` completes as a
-`Failure(TaskCancelledException)`.
+A cancelled task whose body calls `checkCancelled()` ends with `Failure(TaskCancelledException)`.
 
-### Polling vs. streaming progress
+### Read progress
 
-Use the non-blocking `progress` snapshot to render a progress bar from another
-thread:
+To draw a progress bar from another thread, read the `progress` snapshot:
 
 ```scala
 while !task.isDone do
@@ -106,7 +97,7 @@ while !task.isDone do
   Thread.sleep(100)
 ```
 
-Or subscribe to `progressStream` for a push feed that completes with the task:
+To receive each update, subscribe to `progressStream`. The stream completes when the task ends:
 
 ```scala
 task.progressStream.subscribe { p =>
@@ -114,8 +105,7 @@ task.progressStream.subscribe { p =>
 }
 ```
 
-The stream holds only the latest value (it does not buffer), so an unconsumed
-`progressStream` won't accumulate updates.
+The stream holds only the latest value, so an unread `progressStream` doesn't collect updates.
 
 ## Cancellation
 
@@ -130,26 +120,20 @@ task.cancel()
 task.await()   // returns once the body observes the flag and exits
 ```
 
-`cancel()` after the task has already completed is a **no-op** — `onCancel`
-hooks are drained on completion, so a late cancel can't fire them against an
-unrelated operation.
+A call to `cancel()` after the task has ended does nothing, and it runs no `onCancel` hook.
 
 ## Platform behavior
 
 | Platform | Worker | Concurrency |
 |----------|--------|-------------|
-| JVM | daemon thread | full — poll / cancel / `await` from another thread |
-| Scala Native | daemon thread | full |
-| Scala.js | inline during `start` | none — body completes before `start` returns |
+| JVM | Daemon thread | Poll, cancel, and `await` from another thread |
+| Scala Native | Daemon thread | Same as the JVM |
+| Scala.js | Runs during `start` | None. The body ends before `start` returns |
 
-On Scala.js the API is identical, but because the body runs inline:
+The API is the same on Scala.js, but the body runs during `start`:
 
-- the task is already done when `start` returns, so `cancel()` is effectively a
-  no-op;
-- a `progressStream` subscriber attached afterwards sees only the **final**
-  reported value, not a live feed — use the `progress` snapshot instead.
+- The task has ended when `start` returns, so `cancel()` has no effect.
+- A `progressStream` subscriber sees only the last reported value. Read the `progress` snapshot
+  instead.
 
-For the full rationale (why JS can't host a true worker thread, the
-catch-`Throwable`-and-signal contract that keeps `await` from hanging, and the
-`progressStream` design), see
-[PR #589](https://github.com/wvlet/uni/pull/589).
+To run plain blocking code concurrently and wait for the results, see [Fiber](./fiber).

@@ -1,5 +1,5 @@
 ---
-description: Property-based testing in UniTest with forAll — generators, derived Arbitrary instances, shrinking, preconditions, and statistics, with no extra dependency.
+description: "Property-based testing in UniTest with forAll: generators, derived Arbitrary instances, shrinking, preconditions, and statistics, with no extra dependency."
 ---
 
 # Property-Based Testing
@@ -9,12 +9,9 @@ that holds for every input, such as "reversing a list twice gives it back", and 
 generates the inputs to check it. New to the idea? Read the
 [introduction in the Quick Start](./#_7-property-based-testing-check-a-rule) first.
 
-UniTest ships a self-contained property-based testing toolkit — no external
-dependency — and it's part of the base `UniTest` trait. Any test class
-gets `forAll` automatically. Call it with a body that holds for every
-randomly generated input; a failing run is automatically *shrunk* to a
-minimal counter-example, and the seed is reported so the run can be
-replayed.
+Every `UniTest` has `forAll`, with no extra dependency. Call it with a body that
+holds for every generated input. When the body fails, UniTest *shrinks* the input
+to a minimal counter-example and reports the seed, so you can replay the run.
 
 ```scala
 import wvlet.uni.test.UniTest
@@ -35,9 +32,8 @@ class ListLawsTest extends UniTest:
 
 ## Generators
 
-Generators live in `wvlet.uni.test.check.Gen`. Every `forAll` body receives
-randomly generated values — by default drawn from the type's implicit
-`Arbitrary` instance, or from a `Gen` you supply explicitly.
+Generators are in `wvlet.uni.test.check.Gen`. A `forAll` body receives values from
+the type's `Arbitrary` instance, or from a `Gen` that you pass.
 
 ```scala test
 import wvlet.uni.test.check.Gen
@@ -76,8 +72,8 @@ Common combinators:
 | `Gen.recursive(leaf)(child => branch)` | Finite trees and ASTs (see below) |
 | `Gen.lzy(g)` | Defers `g`, for generators that refer to each other |
 
-Generators compose like `Option`s: `g.map`, `g.flatMap`, `g.filter`, `g.zip`,
-plus for-comprehensions.
+Combine generators with `g.map`, `g.flatMap`, `g.filter`, `g.zip`, and
+for-comprehensions:
 
 ```scala
 val evenPositive: Gen[Int] = Gen.posNum[Int].map(_ * 2)
@@ -89,9 +85,8 @@ val labeledInt: Gen[(String, Int)] =
   yield (label, value)
 ```
 
-Recursive data such as trees and ASTs needs a generator that stops.
-`Gen.recursive` takes a leaf generator and builds a branch from a generator
-of its children:
+For recursive data such as trees, use `Gen.recursive`. It takes a leaf generator
+and builds a branch from a generator of its children:
 
 ```scala
 enum Expr:
@@ -105,16 +100,14 @@ val expr: Gen[Expr] = Gen.recursive(Gen.chooseNum(0, 9).map(Expr.Num(_))) { chil
 ```
 
 A value has at most `size` branch nodes and is at most `maxDepth` (default 8)
-branches deep, and children get half their parent's size, so lists of
-subtrees stay small. Leaves are the first choice, so with
-[`fuzzGen`](./fuzzing#typed-values-with-fuzzgen) a failing tree reduces toward leaves:
-a planted bug in negating a sum reduces to `Neg(Add(List(Num(0))))`.
+branches deep. With [`fuzzGen`](./fuzzing#typed-values-with-fuzzgen), a failing
+tree reduces toward leaves.
 
 ## Arbitrary and derivation
 
-Implicit `Arbitrary[T]` instances drive the argument-less `forAll` overload.
-Defaults ship for primitives, `String`, `Array[Byte]`, `List`, `Vector`,
-`Option`, and small tuples. For your own types, use Scala 3's `derives`:
+`forAll` without a generator uses the given `Arbitrary[T]`. UniTest provides
+instances for primitives, `String`, `Array[Byte]`, `List`, `Vector`, `Option`,
+and small tuples. For your own types, use `derives`:
 
 ```scala test
 import wvlet.uni.test.check.Arbitrary
@@ -133,11 +126,10 @@ test("shapes round-trip through the renderer") {
 }
 ```
 
-Derivation is recursive: a `derives Arbitrary` on a sealed trait picks up
-each case class automatically, and fields of user types that themselves have
-an `Arbitrary` given (or a `Mirror`) are threaded through.
+`derives Arbitrary` on a sealed trait covers each case class. Fields of your own
+types work when they have an `Arbitrary` given or a `Mirror`.
 
-To summon a default generator explicitly, use `Arbitrary.arbitrary[T]`:
+To get the generator of a type, use `Arbitrary.arbitrary[T]`:
 
 ```scala
 forAll(Arbitrary.arbitrary[String]) { s =>
@@ -147,12 +139,12 @@ forAll(Arbitrary.arbitrary[String]) { s =>
 
 ## Shrinking
 
-When a property fails, the runner shrinks the counter-example to a minimal
-value. Default shrinkers ship for numeric primitives, `Char`, `String`,
-`Array[Byte]`, `List`, `Option`, and tuples up to arity 5. Only inputs from `Arbitrary`
-(`forAll { (x: A) => ... }`) are shrunk. With an explicit generator, as in
-`forAll(gen)`, the failing input is reported as generated, since a simpler value might
-not be one the generator can produce.
+When a property fails, UniTest shrinks the counter-example to a minimal value.
+UniTest provides shrinkers for numeric primitives, `Char`, `String`, `Array[Byte]`,
+`List`, `Option`, and tuples up to arity 5. UniTest shrinks only inputs from
+`Arbitrary`, as in `forAll { (x: A) => ... }`. With a generator, as in `forAll(gen)`,
+UniTest reports the failing input as generated, because the generator might not
+produce a simpler value.
 
 ```scala test
 test("sum is never negative for non-negative inputs") {
@@ -163,12 +155,10 @@ test("sum is never negative for non-negative inputs") {
 }
 ```
 
-If this property were broken, the error message would point at a minimal
-list — typically `List(...)` with one or two elements — rather than the raw
-random failing input.
+If this property failed, the error message would show a list of one or two
+elements instead of the random input.
 
-User types get an empty shrinker by default, so `forAll[MyCaseClass]`
-compiles even without a shrink instance. To customize, provide a given:
+Your own types get an empty shrinker by default. To shrink them, provide a given:
 
 ```scala
 import wvlet.uni.test.check.Shrink
@@ -178,11 +168,11 @@ given Shrink[Point] = Shrink { p =>
 }
 ```
 
-## Preconditions with `==>` / `implies`
+## Preconditions with `==>` or `implies`
 
-Use `==>` (or its English alias `implies`) to discard samples that don't
-satisfy a precondition. The runner retries with a new sample and fails the
-test only if the discard budget (default: 500) runs out.
+Use `==>`, or its alias `implies`, to discard samples that don't meet a
+precondition. UniTest draws a new sample instead, and fails the test only when
+it discards more than 500 samples.
 
 ```scala test
 test("division by non-zero is self-inverse") {
@@ -205,9 +195,8 @@ test("reads the same way in prose") {
 
 ## Statistics: `classify` and `collect`
 
-Break down what the generator is actually producing to make sure your
-property is exercising the cases you care about. Counts print after the
-run.
+Use `classify` and `collect` to see which cases the generator produces. UniTest
+prints the counts after the run.
 
 ```scala test
 test("partition respects predicate") {
@@ -221,16 +210,16 @@ test("partition respects predicate") {
 }
 ```
 
-Output (example):
-```
+Example output:
+
+```text
 [property] 42 × size=10, 31 × size=0, 18 × large, 9 × size=20, 7 × empty
 ```
 
 ## Configuration
 
-Override `propertyConfig` on the test class to change sample count, seed,
-size range, discard limit, or shrink budget for every `forAll` in that
-class. For a one-off tweak of the sample count, override
+Override `propertyConfig` on the test class to change the settings of every
+`forAll` in that class. To change only the sample count, override
 `minSuccessfulTests`.
 
 ```scala
@@ -244,7 +233,7 @@ class HeavyPropertyTest extends UniTest:
       .withSeed(1_234L) // reproducible runs
 ```
 
-| Knob | Method | Default |
+| Setting | Method | Default |
 |------|--------|---------|
 | Samples | `withMinSuccessful(n)` | 100 |
 | Discard limit | `withMaxDiscarded(n)` | 500 |
@@ -252,6 +241,6 @@ class HeavyPropertyTest extends UniTest:
 | Shrink budget | `withMaxShrinks(n)` | 1000 |
 | Seed | `withSeed(s)` | `System.nanoTime()` |
 
-Every failure includes the seed. To reproduce a flaky failure, copy the
-seed from the error message into `propertyConfig.withSeed(...)` and rerun
-— the exact same samples are drawn.
+Every failure message includes the seed. To reproduce a failure, pass that
+seed to `propertyConfig.withSeed(...)` and run the test again. UniTest draws
+the same samples.

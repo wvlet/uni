@@ -1,18 +1,17 @@
-# Electron Tutorial: Setup from Scratch
+# Electron tutorial: build a desktop app from scratch
 
-A step-by-step walkthrough that builds a small **Electron desktop app** with Uni and Scala.js from
-an empty directory. The UI (renderer) calls a service in the main process using Uni's
-[RPC](/http/rpc), tunneled over Electron IPC — no HTTP server, no open ports.
+In this tutorial, you build a small Electron desktop app with Uni and Scala.js, starting from an
+empty directory. The UI, called the renderer, calls a service in the main process with Uni's
+[RPC](/http/rpc). The calls go over Electron IPC, so the app opens no HTTP server and no ports.
 
-By the end you'll have a counter window whose **+1 / +10 / Reset** buttons each make a real RPC call
-to the main process. For the API reference behind each piece, see [Desktop Apps
+At the end, you have a counter window. Each button click makes an RPC call to the main process. For the API reference behind each piece, see [Desktop Apps
 (Electron)](/http/electron). The finished project is in
 [`examples/electron-app`](https://github.com/wvlet/uni/tree/main/examples/electron-app). For a fuller
 app built the same way, see [`examples/uni-harness`](https://github.com/wvlet/uni/tree/main/examples/uni-harness).
 
-## What you're building
+## What you build
 
-Electron runs three contexts; Uni occupies two and a tiny hand-written script bridges the third:
+Electron runs three contexts. Uni runs in two of them, and a short hand-written preload script bridges them:
 
 ```mermaid
 sequenceDiagram
@@ -28,13 +27,13 @@ sequenceDiagram
 
 ## Prerequisites
 
-- JDK 11+ and `sbt` on your `PATH` (the Scala.js Vite plugin shells out to `sbt`)
-- Node.js 20+ and `pnpm` (or npm)
+- JDK 11 or later, and `sbt` on your `PATH`. The Scala.js Vite plugin runs `sbt`.
+- Node.js 20 or later, and `pnpm` or npm.
 
 ## Step 1: the sbt build
 
-Three Scala.js modules: a shared `api`, the `main` process, and the `renderer`. All emit ES modules
-(so Vite can bundle them) and export functions instead of running a `main`:
+Create three Scala.js modules: a shared `api`, the `main` process, and the `renderer`. All three emit
+ES modules for Vite to bundle, and export functions instead of running a `main`:
 
 ```scala
 // build.sbt
@@ -67,8 +66,8 @@ sbt.version=1.12.13
 
 ## Step 2: the shared service
 
-Define the RPC service once; both processes depend on `api`. Returning `Rx[A]` keeps calls
-asynchronous, which suits IPC:
+Define the RPC service once in `api`. Both processes depend on it. Return `Rx[A]` to keep calls
+asynchronous:
 
 ```scala
 // api/src/main/scala/example/api/CounterApi.scala
@@ -86,8 +85,8 @@ trait CounterApi:
 
 ## Step 3: the main process
 
-Implement the service and register it on Electron's `ipcMain`. `ipcMain` is **passed in as a value**
-— this Scala module never has to `require("electron")`, which keeps it free of bundler coupling:
+Implement the service and register it on Electron's `ipcMain`. JavaScript passes `ipcMain` in as a
+value, so the Scala module never calls `require("electron")`:
 
 ```scala
 // main/src/main/scala/example/main/MainProcess.scala
@@ -112,8 +111,8 @@ object MainProcess:
     ElectronRPCServer.serve(ipcMain, RPCRouter.of[CounterApi](CounterApiImpl()))
 ```
 
-The Electron main entry (plain JS) creates the window and hands `ipcMain` to the Scala module once
-the app is ready:
+The Electron main entry, in plain JavaScript, creates the window. When the app is ready, it passes
+`ipcMain` to the Scala module:
 
 ```js
 // src/main/index.js
@@ -148,8 +147,8 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 
 ## Step 4: the preload bridge
 
-The single function the renderer transport expects. Context isolation stays on — the renderer never
-gets direct Node access:
+The preload script exposes the one function that the renderer transport calls. Context isolation
+stays on, so the renderer gets no direct Node.js access:
 
 ```js
 // src/preload/index.js
@@ -162,9 +161,9 @@ contextBridge.exposeInMainWorld('uniRPC', {
 
 ## Step 5: the renderer
 
-Call `ElectronRenderer.install()` once at startup; afterward every async client (including generated
-RPC stubs) rides over IPC. Here we build the client directly from the shared trait and render the
-UI with Uni's reactive DOM toolkit (`wvlet.uni.dom`):
+Call `ElectronRenderer.install()` once at startup. After that, every async client, including
+generated RPC clients, sends over IPC. The renderer builds the client from the shared trait and
+renders the UI with `wvlet.uni.dom`:
 
 ```scala
 // renderer/src/main/scala/example/renderer/RendererApp.scala
@@ -231,16 +230,16 @@ main()
 ```
 
 ::: tip Styling
-The example styles the renderer with [Tailwind CSS](https://tailwindcss.com/) v4 via
-`@tailwindcss/vite`, pointing `@source` at the Scala sources so Tailwind finds the `cls` class
-strings used in `RendererApp.scala`. It's optional — plain CSS works too.
+The example styles the renderer with [Tailwind CSS](https://tailwindcss.com/) v4 through
+`@tailwindcss/vite`. Its `@source` points at the Scala sources, so Tailwind finds the `cls` class
+strings in `RendererApp.scala`. Plain CSS works too.
 :::
 
 ## Step 6: the build pipeline
 
-[`electron-vite`](https://electron-vite.org/) drives the three Vite builds (main / preload /
-renderer). [`@scala-js/vite-plugin-scalajs`](https://www.scala-js.org/doc/tutorial/scalajs-vite.html)
-links a Scala.js project and exposes it as `import 'scalajs:main.js'`; its `projectID` picks the sbt
+[`electron-vite`](https://electron-vite.org/) runs the three Vite builds for main, preload, and
+renderer. [`@scala-js/vite-plugin-scalajs`](https://www.scala-js.org/doc/tutorial/scalajs-vite.html)
+links a Scala.js project and exposes it as `import 'scalajs:main.js'`. Its `projectID` selects the sbt
 project:
 
 ```js
@@ -284,43 +283,35 @@ pnpm install
 pnpm dev       # compiles Scala.js, starts the renderer dev server, launches Electron (hot reload)
 ```
 
-Click the buttons — each is an RPC call to the main process, which owns the counter. To ship
-installers (dmg / nsis / AppImage via [electron-builder](https://www.electron.build/)):
+A window opens with the counter. Click a button, and the count changes. Each click is an RPC call
+to the main process, which owns the counter.
+
+To build dmg, nsis, or AppImage installers with [electron-builder](https://www.electron.build/), run:
 
 ```bash
 pnpm package   # → installers under dist/
 ```
 
-## Gotchas worth knowing
+## Common problems
 
-- **`scalajs-java-securerandom`** — Uni's Scala.js code reaches `java.security.SecureRandom` (via
-  ULID in the serialization layer). Recent Uni releases pull it in transitively; on older releases
-  add it yourself, or linking fails with "non-existent class java.security.SecureRandom":
+- **ESM preload path.** With `"type": "module"`, electron-vite emits the preload as
+  `index.mjs`. Point `preload:` at `../preload/index.mjs`, and set `sandbox: false`. An ESM preload
+  does not load in a sandboxed renderer, and `contextIsolation` still isolates the renderer.
 
-  ```scala
-  libraryDependencies +=
-    ("org.scala-js" %%% "scalajs-java-securerandom" % "1.0.0").cross(CrossVersion.for3Use2_13)
-  ```
-
-- **ESM preload path** — under `"type": "module"`, electron-vite emits the preload as
-  `index.mjs`. Point `preload:` at `../preload/index.mjs`, and set `sandbox: false` (ESM preloads
-  don't load in a sandboxed renderer; `contextIsolation` still isolates it).
-
-- **Renderer is async-only** — a sandboxed renderer has no synchronous IPC, so use
+- **Async calls only.** A sandboxed renderer has no synchronous IPC, so use
   `Http.client.newAsyncClient`. `newSyncClient` throws.
 
 ## Where to go next
 
-- [Desktop Apps (Electron)](/http/electron) — the transport reference (channels, server, marshaling).
-- [RPC](/http/rpc) — defining services, generated clients, error handling.
-- [`examples/electron-app`](https://github.com/wvlet/uni/tree/main/examples/electron-app) — the
-  complete, runnable project this tutorial distills.
-- [`examples/uni-harness`](https://github.com/wvlet/uni/tree/main/examples/uni-harness) — a larger
-  template to grow into: a chat workspace shell (icon rail, foldable and resizable panes, a chat
-  with a composer, a right dock) built on the same pieces. It goes beyond the counter in a few ways:
+- [Desktop Apps (Electron)](/http/electron) is the transport reference.
+- [RPC](/http/rpc) covers services, generated clients, and error handling.
+- [`examples/electron-app`](https://github.com/wvlet/uni/tree/main/examples/electron-app) is the
+  complete project for this tutorial.
+- [`examples/uni-harness`](https://github.com/wvlet/uni/tree/main/examples/uni-harness) is a larger
+  template, a chat workspace built on the same pieces:
   - The same renderer runs in Electron and in a plain browser. `ElectronRenderer.installIfAvailable()`
-    picks IPC when the preload bridge exists, and fetch otherwise.
-  - The web build serves the service and the built renderer from one `Http.server`, using
-    `StaticFiles` with an SPA fallback.
-  - Components are tested in headless Chromium with `DomTestSupport` from uni-test (see [Testing
-    components](/dom/testing)).
+    selects IPC when the preload bridge exists, and fetch otherwise.
+  - The web build serves the service and the built renderer from one `Http.server`, with
+    `StaticFiles` and an SPA fallback.
+  - Its components are tested in headless Chromium with `DomTestSupport` from uni-test. See
+    [Testing components](/dom/testing).

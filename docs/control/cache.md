@@ -1,10 +1,9 @@
 # Caching
 
-Uni provides caching through Rx operators and dedicated cache utilities.
+The Rx `cache` operator keeps the last value of a stream, so later subscribers reuse it instead of
+running the computation again.
 
-## Rx Cache
-
-Cache the last value in a reactive stream:
+## Cache a value
 
 ```scala
 import wvlet.uni.rx.Rx
@@ -19,9 +18,9 @@ cached.subscribe(println)  // Computes
 cached.subscribe(println)  // Uses cached
 ```
 
-## TTL Cache
+## Expire after a time
 
-Expire cached values after a duration:
+`expireAfterWrite` recomputes the value once it is older than the given time:
 
 ```scala
 val cached = Rx.single(fetchData())
@@ -31,7 +30,7 @@ val cached = Rx.single(fetchData())
 // Value is recomputed after 5 minutes
 ```
 
-## Manual Cache Management
+## Read the cached value
 
 ```scala
 val cached = Rx.single(fetchData()).cache
@@ -42,9 +41,9 @@ cached.getCurrent match
   case None => println("No cached value")
 ```
 
-## Periodic Refresh
+## Refresh periodically
 
-Combine interval with cache:
+Combine `Rx.interval` with `cache`:
 
 ```scala
 import java.util.concurrent.TimeUnit
@@ -61,9 +60,9 @@ refreshing.subscribe { data =>
 }
 ```
 
-## Request Deduplication
+## Share one load
 
-Use cache to deduplicate concurrent requests:
+Return the same cached `Rx` from a service, so callers share one load:
 
 ```scala
 class DataService:
@@ -72,30 +71,7 @@ class DataService:
   def getData: Rx[Data] = cache
 ```
 
-## Cache Patterns
-
-### Lazy Initialization
-
-```scala
-val lazyData = Rx.single {
-  logger.info("Loading data...")
-  loadExpensiveData()
-}.cache
-
-// Data is loaded only on first access
-```
-
-### Conditional Refresh
-
-```scala
-def getWithRefresh(forceRefresh: Boolean): Rx[Data] =
-  if forceRefresh then
-    Rx.single(fetchData())
-  else
-    cachedData
-```
-
-### Fallback on Failure
+## Fall back to the cached value
 
 ```scala
 val robust = Rx.single(fetchFromPrimary())
@@ -106,35 +82,4 @@ val robust = Rx.single(fetchFromPrimary())
   .cache
 ```
 
-## Best Practices
-
-1. **Set appropriate TTLs** - Balance freshness vs. performance
-2. **Handle cache misses** - Provide fallback values
-3. **Monitor hit rates** - Tune cache parameters
-4. **Consider memory** - Cache size impacts memory usage
-5. **Thread safety** - Rx cache is thread-safe
-
-## LRU Cache (Custom)
-
-For more advanced caching, implement LRU:
-
-```scala
-import scala.collection.mutable
-
-class LRUCache[K, V](maxSize: Int):
-  private val cache = mutable.LinkedHashMap[K, V]()
-
-  def get(key: K): Option[V] =
-    cache.get(key).map { value =>
-      // Move to end (most recently used)
-      cache.remove(key)
-      cache.put(key, value)
-      value
-    }
-
-  def put(key: K, value: V): Unit =
-    cache.remove(key)
-    cache.put(key, value)
-    if cache.size > maxSize then
-      cache.remove(cache.head._1)
-```
+For other operators, see [Rx operators](../rx/operators#cache).

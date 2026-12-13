@@ -1,10 +1,10 @@
 ---
-description: Run UniTest from sbt — select suites, names, and tags, set log levels, read the test output, and capture logs in CI.
+description: "Run UniTest from sbt: select suites, names, and tags, set log levels, read the test output, and capture logs in CI."
 ---
 
 # Running Tests
 
-## sbt Commands
+## sbt commands
 
 Start with the [sbt Cheat Sheet](./#sbt-cheat-sheet) for the commands you need most.
 
@@ -27,12 +27,11 @@ sbt "testOnly * -- --exclude-tags slow"
 A pattern matches anywhere in a test name and is case-sensitive. Quote a pattern that
 contains spaces.
 
-To select nested tests, join the names with `/`. Spaces around it are optional.
-The bodies of the enclosing tests run too, since they define the nested tests, and a
-top-level test that matches the first part runs even when it has no nested tests. A pattern
-without `/` selects top-level tests, and all tests inside them run.
+To select nested tests, join the names with `/`. Spaces around it are optional. The
+bodies of the enclosing tests run too, because they define the nested tests. A pattern
+without `/` selects top-level tests and runs all tests inside them.
 
-A test has to match a pattern, `-t:`, and the tags when you combine them. `-t:` and tags
+When you combine a pattern, `-t:`, and tags, a test must match all of them. `-t:` and tags
 look at top-level tests only. Suites without a match print `No tests found`. For tags, see
 [Organizing Tests](./organizing#selecting-tests-by-tag).
 
@@ -41,15 +40,14 @@ framework in the same build, scope them with `Tests.Argument(framework, ...)`.
 
 ::: warning Use testOnly with options on sbt 2
 On sbt 2, `test` skips suites that passed before and have not changed, even when you
-pass it a different name pattern. `testOnly` always runs what it selects. Property and
-fuzz tests also try no new inputs while they are skipped; use `testFull` or `testOnly`
-to run them again.
+pass it a different name pattern. `testOnly` always runs what it selects. Skipped property
+and fuzz tests try no new inputs. Use `testFull` or `testOnly` to run them again.
 :::
 
 ### Log levels
 
-Every `UniTest` can log with `debug(...)`, `info(...)`, and so on. Messages below
-`info` are hidden by default:
+Every `UniTest` can log with `debug(...)`, `info(...)`, and the other log methods.
+Messages below `info` are hidden by default:
 
 ```bash
 sbt "testOnly *MyTest -- -l debug"                # everything at debug or above
@@ -68,23 +66,22 @@ sbt "testOnly * -- --tags slow -l:com.example.*=trace"
 
 | Option (after `--`) | Meaning |
 |:--------------------|:--------|
-| `<pattern>` | Run tests whose name matches the pattern, where `*` stands for any text; repeat to add more tests |
-| `-t:<text>` | Run top-level tests whose name contains the text; `*` stands for any text |
+| `<pattern>` | Run tests whose name matches the pattern, where `*` stands for any text. Repeat to add more tests |
+| `-t:<text>` | Run top-level tests whose name contains the text, where `*` stands for any text |
 | `-l <level>` | Default log level: `error`, `warn`, `info`, `debug`, or `trace` |
-| `-l:<pattern>=<level>` | Log level of the classes that match a pattern; repeatable |
-| `--tags <tag>` | Run tests that have the tag; repeat to require all of them |
-| `--exclude-tags <tag>` | Leave out tests that have the tag; repeatable |
+| `-l:<pattern>=<level>` | Log level of the classes that match a pattern. Repeatable |
+| `--tags <tag>` | Run tests that have the tag. Repeat to require all of them |
+| `--exclude-tags <tag>` | Leave out tests that have the tag. Repeatable |
 | `--log-capture`, `--no-log-capture` | Write logs into sbt's output of each suite, or not (see [Test Output](#test-output)) |
 
 ::: tip Scala.js tests in a real browser
-To run Scala.js tests in a real browser (headless Chromium/Firefox/WebKit) with
-ES module support — for DOM, web, and Electron code — see the
+To run Scala.js tests of DOM, web, and Electron code in a headless browser, see the
 [sbt-uni-playwright Plugin](/build/sbt-uni-playwright).
 :::
 
-## Test Output
+## Test output
 
-Test results are displayed with status symbols:
+UniTest marks each result with a status symbol:
 
 | Symbol | Status | Description |
 |--------|--------|-------------|
@@ -97,7 +94,7 @@ Test results are displayed with status symbols:
 
 A suite that skips or cancels itself in its constructor or `beforeAll` is not counted as failed.
 
-In CI (when the `CI` environment variable is set), UniTest on the JVM writes log messages from the thread running a suite (its constructor, hooks, and test bodies) into sbt's output for that suite, so they appear right above the result of the test that logged them. sbt may hold a suite's output until the suite ends, so local runs keep logs going straight to the console, where they show up live. Logs from other threads, such as a server's worker pool or a `Future` on the global pool, always go to the console. Override the default with a test argument:
+When the `CI` environment variable is set, UniTest on the JVM writes the logs of a suite's thread into sbt's output for that suite. Each log then appears above the result of the test that wrote it. Local runs write logs straight to the console, where they show up live. Logs from other threads, such as a server's worker pool, always go to the console. To override the default, pass a test argument:
 
 ```scala sbt
 Test / testOptions += Tests.Argument("--log-capture")    // or "--no-log-capture"
