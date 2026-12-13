@@ -471,8 +471,9 @@ object DomRenderer extends LogSupport:
         case r: RawHtml =>
           val domNode = dom.document.createElement("span")
           domNode.innerHTML = r.html
-          // Mount all child nodes, not just the first one
-          domNode.childNodes.foreach(n => node.mountHere(n, anchor))
+          // Mounting a child moves it out of domNode, so take the first child until none is left
+          while domNode.firstChild != null do
+            node.mountHere(domNode.firstChild, anchor)
           Cancelable.empty
         case EntityRef(entityName) =>
           val domNode = dom.document.createElement("span")

@@ -184,6 +184,8 @@
     --uni-code-invalid: #cd3131;
     --uni-code-line-highlight: rgb(0 0 0 / 0.04);
     --uni-code-bracket-match: rgb(0 0 0 / 0.35);
+    --uni-code-find-match: rgb(234 179 8 / 0.28);
+    --uni-code-find-match-current: rgb(234 120 0 / 0.42);
   }
 
   @media (prefers-color-scheme: dark) {
@@ -204,6 +206,8 @@
       --uni-code-invalid: #f44747;
       --uni-code-line-highlight: rgb(255 255 255 / 0.04);
       --uni-code-bracket-match: rgb(255 255 255 / 0.4);
+      --uni-code-find-match: rgb(234 179 8 / 0.22);
+      --uni-code-find-match-current: rgb(255 140 0 / 0.45);
     }
   }
 
@@ -224,6 +228,8 @@
     --uni-code-invalid: #f44747;
     --uni-code-line-highlight: rgb(255 255 255 / 0.04);
     --uni-code-bracket-match: rgb(255 255 255 / 0.4);
+    --uni-code-find-match: rgb(234 179 8 / 0.22);
+    --uni-code-find-match-current: rgb(255 140 0 / 0.45);
   }
 
   /* solarized: Solarized-inspired: Ethan Schoonover's accent hues, deepened in light for contrast */
@@ -243,6 +249,8 @@
     --uni-code-invalid: #bd2b28;
     --uni-code-line-highlight: rgb(7 54 66 / 0.06);
     --uni-code-bracket-match: rgb(88 110 117 / 0.5);
+    --uni-code-find-match: rgb(234 179 8 / 0.28);
+    --uni-code-find-match-current: rgb(234 120 0 / 0.42);
   }
 
   @media (prefers-color-scheme: dark) {
@@ -263,6 +271,8 @@
       --uni-code-invalid: #ef5350;
       --uni-code-line-highlight: rgb(147 161 161 / 0.07);
       --uni-code-bracket-match: rgb(147 161 161 / 0.5);
+      --uni-code-find-match: rgb(234 179 8 / 0.22);
+      --uni-code-find-match-current: rgb(255 140 0 / 0.45);
     }
   }
 
@@ -283,6 +293,8 @@
     --uni-code-invalid: #ef5350;
     --uni-code-line-highlight: rgb(147 161 161 / 0.07);
     --uni-code-bracket-match: rgb(147 161 161 / 0.5);
+    --uni-code-find-match: rgb(234 179 8 / 0.22);
+    --uni-code-find-match-current: rgb(255 140 0 / 0.45);
   }
 
   /* quiet: low-chroma colors that keep comments, strings, and keywords apart */
@@ -302,6 +314,8 @@
     --uni-code-invalid: #b42318;
     --uni-code-line-highlight: rgb(0 0 0 / 0.035);
     --uni-code-bracket-match: rgb(0 0 0 / 0.3);
+    --uni-code-find-match: rgb(234 179 8 / 0.28);
+    --uni-code-find-match-current: rgb(234 120 0 / 0.42);
   }
 
   @media (prefers-color-scheme: dark) {
@@ -322,6 +336,8 @@
       --uni-code-invalid: #f97066;
       --uni-code-line-highlight: rgb(255 255 255 / 0.04);
       --uni-code-bracket-match: rgb(255 255 255 / 0.35);
+      --uni-code-find-match: rgb(234 179 8 / 0.22);
+      --uni-code-find-match-current: rgb(255 140 0 / 0.45);
     }
   }
 
@@ -342,6 +358,8 @@
     --uni-code-invalid: #f97066;
     --uni-code-line-highlight: rgb(255 255 255 / 0.04);
     --uni-code-bracket-match: rgb(255 255 255 / 0.35);
+    --uni-code-find-match: rgb(234 179 8 / 0.22);
+    --uni-code-find-match-current: rgb(255 140 0 / 0.45);
   }
 
   /* Button and IconButton */
