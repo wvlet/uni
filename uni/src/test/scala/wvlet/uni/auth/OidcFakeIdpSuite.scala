@@ -21,9 +21,22 @@ import wvlet.uni.http.HttpResponse
 import wvlet.uni.http.HttpStatus
 import wvlet.uni.http.Request
 import wvlet.uni.http.RequestAttribute
+import wvlet.uni.http.RequestAttributes
+import wvlet.uni.http.rpc.RPCClient
+import wvlet.uni.http.rpc.RPCRouter
 import wvlet.uni.http.Response
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
+
+/** An RPC service that reads the identity an [[AuthFilter]] stored */
+trait IdentityApi:
+  def whoAmI(attrs: RequestAttributes): String
+
+object IdentityApi:
+  val Subject: RequestAttribute[String] = RequestAttribute("subject")
+
+class IdentityApiImpl extends IdentityApi:
+  def whoAmI(attrs: RequestAttributes): String = attrs.get(IdentityApi.Subject).getOrElse("-")
 
 /**
   * Discovery and key fetching against an in-process fake identity provider. Runs on the JVM and
@@ -263,6 +276,30 @@ abstract class OidcFakeIdpSuite extends UniTest:
           body shouldNotContain "jwks"
         }
       }
+    }
+  }
+
+  test("AuthFilter: RPC methods read the identity") {
+    withIdp { idp =>
+      val auth = AuthFilter(IdentityApi.Subject, verifier(idp))(_.subject.getOrElse(""))
+      Http
+        .server
+        .withPort(0)
+        .withFilter(auth)
+        .withRPCHandler(RPCRouter.of[IdentityApi](IdentityApiImpl()))
+        .startAndAwait { server =>
+          val token = AuthTestKeys.token(idp.issuer, "k1", now = now)
+          val http  =
+            AuthHttp
+              .client
+              .withBaseUri(s"http://localhost:${server.localPort}")
+              .withRequestFilter(_.withBearerToken(token))
+              .newAsyncClient
+          RPCClient.of[IdentityApi].newAsyncClient(http).call[String]("whoAmI")
+        }
+        .map { subject =>
+          subject shouldBe "alice"
+        }
     }
   }
 

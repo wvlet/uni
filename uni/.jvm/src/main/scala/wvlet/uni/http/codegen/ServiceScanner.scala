@@ -13,6 +13,7 @@
  */
 package wvlet.uni.http.codegen
 
+import wvlet.uni.http.rpc.MethodCodec
 import wvlet.uni.log.LogSupport
 
 import java.lang.reflect.{Method, Modifier, ParameterizedType, Type, WildcardType}
@@ -84,6 +85,7 @@ object ServiceScanner extends LogSupport:
     val params = m
       .getParameters
       .toSeq
+      .filterNot(p => MethodCodec.isServerProvidedType(p.getType))
       .map { p =>
         ParamDef(
           name = p.getName,

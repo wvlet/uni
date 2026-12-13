@@ -103,7 +103,7 @@ class RPCDispatcher(routers: Seq[RPCRouter], detailedErrors: Boolean = false) ex
       record(Seq.empty)
       // Decode parameters from the request body
       val json = request.content.asString.getOrElse("")
-      val args = route.codec.decodeParams(json, Some(instance))
+      val args = route.codec.decodeParams(json, Some(instance), request.attributes)
       record(args)
 
       // Invoke the method

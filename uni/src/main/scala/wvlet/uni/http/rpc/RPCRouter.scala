@@ -13,10 +13,8 @@
  */
 package wvlet.uni.http.rpc
 
-import wvlet.uni.rx.Rx
 import wvlet.uni.surface.MethodSurface
 import wvlet.uni.surface.Surface
-import wvlet.uni.weaver.Weaver
 
 /**
   * RPC Router that builds routes from a service trait using Surface reflection.
@@ -61,20 +59,7 @@ class RPCRouter(methods: Seq[MethodSurface], val instance: Any, val serviceName:
         s"RPC does not support method overloading. Overloaded methods: ${overloaded.mkString(", ")}"
       )
 
-    filteredMethods
-      .map { m =>
-        val paramWeavers = m.args.map(p => Weaver.fromSurface(p.surface)).toIndexedSeq
-        // Unwrap Rx[T] return type to get the inner type for the weaver
-        val actualReturnType =
-          if classOf[Rx[?]].isAssignableFrom(m.returnType.rawType) && m.returnType.typeArgs.nonEmpty
-          then
-            m.returnType.typeArgs.head
-          else
-            m.returnType
-        val returnWeaver = Weaver.fromSurface(actualReturnType)
-        m.name -> MethodCodec(m, paramWeavers, returnWeaver)
-      }
-      .toMap
+    filteredMethods.map(m => m.name -> MethodCodec(m)).toMap
 
   /**
     * All RPC routes. Path format: /{serviceName}/{methodName}

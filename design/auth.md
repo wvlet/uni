@@ -27,6 +27,12 @@ Rules for `wvlet.uni.auth` that every change must keep. The user-facing page is 
 - On an optional-auth path a request without `Authorization` passes with no identity. A request that sends the header is authenticated, and another scheme is a 401, so a broken client is never silently anonymous.
 - `JwtVerifier` and `JwksVerifier` stay separate types; `AuthFilter` takes each through its own overload.
 
+## Identity in RPC
+
+- A `RequestAttributes` parameter of an RPC method is server-provided (`MethodCodec.isServerProvided`): it has no weaver and no JSON field, and every place that derives RPC parameters skips it (`RPCClient` encoding, generated clients via `ServiceScanner`, MCP tool validation and schemas). A new place that lists RPC parameters must skip it too, or a caller could set it.
+- RPC refuses a `Request` anywhere in a parameter type (`Option[Request]`, a case-class field). Binding one would hand the `Authorization` header to service code, and a JSON-decoded `Request` would be caller-built.
+- A transport that builds its own `Request` before dispatch passes the outer request's attributes on (MCP over HTTP) or none (stdio, Electron IPC), never attributes taken from the message.
+
 ## No secrets in output
 
 - `toString` of keys, verifiers, and verified tokens never shows a secret, the raw token, or a signature. `JwtException` messages never include the token, and header values they echo (`alg`, `kid`) are cut and JSON-quoted, so servers may log them or return them to clients.
