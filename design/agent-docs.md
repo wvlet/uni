@@ -8,7 +8,7 @@ This page owns the pages and the plugin that AI agents read to use Uni, and the 
 
 ## Snippet checks
 
-The `docSnippets` project (`./sbt docSnippets/test`, part of `projectJVM/test` in CI) compiles every `scala` fence of the skill's Markdown in place. The Scala.js-only `references/ui.md` and `docs/dom/*.md` compile in `docSnippetsJS` instead (part of `projectJS/test`). The fences of one file form a chain, so a fence sees what earlier fences defined. Mark a fence in its info string when it should not be compiled as-is:
+The `docSnippets` project (`./sbt docSnippets/test`, part of `projectJVM/test` in CI) compiles on the JVM, in place, every `scala` fence of the Markdown under the roots its `build.sbt` definition lists: the skill, `docs/index.md`, `docs/guide/index.md`, `docs/guide/uni-vs-scala-toolkit.md`, `docs/unitest/`, `docs/core/settings.md`, `docs/core/canvas.md`, `docs/http/telemetry.md`, `docs/http/auth.md`, `docs/cloud/`, `docs/rx/events.md`, `docs/ai/`, and `docs/blog/`, so mark a Scala.js- or Native-only fence on those pages `scala skip`. Only the skill's `references/ui.md` and `docs/dom/*.md` compile in `docSnippetsJS` instead (part of `projectJS/test`). The fences of one file form a chain, so a fence sees what earlier fences defined. Mark a fence in its info string when it should not be compiled as-is:
 
 - `` ```scala sbt `` — build definitions (`build.sbt`, `project/plugins.sbt`)
 - `` ```scala skip `` — `...` placeholders, Scala.js- or Native-only code
