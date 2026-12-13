@@ -52,6 +52,7 @@ selection, and `focus()` and `revealLine(n)` move to it.
 - Tab indents the selected lines and Shift-Tab outdents them. Press Esc and then Tab to move focus out of the editor.
 - Mod-/ comments the selected lines out, or back in.
 - Alt-Up and Alt-Down move the cursor line or the selected lines; Shift-Alt-Up and Shift-Alt-Down copy them above or below.
+- Mod-F opens the find bar at the top right; see [Find and replace](#find-and-replace).
 - Ctrl-Space or Alt-Esc opens the completion list; see [Completion and hover](#completion-and-hover).
 - F8 and Shift-F8 move to the next and previous marker and show its message, and Alt-Enter activates a clickable marker. Screen readers read the message of the cursor line's marker as the field's description.
 
@@ -61,6 +62,22 @@ While the editor has focus, it highlights the cursor line (`.uni-code-current-li
 cursor is next to a bracket, that bracket and its partner (`.uni-code-bracket-match`). Brackets in
 strings and comments don't pair. The colors are the `--uni-code-line-highlight` and
 `--uni-code-bracket-match` tokens.
+
+## Find and replace
+
+Mod-F opens a find bar over the editor's top right, filled with the selected text when the
+selection is on one line. It finds plain text, ignoring case until the **Aa** button is pressed,
+and shows the match count. Enter and Shift-Enter step to the next and previous match, which is
+selected in the text, so Esc returns to the text with the match selected.
+
+Alt-Mod-F (and Ctrl-H outside macOS) also opens the replace row. **Replace** (or Enter in the
+replace field) replaces the selected match and selects the next one; **All** (or Mod-Alt-Enter)
+replaces every match in one undo step. A read-only editor has no replace row.
+
+The bar is `.uni-code-find`, with `data-state="open"` and `data-replace="true"` while each part
+shows. Matches are `.uni-code-find-match` boxes in the decorations layer, the selected one with
+`data-state="current"`; their colors are the `--uni-code-find-match` and
+`--uni-code-find-match-current` tokens.
 
 ## Completion and hover
 

@@ -130,7 +130,9 @@ object ColorsPage:
         ColorToken("code-tag", "Markup tags and section headers"),
         ColorToken("code-invalid", "Text the language doesn't allow"),
         ColorToken("code-line-highlight", "The cursor line of a focused editor"),
-        ColorToken("code-bracket-match", "Outline of the bracket at the cursor and its partner")
+        ColorToken("code-bracket-match", "Outline of the bracket at the cursor and its partner"),
+        ColorToken("code-find-match", "Matches of the find bar's query"),
+        ColorToken("code-find-match-current", "The selected match of the find bar")
       )
     )
   )
