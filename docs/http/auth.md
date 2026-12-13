@@ -2,9 +2,64 @@
 
 `wvlet.uni.auth` checks the bearer tokens that identity providers (Okta, Auth0, Google, Microsoft Entra ID, Keycloak) issue. It verifies a JWT's signature and claims, then gives you the claims to map to your own user identity. It is pure Scala, so the same code runs on the JVM, Scala.js, and Scala Native.
 
+## Verify tokens from an identity provider
+
+`Oidc.verifier` takes the provider's issuer URL. On the first verification it reads the provider's OpenID Connect discovery document (`/.well-known/openid-configuration`), then fetches the signing keys from its `jwks_uri`:
+
+```scala
+import wvlet.uni.auth.{JwksVerifier, Oidc}
+
+val idp: JwksVerifier = Oidc
+  .verifier("https://dev-123456.okta.com/oauth2/default")
+  .withAudience("api://default")
+
+// An Rx: it completes when the keys are fetched (or cached) and the token checks out
+val user = idp.verify("eyJhbGciOiJSUzI1NiIsImtpZCI6...").map(jwt => jwt.subject)
+```
+
+`verify` returns an `Rx[Jwt]`, because fetching keys is network I/O. It works the same on the JVM, Scala.js, and Scala Native. It fails with a `JwtException`, with the codes listed in [Verify a JWT](#verify-a-jwt), plus `KeyFetchFailed` when the provider's keys can't be fetched.
+
+The issuer must be exactly the `iss` value in the provider's tokens:
+
+| Provider | Issuer |
+|---|---|
+| Okta | `https://{your-org}.okta.com/oauth2/default` (or another authorization server) |
+| Auth0 | `https://{your-tenant}.auth0.com/` (with the trailing `/`) |
+| Google | `https://accounts.google.com` |
+| Microsoft Entra ID | `https://login.microsoftonline.com/{tenant-id}/v2.0` |
+| Keycloak | `https://{host}/realms/{realm}` |
+
+Entra ID needs the tenant-specific issuer: the multi-tenant `/common` discovery document has a `{tenantid}` placeholder as its issuer, which does not match any token.
+
+How keys are fetched and cached:
+
+- The discovery document's `issuer` must equal the configured issuer, and both URLs must use HTTPS. Plain HTTP is allowed only to `localhost` and other loopback addresses, for tests.
+- Keys are cached for the JWK Set response's `Cache-Control: max-age`, clamped to between 1 minute and 24 hours. When the header is absent, the cache lasts 1 hour.
+- A token whose `kid` is not cached causes one refetch, so a key rotation needs no restart. Such refetches happen at most once per 5 minutes (`withMinRefreshIntervalSeconds`), so tokens with made-up `kid`s can't flood the provider with requests.
+- Concurrent verifications share one fetch.
+- If a refresh fails, the last keys stay in use for up to 24 hours past their expiry.
+- Fetches use short timeouts, no retries, and no redirects, and refuse responses over 1 MiB.
+
+For a provider without discovery, give the JWK Set URL and the issuer:
+
+```scala
+import wvlet.uni.auth.Jwks
+
+val keys = Jwks
+  .verifier("https://idp.example.com/keys")
+  .withIssuer("https://idp.example.com")
+  .withAudience("my-api")
+```
+
+`Oidc.discover(issuer)` returns the provider's endpoints (`jwksUri`, `authorizationEndpoint`, `tokenEndpoint`, `deviceAuthorizationEndpoint`, `userinfoEndpoint`) as an `Rx[OidcProviderMetadata]`.
+
+`Jwk.parseKeySet(json)` turns a JWK Set into `JwtKey`s, for keys you fetch or store yourself. It skips keys that can't be used to verify RS256 or ES256 signatures.
+
 ## Verify a JWT
 
-Build a `JwtVerifier` once per identity provider with its signing keys, the expected issuer, and your audience (the client ID or API identifier registered with the provider). Then verify each token:
+With keys you already have, `JwtVerifier` checks tokens synchronously.
+
+Build a `JwtVerifier` once with the signing keys, the expected issuer, and your audience (the client ID or API identifier registered with the provider). Then verify each token:
 
 ```scala
 import wvlet.uni.auth.{Jwt, JwtException, JwtKey}
@@ -49,7 +104,7 @@ object TokenCheck extends LogSupport:
 - `iss` equals the expected issuer.
 - `aud` (a string or an array) contains one of the expected audiences.
 
-The time checks allow 60 seconds of clock difference; change it with `withClockSkewSeconds`. Otherwise `verify` throws a `JwtException`, whose `code` says which check failed: `Malformed`, `UnsupportedAlgorithm`, `NoMatchingKey`, `InvalidSignature`, `Expired`, `NotYetValid`, `InvalidIssuer`, or `InvalidAudience`. Its message never contains the token, so you can log it.
+The time checks allow 60 seconds of clock difference; change it with `withClockSkewSeconds`. Otherwise `verify` throws a `JwtException`, whose `code` says which check failed: `Malformed`, `UnsupportedAlgorithm`, `NoMatchingKey`, `InvalidSignature`, `Expired`, `NotYetValid`, `InvalidIssuer`, `InvalidAudience`, or (for `JwksVerifier`) `KeyFetchFailed`. Its message never contains the token, so you can log it.
 
 ## Algorithms and keys
 
@@ -63,7 +118,7 @@ Each key is bound to one algorithm, and a token is checked only with keys of the
 
 Tokens with `alg: none`, any other algorithm, or a `crit` header are refused. Because keys are bound to algorithms, an RSA public key is never used as an HMAC secret.
 
-When the token has a `kid` header, only keys with the same `keyId` (or with no `keyId`) are tried. Give each key the `kid` from the provider's JWKS so that a key rotation picks the right one.
+When the token has a `kid` header, only keys with the same `keyId` (or with no `keyId`) are tried. Give each key the `kid` from the provider's JWKS so that a key rotation picks the right one, or let `Oidc.verifier` handle the keys.
 
 ## Issuer and audience
 

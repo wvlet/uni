@@ -93,7 +93,7 @@ private[uni] object HttpServerSecurity:
     else
       Seq("*")
 
-  private[http] def isLoopbackAddress(host: String): Boolean =
+  private[uni] def isLoopbackAddress(host: String): Boolean =
     val h = host.trim.toLowerCase.stripPrefix("[").stripSuffix("]")
     // IPv6 loopback in any zero-compressed form: ::1, 0:0:0:0:0:0:0:1, 0000::0001, ...
     h == "localhost" || h.startsWith("127.") || h.matches("(0{0,4}:)+0{0,3}1")

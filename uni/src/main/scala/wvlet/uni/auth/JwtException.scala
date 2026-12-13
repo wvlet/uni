@@ -42,6 +42,11 @@ enum JwtErrorCode:
   /** `aud` contains none of the expected audiences */
   case InvalidAudience
 
+  /** The provider's discovery document or key set could not be fetched or was invalid */
+  case KeyFetchFailed
+
+end JwtErrorCode
+
 /**
   * A key was refused or a token failed verification. Messages never include the token or a key's
   * secret, so they are safe to log and to return to a client.
