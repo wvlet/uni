@@ -55,6 +55,8 @@
     --uni-code-invalid: #d00000;
     --uni-code-line-highlight: rgb(16 39 44 / 0.05);
     --uni-code-bracket-match: rgb(16 39 44 / 0.4);
+    --uni-code-find-match: rgb(234 179 8 / 0.28);
+    --uni-code-find-match-current: rgb(234 120 0 / 0.42);
 
     --uni-z-popover: 50;
     --uni-z-dialog: 100;
@@ -115,6 +117,8 @@
       --uni-code-invalid: #ff6b6b;
       --uni-code-line-highlight: rgb(255 255 255 / 0.05);
       --uni-code-bracket-match: rgb(255 255 255 / 0.45);
+      --uni-code-find-match: rgb(234 179 8 / 0.22);
+      --uni-code-find-match-current: rgb(255 140 0 / 0.45);
     }
   }
 
@@ -157,6 +161,8 @@
     --uni-code-invalid: #ff6b6b;
     --uni-code-line-highlight: rgb(255 255 255 / 0.05);
     --uni-code-bracket-match: rgb(255 255 255 / 0.45);
+    --uni-code-find-match: rgb(234 179 8 / 0.22);
+    --uni-code-find-match-current: rgb(255 140 0 / 0.45);
   }
 
   /* Code color presets: data-code-theme on <html>, or on any element around the editors, sets
@@ -2106,8 +2112,116 @@
     border-radius: 2px;
   }
   .uni-code-current-line[data-state='visible'],
-  .uni-code-bracket-match[data-state='visible'] {
+  .uni-code-bracket-match[data-state='visible'],
+  .uni-code-find-match[data-state] {
     display: block;
+  }
+  .uni-code-find-match {
+    position: absolute;
+    display: none;
+    border-radius: 2px;
+    background: var(--uni-code-find-match);
+  }
+  .uni-code-find-match[data-state='current'] {
+    background: var(--uni-code-find-match-current);
+  }
+  /* While the find bar is open, the first line starts below it */
+  .uni-code-editor[data-find='open'] .uni-code-overlay,
+  .uni-code-editor[data-find='open'] .uni-code-input,
+  .uni-code-editor[data-find='open'] .uni-code-gutter {
+    padding-top: calc(var(--uni-code-padding) + var(--uni-code-find-space, 0px));
+  }
+  /* Over the text's top right, clear of a vertical scrollbar */
+  .uni-code-find {
+    position: absolute;
+    top: 4px;
+    right: 18px;
+    z-index: 1;
+    display: none;
+    align-items: flex-start;
+    gap: 2px;
+    max-width: calc(100% - 26px);
+    box-sizing: border-box;
+    padding: 4px;
+    border: 1px solid var(--uni-line);
+    border-radius: var(--uni-radius-sm);
+    background: var(--uni-surface);
+    box-shadow: var(--uni-overlay-shadow);
+    font-family: var(--uni-font-sans);
+    font-size: var(--uni-font-size-sm);
+    line-height: normal;
+  }
+  .uni-code-find[data-state='open'] {
+    display: flex;
+  }
+  .uni-code-find-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .uni-code-find-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .uni-code-find-replace {
+    display: none;
+  }
+  .uni-code-find[data-replace='true'] .uni-code-find-replace {
+    display: flex;
+  }
+  .uni-code-find-input {
+    width: 180px;
+    min-width: 0;
+    height: 24px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border: 1px solid var(--uni-line);
+    border-radius: 4px;
+    background: var(--uni-surface);
+    color: var(--uni-fg);
+    font: inherit;
+    font-family: var(--uni-font-mono);
+    outline: none;
+  }
+  .uni-code-find-input:focus {
+    border-color: var(--uni-focus);
+  }
+  .uni-code-find[data-results='none'] .uni-code-find-row:first-child .uni-code-find-input {
+    border-color: var(--uni-danger);
+  }
+  .uni-code-find-count {
+    min-width: 64px;
+    padding: 0 4px;
+    color: var(--uni-muted);
+    white-space: nowrap;
+  }
+  .uni-code-find-button {
+    min-width: 24px;
+    height: 24px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--uni-fg);
+    font: inherit;
+    cursor: pointer;
+  }
+  .uni-code-find-button:hover {
+    background: var(--uni-hover);
+  }
+  .uni-code-find-button:focus-visible {
+    outline: 2px solid var(--uni-focus);
+    outline-offset: -2px;
+  }
+  .uni-code-find-button[aria-pressed='true'] {
+    border-color: var(--uni-accent);
+    background: var(--uni-accent-soft);
+  }
+  .uni-code-find-button[aria-expanded] {
+    align-self: stretch;
+    min-width: 16px;
   }
   .uni-code-input {
     position: absolute;

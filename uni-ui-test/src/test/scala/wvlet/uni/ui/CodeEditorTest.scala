@@ -323,6 +323,172 @@ class CodeEditorTest extends DomTestSupport:
       }
   }
 
+  // The find keys take the platform's Mod key only
+  private val mac = dom.window.navigator.platform.toUpperCase.contains("MAC")
+
+  private def findBar(m: Mounted): dom.Element = m.get(".uni-code-find")
+
+  private def findFields(m: Mounted): Seq[dom.html.Input] =
+    val all = m.container.querySelectorAll(".uni-code-find-input")
+    (0 until all.length).map(all(_).asInstanceOf[dom.html.Input])
+
+  private def findButton(m: Mounted, label: String): dom.Element = m.get(
+    s".uni-code-find-button[aria-label^='${label}']"
+  )
+
+  private def matchStates(m: Mounted): Seq[String] =
+    val all = m.container.querySelectorAll(".uni-code-find-match[data-state]")
+    (0 until all.length).map(all(_).asInstanceOf[dom.Element].getAttribute("data-state"))
+
+  test("Mod-F finds matches, Enter steps through them, and Esc returns to the text") {
+    val text = Rx.variable("foo bar\nFoo baz\nfoo")
+    val m    = mount(div(style := "width: 400px; height: 160px;", CodeEditor(text)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, "f", ctrl = !mac, meta = mac)
+      findBar(m).getAttribute("data-state") shouldBe "open"
+      // Without the replace row
+      findBar(m).hasAttribute("data-replace") shouldBe false
+      val query = findFields(m).head
+      dom.document.activeElement shouldBe query
+      fireEvent.input(query, "foo")
+      val count = m.get(".uni-code-find-count")
+      count.textContent shouldBe "1 of 3"
+      (ta.selectionStart, ta.selectionEnd) shouldBe (0, 3)
+      matchStates(m) shouldBe Seq("current", "visible", "visible")
+      // The first line moves below the bar
+      val firstMatch = m.get(".uni-code-find-match[data-state='current']").getBoundingClientRect()
+      (firstMatch.top >= findBar(m).getBoundingClientRect().bottom) shouldBe true
+      fireEvent.keyDown(query, "Enter")
+      count.textContent shouldBe "2 of 3"
+      (ta.selectionStart, ta.selectionEnd) shouldBe (8, 11)
+      matchStates(m) shouldBe Seq("visible", "current", "visible")
+      fireEvent.keyDown(query, "Enter", shiftKey = true)
+      fireEvent.keyDown(query, "Enter", shiftKey = true)
+      count.textContent shouldBe "3 of 3"
+      // Match case skips `Foo`; the search goes on from the current match
+      fireEvent.click(findButton(m, "Match case"))
+      findButton(m, "Match case").getAttribute("aria-pressed") shouldBe "true"
+      count.textContent shouldBe "2 of 2"
+      fireEvent.input(query, "nothing")
+      count.textContent shouldBe "No results"
+      findBar(m).getAttribute("data-results") shouldBe "none"
+      fireEvent.input(query, "foo")
+      (ta.selectionStart, ta.selectionEnd) shouldBe (16, 19)
+      // Enter wraps around to the first match
+      fireEvent.keyDown(query, "Enter")
+      count.textContent shouldBe "1 of 2"
+      // Edits in the text update the matches
+      ta.focus()
+      ta.setSelectionRange(0, 0)
+      dom.document.execCommand("insertText", false, "foo ")
+      matchStates(m).size shouldBe 3
+      typeKey(ta, "f", ctrl = !mac, meta = mac)
+      fireEvent.keyDown(findFields(m).head, "Escape")
+      findBar(m).hasAttribute("data-state") shouldBe false
+      matchStates(m) shouldBe Seq.empty
+      dom.document.activeElement shouldBe ta
+    }
+  }
+
+  test("Alt-Mod-F opens the replace row; Replace steps and Replace all is one undo step") {
+    val text = Rx.variable("a.b.A.b.a")
+    val m    = mount(div(style := "width: 400px; height: 160px;", CodeEditor(text)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
+      findBar(m).getAttribute("data-replace") shouldBe "true"
+      val Seq(query, replacement) = findFields(m)
+      dom.document.activeElement shouldBe replacement
+      fireEvent.input(query, "a")
+      m.get(".uni-code-find-count").textContent shouldBe "1 of 3"
+      replacement.value = "xy"
+      // Enter replaces the selected match and selects the next one
+      fireEvent.keyDown(replacement, "Enter")
+      text.get shouldBe "xy.b.A.b.a"
+      ta.value.substring(ta.selectionStart, ta.selectionEnd) shouldBe "A"
+      dom.document.activeElement shouldBe replacement
+      fireEvent.click(findButton(m, "Replace all"))
+      text.get shouldBe "xy.b.xy.b.xy"
+      m.get(".uni-code-find-count").textContent shouldBe "Replaced 2"
+      ta.focus()
+      dom.document.execCommand("undo")
+      text.get shouldBe "xy.b.A.b.a"
+      // Esc on a bar button closes the bar too
+      fireEvent.keyDown(findButton(m, "Replace all"), "Escape")
+      findBar(m).hasAttribute("data-state") shouldBe false
+      m.get(".uni-code-editor").hasAttribute("data-find") shouldBe false
+    }
+  }
+
+  test("the Replace button replaces one match per click") {
+    val text = Rx.variable("a a a")
+    val m    = mount(div(style := "width: 400px; height: 160px;", CodeEditor(text)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
+      val Seq(query, replacement) = findFields(m)
+      fireEvent.input(query, "a")
+      replacement.value = "b"
+      val button = findButton(m, "Replace (")
+      // A click focuses the button, which takes the selection out of the text area
+      button.asInstanceOf[dom.HTMLElement].focus()
+      fireEvent.click(button)
+      button.asInstanceOf[dom.HTMLElement].focus()
+      fireEvent.click(button)
+      text.get shouldBe "b b a"
+      m.get(".uni-code-find-count").textContent shouldBe "1 of 1"
+    }
+  }
+
+  test("undo in the text skips typing in the find fields") {
+    val text = Rx.variable("a b")
+    val m    = mount(div(style := "width: 400px; height: 160px;", CodeEditor(text)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
+      val Seq(query, replacement) = findFields(m)
+      fireEvent.input(query, "a")
+      replacement.value = "x"
+      fireEvent.keyDown(replacement, "Enter")
+      text.get shouldBe "x b"
+      // Typing in a field after the replace goes on the page's one undo history
+      val field = findFields(m)(1)
+      field.focus()
+      dom.document.execCommand("insertText", false, "y")
+      field.value shouldBe "xy"
+      ta.focus()
+      dom.document.execCommand("undo")
+      text.get shouldBe "a b"
+      findFields(m)(1).value shouldBe "xy"
+    }
+  }
+
+  test("a read-only editor finds text but has no replace row") {
+    val text = Rx.variable("abc abc")
+    val m    = mount(div(style := "height: 100px;", CodeEditor(text).withReadOnly(true)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
+      findBar(m).getAttribute("data-state") shouldBe "open"
+      findBar(m).hasAttribute("data-replace") shouldBe false
+      fireEvent.input(findFields(m).head, "abc")
+      m.get(".uni-code-find-count").textContent shouldBe "1 of 2"
+    }
+  }
+
+  test("find matches are plain text, case-insensitive unless asked, and don't overlap") {
+    CodeFind.find("aAaa", "aa", matchCase = false) shouldBe Seq(0, 2)
+    CodeFind.find("aAaa", "aa", matchCase = true) shouldBe Seq(2)
+    CodeFind.find("a.c abc", ".", matchCase = false) shouldBe Seq(1)
+    CodeFind.find("x", "", matchCase = false) shouldBe Seq.empty
+  }
+
   test("auto height follows the line count between min and max") {
     val text = Rx.variable("a")
     val m    = mount(CodeEditor(text).withAutoHeight(40, 120))

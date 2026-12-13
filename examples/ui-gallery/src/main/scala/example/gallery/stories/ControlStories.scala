@@ -789,7 +789,7 @@ object ControlStories:
         Story(
           "code-editor/sql",
           "SQL",
-          "Type ( or ' to see them close, press Mod-/ to comment a line out, and Mod-Enter to run."
+          "Type ( or ' to see them close, press Mod-/ to comment a line out, Mod-F to find, and Mod-Enter to run."
         )(codeEditorSql),
         Story(
           "code-editor/completion",

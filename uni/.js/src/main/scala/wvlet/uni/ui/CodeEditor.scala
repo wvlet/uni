@@ -64,7 +64,8 @@ case class TextPosition(line: Int, column: Int)
   * bindings, and the editing helpers of a code editor: closing brackets and quotes, keeping the
   * indent on Enter, Tab to indent, Mod-/ to comment lines out, and Alt-Up/Down to move lines
   * (Shift-Alt-Up/Down to copy them). While focused, it highlights the cursor line and the bracket
-  * matching the one at the cursor. Esc and then Tab moves focus out of the editor.
+  * matching the one at the cursor. Mod-F opens a find bar, and Alt-Mod-F (Ctrl-H outside macOS)
+  * adds its replace row. Esc and then Tab moves focus out of the editor.
   *
   * {{{
   *   val query = Rx.variable("select * from orders")
@@ -224,6 +225,9 @@ class CodeEditor(
   private val cleanups                       = ArrayBuffer.empty[() => Unit]
   private lazy val keys                      = KeyMatcher(keyBindings, macPlatform)
 
+  // The find bar, made on first use
+  private var find: CodeFind = null
+
   override def beforeRender: Unit = field.mount()
 
   override def beforeUnmount: Unit =
@@ -243,6 +247,7 @@ class CodeEditor(
     docCard = null
     root = null
     input = null
+    find = null
 
   override def render: RxElement = div(
     cls          -> "uni-code-editor",
@@ -429,9 +434,9 @@ class CodeEditor(
     listen(gutter, "mouseout")(_ => hideHover())
     if wordWrap then
       val ro = dom.ResizeObserver((_, _) =>
-        measureWrapped(0, lines.size)
-        layout()
-        decorate()
+        relayout()
+        if find != null then
+          find.redraw()
       )
       ro.observe(input)
       cleanups += (() => ro.disconnect())
@@ -495,6 +500,8 @@ class CodeEditor(
     measureWrapped(p, p + added)
     layout()
     decorate()
+    if find != null then
+      find.textChanged()
 
   end sync
 
@@ -553,6 +560,11 @@ class CodeEditor(
         overlay.style.width = w
       val heights = (from until math.min(until, lineEls.size)).map(i => lineEls(i).offsetHeight)
       heights.indices.foreach(k => gutterRowEls(from + k).style.height = s"${heights(k)}px")
+
+  private def relayout(): Unit =
+    measureWrapped(0, lines.size)
+    layout()
+    decorate()
 
   // ---- Gutter and markers ----
 
@@ -712,7 +724,7 @@ class CodeEditor(
         val wasEscaped = escaped
         escaped = e.key == "Escape"
         hideHover()
-        if markerKey(e) || (!readOnly && edit(e, wasEscaped)) then
+        if findKey(e) || markerKey(e) || (!readOnly && edit(e, wasEscaped)) then
           e.preventDefault()
         else if !readOnly && (support ne LanguageSupport.empty) && completionShortcut(e) then
           e.preventDefault()
@@ -720,6 +732,31 @@ class CodeEditor(
           requestCompletion()
 
   end onKeyDown
+
+  /** Mod-F opens the find bar, and Alt-Mod-F or Ctrl-H its replace row; Esc closes it */
+  private def findKey(e: dom.KeyboardEvent): Boolean =
+    val replaceKey = CodeFind.isReplaceKey(e, macPlatform)
+    if replaceKey || CodeFind.isFindKey(e, macPlatform) then
+      if find == null then
+        find = CodeFind(
+          root,
+          input,
+          overlay,
+          decorations,
+          lines,
+          lineEls,
+          (start, end, s, caret) => replace(start, end, s, caret),
+          revealCaret,
+          relayout,
+          macPlatform
+        )
+      find.open(replaceKey)
+      true
+    else
+      if e.key == "Escape" && find != null && find.isOpen then
+        // Not consumed, so Esc then Tab still leaves the editor
+        find.close()
+      false
 
   /**
     * F8 and Shift-F8 move to the next and previous marker and show its message; Alt-Enter activates
@@ -1074,6 +1111,8 @@ class CodeEditor(
 
   private def onScroll(): Unit =
     syncScroll()
+    if find != null then
+      find.redraw()
     hideDocs()
     if completionVisible then
       // The word moved, so measure it again
