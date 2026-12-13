@@ -823,6 +823,37 @@ class SyntaxHighlighterTest extends UniTest:
     endState(Seq("@font-face {"), Language.css) shouldBe LineState(List("block", "root"))
   }
 
+  test("HTML unquoted attribute values and closing tags after wide characters") {
+    kinds("<input type=text>", Language.html) shouldBe
+      IndexedSeq(
+        "<input" -> Tag,
+        " "      -> Text,
+        "type"   -> Property,
+        "="      -> Operator,
+        "text"   -> String,
+        ">"      -> Tag
+      )
+    kinds("<a href=/docs/>", Language.html).map(_._1) shouldBe
+      IndexedSeq("<a", " ", "href", "=", "/docs/", ">")
+    // `İ` lowercases to two characters; the closing tag must still be found at its own index
+    val line = "<script>x=\"İİİİ\"</SCRIPT>"
+    val lt   = Language.html.tokenizer.tokenizeLine(line, LineState.initial)
+    lt.endState shouldBe LineState.initial
+    line.substring(lt.tokens.last.start, lt.tokens.last.end) shouldBe "</SCRIPT>"
+  }
+
+  test("CSS media words are whole words, and @media nested in a block holds declarations") {
+    kinds("@media (orientation: landscape) and (x) {", Language.css)
+      .filter(_._2 == Keyword)
+      .map(_._1) shouldBe IndexedSeq("@media", "and")
+    val nested = Seq(".a {", "  @media (x) {")
+    endState(nested, Language.css) shouldBe LineState(List("block", "block", "root"))
+    kinds("color: red;", Language.css, LineState(List("block", "block", "root"))).take(
+      2
+    ) shouldBe IndexedSeq("color" -> Property, ":" -> Punctuation)
+    endState(nested ++ Seq("    color: red;", "  }", "}"), Language.css) shouldBe LineState.initial
+  }
+
   test("TOML tables, keys, values, and multi-line arrays and strings") {
     kinds("[server.http]", Language.toml) shouldBe IndexedSeq("[server.http]" -> Tag)
     kinds("a.\"b c\" = 1979-05-27T07:32:00Z # d", Language.toml) shouldBe

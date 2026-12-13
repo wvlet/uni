@@ -29,15 +29,18 @@ private[syntax] object CssSyntax:
     SyntaxRule("'(?:[^'\\\\]|\\\\.)*'?", String)
   )
 
-  private val atRules: Seq[SyntaxRule] = Seq(
+  // `@media` and similar hold what their parent holds: rules at the top, declarations in a block
+  private def atRules(nested: String): Seq[SyntaxRule] = Seq(
     SyntaxRule("@(?:media|supports|container|layer|document|scope|starting-style)", Keyword).push(
-      "atrules"
+      nested
     ),
     SyntaxRule("@[A-Za-z-]+", Keyword).push("atdecls")
   )
 
+  private val mediaWords: Set[String] = Set("and", "or", "not", "only")
+
   private val selectors: Seq[SyntaxRule] =
-    common ++ atRules ++
+    common ++ atRules("atrules") ++
       Seq(
         SyntaxRule("\\{", Punctuation).push("block"),
         SyntaxRule(s"[.#]${name}", Type),
@@ -48,7 +51,7 @@ private[syntax] object CssSyntax:
         SyntaxRule("[(),]", Punctuation)
       )
 
-  private val values: Seq[SyntaxRule] = Seq(
+  private def values(word: String => TokenKind): Seq[SyntaxRule] = Seq(
     SyntaxRule("!\\s*important", Keyword),
     SyntaxRule("#[0-9a-fA-F]{3,8}", Number),
     SyntaxRule(
@@ -58,7 +61,7 @@ private[syntax] object CssSyntax:
     SyntaxRule.groups("(url)(\\()([^)\"']*)(\\)?)", Function, Punctuation, String, Punctuation),
     SyntaxRule.groups(s"(${name})(\\()", Function, Punctuation),
     SyntaxRule("--[A-Za-z0-9_-]+", Variable),
-    SyntaxRule(name, Identifier),
+    SyntaxRule.classify(name)(word),
     SyntaxRule("[-+*/=]", Operator),
     SyntaxRule("[(),;:]", Punctuation)
   )
@@ -69,6 +72,18 @@ private[syntax] object CssSyntax:
     SyntaxRule.groups(s"(${name})(\\s*)(:)", Property, Text, Punctuation)
   )
 
+  private def mediaPrelude(state: String, body: String): SyntaxState = SyntaxState(
+    state,
+    common ++
+      Seq(SyntaxRule("\\{", Punctuation).switchTo(body), SyntaxRule(";", Punctuation).pop) ++
+      values(w =>
+        if mediaWords(w) then
+          Keyword
+        else
+          Identifier
+      )
+  )
+
   val language: Language = Language(
     "css",
     RuleTokenizer(
@@ -77,29 +92,22 @@ private[syntax] object CssSyntax:
       // A block holds declarations, and nested rules such as `&:hover { ... }`
       SyntaxState(
         "block",
-        common ++ atRules ++
+        common ++ atRules("blockat") ++
           Seq(
             SyntaxRule("\\{", Punctuation).push("block"),
             SyntaxRule("\\}", Punctuation).pop,
             SyntaxRule("&", Operator)
-          ) ++ declarations ++ values
+          ) ++ declarations ++ values(_ => Identifier)
       ),
-      // The prelude of `@media (...)` and its rules
-      SyntaxState(
-        "atrules",
-        common ++
-          Seq(
-            SyntaxRule("\\{", Punctuation).switchTo("rules"),
-            SyntaxRule(";", Punctuation).pop,
-            SyntaxRule("and|or|not|only", Keyword)
-          ) ++ values
-      ),
+      // The prelude of `@media (...)`, then its rules, or its declarations inside a block
+      mediaPrelude("atrules", "rules"),
+      mediaPrelude("blockat", "block"),
       // The prelude of `@font-face` or `@import url(...);`
       SyntaxState(
         "atdecls",
         common ++
           Seq(SyntaxRule("\\{", Punctuation).switchTo("block"), SyntaxRule(";", Punctuation).pop) ++
-          values
+          values(_ => Identifier)
       ),
       SyntaxState(
         "comment",

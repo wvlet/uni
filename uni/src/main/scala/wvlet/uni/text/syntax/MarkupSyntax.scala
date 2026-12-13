@@ -29,10 +29,11 @@ private[syntax] object MarkupSyntax:
 
   private val attributes: Seq[SyntaxRule] = Seq(
     SyntaxRule(tagName, Property),
+    // An unquoted value, as in `<input type=text>` or `<a href=/docs/>`
+    SyntaxRule.groups("(=)(\\s*)([^\\s\"'=<>`]+)", Operator, Text, String),
     SyntaxRule("=", Operator),
     SyntaxRule("\"[^\"]*\"?", String),
-    SyntaxRule("'[^']*'?", String),
-    SyntaxRule("[^\\s\"'=<>/`]+", String)
+    SyntaxRule("'[^']*'?", String)
   )
 
   private def content(openTags: Seq[SyntaxRule]): Seq[SyntaxRule] =
@@ -104,6 +105,17 @@ private[syntax] object MarkupSyntax:
       embeds.keys.map(e => SyntaxState(s"${embed}${e}", Seq(SyntaxRule(".+", Text))))*
   )
 
+  // Not `toLowerCase`, which depends on the locale and can change the string's length
+  private def indexOfIgnoreCase(line: String, s: String, from: Int): Int =
+    val last = line.length - s.length
+    var i    = from
+    while i <= last && !line.regionMatches(true, i, s, 0, s.length) do
+      i += 1
+    if i <= last then
+      i
+    else
+      -1
+
   private val htmlTokenizer: Tokenizer =
     (line: String, state: LineState) =>
       val tokens                                             = ArrayBuffer.empty[Token]
@@ -119,7 +131,7 @@ private[syntax] object MarkupSyntax:
           // Inside `<script>` or `<style>`: color up to the closing tag with the inner language
           val kind  = current.stack(frame).stripPrefix(embed)
           val inner = LineState(current.stack.take(frame))
-          val close = line.toLowerCase.indexOf(s"</${kind}", start)
+          val close = indexOfIgnoreCase(line, s"</${kind}", start)
           val end   =
             if close < 0 then
               line.length
