@@ -508,6 +508,78 @@ class DatasetTest extends UniTest:
     par.size shouldBe 24
   }
 
+  test("read footers with a footer reader instead of parsing the files") {
+    skipInBrowser()
+    val root = datasetDir(
+      "a.parquet" -> visits(0 until 2, "a"),
+      "b.parquet" -> Parquet.writeBytes(Seq(VisitV2(2, "b", Some(150L))))
+    )
+    // Footers parsed earlier, as a cache shared across datasets keeps them
+    val parsed =
+      withDataset(root)(
+        _.files
+          .map { f =>
+            val pf = Parquet.open(f.path)
+            try f.path -> pf.metadata
+            finally pf.close()
+          }
+          .toMap
+      )
+    val calls   = java.util.concurrent.atomic.AtomicInteger(0)
+    val options = ParquetDatasetOptions
+      .default
+      .withFooterReader { f =>
+        calls.incrementAndGet()
+        parsed(f.path)
+      }
+    withDataset(root, options) { ds =>
+      ds.schema.fields.map(_.name) shouldBe Seq("id", "user", "durationMs")
+      ds.readAs[VisitV2]().toSeq shouldBe
+        Seq(VisitV2(0, "a-0", None), VisitV2(1, "a-1", None), VisitV2(2, "b", Some(150L)))
+    }
+    // Once per file: the dataset keeps what the reader returned
+    calls.get() shouldBe 2
+  }
+
+  test("name the file whose footer reader fails") {
+    skipInBrowser()
+    val root    = datasetDir("a.parquet" -> visits(0 until 1, "a"))
+    val options = ParquetDatasetOptions
+      .default
+      .withFooterReader(_ => throw IllegalStateException("no footer"))
+    withDataset(root, options) { ds =>
+      val e = intercept[ParquetException](ds.schema)
+      e.getMessage.contains("a.parquet") shouldBe true
+    }
+    options.noFooterReader().footerReader shouldBe None
+  }
+
+  test("read footers with a footer reader asynchronously") {
+    skipInBrowser()
+    val root    = datasetDir("a.parquet" -> visits(0 until 2, "a"))
+    val calls   = java.util.concurrent.atomic.AtomicInteger(0)
+    val options = ParquetDatasetOptions
+      .default
+      .withFooterReader { f =>
+        calls.incrementAndGet()
+        val pf = Parquet.open(f.path)
+        try pf.metadata
+        finally pf.close()
+      }
+    Parquet
+      .datasetAsync(root.path, options)
+      .flatMap { ds =>
+        ds.readAllAsync[Visit]()
+          .map { rows =>
+            rows.map(_.id) shouldBe Seq(0L, 1L)
+            calls.get() shouldBe 1
+          }
+          .tapOn { case _ =>
+            ds.close()
+          }
+      }
+  }
+
   test("widen integer columns across files") {
     skipInBrowser()
     val root = datasetDir(

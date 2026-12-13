@@ -1,5 +1,7 @@
 package wvlet.uni.cloud.parquet
 
+import wvlet.uni.cloud.parquet.format.FileMetaData
+
 /**
   * How [[Parquet.dataset]] finds files and reads partition folders. Per-read settings (columns,
   * filters, batch size) stay in [[ParquetReadOptions]].
@@ -26,6 +28,12 @@ package wvlet.uni.cloud.parquet
   *   the Delta table version to read, instead of the latest
   * @param snapshotId
   *   the Iceberg snapshot to read, instead of the table's current snapshot
+  * @param footerReader
+  *   returns a data file's footer, in place of the dataset opening the file to parse it: for a
+  *   caller that keeps parsed footers across datasets, such as a cache keyed by each file's size
+  *   and last-modified time. It must return the footer of the file as listed (not of a newer
+  *   version), is called from several threads at once, and blocks the read that calls it, also in
+  *   the `...Async` reads
   */
 case class ParquetDatasetOptions(
     partitionTypes: Map[String, ParquetType.Primitive] = Map.empty,
@@ -34,7 +42,8 @@ case class ParquetDatasetOptions(
     readCommonMetadata: Boolean = true,
     tableFormat: ParquetTableFormat = ParquetTableFormat.Auto,
     version: Option[Long] = None,
-    snapshotId: Option[Long] = None
+    snapshotId: Option[Long] = None,
+    footerReader: Option[DatasetFile => FileMetaData] = None
 ):
   def withPartitionType(key: String, tpe: ParquetType.Primitive): ParquetDatasetOptions =
     require(
@@ -69,6 +78,13 @@ case class ParquetDatasetOptions(
   def withSnapshotId(id: Long): ParquetDatasetOptions = copy(snapshotId = Some(id))
 
   def noSnapshotId(): ParquetDatasetOptions = copy(snapshotId = None)
+
+  /** Reads each data file's footer with `read` instead of parsing the file; see `footerReader` */
+  def withFooterReader(read: DatasetFile => FileMetaData): ParquetDatasetOptions = copy(
+    footerReader = Some(read)
+  )
+
+  def noFooterReader(): ParquetDatasetOptions = copy(footerReader = None)
 
   def withPrefetch(files: Int): ParquetDatasetOptions =
     require(files > 0, s"prefetch must be positive: ${files}")

@@ -137,7 +137,9 @@ class ParquetDataset private[parquet] (
       * files' partition specs all have a `bucket[N]` field of the column with the same N. Each
       * file's [[DatasetFile.buckets]] tells its bucket
       */
-    val bucketCounts: Map[String, Int] = Map.empty
+    val bucketCounts: Map[String, Int] = Map.empty,
+    /** See [[ParquetDatasetOptions.footerReader]] */
+    footerReader: Option[DatasetFile => FileMetaData] = None
 ) extends AutoCloseable:
   import ParquetDataset.*
 
@@ -196,7 +198,8 @@ class ParquetDataset private[parquet] (
       rowDeletes,
       equalityDeletes,
       firstRowIds,
-      bucketCounts
+      bucketCounts,
+      footerReader
     )
 
   /**
@@ -259,10 +262,7 @@ class ParquetDataset private[parquet] (
           footer(file)
         else
           // The cached footer has the table's names already: read the file's own
-          val f = wrapErrors(file)(ParquetFile.open(openSource(file)))
-          val m =
-            try f.metadata
-            finally f.close()
+          val m = rawFooter(file)
           cache(file, m)
           m
       val renamed = byFieldId(file, raw)
@@ -1055,16 +1055,26 @@ class ParquetDataset private[parquet] (
         i += 1
     top.result()
 
-  private def footer(file: DatasetFile): FileMetaData = cachedFooter(file).getOrElse {
-    val f = wrapErrors(file)(ParquetFile.open(openSource(file)))
-    try cache(file, f.metadata)
-    finally f.close()
-  }
+  private def footer(file: DatasetFile): FileMetaData = cachedFooter(file).getOrElse(
+    cache(file, rawFooter(file))
+  )
+
+  /** The file's own footer, before [[byFieldId]] */
+  private def rawFooter(file: DatasetFile): FileMetaData =
+    footerReader match
+      case Some(read) =>
+        wrapErrors(file)(read(file))
+      case None =>
+        val f = wrapErrors(file)(ParquetFile.open(openSource(file)))
+        try f.metadata
+        finally f.close()
 
   private def footerAsync(file: DatasetFile): Rx[FileMetaData] =
     cachedFooter(file) match
       case Some(m) =>
         Rx.single(m)
+      case None if footerReader.isDefined =>
+        Rx.single(footer(file))
       case None =>
         Rx.single(openAsyncSource(file))
           .flatMap(ParquetFile.openAsync)
@@ -1655,7 +1665,15 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           )
         }
         .toIndexedSeq
-    ParquetDataset(rootNameOf(root), files, columns, store, ownsStore, options.prefetch)
+    ParquetDataset(
+      rootNameOf(root),
+      files,
+      columns,
+      store,
+      ownsStore,
+      options.prefetch,
+      footerReader = options.footerReader
+    )
 
   end build
 
@@ -1804,7 +1822,16 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           .fields
       else
         IndexedSeq.empty
-    ParquetDataset(tableRoot, files, columns, store, ownsStore, options.prefetch, schemaFields)
+    ParquetDataset(
+      tableRoot,
+      files,
+      columns,
+      store,
+      ownsStore,
+      options.prefetch,
+      schemaFields,
+      footerReader = options.footerReader
+    )
 
   end deltaDataset
 
@@ -2044,7 +2071,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       rowDeletes = table.deletes,
       equalityDeletes = table.equalityDeletes,
       firstRowIds = table.files.flatMap(f => f.firstRowId.map(f.path -> _)).toMap,
-      bucketCounts = table.bucketCounts
+      bucketCounts = table.bucketCounts,
+      footerReader = options.footerReader
     )
 
   end icebergDataset
