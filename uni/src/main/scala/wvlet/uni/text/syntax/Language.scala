@@ -74,13 +74,58 @@ object Language:
   /** POSIX shell and Bash, with here-documents */
   lazy val shell: Language = ShellSyntax.language
 
+  /** Python 3, with triple-quoted strings and f-string fields */
+  lazy val python: Language = PythonSyntax.language
+
+  /** JavaScript and JSX, with template literals */
+  lazy val javascript: Language = JavaScriptSyntax.javascript
+
+  /** TypeScript and TSX; the same rules as [[javascript]], which include TypeScript keywords */
+  lazy val typescript: Language = JavaScriptSyntax.typescript
+
+  /** Java, with text blocks */
+  lazy val java: Language = JavaSyntax.language
+
+  /** Kotlin, with string templates and nested block comments */
+  lazy val kotlin: Language = KotlinSyntax.language
+
   /**
-    * The built-in languages by name, and by common aliases such as `md`, `yml`, `sh`, and `bash`,
-    * so a Markdown fence's info string or a file extension finds its language
+    * The built-in languages by name, and by common aliases such as `md`, `yml`, `sh`, `py`, and
+    * `ts`, so a Markdown fence's info string or a file extension finds its language
     */
   lazy val builtIn: Map[String, Language] =
-    val byName  = Seq(plainText, sql, json, scala, yaml, markdown, shell).map(l => l.name -> l)
-    val aliases = Seq("yml" -> yaml, "md" -> markdown, "sh" -> shell, "bash" -> shell)
+    val byName = Seq(
+      plainText,
+      sql,
+      json,
+      scala,
+      yaml,
+      markdown,
+      shell,
+      python,
+      javascript,
+      typescript,
+      java,
+      kotlin
+    ).map(l => l.name -> l)
+    val aliases = Seq(
+      "yml"  -> yaml,
+      "md"   -> markdown,
+      "sh"   -> shell,
+      "bash" -> shell,
+      "py"   -> python,
+      "js"   -> javascript,
+      "jsx"  -> javascript,
+      "mjs"  -> javascript,
+      "cjs"  -> javascript,
+      "ts"   -> typescript,
+      "tsx"  -> typescript,
+      "mts"  -> typescript,
+      "kt"   -> kotlin,
+      "kts"  -> kotlin
+    )
     (byName ++ aliases).toMap
+
+  end builtIn
 
 end Language

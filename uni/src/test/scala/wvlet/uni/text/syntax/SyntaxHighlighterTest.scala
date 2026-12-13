@@ -424,11 +424,313 @@ class SyntaxHighlighterTest extends UniTest:
     endState(Seq("```x``` is code"), Language.markdown) shouldBe LineState.initial
   }
 
+  test("Python definitions, decorators, builtins, and comments") {
+    kinds("@cache def f(x: int) -> None: # c", Language.python) shouldBe
+      IndexedSeq(
+        "@cache" -> Tag,
+        " "      -> Text,
+        "def"    -> Keyword,
+        " "      -> Text,
+        "f"      -> Function,
+        "("      -> Punctuation,
+        "x"      -> Identifier,
+        ":"      -> Operator,
+        " "      -> Text,
+        "int"    -> Type,
+        ")"      -> Punctuation,
+        " "      -> Text,
+        "->"     -> Operator,
+        " "      -> Text,
+        "None"   -> Constant,
+        ":"      -> Operator,
+        " "      -> Text,
+        "# c"    -> Comment
+      )
+    // An attribute named like a keyword stays an identifier; a raw string keeps its backslashes
+    kinds("re.match(r\"\\d+\", s)", Language.python) shouldBe
+      IndexedSeq(
+        "re"        -> Identifier,
+        "."         -> Punctuation,
+        "match"     -> Identifier,
+        "("         -> Punctuation,
+        "r\"\\d+\"" -> String,
+        ","         -> Punctuation,
+        " "         -> Text,
+        "s"         -> Identifier,
+        ")"         -> Punctuation
+      )
+  }
+
+  test("Python f-strings color their fields as code") {
+    kinds("f\"a {x + 1:>3} {{b}}\"", Language.python) shouldBe
+      IndexedSeq(
+        "f\"a "    -> String,
+        "{"        -> Punctuation,
+        "x"        -> Identifier,
+        " "        -> Text,
+        "+"        -> Operator,
+        " "        -> Text,
+        "1"        -> Number,
+        ":>"       -> Operator,
+        "3"        -> Number,
+        "}"        -> Punctuation,
+        " {{b}}\"" -> String
+      )
+    Language.python.tokenizer.tokenizeLine("f'{open", LineState.initial).endState shouldBe
+      LineState.initial
+  }
+
+  test("Python triple-quoted strings span lines") {
+    endState(Seq("x = \"\"\"doc"), Language.python) shouldBe LineState(List("dtriple", "root"))
+    kinds("end\"\"\" + y", Language.python, LineState(List("dtriple", "root"))) shouldBe
+      IndexedSeq(
+        "end\"\"\"" -> String,
+        " "         -> Text,
+        "+"         -> Operator,
+        " "         -> Text,
+        "y"         -> Identifier
+      )
+    endState(Seq("s = f'''{", "a}'''"), Language.python) shouldBe LineState.initial
+  }
+
+  test("JavaScript regular expressions follow an operator; division doesn't") {
+    kinds("const re = /a\\/b[/]/g; // c", Language.javascript) shouldBe
+      IndexedSeq(
+        "const"       -> Keyword,
+        " "           -> Text,
+        "re"          -> Identifier,
+        " "           -> Text,
+        "="           -> Operator,
+        " "           -> Text,
+        "/a\\/b[/]/g" -> String,
+        ";"           -> Punctuation,
+        " "           -> Text,
+        "// c"        -> Comment
+      )
+    kinds("a / b / c", Language.javascript) shouldBe
+      IndexedSeq(
+        "a" -> Identifier,
+        " " -> Text,
+        "/" -> Operator,
+        " " -> Text,
+        "b" -> Identifier,
+        " " -> Text,
+        "/" -> Operator,
+        " " -> Text,
+        "c" -> Identifier
+      )
+  }
+
+  test("JavaScript template literals color splices and span lines") {
+    kinds("`a ${b + `c`}`", Language.javascript) shouldBe
+      IndexedSeq(
+        "`a " -> String,
+        "${"  -> Punctuation,
+        "b"   -> Identifier,
+        " "   -> Text,
+        "+"   -> Operator,
+        " "   -> Text,
+        "`c`" -> String,
+        "}"   -> Punctuation,
+        "`"   -> String
+      )
+    endState(Seq("const q = `select ${x}"), Language.javascript) shouldBe
+      LineState(List("template", "root"))
+    endState(Seq("const q = `a", "b`;"), Language.javascript) shouldBe LineState.initial
+    endState(Seq("/* a", "b */"), Language.javascript) shouldBe LineState.initial
+  }
+
+  test("TypeScript keywords and types; a property named like a keyword stays an identifier") {
+    kinds("interface User { readonly name: string }", Language.typescript) shouldBe
+      IndexedSeq(
+        "interface" -> Keyword,
+        " "         -> Text,
+        "User"      -> Type,
+        " "         -> Text,
+        "{"         -> Punctuation,
+        " "         -> Text,
+        "readonly"  -> Keyword,
+        " "         -> Text,
+        "name"      -> Identifier,
+        ":"         -> Operator,
+        " "         -> Text,
+        "string"    -> Type,
+        " "         -> Text,
+        "}"         -> Punctuation
+      )
+    kinds("event.type", Language.typescript) shouldBe
+      IndexedSeq("event" -> Identifier, "." -> Punctuation, "type" -> Identifier)
+  }
+
+  test("JSX tags color as tags, apart from TypeScript generics") {
+    kinds("return <div className=\"a\">{n}</div>", Language.typescript) shouldBe
+      IndexedSeq(
+        "return"    -> Keyword,
+        " "         -> Text,
+        "<div"      -> Tag,
+        " "         -> Text,
+        "className" -> Property,
+        "="         -> Operator,
+        "\"a\""     -> String,
+        ">"         -> Tag,
+        "{"         -> Punctuation,
+        "n"         -> Identifier,
+        "}"         -> Punctuation,
+        "</div>"    -> Tag
+      )
+    kinds("useState<number>(0)", Language.typescript) shouldBe
+      IndexedSeq(
+        "useState" -> Identifier,
+        "<"        -> Operator,
+        "number"   -> Type,
+        ">"        -> Operator,
+        "("        -> Punctuation,
+        "0"        -> Number,
+        ")"        -> Punctuation
+      )
+    kinds("(<a><b></b></a><c/>", Language.javascript) shouldBe
+      IndexedSeq("(" -> Punctuation, "<a><b></b></a><c/>" -> Tag)
+    // A tag's attributes color only on its first line
+    endState(Seq("(<Button", "  onClick={f}"), Language.javascript) shouldBe LineState.initial
+  }
+
+  test("Java annotations, primitive types, numbers, and text blocks") {
+    kinds("@Override public int size() { return 0x1FL; }", Language.java) shouldBe
+      IndexedSeq(
+        "@Override" -> Tag,
+        " "         -> Text,
+        "public"    -> Keyword,
+        " "         -> Text,
+        "int"       -> Type,
+        " "         -> Text,
+        "size"      -> Identifier,
+        "()"        -> Punctuation,
+        " "         -> Text,
+        "{"         -> Punctuation,
+        " "         -> Text,
+        "return"    -> Keyword,
+        " "         -> Text,
+        "0x1FL"     -> Number,
+        ";"         -> Punctuation,
+        " "         -> Text,
+        "}"         -> Punctuation
+      )
+    endState(Seq("String s = \"\"\""), Language.java) shouldBe LineState(List("textblock", "root"))
+    endState(Seq("String s = \"\"\"", "  a \"quoted\" b", "  \"\"\";"), Language.java) shouldBe
+      LineState.initial
+    // Java block comments don't nest
+    endState(Seq("/* a /* b */"), Language.java) shouldBe LineState.initial
+  }
+
+  test("Kotlin functions and string templates") {
+    kinds("fun greet(name: String) = \"Hi, $name ${name.length}\"", Language.kotlin) shouldBe
+      IndexedSeq(
+        "fun"    -> Keyword,
+        " "      -> Text,
+        "greet"  -> Function,
+        "("      -> Punctuation,
+        "name"   -> Identifier,
+        ":"      -> Operator,
+        " "      -> Text,
+        "String" -> Type,
+        ")"      -> Punctuation,
+        " "      -> Text,
+        "="      -> Operator,
+        " "      -> Text,
+        "\"Hi, " -> String,
+        "$name"  -> Variable,
+        " "      -> String,
+        "${"     -> Punctuation,
+        "name"   -> Identifier,
+        "."      -> Punctuation,
+        "length" -> Identifier,
+        "}"      -> Punctuation,
+        "\""     -> String
+      )
+    endState(Seq("val s = \"open ${x"), Language.kotlin) shouldBe LineState.initial
+    endState(Seq("val s = \"\"\"a $x"), Language.kotlin) shouldBe LineState(List("triple", "root"))
+    endState(Seq("/* a /* b */"), Language.kotlin) shouldBe LineState(List("comment", "root"))
+  }
+
+  test("names that look like soft keywords stay identifiers") {
+    def words(line: String, lang: Language) = kinds(line, lang).filterNot(_._2 == Text)
+    words("from . import views", Language.python) shouldBe
+      IndexedSeq("from" -> Keyword, "." -> Punctuation, "import" -> Keyword, "views" -> Identifier)
+    words("match = re.search(p, s)", Language.python).take(2) shouldBe
+      IndexedSeq("match" -> Identifier, "=" -> Operator)
+    words("if match:", Language.python) shouldBe
+      IndexedSeq("if" -> Keyword, "match" -> Identifier, ":" -> Operator)
+    words("match x:", Language.python).head shouldBe ("match" -> Keyword)
+    words("for (const type of types)", Language.typescript) shouldBe
+      IndexedSeq(
+        "for"   -> Keyword,
+        "("     -> Punctuation,
+        "const" -> Keyword,
+        "type"  -> Keyword,
+        "of"    -> Keyword,
+        "types" -> Identifier,
+        ")"     -> Punctuation
+      )
+    words("val data = record", Language.kotlin) shouldBe
+      IndexedSeq("val" -> Keyword, "data" -> Identifier, "=" -> Operator, "record" -> Identifier)
+    words("data class A", Language.kotlin) shouldBe
+      IndexedSeq("data" -> Keyword, "class" -> Keyword, "A" -> Type)
+    words("fun String.isEmail()", Language.kotlin) shouldBe
+      IndexedSeq(
+        "fun"     -> Keyword,
+        "String"  -> Type,
+        "."       -> Punctuation,
+        "isEmail" -> Function,
+        "()"      -> Punctuation
+      )
+    words("Record record = find();", Language.java).take(2) shouldBe
+      IndexedSeq("Record" -> Type, "record" -> Identifier)
+    words("record Point(int x)", Language.java).take(2) shouldBe
+      IndexedSeq("record" -> Keyword, "Point" -> Type)
+  }
+
+  test("a JSX tag at the start of a line is a tag") {
+    kinds("<App title=\"a\" />", Language.javascript) shouldBe
+      IndexedSeq(
+        "<App"  -> Tag,
+        " "     -> Text,
+        "title" -> Property,
+        "="     -> Operator,
+        "\"a\"" -> String,
+        " "     -> Text,
+        "/>"    -> Tag
+      )
+    kinds("<>", Language.javascript) shouldBe IndexedSeq("<>" -> Tag)
+    endState(Seq("<Button", "  x"), Language.javascript) shouldBe LineState.initial
+    endState(Seq("const q = `a", "<b>`;"), Language.javascript) shouldBe LineState.initial
+  }
+
   test("built-in languages are found by name and alias") {
-    Seq("scala", "yaml", "yml", "markdown", "md", "shell", "sh", "bash").foreach { name =>
+    Seq(
+      "scala",
+      "yaml",
+      "yml",
+      "markdown",
+      "md",
+      "shell",
+      "sh",
+      "bash",
+      "python",
+      "py",
+      "javascript",
+      "js",
+      "jsx",
+      "typescript",
+      "ts",
+      "tsx",
+      "java",
+      "kotlin",
+      "kt"
+    ).foreach { name =>
       Language.builtIn.contains(name) shouldBe true
     }
     Language.builtIn("md") shouldBe Language.markdown
+    Language.builtIn("tsx") shouldBe Language.typescript
   }
 
   test("a custom language defined by rules colors its own syntax") {
