@@ -93,7 +93,9 @@ private[uni] object HttpServerSecurity:
     else
       Seq("*")
 
-  private val Octet = "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)"
+  private val LoopbackIPv4 = """127(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){1,3}""".r
+  // IPv6 ::1 in any zero-compressed form: ::1, 0:0:0:0:0:0:0:1, 0000::0001, ...
+  private val LoopbackIPv6 = "(0{0,4}:)+0{0,3}1".r
 
   /**
     * `localhost` or a loopback IP literal, never a DNS name such as `127.evil.example`: IPv4
@@ -102,7 +104,7 @@ private[uni] object HttpServerSecurity:
     */
   private[uni] def isLoopbackHost(host: String): Boolean =
     val h = host.trim.toLowerCase.stripPrefix("[").stripSuffix("]")
-    h == "localhost" || h.matches(s"127(\\.${Octet}){1,3}") || h.matches("(0{0,4}:)+0{0,3}1")
+    h == "localhost" || LoopbackIPv4.matches(h) || LoopbackIPv6.matches(h)
 
   /**
     * Check the `Host` header against an allowlist to prevent DNS rebinding: a web page can make its

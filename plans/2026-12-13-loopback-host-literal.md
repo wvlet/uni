@@ -1,11 +1,11 @@
 # Loopback host literals for the Host allowlist
 
 ## Goals
-- `HttpServerSecurity.isLoopbackAddress` treats only loopback literals as loopback, never DNS names such as `127.evil.example`.
+- The loopback check (`isLoopbackAddress`, renamed `isLoopbackHost`) treats only loopback literals as loopback, never DNS names such as `127.evil.example`.
 - One helper for loopback hosts, shared by the server's default `Host` allowlist and `AuthHttp.isSecure`.
 
 ## Background
-- `defaultAllowedHosts(bindHost)` picks `LoopbackHosts` for a loopback bind host, otherwise `"*"`. It is the only caller.
+- `defaultAllowedHosts(bindHost)` picks `LoopbackHosts` for a loopback bind host, otherwise `"*"`. It is the only caller of `isLoopbackAddress`.
 - Today any host starting with `127.` counts, so a server bound to a DNS name like `127.evil.example` gets the loopback allowlist.
 - `AuthHttp.isLoopbackLiteral` (Jwks.scala) already checks literals but only bracketed IPv6.
 

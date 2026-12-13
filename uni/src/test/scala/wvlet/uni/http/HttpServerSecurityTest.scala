@@ -184,6 +184,7 @@ class HttpServerSecurityTest extends UniTest:
       "127.0.0.1.nip.io",
       "localhost.evil.example",
       "127.256.0.1",
+      "127.0.0.01",
       "127.0.0.1.1",
       "127.",
       "128.0.0.1",
