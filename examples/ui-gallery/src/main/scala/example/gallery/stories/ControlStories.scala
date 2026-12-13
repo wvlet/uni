@@ -529,7 +529,7 @@ object ControlStories:
       choice.map { name =>
         val (language, text) = editors(name)
         div(
-          style := "height: 210px;",
+          style := "height: 360px;",
           CodeEditor(text).withLanguage(language).withLabel(s"${name} source").withLineNumbers()
         )
       }
