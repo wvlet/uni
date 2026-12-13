@@ -705,6 +705,217 @@ class SyntaxHighlighterTest extends UniTest:
     endState(Seq("const q = `a", "<b>`;"), Language.javascript) shouldBe LineState.initial
   }
 
+  test("XML tags, attributes, entities, and comments") {
+    kinds("<?xml version=\"1.0\"?><a b='c'>x &amp; y</a><!-- n -->", Language.xml) shouldBe
+      IndexedSeq(
+        "<?xml"      -> Tag,
+        " "          -> Text,
+        "version"    -> Property,
+        "="          -> Operator,
+        "\"1.0\""    -> String,
+        "?><a"       -> Tag,
+        " "          -> Text,
+        "b"          -> Property,
+        "="          -> Operator,
+        "'c'"        -> String,
+        ">"          -> Tag,
+        "x "         -> Text,
+        "&amp;"      -> Constant,
+        " y"         -> Text,
+        "</a>"       -> Tag,
+        "<!-- n -->" -> Comment
+      )
+    endState(Seq("<a", "  b=\"1\""), Language.xml) shouldBe LineState(List("tag", "root"))
+    endState(Seq("<a", "  b=\"1\">"), Language.xml) shouldBe LineState.initial
+    endState(Seq("<![CDATA[ <x>"), Language.xml) shouldBe LineState(List("cdata", "root"))
+    endState(Seq("<!-- a", "b -->"), Language.xml) shouldBe LineState.initial
+  }
+
+  test("HTML colors <script> as JavaScript and <style> as CSS") {
+    kinds("<script>let a = 1</script><b>", Language.html) shouldBe
+      IndexedSeq(
+        "<script>"     -> Tag,
+        "let"          -> Keyword,
+        " "            -> Text,
+        "a"            -> Identifier,
+        " "            -> Text,
+        "="            -> Operator,
+        " "            -> Text,
+        "1"            -> Number,
+        "</script><b>" -> Tag
+      )
+    kinds("<STYLE type=\"text/css\">p { color: red }</STYLE>", Language.html) shouldBe
+      IndexedSeq(
+        "<STYLE"       -> Tag,
+        " "            -> Text,
+        "type"         -> Property,
+        "="            -> Operator,
+        "\"text/css\"" -> String,
+        ">"            -> Tag,
+        "p"            -> Tag,
+        " "            -> Text,
+        "{"            -> Punctuation,
+        " "            -> Text,
+        "color"        -> Property,
+        ":"            -> Punctuation,
+        " "            -> Text,
+        "red"          -> Identifier,
+        " "            -> Text,
+        "}"            -> Punctuation,
+        "</STYLE>"     -> Tag
+      )
+    // The embedded language's state stays on the stack across lines
+    val open = Seq("<script>", "/* note")
+    endState(open, Language.html) shouldBe LineState(
+      List("comment", "root", "embed:script", "root")
+    )
+    endState(open ++ Seq("*/ f()", "</script>"), Language.html) shouldBe LineState.initial
+    // `<scripts>` is an ordinary tag
+    endState(Seq("<scripts>"), Language.html) shouldBe LineState.initial
+  }
+
+  test("CSS selectors, declarations, and at-rules") {
+    kinds(".btn:hover > a { margin: -2px 0 !important; }", Language.css) shouldBe
+      IndexedSeq(
+        ".btn"       -> Type,
+        ":hover"     -> Keyword,
+        " "          -> Text,
+        ">"          -> Operator,
+        " "          -> Text,
+        "a"          -> Tag,
+        " "          -> Text,
+        "{"          -> Punctuation,
+        " "          -> Text,
+        "margin"     -> Property,
+        ":"          -> Punctuation,
+        " "          -> Text,
+        "-2px"       -> Number,
+        " "          -> Text,
+        "0"          -> Number,
+        " "          -> Text,
+        "!important" -> Keyword,
+        ";"          -> Punctuation,
+        " "          -> Text,
+        "}"          -> Punctuation
+      )
+    kinds(
+      "--accent: var(--uni-blue, #0b6bcb);",
+      Language.css,
+      LineState(List("block", "root"))
+    ) shouldBe
+      IndexedSeq(
+        "--accent"   -> Variable,
+        ":"          -> Punctuation,
+        " "          -> Text,
+        "var"        -> Function,
+        "("          -> Punctuation,
+        "--uni-blue" -> Variable,
+        ","          -> Punctuation,
+        " "          -> Text,
+        "#0b6bcb"    -> Number,
+        ");"         -> Punctuation
+      )
+    // `@media` holds rules; `@font-face` holds declarations
+    endState(Seq("@media (max-width: 600px) {", "  p {"), Language.css) shouldBe
+      LineState(List("block", "rules", "root"))
+    endState(Seq("@media print {", "  p { color: red }", "}"), Language.css) shouldBe
+      LineState.initial
+    endState(Seq("@font-face {"), Language.css) shouldBe LineState(List("block", "root"))
+  }
+
+  test("HTML unquoted attribute values and closing tags after wide characters") {
+    kinds("<input type=text>", Language.html) shouldBe
+      IndexedSeq(
+        "<input" -> Tag,
+        " "      -> Text,
+        "type"   -> Property,
+        "="      -> Operator,
+        "text"   -> String,
+        ">"      -> Tag
+      )
+    kinds("<a href=/docs/>", Language.html).map(_._1) shouldBe
+      IndexedSeq("<a", " ", "href", "=", "/docs/", ">")
+    // `İ` lowercases to two characters; the closing tag must still be found at its own index
+    val line = "<script>x=\"İİİİ\"</SCRIPT>"
+    val lt   = Language.html.tokenizer.tokenizeLine(line, LineState.initial)
+    lt.endState shouldBe LineState.initial
+    line.substring(lt.tokens.last.start, lt.tokens.last.end) shouldBe "</SCRIPT>"
+  }
+
+  test("CSS media words are whole words, and @media nested in a block holds declarations") {
+    kinds("@media (orientation: landscape) and (x) {", Language.css)
+      .filter(_._2 == Keyword)
+      .map(_._1) shouldBe IndexedSeq("@media", "and")
+    val nested = Seq(".a {", "  @media (x) {")
+    endState(nested, Language.css) shouldBe LineState(List("block", "block", "root"))
+    kinds("color: red;", Language.css, LineState(List("block", "block", "root"))).take(
+      2
+    ) shouldBe IndexedSeq("color" -> Property, ":" -> Punctuation)
+    endState(nested ++ Seq("    color: red;", "  }", "}"), Language.css) shouldBe LineState.initial
+  }
+
+  test("TOML tables, keys, values, and multi-line arrays and strings") {
+    kinds("[server.http]", Language.toml) shouldBe IndexedSeq("[server.http]" -> Tag)
+    kinds("a.\"b c\" = 1979-05-27T07:32:00Z # d", Language.toml) shouldBe
+      IndexedSeq(
+        "a.\"b c\""            -> Property,
+        " "                    -> Text,
+        "="                    -> Operator,
+        " "                    -> Text,
+        "1979-05-27T07:32:00Z" -> Number,
+        " "                    -> Text,
+        "# d"                  -> Comment
+      )
+    kinds("p = { x = 1, y = true }", Language.toml) shouldBe
+      IndexedSeq(
+        "p"    -> Property,
+        " "    -> Text,
+        "="    -> Operator,
+        " "    -> Text,
+        "{"    -> Punctuation,
+        " "    -> Text,
+        "x"    -> Property,
+        " "    -> Text,
+        "="    -> Operator,
+        " "    -> Text,
+        "1"    -> Number,
+        ","    -> Punctuation,
+        " "    -> Text,
+        "y"    -> Property,
+        " "    -> Text,
+        "="    -> Operator,
+        " "    -> Text,
+        "true" -> Constant,
+        " "    -> Text,
+        "}"    -> Punctuation
+      )
+    // A line inside a multi-line array is not a table header
+    val array = Seq("xs = [", "  [1, 2],")
+    endState(array, Language.toml) shouldBe LineState(List("array", "root"))
+    kinds("  [1, 2],", Language.toml, LineState(List("array", "root")))
+      .map(_._2)
+      .contains(Tag) shouldBe
+      false
+    endState(array :+ "]", Language.toml) shouldBe LineState.initial
+    endState(Seq("s = \"\"\"", "a", "\"\"\""), Language.toml) shouldBe LineState.initial
+  }
+
+  test("INI sections, keys, values, and comments") {
+    kinds("[core]", Language.ini) shouldBe IndexedSeq("[core]" -> Tag)
+    kinds("name = x ; c", Language.ini) shouldBe
+      IndexedSeq(
+        "name" -> Property,
+        " "    -> Text,
+        "="    -> Operator,
+        " "    -> Text,
+        "x"    -> String,
+        " "    -> Text,
+        "; c"  -> Comment
+      )
+    kinds("debug: on", Language.ini).last shouldBe ("on" -> Constant)
+    kinds("# c", Language.ini) shouldBe IndexedSeq("# c" -> Comment)
+  }
+
   test("built-in languages are found by name and alias") {
     Seq(
       "scala",
@@ -725,7 +936,15 @@ class SyntaxHighlighterTest extends UniTest:
       "tsx",
       "java",
       "kotlin",
-      "kt"
+      "kt",
+      "html",
+      "htm",
+      "xml",
+      "svg",
+      "css",
+      "toml",
+      "ini",
+      "cfg"
     ).foreach { name =>
       Language.builtIn.contains(name) shouldBe true
     }
@@ -734,23 +953,28 @@ class SyntaxHighlighterTest extends UniTest:
   }
 
   test("a custom language defined by rules colors its own syntax") {
-    val ini = Language("ini")
+    val dotenv = Language("dotenv")
       .withTokenizer(
         RuleTokenizer(
           SyntaxState(
             "root",
             Seq(
-              SyntaxRule(";.*", Comment),
-              SyntaxRule("\\[[^\\]]*\\]", Tag),
-              SyntaxRule.groups("([A-Za-z_]+)(\\s*)(=)", Property, Text, Operator)
+              SyntaxRule("#.*", Comment),
+              SyntaxRule.groups("([A-Za-z_][A-Za-z0-9_]*)(=)", Property, Operator),
+              SyntaxRule("\"[^\"]*\"", String)
             )
           )
         )
       )
-      .withLineComment(";")
-    kinds("[core]", ini) shouldBe IndexedSeq("[core]" -> Tag)
-    kinds("name = x ; c", ini) shouldBe
-      IndexedSeq("name" -> Property, " " -> Text, "=" -> Operator, " x " -> Text, "; c" -> Comment)
+      .withLineComment("#")
+    kinds("PORT=\"8080\" # c", dotenv) shouldBe
+      IndexedSeq(
+        "PORT"     -> Property,
+        "="        -> Operator,
+        "\"8080\"" -> String,
+        " "        -> Text,
+        "# c"      -> Comment
+      )
   }
 
   test("toHtml wraps tokens in uni-code classes and escapes HTML") {

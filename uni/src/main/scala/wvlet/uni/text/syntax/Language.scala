@@ -24,9 +24,9 @@ case class ClosingPair(open: Char, close: Char, notIn: Set[TokenKind] = Set.empt
   * characters to close in pairs, and where completion and hover come from.
   *
   * {{{
-  *   Language("ini")
-  *     .withTokenizer(RuleTokenizer(SyntaxState("root", Seq(SyntaxRule(";.*", TokenKind.Comment)))))
-  *     .withLineComment(";")
+  *   Language("dotenv")
+  *     .withTokenizer(RuleTokenizer(SyntaxState("root", Seq(SyntaxRule("#.*", TokenKind.Comment)))))
+  *     .withLineComment("#")
   * }}}
   */
 case class Language(
@@ -89,6 +89,21 @@ object Language:
   /** Kotlin, with string templates and nested block comments */
   lazy val kotlin: Language = KotlinSyntax.language
 
+  /** HTML, with `<script>` colored as JavaScript and `<style>` as CSS */
+  lazy val html: Language = MarkupSyntax.html
+
+  /** XML, with comments, CDATA sections, and processing instructions */
+  lazy val xml: Language = MarkupSyntax.xml
+
+  /** CSS, with selectors, property names, and at-rules such as `@media` */
+  lazy val css: Language = CssSyntax.language
+
+  /** TOML, with table headers, dotted keys, dates, and multi-line strings and arrays */
+  lazy val toml: Language = TomlSyntax.language
+
+  /** INI files, with sections, keys, and `;` or `#` comments */
+  lazy val ini: Language = IniSyntax.language
+
   /**
     * The built-in languages by name, and by common aliases such as `md`, `yml`, `sh`, `py`, and
     * `ts`, so a Markdown fence's info string or a file extension finds its language
@@ -106,7 +121,12 @@ object Language:
       javascript,
       typescript,
       java,
-      kotlin
+      kotlin,
+      html,
+      xml,
+      css,
+      toml,
+      ini
     ).map(l => l.name -> l)
     val aliases = Seq(
       "yml"  -> yaml,
@@ -122,7 +142,10 @@ object Language:
       "tsx"  -> typescript,
       "mts"  -> typescript,
       "kt"   -> kotlin,
-      "kts"  -> kotlin
+      "kts"  -> kotlin,
+      "htm"  -> html,
+      "svg"  -> xml,
+      "cfg"  -> ini
     )
     (byName ++ aliases).toMap
 

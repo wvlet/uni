@@ -420,6 +420,97 @@ object ControlStories:
           |cat <<EOF
           |File $1 is ${kind}
           |EOF""".stripMargin
+      ),
+      "Python" -> (
+        Language.python,
+        "@dataclass\nclass Point:\n    \"\"\"A point on a plane.\"\"\"\n    x: float = 0.0\n    y: float = 0.0\n\n    def norm(self) -> float:\n        return (self.x ** 2 + self.y ** 2) ** 0.5  # length\n\nprint(f\"{Point(3, 4).norm():.1f}\")"
+      ),
+      "TypeScript" -> (
+        Language.typescript,
+        """import { useState } from "react";
+          |
+          |export function Counter({ start }: { start: number }) {
+          |  const [n, setN] = useState<number>(start);
+          |  const valid = /^[0-9]+$/.test(`${n}`);
+          |  return (
+          |    <button className="counter" onClick={() => setN(n + 1)}>
+          |      Clicked {n} times
+          |    </button>
+          |  );
+          |}""".stripMargin
+      ),
+      "Java" -> (
+        Language.java,
+        """/** A shape with an area */
+          |public sealed interface Shape permits Circle {
+          |  double area();
+          |}
+          |
+          |record Circle(double r) implements Shape {
+          |  @Override
+          |  public double area() { return Math.PI * r * r; }
+          |}""".stripMargin
+      ),
+      "Kotlin" -> (
+        Language.kotlin,
+        "data class User(val name: String, val age: Int = 0)\n\nfun String.shout(): String = uppercase() + \"!\"\n\nfun main() {\n    val users = listOf(User(\"Ada\", 36), User(\"Alan\"))\n    println(\"${users.size} users: ${users.map { it.name.shout() }}\")\n}"
+      ),
+      "HTML" -> (
+        Language.html,
+        """<!DOCTYPE html>
+          |<html lang="en">
+          |  <head>
+          |    <style>
+          |      body { margin: 0; font: 14px/1.5 sans-serif; }
+          |    </style>
+          |  </head>
+          |  <body>
+          |    <!-- The greeting -->
+          |    <p class="hello">Hello &amp; welcome</p>
+          |    <script>
+          |      document.querySelector(".hello").title = `Hi ${navigator.language}`;
+          |    </script>
+          |  </body>
+          |</html>""".stripMargin
+      ),
+      "CSS" -> (
+        Language.css,
+        """/* Buttons */
+          |:root { --accent: #0b6bcb; }
+          |
+          |.btn:hover > a {
+          |  color: var(--accent);
+          |  margin: -2px 0 !important;
+          |}
+          |
+          |@media (max-width: 600px) {
+          |  .btn { width: calc(100% - 16px); }
+          |}""".stripMargin
+      ),
+      "XML" -> (
+        Language.xml,
+        """<?xml version="1.0" encoding="UTF-8"?>
+          |<project>
+          |  <!-- Build settings -->
+          |  <name>uni</name>
+          |  <dependency scope="test"
+          |              version="1.0"/>
+          |  <notes><![CDATA[ a < b && c ]]></notes>
+          |</project>""".stripMargin
+      ),
+      "TOML" -> (
+        Language.toml,
+        "title = \"Uni\"\n\n[owner]\nname = \"Ada\"\nborn = 1815-12-10\n\n[server.http]\nports = [\n  8080,\n  8443, # TLS\n]\nnotes = \"\"\"\nRuns on every push\n\"\"\""
+      ),
+      "INI" -> (
+        Language.ini,
+        """; Editor settings
+          |[core]
+          |editor = vim
+          |autocrlf = false
+          |
+          |[user]
+          |name = Ada # the user""".stripMargin
       )
     )
     // One editor text per language, so edits stay when you switch back
@@ -438,7 +529,7 @@ object ControlStories:
       choice.map { name =>
         val (language, text) = editors(name)
         div(
-          style := "height: 210px;",
+          style := "height: 360px;",
           CodeEditor(text).withLanguage(language).withLabel(s"${name} source").withLineNumbers()
         )
       }

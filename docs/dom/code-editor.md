@@ -112,10 +112,15 @@ These languages are built in:
 | `Language.javascript`, `Language.typescript` | Keywords, types, regular expressions, `${...}` in templates, JSX tags | Template literals, block comments |
 | `Language.java` | Keywords, primitive types, annotations | Text blocks, block comments |
 | `Language.kotlin` | Keywords, `fun` names, annotations, `$x` and `${...}` in strings | `"""` strings, nested block comments |
+| `Language.html` | Tags, attributes, entities; `<script>` as JavaScript and `<style>` as CSS | Tags, comments, `<script>`, `<style>` |
+| `Language.xml` | Tags, attributes, entities, CDATA, processing instructions | Tags, comments, CDATA |
+| `Language.css` | Selectors, properties, `--variables`, numbers with units, at-rules | Block comments |
+| `Language.toml` | `[table]` headers, keys, strings, numbers, dates | `"""` and `'''` strings, arrays |
+| `Language.ini` | `[section]` headers, keys, values, `;` and `#` comments | — |
 | `Language.plainText` | Nothing | — |
 
 `Language.builtIn` finds them by name, and by the aliases `yml`, `md`, `sh`, `bash`, `py`, `js`,
-`jsx`, `mjs`, `cjs`, `ts`, `tsx`, `mts`, `kt`, and `kts`, such as
+`jsx`, `mjs`, `cjs`, `ts`, `tsx`, `mts`, `kt`, `kts`, `htm`, `svg`, and `cfg`, such as
 the info string of a Markdown fence. A fence with any other info string colors its code as one
 string.
 
@@ -125,20 +130,20 @@ grammars:
 ```scala
 import wvlet.uni.text.syntax.*
 
-val ini = Language("ini")
+val dotenv = Language("dotenv")
   .withTokenizer(
     RuleTokenizer(
       SyntaxState(
         "root",
         Seq(
-          SyntaxRule(";.*", TokenKind.Comment),
-          SyntaxRule("\\[[^\\]]*\\]", TokenKind.Tag),
-          SyntaxRule.groups("([A-Za-z_]+)(\\s*)(=)", TokenKind.Property, TokenKind.Text, TokenKind.Operator)
+          SyntaxRule("#.*", TokenKind.Comment),
+          SyntaxRule.groups("([A-Za-z_][A-Za-z0-9_]*)(=)", TokenKind.Property, TokenKind.Operator),
+          SyntaxRule("\"[^\"]*\"", TokenKind.String)
         )
       )
     )
   )
-  .withLineComment(";")
+  .withLineComment("#")
 ```
 
 - `SyntaxRule(pattern, kind)` colors a match; `.push(state)`, `.pop`, and `.switchTo(state)` move between states, for block comments and strings that span lines.
