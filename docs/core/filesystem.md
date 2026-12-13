@@ -144,7 +144,7 @@ import wvlet.uni.io.{IO, OpenMode, OpenOptions}
 
 Control.withResource(IO.openFile("data/log/segment-0001.log")) { log =>
   val pos = log.append(record)      // returns the position the record starts at
-  log.datasync()                    // fdatasync: the record and the file size are durable
+  log.datasync()                    // fdatasync: the record and the new file size are durable
 
   val header = log.read(0L, 16)      // positional read (pread)
   log.truncate(validLength)          // drop a torn record at the end
@@ -155,7 +155,32 @@ Control.withResource(IO.openFile("data/log/segment-0001.log")) { log =>
 - `withMode(OpenMode.CreateNew)` fails if the file exists. `OpenMode.Truncate` empties the file.
 - `OpenOptions.readOnly` opens an existing file for reading only.
 - `datasync()` forces the data and the file size to disk. `sync()` also forces the other metadata.
-- A handle is not thread-safe. `append` expects the handle to be the only writer of the file.
+- A handle is not thread-safe. Use one writing handle per file, and don't let other handles or
+  processes write to the file while it is open: `append` keeps the end of the file in the handle
+  instead of asking the OS on each call.
+
+#### Preallocated logs
+
+A write that grows the file makes `datasync()` also commit the new size, so it costs about as much
+as `sync()`. For a log that syncs every commit, reserve the space first with `preallocate(size)`.
+Writes inside the reserved region don't change the size, and `datasync()` only flushes the data:
+
+```scala
+Control.withResource(IO.openFile("data/log/segment-0002.log")) { log =>
+  log.preallocate(64L * 1024 * 1024) // reserve 64 MiB, which reads as zeros
+  log.datasync()                      // once, so the first commit doesn't flush the zeros
+  log.write(offset, record)           // write at an offset you track
+  log.datasync()
+}
+```
+
+After `preallocate`, the file size no longer marks the end of the data. Track the write offset
+yourself, and when you reopen the file, find the end of the valid records by their framing and
+checksum, such as a length and a `CRC32` per record. `append` writes after the reserved region.
+
+`preallocate` writes zeros over the new region on every platform, once per call. Growing the size
+alone (`setLength`, `ftruncate`) leaves a sparse file, and Linux `posix_fallocate` leaves unwritten
+extents: the first write to each block still makes `datasync()` commit file-system metadata.
 
 ### Checksums
 

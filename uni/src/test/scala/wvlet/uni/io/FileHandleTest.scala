@@ -166,8 +166,86 @@ class FileHandleTest extends UniTest:
     val h = FileSystem.openFile(testDir / "closed.bin")
     h.close()
     h.close()
-    intercept[IOOperationException](h.size)
-    intercept[IOOperationException](h.append(bytes(1)))
+    val calls: Seq[() => Any] = Seq(
+      () => h.size,
+      () => h.append(bytes(1)),
+      () => h.write(0, bytes(1)),
+      () => h.read(0, 1),
+      () => h.truncate(0),
+      () => h.preallocate(10),
+      () => h.sync(),
+      () => h.datasync()
+    )
+    calls.foreach { call =>
+      val e = intercept[IOOperationException](call())
+      e.code shouldBe FileErrorCode.Other
+    }
+  }
+
+  test("preallocate grows the file with zeros and keeps existing bytes") {
+    val file = testDir / "prealloc" / "segment.log"
+    withFile(file) { h =>
+      h.append(bytes(1, 2, 3))
+      h.preallocate(3 * 1024 * 1024 + 5)
+      h.size shouldBe (3L * 1024 * 1024 + 5)
+      h.read(0, 4).toSeq shouldBe bytes(1, 2, 3, 0).toSeq
+      h.read(3L * 1024 * 1024, 5).toSeq shouldBe bytes(0, 0, 0, 0, 0).toSeq
+      // A smaller size never shrinks the file
+      h.preallocate(10)
+      h.size shouldBe (3L * 1024 * 1024 + 5)
+      intercept[IllegalArgumentException](h.preallocate(-1))
+    }
+  }
+
+  test("preallocate, write at tracked offsets, then reopen and read") {
+    val file    = testDir / "prealloc-log.bin"
+    val records = Seq(bytes(1, 2), bytes(3, 4, 5), bytes(6))
+    withFile(file, OpenOptions.default.withMode(OpenMode.Truncate)) { h =>
+      h.preallocate(4096)
+      var offset = 0L
+      records.foreach { r =>
+        h.write(offset, r)
+        h.datasync()
+        offset += r.length
+      }
+      h.size shouldBe 4096L
+    }
+    withFile(file, OpenOptions.readOnly) { h =>
+      h.size shouldBe 4096L
+      h.read(0, 8).toSeq shouldBe bytes(1, 2, 3, 4, 5, 6, 0, 0).toSeq
+    }
+  }
+
+  test("append tracks the end across appends, writes, truncate, and preallocate") {
+    val file = testDir / "append-track.bin"
+    withFile(file, OpenOptions.default.withMode(OpenMode.Truncate)) { h =>
+      h.append(bytes(1, 2)) shouldBe 0L
+      h.append(bytes(3)) shouldBe 2L
+      // A write inside the file leaves the end; one past it moves the end
+      h.write(0, bytes(9))
+      h.append(bytes(4)) shouldBe 3L
+      h.write(7, bytes(8))
+      h.append(bytes(5)) shouldBe 8L
+      // An empty write past the end doesn't grow the file
+      h.write(100, Array.emptyByteArray)
+      h.append(bytes(5)) shouldBe 9L
+      h.truncate(2)
+      h.append(bytes(6)) shouldBe 2L
+      h.preallocate(16)
+      h.append(bytes(7)) shouldBe 16L
+      h.size shouldBe 17L
+    }
+    FileSystem.readBytes(file).take(3).toSeq shouldBe bytes(9, 2, 6).toSeq
+  }
+
+  test("reject preallocate on a read-only handle") {
+    val file = testDir / "readonly-prealloc.bin"
+    FileSystem.writeBytes(file, bytes(1))
+    withFile(file, OpenOptions.readOnly) { h =>
+      val e = intercept[IOOperationException](h.preallocate(100))
+      e.code shouldBe FileErrorCode.PermissionDenied
+    }
+    FileSystem.readBytes(file).length shouldBe 1
   }
 
   test("reject bad arguments") {
