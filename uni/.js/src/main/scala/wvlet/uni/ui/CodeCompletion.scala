@@ -48,6 +48,7 @@ private[ui] class CodeCompletion(
   private var activeItem                           = 0
   private var completionRequest: Cancelable        = Cancelable.empty
   private var shownWord: String                    = null
+  private var shownText: String                    = null
   private var completionAnchor: Option[Rect]       = None
   // Set while an accepted item goes in, so its input doesn't reopen the list
   private var inserting = false
@@ -137,10 +138,15 @@ private[ui] class CodeCompletion(
   /** Narrow the list to the word the caret is in, or close it once the caret leaves that word */
   def followCaret(): Unit =
     if completionOpen && input != null then
-      val v      = input.value
-      val caret  = input.selectionStart
+      val v     = input.value
+      val caret = input.selectionStart
+      // Leaving the word, or moving back to its start without an edit, closes the list, as in
+      // Monaco; Backspace to the start and a list opened on an empty word keep it
+      val backToStart =
+        caret == completionStart && shownWord != null && shownWord.nonEmpty && v == shownText
       val inWord =
         input.selectionEnd == caret && caret >= completionStart && caret <= v.length &&
+          !backToStart &&
           (completionStart until caret).forall(i => isWordChar(v.charAt(i)))
       if inWord then
         refilter()
@@ -149,6 +155,7 @@ private[ui] class CodeCompletion(
 
   private def refilter(): Unit =
     val word = input.value.substring(completionStart, input.selectionStart)
+    shownText = input.value
     if word != shownWord then
       shownWord = word
       val items = CompletionItem.filter(completionItems, word).take(CodeCompletion.maxItems)
