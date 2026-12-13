@@ -55,16 +55,7 @@ final class Jwt private[auth] (val header: JSONObject, val claims: JSONObject):
   def stringClaim(name: String): Option[String] = stringClaimIn(claims, name)
 
   /** A claim holding a string or an array of strings, e.g. `groups` */
-  def stringsClaim(name: String): Seq[String] =
-    claims.get(name) match
-      case Some(JSONString(s)) =>
-        Seq(s)
-      case Some(JSONArray(values)) =>
-        values.collect { case JSONString(s) =>
-          s
-        }
-      case _ =>
-        Seq.empty
+  def stringsClaim(name: String): Seq[String] = Jwt.strings(claims, name)
 
   private def timeClaim(name: String): Option[Instant] = Jwt
     .numericDate(claims, name)
@@ -90,15 +81,35 @@ object Jwt:
 
   /** A numeric date claim in whole seconds. Fractions are dropped (RFC 7519 2). */
   private[auth] def numericDate(claims: JSONObject, name: String): Option[Long] =
-    claims.get(name) match
-      case None =>
-        None
-      case Some(JSONLong(v)) =>
-        Some(v)
-      case Some(JSONDouble(v)) if !v.isNaN && !v.isInfinite =>
-        Some(math.floor(v).toLong)
-      case Some(_) =>
-        throw JwtException(JwtErrorCode.Malformed, s"the ${name} claim is not a number")
+    val seconds =
+      claims.get(name) match
+        case None =>
+          None
+        case Some(JSONLong(v)) =>
+          Some(v)
+        case Some(JSONDouble(v)) if !v.isNaN && !v.isInfinite =>
+          Some(math.floor(v).toLong)
+        case Some(_) =>
+          throw JwtException(JwtErrorCode.Malformed, s"the ${name} claim is not a number")
+    // Bounded so that skew arithmetic can't overflow and Instant.ofEpochSecond can't throw
+    if seconds.exists(t => t < 0 || t > MaxNumericDate) then
+      throw JwtException(JwtErrorCode.Malformed, s"the ${name} claim is out of range")
+    seconds
+
+  /** 9999-12-31T23:59:59Z */
+  private val MaxNumericDate = 253402300799L
+
+  /** A claim holding a string or an array of strings */
+  private[auth] def strings(obj: JSONObject, name: String): Seq[String] =
+    obj.get(name) match
+      case Some(JSONString(s)) =>
+        Seq(s)
+      case Some(JSONArray(values)) =>
+        values.collect { case JSONString(s) =>
+          s
+        }
+      case _ =>
+        Seq.empty
 
   /**
     * The signed parts of a compact JWS, before any check. Only [[JwtVerifier]] builds this from
@@ -136,7 +147,7 @@ object Jwt:
             .getOrElse(
               throw JwtException(
                 JwtErrorCode.UnsupportedAlgorithm,
-                s"unsupported alg: ${name.take(16)}"
+                s"unsupported alg: ${JSON.quoteJSONString(name.take(16))}"
               )
             )
         case _ =>
@@ -252,7 +263,10 @@ case class JwtVerifier(
     if candidates.isEmpty then
       throw JwtException(
         JwtErrorCode.NoMatchingKey,
-        s"no ${parsed.algorithm.name} key${parsed.keyId.map(k => s" with kid ${k}").getOrElse("")}"
+        s"no ${parsed.algorithm.name} key${parsed
+            .keyId
+            .map(k => s" with kid ${JSON.quoteJSONString(k.take(64))}")
+            .getOrElse("")}"
       )
     if !candidates.exists(_.verify(parsed.signingInput, parsed.signature)) then
       throw JwtException(JwtErrorCode.InvalidSignature, "the signature does not verify")
@@ -291,17 +305,7 @@ case class JwtVerifier(
           throw JwtException(JwtErrorCode.InvalidIssuer, "the iss claim is not the expected issuer")
     }
     if checkAudience then
-      val aud =
-        claims.get("aud") match
-          case Some(JSONString(a)) =>
-            Seq(a)
-          case Some(JSONArray(values)) =>
-            values.collect { case JSONString(a) =>
-              a
-            }
-          case _ =>
-            Seq.empty
-      if !aud.exists(audiences.contains) then
+      if !Jwt.strings(claims, "aud").exists(audiences.contains) then
         throw JwtException(JwtErrorCode.InvalidAudience, "the aud claim has no expected audience")
 
   end checkClaims

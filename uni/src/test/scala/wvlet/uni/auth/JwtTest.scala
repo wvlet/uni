@@ -250,6 +250,12 @@ class JwtTest extends UniTest:
     failsWith(JwtErrorCode.Malformed) {
       verifier.verify(token("exp" -> JSONString("tomorrow")))
     }
+    failsWith(JwtErrorCode.Malformed) {
+      verifier.verify(token("exp" -> JSONDouble(1e19)))
+    }
+    failsWith(JwtErrorCode.Malformed) {
+      verifier.verify(token("iat" -> JSONLong(-1)))
+    }
   }
 
   test("nbf and iat in the future") {
@@ -304,6 +310,14 @@ class JwtTest extends UniTest:
     failsWith(JwtErrorCode.NoMatchingKey) {
       verifier.withKeys(k1).verify(t2)
     }
+    // A kid is quoted and cut, so it can't forge log lines
+    val longKid = JwtKey.hs256(Array.fill[Byte](32)(2), keyId = Some("x\r\n" * 100))
+    val e       =
+      failsWith(JwtErrorCode.NoMatchingKey) {
+        verifier.withKeys(k1).verify(JwtSigner.hs256(longKid, JSONObject(baseClaims)))
+      }
+    e.getMessage.exists(c => c == '\r' || c == '\n') shouldBe false
+    (e.getMessage.length < 200) shouldBe true
     // A key without kid matches any kid
     val anyKid = JwtKey.hs256(Array.fill[Byte](32)(2))
     verifier.withKeys(anyKid).verify(t2).keyId shouldBe Some("k2")
