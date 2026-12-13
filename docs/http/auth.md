@@ -181,7 +181,7 @@ object Login extends LogSupport:
 
 In a browser (Scala.js), `BrowserLogin` runs the authorization code flow with PKCE:
 
-```scala
+```scala skip
 import wvlet.uni.auth.BrowserLogin
 
 // On the login button: keeps the PKCE verifier in sessionStorage and leaves for the provider
