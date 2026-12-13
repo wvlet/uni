@@ -895,6 +895,17 @@ class CodeEditorTest extends DomTestSupport:
       ta.setSelectionRange(7, 7)
       fireEvent.keyUp(ta, "ArrowLeft")
       listOpen shouldBe false
+      // Backspace to the word's start is an edit and keeps the list
+      ta.setSelectionRange(9, 9)
+      typeKey(ta, " ", ctrl = true)
+      listOpen shouldBe true
+      (1 to 2).foreach { _ =>
+        typeKey(ta, "Backspace")
+        dom.document.execCommand("delete")
+      }
+      fireEvent.keyUp(ta, "Backspace")
+      text.get shouldBe "select "
+      listOpen shouldBe true
     }
   }
 
