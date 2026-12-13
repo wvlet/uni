@@ -91,7 +91,8 @@ class CodeEditor(
     keyBindings: Seq[(KeyBinding, () => Unit)] = Seq.empty,
     markerClickHandler: Option[Int => Unit] = None,
     focusHandler: Option[() => Unit] = None,
-    changeHandler: ChangeHandler = ChangeGate.noHandler
+    changeHandler: ChangeHandler = ChangeGate.noHandler,
+    suggestWhileTyping: Boolean = true
 ) extends RxElement:
   private def copy(
       language: Rx[Language] = language,
@@ -106,7 +107,8 @@ class CodeEditor(
       keyBindings: Seq[(KeyBinding, () => Unit)] = keyBindings,
       markerClickHandler: Option[Int => Unit] = markerClickHandler,
       focusHandler: Option[() => Unit] = focusHandler,
-      changeHandler: ChangeHandler = changeHandler
+      changeHandler: ChangeHandler = changeHandler,
+      suggestWhileTyping: Boolean = suggestWhileTyping
   ): CodeEditor = CodeEditor(
     text,
     language,
@@ -121,7 +123,8 @@ class CodeEditor(
     keyBindings,
     markerClickHandler,
     focusHandler,
-    changeHandler
+    changeHandler,
+    suggestWhileTyping
   )
 
   def withLanguage(l: Rx[Language]): CodeEditor = copy(language = l)
@@ -154,6 +157,13 @@ class CodeEditor(
   def withReadOnly(r: Boolean): CodeEditor     = withReadOnly(Rx.const(r))
 
   def withMarkers(m: Rx[Seq[LineMarker]]): CodeEditor = copy(markers = m)
+
+  /**
+    * Open the completion list after a pause while typing a word (the default), as Monaco does. The
+    * language's [[LanguageSupport.suggestWhileTyping]] can turn it off too.
+    */
+  def withSuggestWhileTyping(): CodeEditor = copy(suggestWhileTyping = true)
+  def noSuggestWhileTyping(): CodeEditor   = copy(suggestWhileTyping = false)
 
   /**
     * Run `action` on a key, such as `Mod-Enter` or the chord `Ctrl-J Ctrl-R`; see [[KeyBinding]].
@@ -210,7 +220,8 @@ class CodeEditor(
     () => readOnly,
     insideToken,
     (start, end, text, caret) => replace(start, end, text, caret),
-    geometry.caretBox
+    geometry.caretBox,
+    () => suggestWhileTyping
   )
 
   private val hover         = CodeHover(() => input, () => docCard, () => support, geometry)
@@ -418,7 +429,10 @@ class CodeEditor(
     }
     listen(input, "mousemove")(e => hover.onPointerMove(e.asInstanceOf[dom.MouseEvent]))
     listen(input, "mouseleave")(_ => hover.scheduleHide())
-    listen(input, "mousedown")(_ => hover.hide())
+    listen(input, "mousedown") { _ =>
+      hover.hide()
+      completion.pointerDown()
+    }
     // Keep focus in the text while the pointer picks an item
     listen(completionEl, "mousedown")(_.preventDefault())
     listen(completionEl, "click")(completion.onClick)
