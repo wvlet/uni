@@ -1150,6 +1150,7 @@ class CodeEditor(
           accept(activeItem)
           true
         case "Escape" =>
+          SuggestWhileTyping.of(input).dismiss(completionStart)
           closeCompletion()
           true
         case _ =>
@@ -1160,6 +1161,7 @@ class CodeEditor(
     if input != null then
       val v     = input.value
       val caret = input.selectionStart
+      SuggestWhileTyping.of(input).cancel()
       closeCompletion()
       completionOpen = true
       completionStart = wordStart(v, caret)
@@ -1188,6 +1190,8 @@ class CodeEditor(
         requestCompletion()
       else
         followCaret()
+        if typed && !completionOpen then
+          SuggestWhileTyping.of(input).typed(support, insideToken, () => requestCompletion())
 
   /** Narrow the list to the word the caret is in, or close it once the caret leaves that word */
   private def followCaret(): Unit =
@@ -1206,7 +1210,8 @@ class CodeEditor(
     val word = input.value.substring(completionStart, input.selectionStart)
     if word != shownWord then
       shownWord = word
-      shownItems = CompletionItem.filter(completionItems, word).take(maxCompletionItems)
+      val items = CompletionItem.filter(completionItems, word).take(maxCompletionItems)
+      shownItems = SuggestWhileTyping.unlessTyped(items, word)
       activeItem = 0
       renderCompletion()
 
@@ -1553,10 +1558,10 @@ private val maxCompletionItems = 100
 private val hoverDelayMillis   = 300
 private val hideDelayMillis    = 200
 
-private def isWordChar(c: Char): Boolean = c.isLetterOrDigit || c == '_'
+private[ui] def isWordChar(c: Char): Boolean = c.isLetterOrDigit || c == '_'
 
 /** The start of the word that ends at `caret` */
-private def wordStart(v: String, caret: Int): Int =
+private[ui] def wordStart(v: String, caret: Int): Int =
   var i = caret
   while i > 0 && isWordChar(v.charAt(i - 1)) do
     i -= 1

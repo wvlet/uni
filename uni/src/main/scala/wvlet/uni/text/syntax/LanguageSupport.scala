@@ -170,6 +170,12 @@ trait LanguageSupport:
   def triggerCharacters: Set[Char] = Set.empty
 
   /**
+    * Open the completion list when the user pauses while typing a word, as Monaco does. Turn it off
+    * when `complete` is too slow to run for every word.
+    */
+  def suggestWhileTyping: Boolean = true
+
+  /**
     * The completion items at `offset`, best first. The editor shows them in this order, narrowed to
     * the labels that start with the word before the cursor.
     */
