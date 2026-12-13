@@ -5,10 +5,14 @@ cannot drift from the API. Unlike [`book-examples`](../../book-examples/), nothi
 is copied by hand: `project/MarkdownSnippets.scala` generates one Scala file per
 Markdown file at compile time.
 
-Covered today: the `uni` skill (`plugins/uni/skills/uni/**/*.md`),
-`docs/guide/uni-vs-scala-toolkit.md`, the UniTest pages (`docs/unitest/`), `docs/core/settings.md`, `docs/core/canvas.md`, the Cloud Data pages (`docs/cloud/`), and the blog posts
-(`docs/blog/`). A root is a directory or one Markdown file. To cover
-more pages, add a root and its package prefix to `docSnippets` in `build.sbt`.
+Covered today, all compiled on the JVM: the `uni` skill (`plugins/uni/skills/uni/**/*.md`),
+`docs/index.md`, `docs/guide/index.md`, `docs/guide/uni-vs-scala-toolkit.md`, the UniTest
+pages (`docs/unitest/`), `docs/core/settings.md`, `docs/core/canvas.md`,
+`docs/http/telemetry.md`, `docs/http/auth.md`, the Cloud Data pages (`docs/cloud/`),
+`docs/rx/events.md`, the AI pages (`docs/ai/`), and the blog posts (`docs/blog/`). Mark a
+Scala.js- or Native-only fence on these pages `scala skip`. A root is a directory or one
+Markdown file. To cover more pages, add a root and its package prefix to `docSnippets` in
+`build.sbt`.
 
 Scala.js-only pages (the skill's `references/ui.md` and `docs/dom/*.md`) compile in
 `docSnippetsJS` (`docs/snippets-js/`) against `uni.js`, with stubs under
