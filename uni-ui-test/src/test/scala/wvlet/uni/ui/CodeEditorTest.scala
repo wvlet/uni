@@ -23,6 +23,7 @@ import wvlet.uni.text.syntax.{CompletionItem, CompletionKind, HoverInfo, Languag
 import java.util.concurrent.TimeUnit
 
 import scala.language.implicitConversions
+import scala.scalajs.js
 
 class CodeEditorTest extends DomTestSupport:
 
@@ -121,7 +122,7 @@ class CodeEditorTest extends DomTestSupport:
       text.get shouldBe "('x')"
       ta.selectionStart shouldBe 5
       // Undo takes back the typed x as one step, keeping the editor's own edits before it
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       text.get shouldBe "('')"
     }
   }
@@ -261,7 +262,7 @@ class CodeEditorTest extends DomTestSupport:
       text.get shouldBe "b\na\nc\na\nc"
       ta.value.substring(ta.selectionStart, ta.selectionEnd) shouldBe "a\nc"
       ta.selectionStart shouldBe 6
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       text.get shouldBe "b\na\nc"
     }
   }
@@ -277,17 +278,17 @@ class CodeEditorTest extends DomTestSupport:
       typeKey(ta, "ArrowDown", alt = true)
       text.get shouldBe "cd\nab\nef"
       (ta.selectionStart, ta.selectionEnd) shouldBe (4, 4)
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       text.get shouldBe "ab\ncd\nef"
       (ta.selectionStart, ta.selectionEnd) shouldBe (1, 1)
-      dom.document.execCommand("redo")
+      typeKey(ta, "z", shift = true, ctrl = !mac, meta = mac)
       text.get shouldBe "cd\nab\nef"
       (ta.selectionStart, ta.selectionEnd) shouldBe (4, 4)
       // A selection that Mod-/ comments out comes back as it was
       ta.setSelectionRange(3, 8)
       typeKey(ta, "/", ctrl = true, meta = true)
       text.get shouldBe "cd\n-- ab\n-- ef"
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       text.get shouldBe "cd\nab\nef"
       (ta.selectionStart, ta.selectionEnd) shouldBe (3, 8)
       // Two helper edits undo in order, each to its own caret
@@ -295,12 +296,82 @@ class CodeEditorTest extends DomTestSupport:
       typeKey(ta, "ArrowDown", alt = true)
       typeKey(ta, "ArrowDown", alt = true)
       text.get shouldBe "ab\nef\ncd"
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       (ta.selectionStart, ta.selectionEnd) shouldBe (3, 3)
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       (ta.selectionStart, ta.selectionEnd) shouldBe (0, 0)
       text.get shouldBe "cd\nab\nef"
     }
+  }
+
+  test("undo takes typing back a word at a time, and an app write starts a new history") {
+    val text = Rx.variable("")
+    val m    = mount(CodeEditor(text).withLanguage(Language.sql))
+    settle()
+      .map { _ =>
+        val ta = editorOf(m)
+        ta.focus()
+        def undo(): Unit = typeKey(ta, "z", ctrl = !mac, meta = mac)
+        def redo(): Unit = typeKey(ta, "z", shift = true, ctrl = !mac, meta = mac)
+        "select 1 from".foreach(c => typeKey(ta, c.toString))
+        undo()
+        text.get shouldBe "select 1 "
+        undo()
+        text.get shouldBe "select "
+        redo()
+        text.get shouldBe "select 1 "
+        (ta.selectionStart, ta.selectionEnd) shouldBe (9, 9)
+        // Backspaces in a row are one step
+        dom.document.execCommand("delete")
+        dom.document.execCommand("delete")
+        text.get shouldBe "select "
+        undo()
+        text.get shouldBe "select 1 "
+        // Typing over a selection is one step, and a space after a helper edit joins the next word
+        ta.setSelectionRange(7, 8)
+        "42".foreach(c => typeKey(ta, c.toString))
+        text.get shouldBe "select 42 "
+        undo()
+        text.get shouldBe "select 1 "
+        ta.setSelectionRange(9, 9)
+        typeKey(ta, "(")
+        typeKey(ta, ")")
+        " x".foreach(c => typeKey(ta, c.toString))
+        text.get shouldBe "select 1 () x"
+        undo()
+        text.get shouldBe "select 1 ()"
+        // The Edit and context menus undo through the same history
+        val menuUndo = dom.InputEvent(
+          "beforeinput",
+          js.Dynamic
+            .literal(inputType = "historyUndo", cancelable = true)
+            .asInstanceOf[dom.InputEventInit]
+        )
+        ta.dispatchEvent(menuUndo) shouldBe false
+        text.get shouldBe "select 1 "
+        // Not while another field has focus: its own undo comes first
+        val field = dom.document.createElement("input").asInstanceOf[dom.html.Input]
+        m.container.appendChild(field)
+        field.focus()
+        val otherUndo = dom.InputEvent(
+          "beforeinput",
+          js.Dynamic
+            .literal(inputType = "historyUndo", cancelable = true)
+            .asInstanceOf[dom.InputEventInit]
+        )
+        ta.dispatchEvent(otherUndo) shouldBe true
+        text.get shouldBe "select 1 "
+        field.remove()
+        ta.focus()
+        // An app write starts a new history
+        text := "from t"
+      }
+      .flatMap(_ => settle())
+      .map { _ =>
+        val ta = editorOf(m)
+        typeKey(ta, "z", ctrl = !mac, meta = mac)
+        text.get shouldBe "from t"
+      }
   }
 
   test("a closing bracket typed on a blank line lines up with its opening line") {
@@ -502,7 +573,7 @@ class CodeEditorTest extends DomTestSupport:
       text.get shouldBe "xy.b.xy.b.xy"
       m.get(".uni-code-find-count").textContent shouldBe "Replaced 2"
       ta.focus()
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       text.get shouldBe "xy.b.A.b.a"
       // Esc on a bar button closes the bar too
       fireEvent.keyDown(findButton(m, "Replace all"), "Escape")
@@ -550,7 +621,7 @@ class CodeEditorTest extends DomTestSupport:
       dom.document.execCommand("insertText", false, "y")
       field.value shouldBe "xy"
       ta.focus()
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       text.get shouldBe "a b"
       findFields(m)(1).value shouldBe "xy"
     }
@@ -774,7 +845,7 @@ class CodeEditorTest extends DomTestSupport:
       text.get shouldBe "t.count()"
       ta.selectionStart shouldBe 8
       // The insertion is one undo step
-      dom.document.execCommand("undo")
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
       text.get shouldBe "t."
     }
   }
