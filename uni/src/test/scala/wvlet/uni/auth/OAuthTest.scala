@@ -238,6 +238,21 @@ class OAuthTest extends UniTest:
     HttpOrigin.isSameOrigin("https://a.example/x", "http://a.example/y") shouldBe false
   }
 
+  test("resolve a redirect location against the request URI") {
+    val base = "http://a.example/p/q?x=1"
+    HttpOrigin.resolve(base, "https://b.example/y") shouldBe "https://b.example/y"
+    HttpOrigin.resolve(base, "//b.example/y") shouldBe "http://b.example/y"
+    HttpOrigin.resolve(base, "/y?z=2") shouldBe "http://a.example/y?z=2"
+    HttpOrigin.resolve(base, "y") shouldBe "http://a.example/p/y"
+    HttpOrigin.resolve(base, "../y") shouldBe "http://a.example/y"
+    HttpOrigin.resolve(base, "./") shouldBe "http://a.example/p/"
+    HttpOrigin.resolve(base, "?z=2") shouldBe "http://a.example/p/q?z=2"
+    HttpOrigin.resolve(base, "") shouldBe "http://a.example/p/q?x=1"
+    HttpOrigin.resolve("http://h", "x") shouldBe "http://h/x"
+    HttpOrigin.resolve("http://h:8080?q", "x") shouldBe "http://h:8080/x"
+    HttpOrigin.resolve("/relative", "x") shouldBe "x"
+  }
+
   test("a redirect to another origin drops credential headers") {
     val req = Request
       .get("https://a.example/x")

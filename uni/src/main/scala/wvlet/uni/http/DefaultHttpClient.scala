@@ -132,21 +132,11 @@ private[http] class DefaultHttpSyncClient(val config: HttpClientConfig, channel:
 
     response.location match
       case Some(location) =>
-        // Per RFC 7231: 301/302/303 redirects should change POST to GET
-        val shouldChangeToGet =
-          originalRequest.method == HttpMethod.POST && (
-            response.status == HttpStatus.MovedPermanently_301 ||
-              response.status == HttpStatus.Found_302 || response.status == HttpStatus.SeeOther_303
-          )
-        val redirectRequest = HttpOrigin
-          .redirectRequest(originalRequest, location)
-          .withMethod(
-            if shouldChangeToGet then
-              HttpMethod.GET
-            else
-              originalRequest.method
-          )
-        sendWithRedirectHandling(redirectRequest, redirectCount + 1, trace)
+        sendWithRedirectHandling(
+          DefaultHttpClient.redirectRequest(originalRequest, response.status, location),
+          redirectCount + 1,
+          trace
+        )
       case None =>
         throw HttpException(
           "Redirect response missing Location header",
@@ -332,22 +322,11 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
     else
       response.location match
         case Some(location) =>
-          // Per RFC 7231: 301/302/303 redirects should change POST to GET
-          val shouldChangeToGet =
-            originalRequest.method == HttpMethod.POST && (
-              response.status == HttpStatus.MovedPermanently_301 ||
-                response.status == HttpStatus.Found_302 ||
-                response.status == HttpStatus.SeeOther_303
-            )
-          val redirectRequest = HttpOrigin
-            .redirectRequest(originalRequest, location)
-            .withMethod(
-              if shouldChangeToGet then
-                HttpMethod.GET
-              else
-                originalRequest.method
-            )
-          sendWithRedirectHandling(redirectRequest, redirectCount + 1, trace)
+          sendWithRedirectHandling(
+            DefaultHttpClient.redirectRequest(originalRequest, response.status, location),
+            redirectCount + 1,
+            trace
+          )
         case None =>
           Rx.exception(
             HttpException(
@@ -371,6 +350,27 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
   override def close(): Unit = channel.close()
 
 end DefaultHttpAsyncClient
+
+private[http] object DefaultHttpClient:
+  /**
+    * The request that follows a redirect. Per RFC 9110, a POST answered with 301/302/303 becomes a
+    * GET without the body, as browsers do.
+    */
+  def redirectRequest(original: HttpRequest, status: HttpStatus, location: String): HttpRequest =
+    val next      = HttpOrigin.redirectRequest(original, location)
+    val changeGet =
+      original.method == HttpMethod.POST && (
+        status == HttpStatus.MovedPermanently_301 || status == HttpStatus.Found_302 ||
+          status == HttpStatus.SeeOther_303
+      )
+    if changeGet then
+      next
+        .withMethod(HttpMethod.GET)
+        .withContent(HttpContent.Empty)
+        .removeHeader(HttpHeader.ContentType)
+        .removeHeader(HttpHeader.ContentLength)
+    else
+      next
 
 private[http] object DefaultHttpSyncClient:
   def apply(config: HttpClientConfig, channel: HttpChannel): DefaultHttpSyncClient =

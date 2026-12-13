@@ -244,9 +244,28 @@ val clientNoRetry = Http.client.noRetry.newSyncClient
 
 See [Retry](./retry) for the backoff settings.
 
+## Redirects
+
+`send` follows 301, 302, 303, 307, and 308 responses, up to 10 times. A POST
+answered with 301, 302, or 303 is sent again as a GET without its body. A
+redirect to another origin drops the `Authorization`, `Cookie`, and
+`Proxy-Authorization` headers.
+
+```scala
+val client = Http.client
+  .withMaxRedirects(3)
+  .newSyncClient
+```
+
+With `noFollowRedirects`, `send` returns the redirect response, and you read
+its `Location` with `response.location`. `sendStreaming` and `sendSSE` don't
+follow redirects. In a browser, `fetch` hides redirect responses, so redirects
+work only on the JVM, Node.js, and Scala Native.
+
 ## Error handling
 
-`send` returns only 2xx responses and throws for any other status:
+`send` returns 2xx responses, `304 Not Modified`, and redirects it doesn't
+follow. It throws for any other status:
 
 - A non-retryable status (most 4xx) throws `HttpException`.
 - A retryable status, such as 5xx, 408, or 429, is retried. The client then

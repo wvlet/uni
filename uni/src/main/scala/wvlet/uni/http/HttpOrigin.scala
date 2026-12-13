@@ -92,14 +92,81 @@ private[uni] object HttpOrigin:
   )
 
   /**
-    * The request to send to a redirect's `location`: the same request, without its credential
-    * headers when the redirect leaves the origin, as browsers and curl do
+    * The request to send to a redirect's `location`: the same request at `location` resolved
+    * against the request URI, without its credential headers when the redirect leaves the origin,
+    * as browsers and curl do
     */
   def redirectRequest(original: HttpRequest, location: String): HttpRequest =
-    val target = original.withUri(location)
+    val target = original.withUri(resolve(original.fullUri, location)).withQueryParams(Map.empty)
     if isSameOrigin(original.uri, location) then
       target
     else
       credentialHeaders.foldLeft(target)((r, h) => r.removeHeader(h))
+
+  /**
+    * `reference` resolved against the absolute URI `base`, as in RFC 3986 section 5.2.
+    * `java.net.URI.resolve` follows RFC 2396, which resolves `x` against `http://h` to `http://hx`.
+    * When `base` is not absolute, `reference` is returned as is.
+    */
+  def resolve(base: String, reference: String): String =
+    val sep = base.indexOf("://")
+    if reference.matches("""(?s)[A-Za-z][A-Za-z0-9+.\-]*:.*""") || sep <= 0 then
+      reference
+    else
+      val scheme    = base.substring(0, sep)
+      val afterAuth = base.indexWhere(c => c == '/' || c == '?' || c == '#', sep + 3)
+      val authority =
+        if afterAuth < 0 then
+          base
+        else
+          base.substring(0, afterAuth)
+      val rest =
+        if afterAuth < 0 then
+          ""
+        else
+          base.substring(afterAuth)
+      val basePath  = rest.takeWhile(c => c != '?' && c != '#')
+      val baseQuery = rest.drop(basePath.length).takeWhile(_ != '#')
+      if reference.startsWith("//") then
+        s"${scheme}:${reference}"
+      else if reference.isEmpty || reference.startsWith("#") then
+        s"${authority}${basePath}${baseQuery}${reference}"
+      else if reference.startsWith("?") then
+        s"${authority}${basePath}${reference}"
+      else
+        val refPath   = reference.takeWhile(c => c != '?' && c != '#')
+        val refSuffix = reference.drop(refPath.length)
+        val merged    =
+          if refPath.startsWith("/") then
+            refPath
+          else if basePath.isEmpty then
+            s"/${refPath}"
+          else
+            s"${basePath.substring(0, basePath.lastIndexOf('/') + 1)}${refPath}"
+        s"${authority}${removeDotSegments(merged)}${refSuffix}"
+    end if
+
+  end resolve
+
+  /** RFC 3986 section 5.2.4 for an absolute path */
+  private def removeDotSegments(path: String): String =
+    val segments = path.split("/", -1).toList.drop(1)
+    var stack    = List.empty[String]
+    segments
+      .zipWithIndex
+      .foreach { (seg, i) =>
+        val last = i == segments.length - 1
+        seg match
+          case "." =>
+            if last then
+              stack = "" :: stack
+          case ".." =>
+            stack = stack.drop(1)
+            if last then
+              stack = "" :: stack
+          case s =>
+            stack = s :: stack
+      }
+    stack.reverse.mkString("/", "/", "")
 
 end HttpOrigin

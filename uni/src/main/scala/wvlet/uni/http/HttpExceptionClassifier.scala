@@ -36,6 +36,7 @@ object HttpExceptionClassifier:
     * Classification rules:
     *   - 2xx: Success
     *   - 304: Success (cached content valid)
+    *   - 301, 302, 303, 307, 308: Success, so the client can follow the redirect or return it
     *   - 5xx: Retryable (503 with extra wait for rate limiting)
     *   - 4xx: Selective - 408, 410, 429, 499 are retryable; others are not
     */
@@ -46,6 +47,8 @@ object HttpExceptionClassifier:
         Succeeded
       case HttpStatus.NotModified_304 =>
         // 304 is a successful response indicating cached content is still valid
+        Succeeded
+      case s if s.isFollowableRedirect =>
         Succeeded
       case s if s.isServerError =>
         val f = retryableFailure(HttpException.fromResponse(response))
