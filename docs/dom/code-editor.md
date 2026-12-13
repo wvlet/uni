@@ -59,8 +59,11 @@ selection, and `focus()` and `revealLine(n)` move to it.
 - Ctrl-Space or Alt-Esc opens the completion list; see [Completion and hover](#completion-and-hover).
 - F8 and Shift-F8 move to the next and previous marker and show its message, and Alt-Enter activates a clickable marker. Screen readers read the message of the cursor line's marker as the field's description.
 
-Undo takes these edits back one at a time, like typed text, and puts the cursor and selection back
-where they were before the edit. Redo puts them where the edit left them.
+The editor keeps its own undo history. Mod-Z undoes, and Shift-Mod-Z (or Ctrl-Y outside macOS)
+redoes; the Edit and context menus work too. Typing is undone a word at a time, an IME commit and
+each helper's change are one step, and undo puts the cursor and selection back where they were
+before the edit (redo, where the edit left them). When the app sets `text`, the history starts
+over.
 
 While the editor has focus, it highlights the cursor line (`.uni-code-current-line`) and, when the
 cursor is next to a bracket, that bracket and its partner (`.uni-code-bracket-match`). Brackets in

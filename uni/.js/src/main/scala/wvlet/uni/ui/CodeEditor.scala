@@ -227,8 +227,8 @@ class CodeEditor(
 
   // The find bar, made on first use
   private var find: CodeFind = null
-  // Selections to restore when the browser undoes or redoes a helper's change
-  private val undoCaret = UndoCaret()
+  // The editor's own undo history, made on mount
+  private var history: EditHistory = null
 
   override def beforeRender: Unit = field.mount()
 
@@ -351,6 +351,7 @@ class CodeEditor(
     cleanups += (() => target.removeEventListener(event, g))
 
   private def setup(): Unit =
+    history = EditHistory(input, (target, event) => f => listen(target, event)(f))
     lines.clear()
     lineTokens.clear()
     startStates.clear()
@@ -381,12 +382,12 @@ class CodeEditor(
       text.run(t =>
         if root != null then
           sync(t)
+          history.textChanged(t)
       ),
       markers.run(setMarkers)
     )
     // Runs after GatedText's listener, which may have put a refused edit back
     listen(input, "input") { e =>
-      undoCaret.onInput(input, e)
       sync(input.value)
       onInputForCompletion(e)
     }
@@ -727,7 +728,9 @@ class CodeEditor(
         val wasEscaped = escaped
         escaped = e.key == "Escape"
         hideHover()
-        if findKey(e) || markerKey(e) || (!readOnly && edit(e, wasEscaped)) then
+        if findKey(e) || markerKey(e) ||
+          (!readOnly && (history.key(e, macPlatform) || edit(e, wasEscaped)))
+        then
           e.preventDefault()
         else if !readOnly && (support ne LanguageSupport.empty) && completionShortcut(e) then
           e.preventDefault()
@@ -1096,38 +1099,16 @@ class CodeEditor(
   end decorate
 
   /**
-    * Replace `[start, end)` with `s` through the browser's editing command, so the change lands in
-    * the undo history, then select `[caret, caretEnd)`
+    * Replace `[start, end)` with `s` as one step of the editor's undo history, then select
+    * `[caret, caretEnd)`
     */
   private def replace(start: Int, end: Int, s: String, caret: Int, caretEnd: Int = -1): Unit =
-    val before    = input.value
-    val selBefore = (input.selectionStart, input.selectionEnd)
-    input.setSelectionRange(start, end)
-    val done =
-      if s.isEmpty then
-        dom.document.execCommand("delete", false, null)
-      else
-        dom.document.execCommand("insertText", false, s)
-    if !done then
-      // No editing command (outside a browser): edit the value, which resets undo
-      input.value = input.value.substring(0, start) + s + input.value.substring(end)
-      input.dispatchEvent(
-        dom.Event(
-          "input",
-          new dom.EventInit:
-            bubbles = true
-        )
-      )
     val ce =
       if caretEnd < 0 then
         caret
       else
         caretEnd
-    input.setSelectionRange(caret, ce)
-    if done then
-      undoCaret.recorded(before, selBefore, input.value, (caret, ce))
-    else
-      undoCaret.reset(input.value)
+    history.replace(start, end, s, (caret, ce))
 
   // ---- Completion ----
 
