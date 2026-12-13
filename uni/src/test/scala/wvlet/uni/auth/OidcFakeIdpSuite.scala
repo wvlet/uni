@@ -165,6 +165,24 @@ abstract class OidcFakeIdpSuite extends UniTest:
     }
   }
 
+  test("discover again when the key set URL stops working") {
+    withIdp { idp =>
+      idp.jwksPath = "/gone"
+      var clock = now * 1000
+      val v     = verifier(idp).withClock(() => clock)
+      failsWithKeyFetch(v.verify(AuthTestKeys.token(idp.issuer, "k1", now = now)))
+        .flatMap { _ =>
+          idp.jwksPath = "/jwks"
+          clock += 11 * 1000
+          v.verify(AuthTestKeys.token(idp.issuer, "k1", now = now + 11))
+        }
+        .map { jwt =>
+          jwt.subject shouldBe Some("alice")
+          idp.discoveryRequests shouldBe 2
+        }
+    }
+  }
+
   test("Jwks.verifier without discovery") {
     withIdp { idp =>
       Jwks

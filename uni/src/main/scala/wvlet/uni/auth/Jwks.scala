@@ -17,7 +17,6 @@ import wvlet.uni.http.Http
 import wvlet.uni.http.HttpClientConfig
 import wvlet.uni.http.HttpException
 import wvlet.uni.http.HttpHeader
-import wvlet.uni.http.HttpServerSecurity
 import wvlet.uni.http.Request
 import wvlet.uni.rx.OnCompletion
 import wvlet.uni.rx.OnFailure
@@ -140,7 +139,7 @@ private[auth] final class RemoteKeySet(
     val step = synchronized {
       val now         = settings.clock()
       val retryMillis =
-        if lastError.isDefined && cached.isEmpty then
+        if lastError.isDefined && usableStale(now).isEmpty then
           math.min(settings.minRefreshSeconds, ColdRetrySeconds) * 1000
         else
           settings.minRefreshSeconds * 1000
@@ -253,6 +252,9 @@ private[auth] object AuthHttp:
     .noFollowRedirects
     .withMaxResponseBytes(MaxBodyBytes)
 
+  /** Shared by every key set for the life of the process, so no fetch has a client to close */
+  private lazy val asyncClient = client.newAsyncClient
+
   /** HTTPS, or plain HTTP to a loopback address (for tests and local providers) */
   def isSecure(uri: String): Boolean =
     val lower = uri.toLowerCase
@@ -268,43 +270,40 @@ private[auth] object AuthHttp:
             authority.takeWhile(_ != ']') + "]"
           else
             authority.takeWhile(_ != ':')
-        HttpServerSecurity.isLoopbackAddress(host)
+        isLoopbackLiteral(host)
     else
       false
+
+  /** `localhost` or a loopback IP literal; never a DNS name such as `127.example.com` */
+  private def isLoopbackLiteral(host: String): Boolean =
+    host == "localhost" || host.matches("""127\.\d{1,3}\.\d{1,3}\.\d{1,3}""") ||
+      host.matches("""\[(0{0,4}:)+0{0,3}1\]""")
 
   def requireSecure(uri: String, what: String): Unit =
     if !isSecure(uri) then
       throw IllegalArgumentException(s"The ${what} must use HTTPS (plain HTTP only to loopback)")
 
   /** GETs a JSON document: its body and its Cache-Control header */
-  def getJson(uri: String, what: String): Rx[(String, Option[String])] =
-    val http = client.newAsyncClient
-    http
-      .send(Request.get(uri).addHeader(HttpHeader.Accept, "application/json"))
-      .map { resp =>
-        if !resp.isSuccessful then
-          throw RemoteKeySet.fetchFailed(s"${what} request answered HTTP ${resp.statusCode}")
-        if resp.header(HttpHeader.ContentLength).flatMap(_.toLongOption).exists(_ > MaxBodyBytes)
-        then
-          throw RemoteKeySet.fetchFailed(s"${what} is larger than ${MaxBodyBytes} bytes")
-        val body = resp.contentAsString.getOrElse("")
-        if body.length > MaxBodyBytes then
-          throw RemoteKeySet.fetchFailed(s"${what} is larger than ${MaxBodyBytes} bytes")
-        (body, resp.header(HttpHeader.CacheControl))
-      }
-      .recover {
-        case e: JwtException =>
-          throw e
-        case e: HttpException =>
-          throw RemoteKeySet.fetchFailed(
-            s"${what} request failed${e.statusCode.map(c => s" with HTTP ${c}").getOrElse("")}"
-          )
-        case e: Exception =>
-          throw RemoteKeySet.fetchFailed(s"${what} request failed: ${e.getClass.getSimpleName}")
-      }
-      .tapOn { case _ =>
-        http.close()
-      }
+  def getJson(uri: String, what: String): Rx[(String, Option[String])] = asyncClient
+    .send(Request.get(uri).addHeader(HttpHeader.Accept, "application/json"))
+    .map { resp =>
+      if !resp.isSuccessful then
+        throw RemoteKeySet.fetchFailed(s"${what} request answered HTTP ${resp.statusCode}")
+      // withMaxResponseBytes is not enforced by every channel, so check what arrived
+      if resp.content.length > MaxBodyBytes then
+        throw RemoteKeySet.fetchFailed(s"${what} is larger than ${MaxBodyBytes} bytes")
+      (resp.contentAsString.getOrElse(""), resp.header(HttpHeader.CacheControl))
+    }
+    .recover {
+      case e: JwtException =>
+        throw e
+      case e: HttpException =>
+        throw RemoteKeySet.fetchFailed(
+          s"${what} request failed${e.statusCode.map(c => s" with HTTP ${c}").getOrElse("")}"
+        )
+      case e: Exception =>
+        throw RemoteKeySet.fetchFailed(s"${what} request failed: ${e.getClass.getSimpleName}")
+    }
 
   end getJson
 

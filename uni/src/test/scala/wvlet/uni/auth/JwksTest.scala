@@ -99,6 +99,8 @@ class JwksTest extends UniTest:
       "http://idp.example.com",
       "http://localhost.evil.com/",
       "http://127.0.0.1@evil.com/",
+      "http://127.idp.example.com/",
+      "http://127.0.0.1.evil.com/",
       "ftp://localhost/",
       "file:///etc/keys"
     ).foreach { uri =>
@@ -247,9 +249,11 @@ class JwksTest extends UniTest:
     f.advance(24 * 3600)
     code(f.verify("k1")) shouldBe Some(JwtErrorCode.KeyFetchFailed)
     f.fetches shouldBe 3
+    // With no usable keys left, retry as soon as a cold start would
     f.failing = false
-    f.advance(301)
+    f.advance(11)
     f.verify("k1").isSuccess shouldBe true
+    f.fetches shouldBe 4
   }
 
   test("a failed cold start is retried after a short wait") {

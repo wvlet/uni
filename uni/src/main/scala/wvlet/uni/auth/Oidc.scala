@@ -98,19 +98,22 @@ object Oidc:
 
   end parseMetadata
 
-  /** Discovers `jwks_uri` once, retrying discovery on the next fetch after a failure */
+  /** Discovers `jwks_uri` once; a failed discovery or key-set fetch discovers again next time */
   private class DiscoveredJwksUri(issuer: String):
     @volatile
     private var jwksUri: Option[String] = None
 
     def fetchKeySet(): Rx[RemoteKeySet.Fetched] =
-      jwksUri match
-        case Some(uri) =>
-          Jwks.fetchKeySet(uri)
-        case None =>
-          discover(issuer).flatMap { m =>
-            jwksUri = Some(m.jwksUri)
-            Jwks.fetchKeySet(m.jwksUri)
-          }
+      val keys =
+        jwksUri match
+          case Some(uri) =>
+            Jwks.fetchKeySet(uri)
+          case None =>
+            discover(issuer).flatMap { m =>
+              jwksUri = Some(m.jwksUri)
+              Jwks.fetchKeySet(m.jwksUri)
+            }
+      // The provider may have moved its keys
+      keys.tapOnFailure(_ => jwksUri = None)
 
 end Oidc
