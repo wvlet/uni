@@ -168,6 +168,7 @@ Writes inside the reserved region don't change the size, and `datasync()` only f
 ```scala
 Control.withResource(IO.openFile("data/log/segment-0002.log")) { log =>
   log.preallocate(64L * 1024 * 1024) // reserve 64 MiB, which reads as zeros
+  log.datasync()                      // once, so the first commit doesn't flush the zeros
   log.write(offset, record)           // write at an offset you track
   log.datasync()
 }

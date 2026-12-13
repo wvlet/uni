@@ -141,7 +141,8 @@ trait FileHandle extends AutoCloseable:
     *
     * Use it for logs that write records and call [[datasync]] per commit: a write that grows the
     * file makes fdatasync also commit the new size, so it costs as much as fsync, while writes
-    * inside a preallocated region don't change the size.
+    * inside a preallocated region don't change the size. Call [[datasync]] once after it, so the
+    * first commit doesn't flush the whole region.
     *
     * After preallocation the file size no longer marks the end of the data. Write records at an
     * offset you track with [[write]], and when you reopen the file, find the end of the valid data
@@ -251,7 +252,7 @@ private[io] abstract class FileHandleBase(val path: IOPath, writable: Boolean) e
     checkRange(data, offset, length)
     checkPosition(position)
     // Within the tracked end, or with no end tracked, a write leaves the tracked end correct
-    if end >= 0 && position + length > end then
+    if end >= 0 && length > 0 && position + length > end then
       end = -1
       rawWrite(position, data, offset, length)
       end = position + length

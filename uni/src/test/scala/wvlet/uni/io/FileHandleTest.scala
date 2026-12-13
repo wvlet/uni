@@ -226,6 +226,9 @@ class FileHandleTest extends UniTest:
       h.append(bytes(4)) shouldBe 3L
       h.write(7, bytes(8))
       h.append(bytes(5)) shouldBe 8L
+      // An empty write past the end doesn't grow the file
+      h.write(100, Array.emptyByteArray)
+      h.append(bytes(5)) shouldBe 9L
       h.truncate(2)
       h.append(bytes(6)) shouldBe 2L
       h.preallocate(16)
