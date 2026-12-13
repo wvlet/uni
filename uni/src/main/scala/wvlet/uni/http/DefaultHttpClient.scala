@@ -353,24 +353,33 @@ end DefaultHttpAsyncClient
 
 private[http] object DefaultHttpClient:
   /**
-    * The request that follows a redirect. Per RFC 9110, a POST answered with 301/302/303 becomes a
-    * GET without the body, as browsers do.
+    * The request that follows a redirect. As in the Fetch standard, a POST answered with 301/302
+    * and any method but GET or HEAD answered with 303 become a GET without the body.
     */
   def redirectRequest(original: HttpRequest, status: HttpStatus, location: String): HttpRequest =
     val next      = HttpOrigin.redirectRequest(original, location)
     val changeGet =
-      original.method == HttpMethod.POST && (
-        status == HttpStatus.MovedPermanently_301 || status == HttpStatus.Found_302 ||
-          status == HttpStatus.SeeOther_303
-      )
+      status match
+        case HttpStatus.MovedPermanently_301 | HttpStatus.Found_302 =>
+          original.method == HttpMethod.POST
+        case HttpStatus.SeeOther_303 =>
+          original.method != HttpMethod.GET && original.method != HttpMethod.HEAD
+        case _ =>
+          false
     if changeGet then
-      next
-        .withMethod(HttpMethod.GET)
-        .withContent(HttpContent.Empty)
-        .removeHeader(HttpHeader.ContentType)
-        .removeHeader(HttpHeader.ContentLength)
+      bodyHeaders.foldLeft(next.withMethod(HttpMethod.GET).withContent(HttpContent.Empty))((r, h) =>
+        r.removeHeader(h)
+      )
     else
       next
+
+  private val bodyHeaders = Seq(
+    HttpHeader.ContentType,
+    HttpHeader.ContentLength,
+    HttpHeader.ContentEncoding,
+    HttpHeader.ContentLanguage,
+    HttpHeader.ContentLocation
+  )
 
 private[http] object DefaultHttpSyncClient:
   def apply(config: HttpClientConfig, channel: HttpChannel): DefaultHttpSyncClient =

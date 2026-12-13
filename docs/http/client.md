@@ -247,7 +247,8 @@ See [Retry](./retry) for the backoff settings.
 ## Redirects
 
 `send` follows 301, 302, 303, 307, and 308 responses, up to 10 times. A POST
-answered with 301, 302, or 303 is sent again as a GET without its body. A
+answered with 301 or 302, and any method but GET or HEAD answered with 303,
+is sent again as a GET without its body. A
 redirect to another origin drops the `Authorization`, `Cookie`, and
 `Proxy-Authorization` headers.
 

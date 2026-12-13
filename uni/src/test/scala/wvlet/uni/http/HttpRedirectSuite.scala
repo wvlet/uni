@@ -88,7 +88,7 @@ abstract class HttpRedirectSuite extends UniTest:
     }
   }
 
-  test("turn a POST into a GET on 303 and keep it on 307") {
+  test("turn a POST or PUT into a GET on 303 and keep a POST on 307") {
     withServer { base =>
       val http = client(base)
       http
@@ -97,7 +97,11 @@ abstract class HttpRedirectSuite extends UniTest:
           r.contentAsString shouldBe Some("GET|/echo||-|-")
           http.send(Request.post("/temporary").withTextContent("body"))
         }
-        .map(_.contentAsString shouldBe Some("POST|/echo|body|-|-"))
+        .flatMap { r =>
+          r.contentAsString shouldBe Some("POST|/echo|body|-|-")
+          http.send(Request.put("/see-other").withTextContent("body"))
+        }
+        .map(_.contentAsString shouldBe Some("GET|/echo||-|-"))
     }
   }
 
