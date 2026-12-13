@@ -304,13 +304,13 @@ class CodeEditorTest extends DomTestSupport:
   }
 
   test("a closing bracket typed on a blank line lines up with its opening line") {
-    val text = Rx.variable("")
-    val m    = mount(CodeEditor(text).withLanguage(Language.sql))
+    val text                      = Rx.variable("")
+    val m                         = mount(CodeEditor(text).withLanguage(Language.sql))
+    def ta                        = editorOf(m)
+    def typeText(s: String): Unit = s.foreach(c => typeKey(ta, c.toString))
     settle()
-      .map { _ =>
-        val ta = editorOf(m)
+      .flatMap { _ =>
         ta.focus()
-        def typeText(s: String): Unit = s.foreach(c => typeKey(ta, c.toString))
         typeText("select f(")
         ta.setSelectionRange(9, 10)
         dom.document.execCommand("delete")
@@ -322,22 +322,32 @@ class CodeEditorTest extends DomTestSupport:
         text.get shouldBe "select f(\n  a\n\n  "
         typeText(")")
         text.get shouldBe "select f(\n  a\n\n)"
-        // Typing the closing bracket the editor already put on the next line steps over it
-      text := ""
-      typeText("f(")
-      typeKey(ta, "Enter")
-      typeText("a")
-      typeKey(ta, "Enter")
-      text.get shouldBe "f(\n  a\n  \n)"
-      typeText(")")
-      text.get shouldBe "f(\n  a\n)"
-      ta.selectionStart shouldBe text.get.length
-      // A bracket inside a string doesn't count
-        text := "  x = '{'\n    "
+        text := ""
+        settle()
       }
-      .flatMap(_ => settle())
+      .flatMap { _ =>
+        // Typing the closing bracket the editor already put on the next line steps over it
+        typeText("f(")
+        typeKey(ta, "Enter")
+        typeText("a")
+        typeKey(ta, "Enter")
+        text.get shouldBe "f(\n  a\n  \n)"
+        typeText(")")
+        text.get shouldBe "f(\n  a\n)"
+        ta.selectionStart shouldBe text.get.length
+        // Text after the caret stays put
+        text := "f(\n  x"
+        settle()
+      }
+      .flatMap { _ =>
+        ta.setSelectionRange(5, 5)
+        typeKey(ta, ")")
+        text.get shouldBe "f(\n  )x"
+        // A bracket inside a string doesn't count
+        text := "  x = '{'\n    "
+        settle()
+      }
       .map { _ =>
-        val ta = editorOf(m)
         ta.setSelectionRange(text.get.length, text.get.length)
         typeKey(ta, "}")
         text.get shouldBe "  x = '{'\n    }"

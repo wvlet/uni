@@ -49,10 +49,11 @@ private[ui] object AutoIndent:
   ): Option[(Int, Int, String)] =
     val lineStart = text.lastIndexOf('\n', caret - 1) + 1
     val current   = text.substring(lineStart, caret)
-    val line      = text.substring(0, lineStart).count(_ == '\n')
-    if current.isEmpty || !current.forall(isIndent) then
+    val lineEnd   = caret == text.length || text.charAt(caret) == '\n'
+    if current.isEmpty || !current.forall(isIndent) || !lineEnd then
       None
     else
+      val line = text.substring(0, lineStart).count(_ == '\n')
       pairs
         .find(p => p.close == close && p.open != p.close)
         .flatMap(p => BracketMatch.openerBefore(lines, tokens, line, p.open, close))
