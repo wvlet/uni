@@ -354,6 +354,9 @@ class CodeEditorTest extends DomTestSupport:
       count.textContent shouldBe "1 of 3"
       (ta.selectionStart, ta.selectionEnd) shouldBe (0, 3)
       matchStates(m) shouldBe Seq("current", "visible", "visible")
+      // The first line moves below the bar
+      val firstMatch = m.get(".uni-code-find-match[data-state='current']").getBoundingClientRect()
+      (firstMatch.top >= findBar(m).getBoundingClientRect().bottom) shouldBe true
       fireEvent.keyDown(query, "Enter")
       count.textContent shouldBe "2 of 3"
       (ta.selectionStart, ta.selectionEnd) shouldBe (8, 11)
@@ -410,6 +413,31 @@ class CodeEditorTest extends DomTestSupport:
       ta.focus()
       dom.document.execCommand("undo")
       text.get shouldBe "xy.b.A.b.a"
+      // Esc on a bar button closes the bar too
+      fireEvent.keyDown(findButton(m, "Replace all"), "Escape")
+      findBar(m).hasAttribute("data-state") shouldBe false
+      m.get(".uni-code-editor").hasAttribute("data-find") shouldBe false
+    }
+  }
+
+  test("the Replace button replaces one match per click") {
+    val text = Rx.variable("a a a")
+    val m    = mount(div(style := "width: 400px; height: 160px;", CodeEditor(text)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = true, meta = true)
+      val Seq(query, replacement) = findFields(m)
+      fireEvent.input(query, "a")
+      replacement.value = "b"
+      val button = findButton(m, "Replace (")
+      // A click focuses the button, which takes the selection out of the text area
+      button.asInstanceOf[dom.HTMLElement].focus()
+      fireEvent.click(button)
+      button.asInstanceOf[dom.HTMLElement].focus()
+      fireEvent.click(button)
+      text.get shouldBe "b b a"
+      m.get(".uni-code-find-count").textContent shouldBe "1 of 1"
     }
   }
 

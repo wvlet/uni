@@ -75,7 +75,8 @@ replace field) replaces the selected match and selects the next one; **All** (or
 replaces every match in one undo step. A read-only editor has no replace row.
 
 The bar is `.uni-code-find`, with `data-state="open"` and `data-replace="true"` while each part
-shows. Matches are `.uni-code-find-match` boxes in the decorations layer, the selected one with
+shows. While it is open, the editor has `data-find="open"` and its text starts below the bar, so
+the bar never covers the first line. Matches are `.uni-code-find-match` boxes in the decorations layer, the selected one with
 `data-state="current"`; their colors are the `--uni-code-find-match` and
 `--uni-code-find-match-current` tokens.
 

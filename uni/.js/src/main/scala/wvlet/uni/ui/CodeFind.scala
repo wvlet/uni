@@ -30,6 +30,8 @@ import scala.collection.mutable.ArrayBuffer
   *   the editor's undoable replace: `(start, end, text, caret)`
   * @param reveal
   *   scrolls the selection into view
+  * @param relayout
+  *   lays the editor out again after the space above the text changed
   */
 private[ui] class CodeFind(
     root: dom.HTMLElement,
@@ -40,6 +42,7 @@ private[ui] class CodeFind(
     lineEls: collection.IndexedSeq[dom.HTMLElement],
     replace: (Int, Int, String, Int) => Unit,
     reveal: () => Unit,
+    relayout: () => Unit,
     mac: Boolean
 ):
   import CodeFind.*
@@ -83,8 +86,8 @@ private[ui] class CodeFind(
     root.appendChild(bar)
 
     on(query, "input")(_ => search(select = true))
-    on(query, "keydown")(e => onKey(e.asInstanceOf[dom.KeyboardEvent], inReplace = false))
-    on(replacement, "keydown")(e => onKey(e.asInstanceOf[dom.KeyboardEvent], inReplace = true))
+    // On the bar, so Esc and Mod-F work from its buttons too
+    on(bar, "keydown")(e => onKey(e.asInstanceOf[dom.KeyboardEvent]))
     on(toggle, "click") { _ =>
       val show = !replaceOpen
       setReplace(show, focusField = show)
@@ -124,6 +127,7 @@ private[ui] class CodeFind(
     if !withReplace then
       query.focus()
       query.select()
+    makeRoom()
     search(select = sel.isEmpty || sel.contains('\n'))
 
   /** Hide the bar and its match boxes, and return focus to the text with the current match */
@@ -134,6 +138,8 @@ private[ui] class CodeFind(
       matches = IndexedSeq.empty
       current = -1
       draw()
+      root.removeAttribute("data-find")
+      relayout()
       input.focus()
 
   /** The text changed: find the matches again, without moving the selection */
@@ -161,8 +167,20 @@ private[ui] class CodeFind(
     if replaceOpen && focusField then
       replacement.focus()
       replacement.select()
+    if openState then
+      makeRoom()
 
-  private def onKey(e: dom.KeyboardEvent, inReplace: Boolean): Unit =
+  /** Space above the first line for the bar, so the bar never covers it */
+  private def makeRoom(): Unit =
+    root.style.setProperty("--uni-code-find-space", s"${bar.offsetTop + bar.offsetHeight}px")
+    root.setAttribute("data-find", "open")
+    relayout()
+    draw()
+
+  private def onKey(e: dom.KeyboardEvent): Unit =
+    val inReplace = e.target eq replacement
+    // Enter on a button clicks it
+    val inField = inReplace || (e.target eq query)
     if !Keyboard.isComposing(e) then
       val mod =
         if mac then
@@ -175,7 +193,7 @@ private[ui] class CodeFind(
       else if e.key == "Enter" && inReplace && mod && e.altKey then
         e.preventDefault()
         replaceEvery()
-      else if e.key == "Enter" && !mod && !e.altKey then
+      else if e.key == "Enter" && inField && !mod && !e.altKey then
         e.preventDefault()
         if inReplace then
           replaceCurrent()
@@ -233,21 +251,19 @@ private[ui] class CodeFind(
     input.setSelectionRange(s, s + query.value.length)
     reveal()
     revealColumn(matches(current))
+    unhide(matches(current))
     draw()
 
-  /** Replace the current match when it is selected, then select the next one */
+  /** Replace the current match, then select the next one */
   private def replaceCurrent(): Unit =
     if replaceOpen && current >= 0 then
       val s   = offsetOf(matches(current))
       val e   = s + query.value.length
       val rep = replacement.value
-      if input.selectionStart == s && input.selectionEnd == e then
-        edit(s, e, rep, s + rep.length)
-        // The input event found the matches again, from the caret after the replacement
+      edit(s, e, rep, s + rep.length) {
         anchor = s + rep.length
         search(select = true)
-      else
-        selectCurrent()
+      }
 
   /** Replace every match in one undo step */
   private def replaceEvery(): Unit =
@@ -265,16 +281,21 @@ private[ui] class CodeFind(
         pos = s + qlen
       }
       val n = matches.size
-      edit(first, last, sb.toString, first + sb.length)
-      anchor = input.selectionStart
-      search(select = false)
+      edit(first, last, sb.toString, first + sb.length) {
+        anchor = input.selectionStart
+        search(select = false)
+      }
       count.textContent = s"Replaced ${n}"
 
-  // The browser's editing command edits the focused field, so the text area takes focus meanwhile
-  private def edit(start: Int, end: Int, s: String, caret: Int): Unit =
+  /**
+    * Replace text, then run `after` while the text area still has focus: the browser's editing
+    * command edits the focused field, and a selection set from a button doesn't stay
+    */
+  private def edit(start: Int, end: Int, s: String, caret: Int)(after: => Unit): Unit =
     val back = dom.document.activeElement
     input.focus()
     replace(start, end, s, caret)
+    after
     back match
       case b: dom.HTMLElement if b ne input =>
         b.focus()
@@ -298,6 +319,15 @@ private[ui] class CodeFind(
     )
 
   private def offsetOf(m: (Int, Int)): Int = lineOffsets(m._1) + m._2
+
+  /** Scroll a match out from under the bar */
+  private def unhide(m: (Int, Int)): Unit = rects(m._1, m._2, m._2 + query.value.length)
+    .headOption
+    .foreach { r =>
+      val b = bar.getBoundingClientRect()
+      if r.bottom > b.top && r.top < b.bottom && r.right > b.left && r.left < b.right then
+        input.scrollTop = math.max(0.0, input.scrollTop - (b.bottom - r.top))
+    }
 
   /** Without word wrap, scroll sideways so that the match is in view */
   private def revealColumn(m: (Int, Int)): Unit = rects(m._1, m._2, m._2 + query.value.length)

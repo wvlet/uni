@@ -1946,6 +1946,12 @@
   .uni-code-find-match[data-state='current'] {
     background: var(--uni-code-find-match-current);
   }
+  /* While the find bar is open, the first line starts below it */
+  .uni-code-editor[data-find='open'] .uni-code-overlay,
+  .uni-code-editor[data-find='open'] .uni-code-input,
+  .uni-code-editor[data-find='open'] .uni-code-gutter {
+    padding-top: calc(var(--uni-code-padding) + var(--uni-code-find-space, 0px));
+  }
   /* Over the text's top right, clear of a vertical scrollbar */
   .uni-code-find {
     position: absolute;

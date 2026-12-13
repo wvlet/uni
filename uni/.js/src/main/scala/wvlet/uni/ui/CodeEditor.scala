@@ -434,9 +434,7 @@ class CodeEditor(
     listen(gutter, "mouseout")(_ => hideHover())
     if wordWrap then
       val ro = dom.ResizeObserver((_, _) =>
-        measureWrapped(0, lines.size)
-        layout()
-        decorate()
+        relayout()
         if find != null then
           find.redraw()
       )
@@ -562,6 +560,11 @@ class CodeEditor(
         overlay.style.width = w
       val heights = (from until math.min(until, lineEls.size)).map(i => lineEls(i).offsetHeight)
       heights.indices.foreach(k => gutterRowEls(from + k).style.height = s"${heights(k)}px")
+
+  private def relayout(): Unit =
+    measureWrapped(0, lines.size)
+    layout()
+    decorate()
 
   // ---- Gutter and markers ----
 
@@ -744,6 +747,7 @@ class CodeEditor(
           lineEls,
           (start, end, s, caret) => replace(start, end, s, caret),
           revealCaret,
+          relayout,
           macPlatform
         )
       find.open(replaceKey, readOnly)
