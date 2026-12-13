@@ -16,6 +16,7 @@ module.
 | [Router](./router) | Type-safe route definitions |
 | [RPC](./rpc) | Type-safe remote calls over HTTP, with client code generation |
 | [Server-Sent Events](./sse) | One-way server→client streaming |
+| [Authentication](./auth) | Verify JWTs from identity providers |
 | [WebSocket Client](./websocket) | Cross-platform bidirectional WebSocket client |
 | [OpenAPI](./openapi) | OpenAPI 3.0 documents from `@Endpoint` routes |
 | [HTTP Retry Strategies](./retry) | Automatic retry for transient failures |

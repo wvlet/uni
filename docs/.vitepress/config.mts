@@ -286,6 +286,7 @@ const moduleGroups = [
       { text: 'RPC', link: '/http/rpc' },
       { text: 'OpenAPI', link: '/http/openapi' },
       { text: 'Server-Sent Events', link: '/http/sse' },
+      { text: 'Authentication', link: '/http/auth' },
       { text: 'WebSocket Client', link: '/http/websocket' },
       { text: 'HTTP Retry Strategies', link: '/http/retry' },
       { text: 'Telemetry', link: '/http/telemetry' },

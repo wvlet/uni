@@ -124,7 +124,10 @@ object Rsa:
       throw CloudException(CloudErrorCode.InvalidCredentials, "RSA signature check failed")
     toFixedLength(s, k)
 
-  /** Verifies a signature with the public part of `key` (for tests and self-checks) */
+  /**
+    * Verifies an RSASSA-PKCS1-v1_5 SHA-256 signature with a public key, as JWT `RS256` needs. It
+    * returns false, never throws, for a signature of the wrong length or one not below the modulus.
+    */
   def verifySha256(
       modulus: BigInteger,
       publicExponent: BigInteger,
