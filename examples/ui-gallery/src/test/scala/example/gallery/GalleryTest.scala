@@ -7,6 +7,7 @@ import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.log.{BufferedLogHandler, LogFormatter, Logger}
 import wvlet.uni.rx.{Rx, RxEvent, RxRunner, RxTracker}
+import wvlet.uni.text.syntax.Language
 import wvlet.uni.ui.ColorScheme
 
 import scala.concurrent.{ExecutionContext, Promise}
@@ -574,19 +575,23 @@ class GalleryTest extends DomTestSupport:
     }
   }
 
-  test("highlighting marks keywords, types, strings, and comments") {
-    import ScalaHighlight.Kind
-    val kinds = ScalaHighlight
-      .tokens("""val n = Button("Save") // done""")
-      .filter(_.kind != Kind.Plain)
-      .map(t => (t.text, t.kind))
-    kinds shouldBe
-      Seq(
-        ("val", Kind.Keyword),
-        ("Button", Kind.TypeName),
-        ("\"Save\"", Kind.Str),
-        ("// done", Kind.Comment)
-      )
+  test("highlighting colors the lines inside a triple-quoted string as a string") {
+    val lines = CodeHighlight.lines("val s = \"\"\"\nselect 1\n\"\"\" // done", Language.scala)
+    def classes(i: Int): Seq[String] = mount(div(lines(i)))
+      .queryAll("span")
+      .map(_.getAttribute("class"))
+    lines.size shouldBe 3
+    classes(0).head shouldBe "uni-code-keyword"
+    classes(0).last shouldBe "uni-code-string"
+    classes(1) shouldBe Seq("uni-code-string")
+    classes(2).last shouldBe "uni-code-comment"
+  }
+
+  test("a file's extension picks its language") {
+    CodeHighlight.languageOf("build.sbt") shouldBe Language.scala
+    CodeHighlight.languageOf("app/Main.scala") shouldBe Language.scala
+    CodeHighlight.languageOf("web/index.html") shouldBe Language.plainText
+    CodeHighlight.languageOf("layout") shouldBe Language.plainText
   }
 
   // The Rx examples

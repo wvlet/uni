@@ -17,9 +17,7 @@
   --g-card-shadow: 0 24px 60px -32px rgb(6 17 20 / 0.35);
   --g-code-bg: #f6fafb;
   --tok-kw: #8b3dd6;
-  --tok-type: #0b7a75;
   --tok-str: #a35200;
-  --tok-num: #0a58ca;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -34,9 +32,7 @@
     --g-card-shadow: 0 24px 60px -28px rgb(0 0 0 / 0.7);
     --g-code-bg: #071417;
     --tok-kw: #c792ea;
-    --tok-type: #7fdbca;
     --tok-str: #ecc48d;
-    --tok-num: #82aaff;
   }
 }
 
@@ -51,9 +47,7 @@
   --g-card-shadow: 0 24px 60px -28px rgb(0 0 0 / 0.7);
   --g-code-bg: #071417;
   --tok-kw: #c792ea;
-  --tok-type: #7fdbca;
   --tok-str: #ecc48d;
-  --tok-num: #82aaff;
 }
 
 html,
@@ -696,27 +690,6 @@ body {
 .code-missing {
   padding: 16px;
   color: var(--uni-danger);
-}
-
-.tok-kw {
-  color: var(--tok-kw);
-}
-
-.tok-type {
-  color: var(--tok-type);
-}
-
-.tok-str {
-  color: var(--tok-str);
-}
-
-.tok-num {
-  color: var(--tok-num);
-}
-
-.tok-com {
-  color: var(--uni-faint);
-  font-style: italic;
 }
 
 @keyframes rise {
