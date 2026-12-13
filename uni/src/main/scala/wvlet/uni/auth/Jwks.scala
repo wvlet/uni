@@ -253,7 +253,7 @@ private[auth] object AuthHttp:
     .withMaxResponseBytes(MaxBodyBytes)
 
   /** Shared by every key set for the life of the process, so no fetch has a client to close */
-  private lazy val asyncClient = client.newAsyncClient
+  lazy val asyncClient = client.newAsyncClient
 
   /** HTTPS, or plain HTTP to a loopback address (for tests and local providers) */
   def isSecure(uri: String): Boolean =

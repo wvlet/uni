@@ -15,6 +15,7 @@ package wvlet.uni.http
 
 import wvlet.uni.control.Retry
 import wvlet.uni.control.Retry.RetryContext
+import wvlet.uni.rx.Rx
 import wvlet.uni.telemetry.Telemetry
 
 /**
@@ -34,6 +35,7 @@ case class HttpClientConfig(
         .withBackOff(maxRetry = 3, initialIntervalMillis = 1000, maxIntervalMillis = 30000)
         .noRetryLogging,
     requestFilter: HttpRequest => HttpRequest = identity,
+    asyncRequestFilter: Option[HttpRequest => Rx[HttpRequest]] = None,
     channelFactory: HttpChannelFactory = HttpClientConfig.NoOpChannelFactory,
     telemetry: Telemetry = Telemetry.noop
 ):
@@ -60,6 +62,18 @@ case class HttpClientConfig(
   def addRequestFilter(filter: HttpRequest => HttpRequest): HttpClientConfig = copy(requestFilter =
     requestFilter.andThen(filter)
   )
+
+  /**
+    * A filter that may wait, such as one that refreshes an access token before attaching it. It
+    * runs after `requestFilter`, once per attempt and per redirect, so a retried request gets a
+    * fresh value. The synchronous client waits for it on the JVM and Scala Native and refuses it on
+    * Scala.js, which can't block; use the async client there.
+    */
+  def withAsyncRequestFilter(filter: HttpRequest => Rx[HttpRequest]): HttpClientConfig = copy(
+    asyncRequestFilter = Some(filter)
+  )
+
+  def noAsyncRequestFilter: HttpClientConfig = copy(asyncRequestFilter = None)
 
   def withChannelFactory(factory: HttpChannelFactory): HttpClientConfig = copy(channelFactory =
     factory

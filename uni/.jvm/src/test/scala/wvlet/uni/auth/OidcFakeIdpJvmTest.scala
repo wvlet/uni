@@ -13,4 +13,29 @@
  */
 package wvlet.uni.auth
 
-class OidcFakeIdpJvmTest extends OidcFakeIdpSuite
+import wvlet.uni.http.Http
+import wvlet.uni.http.HttpHeader
+import wvlet.uni.http.Request
+import wvlet.uni.http.Response
+import wvlet.uni.rx.Rx
+
+class OidcFakeIdpJvmTest extends OidcFakeIdpSuite:
+
+  test("the sync client waits for an async request filter") {
+    Http
+      .server
+      .withPort(0)
+      .withHandler(req =>
+        Response.ok.withTextContent(req.header(HttpHeader.Authorization).getOrElse("none"))
+      )
+      .startAndAwait { server =>
+        val base  = s"http://localhost:${server.localPort}"
+        val store = OAuthClient("my-app", s"${base}/token").tokenStore
+        store.save(OAuthTokens("t1"))
+        val http =
+          Http.client.noRetry.withAsyncRequestFilter(store.bearerFilter(base)).newSyncClient
+        try http.send(Request.get(s"${base}/echo")).contentAsString shouldBe Some("Bearer t1")
+        finally http.close()
+        Rx.single(())
+      }
+  }

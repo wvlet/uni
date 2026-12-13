@@ -21,6 +21,7 @@ import wvlet.uni.rx.OnError
 import wvlet.uni.rx.OnNext
 import wvlet.uni.rx.Rx
 import wvlet.uni.rx.RxRunner
+import wvlet.uni.io.FileSystem
 import wvlet.uni.telemetry.Telemetry
 
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,6 +36,10 @@ private[http] class DefaultHttpSyncClient(val config: HttpClientConfig, channel:
     extends HttpSyncClient:
 
   override def send(request: HttpRequest): HttpResponse =
+    if config.asyncRequestFilter.isDefined && (FileSystem.isNode || FileSystem.isBrowser) then
+      throw UnsupportedOperationException(
+        "An async request filter needs the async HTTP client on Scala.js, which can't block"
+      )
     val prepared = prepareRequest(request)
     if config.telemetry.isEnabled then
       val trace = HttpClientTrace.start(config.telemetry, prepared, Telemetry.currentContext)
@@ -106,7 +111,8 @@ private[http] class DefaultHttpSyncClient(val config: HttpClientConfig, channel:
     try
       retryContext.run {
         trace.onAttempt()
-        channel.send(request, config)
+        val filtered = config.asyncRequestFilter.fold(request)(f => f(request).await)
+        channel.send(filtered, config)
       }
     catch
       case e: Retry.MaxRetryException =>
@@ -132,8 +138,8 @@ private[http] class DefaultHttpSyncClient(val config: HttpClientConfig, channel:
             response.status == HttpStatus.MovedPermanently_301 ||
               response.status == HttpStatus.Found_302 || response.status == HttpStatus.SeeOther_303
           )
-        val redirectRequest = originalRequest
-          .withUri(location)
+        val redirectRequest = HttpOrigin
+          .redirectRequest(originalRequest, location)
           .withMethod(
             if shouldChangeToGet then
               HttpMethod.GET
@@ -197,10 +203,12 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
     if config.telemetry.isEnabled then
       traced(resolvedRequest) { trace =>
         trace.onAttempt()
-        trace.endWithStream(channel.sendStreaming(trace.request, config))
+        trace.endWithStream(
+          applyAsyncFilter(trace.request).flatMap(channel.sendStreaming(_, config))
+        )
       }
     else
-      channel.sendStreaming(resolvedRequest, config)
+      applyAsyncFilter(resolvedRequest).flatMap(channel.sendStreaming(_, config))
 
   /**
     * Start the client span when the returned Rx runs, with the span current on the calling thread
@@ -233,10 +241,10 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
     if config.telemetry.isEnabled then
       traced(resolvedRequest) { trace =>
         trace.onAttempt()
-        trace.endWithStream(sseEvents(trace.request, trace.onResponse))
+        trace.endWithStream(applyAsyncFilter(trace.request).flatMap(sseEvents(_, trace.onResponse)))
       }
     else
-      sseEvents(resolvedRequest, _ => ())
+      applyAsyncFilter(resolvedRequest).flatMap(sseEvents(_, _ => ()))
 
   end sendSSE
 
@@ -279,6 +287,9 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
     val uri = config.resolveUri(request.uri)
     config.requestFilter(request.withUri(uri))
 
+  private def applyAsyncFilter(request: HttpRequest): Rx[HttpRequest] =
+    config.asyncRequestFilter.fold(Rx.single(request))(f => f(request))
+
   private def sendWithRedirectHandling(
       request: HttpRequest,
       redirectCount: Int,
@@ -299,7 +310,7 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
     retryContext
       .runAsyncWithContext(request) {
         trace.onAttempt()
-        channel.send(request, config)
+        applyAsyncFilter(request).flatMap(channel.send(_, config))
       }
       .recover { case e: Retry.MaxRetryException =>
         throw HttpMaxRetryException.fromCause(e.retryContext, e.retryContext.lastError)
@@ -328,8 +339,8 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
                 response.status == HttpStatus.Found_302 ||
                 response.status == HttpStatus.SeeOther_303
             )
-          val redirectRequest = originalRequest
-            .withUri(location)
+          val redirectRequest = HttpOrigin
+            .redirectRequest(originalRequest, location)
             .withMethod(
               if shouldChangeToGet then
                 HttpMethod.GET

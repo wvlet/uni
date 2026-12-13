@@ -13,4 +13,16 @@
  */
 package wvlet.uni.auth
 
-class OidcFakeIdpJsTest extends OidcFakeIdpSuite
+import wvlet.uni.http.Http
+import wvlet.uni.http.Request
+import wvlet.uni.rx.Rx
+
+class OidcFakeIdpJsTest extends OidcFakeIdpSuite:
+
+  test("the sync client refuses an async request filter on Scala.js") {
+    val http = Http.client.withAsyncRequestFilter(req => Rx.single(req)).newSyncClient
+    try intercept[UnsupportedOperationException] {
+        http.send(Request.get("http://localhost:9/echo"))
+      }
+    finally http.close()
+  }
