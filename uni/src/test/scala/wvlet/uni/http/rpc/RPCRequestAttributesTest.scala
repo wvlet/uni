@@ -14,6 +14,7 @@
 package wvlet.uni.http.rpc
 
 import wvlet.uni.http.*
+import wvlet.uni.surface.Surface
 import wvlet.uni.test.UniTest
 
 object Caller:
@@ -34,6 +35,12 @@ class GreetingApiImpl extends GreetingApi:
 
 trait RawRequestApi:
   def echo(request: Request): String
+
+case class RequestHolder(request: Request)
+
+trait NestedRequestApi:
+  def maybe(request: Option[Request]): String
+  def held(holder: RequestHolder): String
 
 class RPCRequestAttributesTest extends UniTest:
   private val router = RPCRouter.of[GreetingApi](GreetingApiImpl())
@@ -77,6 +84,17 @@ class RPCRequestAttributesTest extends UniTest:
     intercept[IllegalArgumentException] {
       RPCClient.of[RawRequestApi]
     }
+    val nested = intercept[IllegalArgumentException] {
+      RPCClient.of[NestedRequestApi]
+    }
+    nested.getMessage shouldContain "takes a Request in parameter"
+    Surface
+      .methodsOf[NestedRequestApi]
+      .foreach { m =>
+        intercept[IllegalArgumentException] {
+          MethodCodec(m)
+        }
+      }
   }
 
   test("clients send only the wire parameters") {

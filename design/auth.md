@@ -30,7 +30,7 @@ Rules for `wvlet.uni.auth` that every change must keep. The user-facing page is 
 ## Identity in RPC
 
 - A `RequestAttributes` parameter of an RPC method is server-provided (`MethodCodec.isServerProvided`): it has no weaver and no JSON field, and every place that derives RPC parameters skips it (`RPCClient` encoding, generated clients via `ServiceScanner`, MCP tool validation and schemas). A new place that lists RPC parameters must skip it too, or a caller could set it.
-- RPC refuses `Request` parameters. Binding one would hand the `Authorization` header to service code, and a JSON-decoded `Request` would be caller-built.
+- RPC refuses a `Request` anywhere in a parameter type (`Option[Request]`, a case-class field). Binding one would hand the `Authorization` header to service code, and a JSON-decoded `Request` would be caller-built.
 - A transport that builds its own `Request` before dispatch passes the outer request's attributes on (MCP over HTTP) or none (stdio, Electron IPC), never attributes taken from the message.
 
 ## No secrets in output

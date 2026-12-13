@@ -23,6 +23,7 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.surface.CName
 import wvlet.uni.surface.MethodParameter
 import wvlet.uni.surface.MethodSurface
+import wvlet.uni.surface.Surface
 import wvlet.uni.weaver.Weaver
 
 /**
@@ -39,13 +40,15 @@ import wvlet.uni.weaver.Weaver
 final class MethodCodec(val method: MethodSurface):
   method
     .args
-    .find(_.surface.rawType == classOf[Request])
+    .find(p => MethodCodec.containsRequest(p.surface, Set.empty))
     .foreach { p =>
       throw IllegalArgumentException(
-        s"RPC method ${method.name} takes a Request parameter '${p.name}', which RPC does not " +
+        s"RPC method ${method.name} takes a Request in parameter '${p.name}', which RPC does not " +
           "support. Take RequestAttributes to read what a server filter stored"
       )
     }
+
+  private val serverProvided: Array[Boolean] = method.args.map(MethodCodec.isServerProvided).toArray
 
   /** The parameters sent as JSON, with their positions in the method's argument list. */
   private val wireParams: IndexedSeq[(Int, MethodParameter, Weaver[?])] =
@@ -193,7 +196,7 @@ final class MethodCodec(val method: MethodSurface):
     // Fill missing with defaults or throw error
     var i = 0
     while i < numParams do
-      if MethodCodec.isServerProvided(method.args(i)) then
+      if serverProvided(i) then
         results(i) = attributes
       else if !found(i) then
         val param = method.args(i)
@@ -225,5 +228,16 @@ object MethodCodec:
   def isServerProvided(p: MethodParameter): Boolean = isServerProvidedType(p.surface.rawType)
 
   def isServerProvidedType(cls: Class[?]): Boolean = cls == classOf[RequestAttributes]
+
+  // A Request anywhere in a parameter type (Option[Request], a case class field) would be
+  // decoded from caller JSON
+  private def containsRequest(s: Surface, seen: Set[String]): Boolean =
+    s.rawType == classOf[Request] || (
+      !seen.contains(s.fullName) && {
+        val next = seen + s.fullName
+        s.typeArgs.exists(containsRequest(_, next)) ||
+        s.params.exists(p => containsRequest(p.surface, next))
+      }
+    )
 
   private[http] val NullJson: Array[Byte] = Array('n'.toByte, 'u'.toByte, 'l'.toByte, 'l'.toByte)

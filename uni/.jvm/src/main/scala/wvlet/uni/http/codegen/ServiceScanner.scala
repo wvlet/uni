@@ -82,7 +82,6 @@ object ServiceScanner extends LogSupport:
       ""
 
   private def extractMethodDef(m: Method, serviceFullName: String): MethodDef =
-    // Server-provided parameters (RequestAttributes) are not sent by clients
     val params = m
       .getParameters
       .toSeq

@@ -15,7 +15,7 @@ package wvlet.uni.ai.mcp
 
 import wvlet.uni.http.{HttpHeader, HttpMethod, Request, RequestAttributes, Response}
 import wvlet.uni.http.{ServiceException, ServiceStatus}
-import wvlet.uni.http.rpc.{MethodCodec, RPCDispatcher, RPCRoute, RPCRouter}
+import wvlet.uni.http.rpc.{RPCDispatcher, RPCRoute, RPCRouter}
 import wvlet.uni.json.{JSON, JsonSchema}
 import wvlet.uni.json.JSON.{JSONArray, JSONBoolean, JSONObject, JSONString, JSONValue}
 import wvlet.uni.log.LogSupport
@@ -425,9 +425,9 @@ object MCPServer:
       throw IllegalArgumentException(
         s"Invalid MCP tool name: '${route.methodName}'. Tool names must match [a-zA-Z0-9_-]{1,128}"
       )
-    method
-      .args
-      .filterNot(MethodCodec.isServerProvided)
+    route
+      .codec
+      .wireParameters
       .foreach { p =>
         if Weaver.fromSurfaceOpt(p.surface).isEmpty then
           throw IllegalArgumentException(
