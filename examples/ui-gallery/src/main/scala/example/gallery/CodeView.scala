@@ -4,7 +4,7 @@ import org.scalajs.dom
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx}
-import wvlet.uni.text.syntax.{Language, Token, TokenKind}
+import wvlet.uni.text.syntax.{Language, SyntaxHighlighter}
 import wvlet.uni.ui.{IconButton, Tooltip}
 
 import scala.language.implicitConversions
@@ -44,7 +44,7 @@ class CodeView(story: Rx[Story], link: Link) extends RxElement:
 
   override def beforeUnmount: Unit = subscription.cancel
 
-  private def line(nodes: Seq[DomNode], number: Int, changed: Boolean): RxElement = span(
+  private def line(html: DomNode, number: Int, changed: Boolean): RxElement = span(
     cls ->
       link
         .lit
@@ -69,7 +69,7 @@ class CodeView(story: Rx[Story], link: Link) extends RxElement:
       link.clear(LinkSource.Code)
     },
     span(cls -> "code-ln", number.toString),
-    span(cls -> "code-text", nodes)
+    span(cls -> "code-text", html)
   )
 
   private def lines(s: Story, src: StorySource, code: String): Seq[RxElement] =
@@ -162,7 +162,7 @@ class CodeBlock(file: String, text: String) extends RxElement:
       code(
         CodeHighlight
           .lines(text, CodeHighlight.languageOf(file))
-          .map(nodes => span(cls -> "code-line", span(cls -> "code-text", nodes)))
+          .map(html => span(cls -> "code-line", span(cls -> "code-text", html)))
       )
     )
   )
@@ -186,26 +186,13 @@ object CodeHighlight:
       case _ =>
         Language.plainText
 
-  /** The nodes of each line of `text`, split at `\n` */
-  def lines(text: String, language: Language): IndexedSeq[Seq[DomNode]] =
+  /** Each line of `text`, split at `\n`, as `SyntaxHighlighter` HTML */
+  def lines(text: String, language: Language): IndexedSeq[DomNode] =
     val lines = text.split("\n", -1)
-    language.tokenizer.tokenizeAll(text).zipWithIndex.map((tokens, i) => line(lines(i), tokens))
-
-  private def line(text: String, tokens: IndexedSeq[Token]): Seq[DomNode] =
-    val out = Seq.newBuilder[DomNode]
-    var pos = 0
-    tokens.foreach { t =>
-      if t.start > pos then
-        out += text.substring(pos, t.start)
-      val s = text.substring(t.start, t.end)
-      if t.kind == TokenKind.Text then
-        out += s
-      else
-        out += span(cls -> s"uni-code-${t.kind.cssName}", s)
-      pos = t.end
-    }
-    if pos < text.length then
-      out += text.substring(pos)
-    out.result()
+    language
+      .tokenizer
+      .tokenizeAll(text)
+      .zipWithIndex
+      .map((tokens, i) => RawHtml(SyntaxHighlighter.lineHtml(lines(i), tokens)))
 
 end CodeHighlight
