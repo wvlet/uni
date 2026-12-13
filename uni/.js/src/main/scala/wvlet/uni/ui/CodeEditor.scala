@@ -1150,6 +1150,7 @@ class CodeEditor(
           accept(activeItem)
           true
         case "Escape" =>
+          SuggestWhileTyping.of(input).dismissed = completionStart
           closeCompletion()
           true
         case _ =>
@@ -1188,6 +1189,8 @@ class CodeEditor(
         requestCompletion()
       else
         followCaret()
+        if typed && !completionOpen then
+          SuggestWhileTyping.of(input).typed(support, insideToken, () => requestCompletion())
 
   /** Narrow the list to the word the caret is in, or close it once the caret leaves that word */
   private def followCaret(): Unit =

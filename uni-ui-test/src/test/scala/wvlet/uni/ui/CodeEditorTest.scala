@@ -942,6 +942,61 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("a pause while typing a word opens the list, but not in strings, numbers, or after Esc") {
+    val text    = Rx.variable("select ")
+    val support = TestSupport(sqlItems)
+    val m       = mount(CodeEditor(text).withLanguage(Language.sql.withSupport(support)))
+    def ta      = editorOf(m)
+    def pause() = Rx.delay(150, TimeUnit.MILLISECONDS)
+    def typeText(s: String): Unit = s.foreach(c => typeKey(ta, c.toString))
+    settle()
+      .flatMap { _ =>
+        ta.focus()
+        ta.setSelectionRange(7, 7)
+        typeText("cu")
+        // Not before the pause
+        listOpen shouldBe false
+        pause()
+      }
+      .flatMap { _ =>
+        listOpen shouldBe true
+        shownLabels shouldBe Seq("customers")
+        support.requests shouldBe 1
+        // Esc closes it for the rest of this word
+        typeKey(ta, "Escape")
+        typeText("s")
+        pause()
+      }
+      .flatMap { _ =>
+        listOpen shouldBe false
+        // Numbers and strings don't open it
+        typeText(" 12 'ab")
+        pause()
+      }
+      .map { _ =>
+        listOpen shouldBe false
+        support.requests shouldBe 1
+      }
+  }
+
+  test("a language can turn off opening the list while typing") {
+    val support =
+      new LanguageSupport:
+        override def suggestWhileTyping                  = false
+        override def complete(text: String, offset: Int) = Rx.const(sqlItems)
+    val m = mount(CodeEditor(Rx.variable("")).withLanguage(Language.sql.withSupport(support)))
+    settle()
+      .flatMap { _ =>
+        val ta = editorOf(m)
+        ta.focus()
+        "cu".foreach(c => typeKey(ta, c.toString))
+        Rx.delay(150, TimeUnit.MILLISECONDS)
+      }
+      .map { _ =>
+        listOpen shouldBe false
+      }
+  }
+
   test("only an editor with language support offers completion") {
     val m = mount(CodeEditor(Rx.variable("")).withLanguage(Language.sql))
     settle().map { _ =>

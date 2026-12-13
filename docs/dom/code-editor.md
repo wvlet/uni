@@ -118,7 +118,8 @@ CodeEditor(query).withLanguage(Language.sql.withSupport(support))
 
 <UiGallery story="code-editor/completion" embed height="300px" />
 
-- The list opens on a trigger character, Ctrl-Space, or Alt-Esc (macOS uses Ctrl-Space to switch input sources). Typing narrows it to the items whose label starts with the word before the cursor, in the order the support gave them.
+- The list opens when you pause while typing a word, as in Monaco, but not inside strings, comments, or numbers. Esc closes it until the next word. A support that is too slow to ask for every word overrides `suggestWhileTyping` to `false`.
+- The list also opens on a trigger character, Ctrl-Space, or Alt-Esc (macOS uses Ctrl-Space to switch input sources). Typing narrows it to the items whose label starts with the word before the cursor, in the order the support gave them.
 - Up and Down move, Enter or Tab inserts, and Esc closes the list. The item replaces the word before the cursor; `$0` in `insertText` marks where the cursor goes. Undo takes an insertion back in one step.
 - `CompletionKind` follows LSP's numbering: `CompletionKind.fromLsp(3)` is `Function`.
 - Resting the pointer on text for 300 ms shows the hover's Markdown in a card. `HoverInfo.withRange(start, end)` anchors the card to that text, and the card stays open while the pointer is over it.
