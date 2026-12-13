@@ -28,39 +28,49 @@ import java.nio.file.StandardOpenOption.*
 private[io] class NioFileHandle(path: IOPath, channel: FileChannel, writable: Boolean)
     extends FileHandleBase(path, writable):
 
-  override protected def rawSize(): Long = FileErrors.guard(path)(channel.size())
+  // The path may be renamed or unlinked while the file is open, so FileErrors.guard's look at the
+  // path would misreport the cause
+  private inline def guard[A](body: => A): A =
+    try
+      body
+    catch
+      case e: java.io.IOException =>
+        throw IOOperationException(
+          s"${path.path}: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}",
+          FileErrorCode.Other,
+          e
+        )
+
+  override protected def rawSize(): Long = guard(channel.size())
 
   override protected def rawWrite(
       position: Long,
       data: Array[Byte],
       offset: Int,
       length: Int
-  ): Unit =
-    FileErrors.guard(path, forWrite = true) {
-      val buf = ByteBuffer.wrap(data, offset, length)
-      var pos = position
-      while buf.hasRemaining do
-        pos += channel.write(buf, pos)
-    }
+  ): Unit = guard {
+    val buf = ByteBuffer.wrap(data, offset, length)
+    var pos = position
+    while buf.hasRemaining do
+      pos += channel.write(buf, pos)
+  }
 
   override protected def rawRead(
       position: Long,
       buffer: Array[Byte],
       offset: Int,
       length: Int
-  ): Int = FileErrors.guard(path)(channel.read(ByteBuffer.wrap(buffer, offset, length), position))
+  ): Int = guard(channel.read(ByteBuffer.wrap(buffer, offset, length), position))
 
-  override protected def rawTruncate(size: Long): Unit =
-    FileErrors.guard(path, forWrite = true) {
-      channel.truncate(size)
-    }
+  override protected def rawTruncate(size: Long): Unit = guard {
+    channel.truncate(size)
+  }
 
-  override protected def rawSync(metadata: Boolean): Unit =
-    FileErrors.guard(path) {
-      channel.force(metadata)
-    }
+  override protected def rawSync(metadata: Boolean): Unit = guard {
+    channel.force(metadata)
+  }
 
-  override protected def rawClose(): Unit = FileErrors.guard(path)(channel.close())
+  override protected def rawClose(): Unit = guard(channel.close())
 
 end NioFileHandle
 
@@ -80,7 +90,7 @@ private[io] object NioFileHandle:
     FileErrors.guard(path, forWrite = writable) {
       val nioPath = Paths.get(path.path)
       // Linux and macOS open a directory for reading without an error
-      if Files.isDirectory(nioPath) then
+      if !writable && Files.isDirectory(nioPath) then
         throw IOOperationException(s"Is a directory: ${path.path}", FileErrorCode.IsDirectory)
       if writable then
         NioDurableFiles.createParentDirectories(nioPath)

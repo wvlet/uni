@@ -38,11 +38,13 @@ private[io] object CRC32Compat:
   def update(previous: Int, data: Array[Byte], offset: Int, length: Int): Int =
     nodeCrc32 match
       case Some(f) if length >= MinNodeLength =>
-        val a = data.toTypedArray
+        val slice = Uint8Array(length)
+        var i     = 0
+        while i < length do
+          slice(i) = (data(offset + i) & 0xff).toShort
+          i += 1
         // Both the argument and the result are unsigned
-        f(Uint8Array(a.buffer, a.byteOffset + offset, length), (previous & 0xffffffffL).toDouble)
-          .toLong
-          .toInt
+        f(slice, (previous & 0xffffffffL).toDouble).toLong.toInt
       case _ =>
         TableCRC32.update(previous, data, offset, length)
 

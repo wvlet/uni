@@ -24,7 +24,7 @@
   - `size`, `truncate(n)`, `sync()` (fsync), and `datasync()` (fdatasync where the OS has it, otherwise fsync);
   - `close`.
 - `OpenOptions` follows the `WriteOptions` style, with `withXXX` setters. It selects read-only or read-write, create if missing (the default), create-new (fail if the file exists), and truncate on open. Missing parent directories are created, as `writeBytes` creates them.
-- The handle is never opened with O_APPEND. `append` writes at the handle's tracked end, so positional writes behave the same on every OS. A handle assumes a single writer, which matches a segment log.
+- The handle is never opened with O_APPEND. `append` writes at the current file size (one fstat, cheap next to fdatasync), so positional writes behave the same on every OS. A handle assumes a single writer, which matches a segment log.
 - JVM and Scala Native share one `FileChannel` implementation in `.jvm-native`. It needs no POSIX bindings of its own and gets Windows support from the javalib.
 - Node.js uses `fs` sync calls on a file descriptor: `openSync`, `readSync`/`writeSync` with a position, `ftruncateSync`, `fstatSync`, `fsyncSync`, and `fdatasyncSync`.
 - Errors map to the existing `NoSuchFileException`, `FileAlreadyExistsException`, and `IOOperationException(FileErrorCode)`. A call on a closed handle throws `IOOperationException`.

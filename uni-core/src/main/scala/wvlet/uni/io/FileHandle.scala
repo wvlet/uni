@@ -225,13 +225,16 @@ private[io] abstract class FileHandleBase(val path: IOPath, writable: Boolean) e
     if size < rawSize() then
       rawTruncate(size)
 
+  // A read-only handle has nothing to flush, and Windows refuses FlushFileBuffers without write access
   override def sync(): Unit =
     checkOpen()
-    rawSync(metadata = true)
+    if writable then
+      rawSync(metadata = true)
 
   override def datasync(): Unit =
     checkOpen()
-    rawSync(metadata = false)
+    if writable then
+      rawSync(metadata = false)
 
   override def close(): Unit =
     if !closed then

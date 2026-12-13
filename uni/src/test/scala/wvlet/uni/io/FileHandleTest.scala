@@ -156,6 +156,12 @@ class FileHandleTest extends UniTest:
     e.code shouldBe FileErrorCode.IsDirectory
   }
 
+  test("report a directory as an existing file to CreateNew") {
+    intercept[FileAlreadyExistsException] {
+      FileSystem.openFile(testDir, OpenOptions.default.withMode(OpenMode.CreateNew))
+    }
+  }
+
   test("fail after close, and close twice") {
     val h = FileSystem.openFile(testDir / "closed.bin")
     h.close()

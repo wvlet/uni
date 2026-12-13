@@ -13,7 +13,6 @@
  */
 package wvlet.uni.io
 
-import scala.scalajs.js
 import scala.scalajs.js.typedarray.Uint8Array
 
 /** [[FileHandle]] over a Node.js file descriptor, with fs's synchronous calls */
@@ -88,17 +87,25 @@ private[io] object NodeFileHandle:
     NodeErrors.wrap {
       val fd = NodeFSModule.openSync(path.path, flags, FileMode)
       // Linux and macOS open a directory for reading without an error
+      def closeQuietly(): Unit =
+        try
+          NodeFSModule.closeSync(fd)
+        catch
+          case _: Throwable =>
+            ()
       val isDirectory =
         try
           NodeFSModule.fstatSync(fd).isDirectory()
         catch
           case e: Throwable =>
-            NodeFSModule.closeSync(fd)
+            closeQuietly()
             throw e
       if isDirectory then
-        NodeFSModule.closeSync(fd)
+        closeQuietly()
         throw IOOperationException(s"EISDIR: ${path.path}", FileErrorCode.IsDirectory)
       NodeFileHandle(path, fd, options.mode != OpenMode.Read)
     }
+
+  end open
 
 end NodeFileHandle
