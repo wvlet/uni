@@ -1,6 +1,6 @@
 # Authentication
 
-`wvlet.uni.auth` checks the bearer tokens that identity providers (Okta, Auth0, Google, Microsoft Entra ID, Keycloak) issue. It verifies a JWT's signature and claims, then gives you the claims to map to your own user identity. It is pure Scala, so the same code runs on the JVM, Scala.js, and Scala Native.
+`wvlet.uni.auth` checks the bearer tokens that identity providers (Okta, Auth0, Google, Microsoft Entra ID, Keycloak) issue. It verifies a JWT's signature and claims, then gives you the claims to map to your own user identity. `AuthFilter` does this for every request to a Uni HTTP server. It is pure Scala, so the same code runs on the JVM, Scala.js, and Scala Native.
 
 ## Verify tokens from an identity provider
 
@@ -54,6 +54,66 @@ val keys = Jwks
 `Oidc.discover(issuer)` returns the provider's endpoints (`jwksUri`, `authorizationEndpoint`, `tokenEndpoint`, `deviceAuthorizationEndpoint`, `userinfoEndpoint`) as an `Rx[OidcProviderMetadata]`.
 
 `Jwk.parseKeySet(json)` turns a JWK Set into `JwtKey`s, for keys you fetch or store yourself. It skips keys that can't be used to verify RS256 or ES256 signatures.
+
+## Protect a server
+
+`AuthFilter` is a server filter that requires `Authorization: Bearer <token>` on each request. It verifies the token, maps it to your own identity type, and gives the identity to handlers as a request attribute:
+
+```scala
+import wvlet.uni.auth.{AuthFilter, Oidc}
+import wvlet.uni.http.{Http, Request, RequestAttribute, Response}
+
+case class User(id: String, email: Option[String])
+
+object Auth:
+  val Identity: RequestAttribute[User] = RequestAttribute("identity")
+
+val auth = AuthFilter(
+  Auth.Identity,
+  Oidc.verifier("https://dev-123456.okta.com/oauth2/default").withAudience("api://default")
+) { jwt =>
+  User(jwt.subject.getOrElse(""), jwt.stringClaim("email"))
+}.withPublicPaths("/", "/assets", "/health")
+
+Http
+  .server
+  .withPort(8080)
+  .withFilter(auth)
+  .withHandler { (request: Request) =>
+    val user = request.attribute(Auth.Identity)
+    Response.ok.withTextContent(s"Hello ${user.map(_.id).getOrElse("guest")}")
+  }
+  .start()
+```
+
+A REST controller method can take `RequestAttributes` and read the identity from it.
+
+`AuthFilter` accepts three kinds of verifier:
+
+- A `JwksVerifier` from `Oidc.verifier` or `Jwks.verifier`, as above.
+- A `JwtVerifier` with keys you already have: `AuthFilter(Auth.Identity, Jwt.verifier.withKeys(key)...)(jwt => ...)`.
+- A function `String => Rx[A]`, for tokens that are not JWTs: `AuthFilter(Auth.Identity, token => lookUp(token))`. Fail with `ServiceStatus.UNAUTHENTICATED_U13.newException(...)` to refuse a token.
+
+How the filter answers, following RFC 6750:
+
+| Request | Answer |
+|---|---|
+| No `Authorization` header, or a scheme other than `Bearer` | 401, `WWW-Authenticate: Bearer realm="api"` |
+| A `Bearer` value that is not a token, or several `Authorization` headers | 400, `WWW-Authenticate: Bearer realm="api", error="invalid_request"` |
+| A token that fails verification (expired, wrong audience, bad signature, ...) | 401, `WWW-Authenticate: Bearer realm="api", error="invalid_token"` |
+| The provider's keys can't be fetched (`KeyFetchFailed`) | 503 `Identity provider unavailable` |
+| A valid token | The handler runs with the identity set |
+
+The response body is only the status text. It never contains the token, its claims, or the reason a token was refused; the filter logs the reason at debug level. A provider outage is a 503, not a 401, so clients keep their tokens and retry. An exception that the identity mapping throws, such as a `ServiceException` with `PERMISSION_DENIED_U14` for a user outside an allowed group, passes through and becomes its own response. Change the realm with `withRealm`.
+
+### Public paths
+
+- `withPublicPaths(paths*)` serves these paths without reading `Authorization`, e.g. the UI's assets and a health check.
+- `withOptionalAuthPaths(paths*)` lets requests without an `Authorization` header through, with no identity attribute. A request that sends one is still verified: a bad token, or a scheme other than `Bearer`, gets 401.
+
+Each path matches itself and the paths below it: `/assets` matches `/assets/app.js` but not `/assets2`. `/` matches only the root. A request path containing `%`, `\`, a control character, a `.` or `..` segment, or an empty segment (other than a trailing `/`) never matches, so such a request needs a token.
+
+Add `AuthFilter` after `CorsFilter`, so browsers' CORS preflights, which carry no token, are answered first. Server filters don't run on WebSocket connections, so `AuthFilter` doesn't protect WebSocket routes.
 
 ## Verify a JWT
 

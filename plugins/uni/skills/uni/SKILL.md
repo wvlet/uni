@@ -55,6 +55,7 @@ Maven Central should depend on a Central version and not add that resolver.
 | HTTP client | `wvlet.uni.http.{Http, Request}` | `Http.client.newSyncClient.send(Request.get(url))` |
 | HTTP server (all platforms) | `wvlet.uni.http.Http` | `Http.server.withPort(8080).withRxHandler(handler).start()` with `uni` alone; on the JVM a built-in server (JDK 24+), or Netty when `uni-netty` is on the classpath; JVM-only projects can use `Netty.server` (`wvlet.uni.http.netty.Netty`); see [references/http-server.md](references/http-server.md) |
 | REST router (all platforms) | `wvlet.uni.http.router.{Router, RouterHandler}` | [references/http-server.md](references/http-server.md) |
+| Bearer-token authentication (all platforms) | `wvlet.uni.auth.{Oidc, Jwt, JwtKey, AuthFilter}` | `Oidc.verifier(issuer).withAudience(aud).verify(token): Rx[Jwt]`; server: `Http.server.withFilter(AuthFilter(Auth.Identity, verifier)(jwt => User(...)))`; see [references/http-server.md](references/http-server.md#authentication-all-platforms) |
 | Tracing and metrics (all platforms) | `wvlet.uni.telemetry.Telemetry`, `wvlet.uni.telemetry.otlp.OtlpConfig`, `wvlet.uni.http.TelemetryFilter` | `Telemetry().withServiceName(n).withOtlp(OtlpConfig())`, `Http.server.withFilter(TelemetryFilter(t))`, `Http.client.withTelemetry(t)`; W3C `traceparent`; `MCP.server.withTelemetry(t)`, `MCP.client.withTelemetry(t)`, and LLM clients given `Http.client.noRetry.withTelemetry(t).newAsyncClient` add MCP and GenAI spans; see [references/http-server.md](references/http-server.md#tracing-all-platforms) |
 | Typed RPC | `Http.server.withRPCHandler(RPCRouter.of[Api](impl))`; `wvlet.uni.http.rpc.RPCRouter`, `wvlet.uni.http.rpc.RPCHandler` | [references/rpc.md](references/rpc.md) |
 | MCP server (stdio) | `wvlet.uni.ai.mcp.MCP`, `wvlet.uni.surface.description` | `MCP.server.withName(n).withTools[T](impl).serveStdio()` |
@@ -129,7 +130,7 @@ Read the reference for the task before writing code:
 | Reading Parquet files, partitioned datasets, Delta Lake tables, or Apache Iceberg tables (local, bytes, HTTP, S3, GCS, Azure Blob) into case classes, `Map[String, Any]` rows, JSON, or column vectors, and writing files or partitioned datasets from case classes, maps, JSON, or column batches | [references/parquet.md](references/parquet.md) |
 | Calling Anthropic, OpenAI, or Gemini LLM APIs (also Claude and OpenAI models on Bedrock) (streaming and not), and converting requests and streams between vendors | [references/llm.md](references/llm.md) |
 | Reading and writing objects in S3, Cloudflare R2, MinIO, Google Cloud Storage, or Azure Blob Storage; AWS, Google, and Azure credentials; presigned, signed, and SAS URLs | [references/storage.md](references/storage.md) |
-| HTTP server, REST controllers, filters, CORS | [references/http-server.md](references/http-server.md) |
+| HTTP server, REST controllers, filters, CORS, bearer-token authentication | [references/http-server.md](references/http-server.md) |
 | Unit, HTTP, RPC, property, and uni-dom UI tests; test tags | [references/testing.md](references/testing.md) |
 | Rx operators, RxRef/RxDeferred/RxSemaphore, fibers (`RxFiber` and direct-style `Fiber`), parallelism | [references/rx.md](references/rx.md) |
 | Server-sent events and WebSocket (server and client) | [references/streaming.md](references/streaming.md) |

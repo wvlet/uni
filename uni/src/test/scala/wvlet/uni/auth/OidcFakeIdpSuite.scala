@@ -14,8 +14,13 @@
 package wvlet.uni.auth
 
 import wvlet.uni.http.Http
+import wvlet.uni.http.HttpException
 import wvlet.uni.http.HttpHeader
+import wvlet.uni.http.HttpMaxRetryException
+import wvlet.uni.http.HttpResponse
+import wvlet.uni.http.HttpStatus
 import wvlet.uni.http.Request
+import wvlet.uni.http.RequestAttribute
 import wvlet.uni.http.Response
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
@@ -195,6 +200,69 @@ abstract class OidcFakeIdpSuite extends UniTest:
           jwt.subject shouldBe Some("alice")
           idp.discoveryRequests shouldBe 0
         }
+    }
+  }
+
+  /** A server whose handler answers with the caller's subject, behind an AuthFilter for `idp` */
+  private def withProtectedServer[A](idp: FakeIdp)(body: String => Rx[A]): Rx[A] =
+    val subject = RequestAttribute[String]("subject")
+    val auth    = AuthFilter(subject, verifier(idp))(_.subject.getOrElse("")).withPublicPaths(
+      "/assets"
+    )
+    Http
+      .server
+      .withPort(0)
+      .withFilter(auth)
+      .withHandler(req => Response.ok.withTextContent(req.attribute(subject).getOrElse("-")))
+      .startAndAwait(server => body(s"http://localhost:${server.localPort}"))
+
+  // Error statuses come back as exceptions that carry the response
+  private def get(url: String, token: Option[String] = None): Rx[HttpResponse] =
+    val req = token.foldLeft(Request.get(url))((r, t) => r.withBearerToken(t))
+    AuthHttp
+      .client
+      .newAsyncClient
+      .send(req)
+      .recover {
+        case e: HttpMaxRetryException =>
+          e.response
+        case e: HttpException if e.response.isDefined =>
+          e.response.get
+      }
+
+  test("AuthFilter: authenticate requests with the provider's keys") {
+    withIdp { idp =>
+      withProtectedServer(idp) { base =>
+        get(s"${base}/api", Some(AuthTestKeys.token(idp.issuer, "k1", now = now)))
+          .flatMap { r =>
+            r.status shouldBe HttpStatus.Ok_200
+            r.contentAsString shouldBe Some("alice")
+            get(s"${base}/api")
+          }
+          .flatMap { r =>
+            r.status shouldBe HttpStatus.Unauthorized_401
+            r.header(HttpHeader.WWWAuthenticate) shouldBe Some("""Bearer realm="api"""")
+            get(s"${base}/assets/app.js")
+          }
+          .map { r =>
+            r.status shouldBe HttpStatus.Ok_200
+            r.contentAsString shouldBe Some("-")
+          }
+      }
+    }
+  }
+
+  test("AuthFilter: answer 503 when the provider's keys can't be fetched") {
+    withIdp { idp =>
+      idp.jwksPath = "/gone"
+      withProtectedServer(idp) { base =>
+        get(s"${base}/api", Some(AuthTestKeys.token(idp.issuer, "k1", now = now))).map { r =>
+          r.status shouldBe HttpStatus.ServiceUnavailable_503
+          val body = r.contentAsString.getOrElse("")
+          body shouldContain AuthFilter.IdentityProviderUnavailable
+          body shouldNotContain "jwks"
+        }
+      }
     }
   }
 
