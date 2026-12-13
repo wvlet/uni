@@ -969,13 +969,29 @@ class CodeEditorTest extends DomTestSupport:
       }
       .flatMap { _ =>
         listOpen shouldBe false
+        // A new word at the same place opens it again
+        (0 until 3).foreach(_ => dom.document.execCommand("delete"))
+        typeText("na")
+        pause()
+      }
+      .flatMap { _ =>
+        listOpen shouldBe true
+        shownLabels shouldBe Seq("name")
+        typeKey(ta, "Escape")
+        // Esc during the pause drops the pending open
+        typeText(" na")
+        typeKey(ta, "Escape")
+        pause()
+      }
+      .flatMap { _ =>
+        listOpen shouldBe false
         // Numbers and strings don't open it
         typeText(" 12 'ab")
         pause()
       }
       .map { _ =>
         listOpen shouldBe false
-        support.requests shouldBe 1
+        support.requests shouldBe 2
       }
   }
 
