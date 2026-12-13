@@ -211,6 +211,45 @@ Http
   keeps its status). Add error filters
   that map exceptions to statuses after `CorsFilter`, so they run inside it.
 
+## Authentication (all platforms)
+
+`AuthFilter` requires `Authorization: Bearer <token>`, verifies the token, and
+stores your identity type as a request attribute:
+
+```scala
+import wvlet.uni.auth.{AuthFilter, Oidc}
+import wvlet.uni.http.RequestAttribute
+
+case class User(id: String, email: Option[String])
+
+object Auth:
+  val Identity: RequestAttribute[User] = RequestAttribute("identity")
+
+val idp = Oidc.verifier("https://dev-123456.okta.com/oauth2/default").withAudience("api://default")
+
+val authFilter = AuthFilter(Auth.Identity, idp) { jwt =>
+  User(jwt.subject.getOrElse(""), jwt.stringClaim("email"))
+}.withPublicPaths("/", "/assets")
+
+Http
+  .server
+  .withPort(8080)
+  .withFilter(authFilter)
+  .withRxHandler(handler)
+  .start()
+```
+
+- Handlers read `request.attribute(Auth.Identity)`; router methods can take `RequestAttributes`.
+- `AuthFilter` also takes a `JwtVerifier` (keys in hand) or a custom
+  `String => Rx[A]`; a `ServiceException` with `UNAUTHENTICATED_U13` from it is a 401.
+- No token: 401 `WWW-Authenticate: Bearer realm="api"`. A bad token: 401 with
+  `error="invalid_token"`. The response never says why; the reason is logged at debug.
+- When the provider's keys can't be fetched, the request fails with 503, not 401.
+- `withPublicPaths` skips authentication; `withOptionalAuthPaths` lets requests
+  without a token through (a bad token is still 401). Both match whole raw path
+  segments, and `/` matches only the root.
+- Add it after `CorsFilter`. It does not cover WebSocket routes.
+
 ## Tracing (all platforms)
 
 `TelemetryFilter` traces each request as a server span: an RPC call is named

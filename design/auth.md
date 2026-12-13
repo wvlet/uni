@@ -18,6 +18,15 @@ Rules for `wvlet.uni.auth` that every change must keep. The user-facing page is 
 - Only a failed fetch delays the next one (`minRefreshSeconds`, or 10 s on a cold start). Cache expiry and an unknown `kid` fetch at once, but an unknown `kid` within `minRefreshSeconds` of the last fetch doesn't, so random `kid`s can't amplify requests to the provider.
 - One fetch at a time: the in-flight fetch is a `Future` shared under the lock (`Rx` is cold, so a shared `Rx` would fetch once per subscriber). Stale keys are used after a failed refresh for at most `maxStaleSeconds` past expiry; never extend that silently.
 
+## Server filter
+
+- `AuthFilter` answers per RFC 6750: no token (or another scheme) is a 401 with a bare `Bearer realm` challenge; a malformed header or several `Authorization` headers is a 400 `invalid_request`; a refused token is a 401 `invalid_token`. The body is the status text only: never the token, claims, `JwtException` message, or an `error_description`, which would tell a caller which check failed. Log the reason at debug level.
+- `KeyFetchFailed` is a 503 `ServiceException` with a fixed message and the `JwtException` as its cause, never a 401: clients drop tokens on a 401, so a provider outage must not look like a bad token.
+- Only failures of `authenticate` are mapped. A failure from the handler behind the filter passes through unchanged, even a `JwtException`.
+- Public and optional-auth paths match whole segments of the raw path, because the router matches raw paths: decoding could let `/%61ssets/data` skip authentication and reach `/:tenant/data`. A path with `%`, `\`, a control character, an empty segment (except a trailing `/`), or a `.` or `..` segment never matches.
+- On an optional-auth path a request without `Authorization` passes with no identity, but a request that sends a token is authenticated, so a broken client is never silently anonymous.
+- `JwtVerifier` and `JwksVerifier` stay separate types; `AuthFilter` takes each through its own overload.
+
 ## No secrets in output
 
 - `toString` of keys, verifiers, and verified tokens never shows a secret, the raw token, or a signature. `JwtException` messages never include the token, and header values they echo (`alg`, `kid`) are cut and JSON-quoted, so servers may log them or return them to clients.
@@ -31,3 +40,4 @@ Rules for `wvlet.uni.auth` that every change must keep. The user-facing page is 
 ## Tests
 
 - RFC 7515 Appendix A vectors cover HS256, RS256, and ES256. Each `JwtErrorCode` has a negative test, including the RSA-key-as-HMAC-secret confusion.
+- `AuthFilterTest` covers each `AuthFilter` answer and the path rules, including encoded and dot-segment paths; the fake-IdP suite runs the filter in a real server on the JVM and Node.js.
