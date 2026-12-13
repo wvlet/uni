@@ -86,6 +86,7 @@ available unless a row says otherwise.
 | [RPC](./http/rpc) | Scala traits as remote services, with generated clients |
 | [OpenAPI](./http/openapi) | OpenAPI 3.0 documents from `@Endpoint` routes |
 | [Server-Sent Events](./http/sse) | One-way server-to-client streaming |
+| [Authentication](./http/auth) | Verify JWTs from identity providers (RS256, ES256, HS256) |
 | [WebSocket Client](./http/websocket) | Cross-platform bidirectional WebSocket client |
 | [HTTP Retry Strategies](./http/retry) | Automatic retry for transient HTTP failures |
 | [Telemetry](./http/telemetry) | Traces and metrics for Datadog or any OpenTelemetry backend |

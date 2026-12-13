@@ -117,4 +117,69 @@ object Base64:
 
   def decodeToString(encoded: String): String = String(decode(encoded), "UTF-8")
 
+  /** Base64url without padding (RFC 4648 section 5), as used by JWT and JWK */
+  def encodeUrl(data: Array[Byte]): String =
+    val s   = encode(data)
+    val end =
+      if s.endsWith("==") then
+        s.length - 2
+      else if s.endsWith("=") then
+        s.length - 1
+      else
+        s.length
+    val sb = StringBuilder(end)
+    var i  = 0
+    while i < end do
+      sb.append(
+        s.charAt(i) match
+          case '+' =>
+            '-'
+          case '/' =>
+            '_'
+          case c =>
+            c
+      )
+      i += 1
+    sb.toString
+
+  end encodeUrl
+
+  /**
+    * Decodes unpadded Base64url strictly: padding, whitespace, `+`, `/`, and non-zero trailing bits
+    * are rejected, so each byte string has exactly one encoding.
+    *
+    * @throws IllegalArgumentException
+    *   when the input is not canonical unpadded Base64url
+    */
+  def decodeUrl(encoded: String): Array[Byte] =
+    if encoded.length % 4 == 1 then
+      throw IllegalArgumentException("Invalid Base64url length")
+    val sb = StringBuilder(encoded.length + 2)
+    var i  = 0
+    while i < encoded.length do
+      val c      = encoded.charAt(i)
+      val mapped =
+        if (c >= 'A' && c <= 'Z') ||
+          (c >= 'a' && c <= 'z') ||
+          (c >= '0' && c <= '9')
+        then
+          c
+        else if c == '-' then
+          '+'
+        else if c == '_' then
+          '/'
+        else
+          throw IllegalArgumentException("Invalid Base64url character")
+      sb.append(mapped)
+      i += 1
+    while sb.length % 4 != 0 do
+      sb.append('=')
+    val bytes = decode(sb.toString)
+    // Non-zero bits after the last byte would give a second encoding of the same bytes
+    if encodeUrl(bytes) != encoded then
+      throw IllegalArgumentException("Non-canonical Base64url")
+    bytes
+
+  end decodeUrl
+
 end Base64

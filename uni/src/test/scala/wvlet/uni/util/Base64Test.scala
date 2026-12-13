@@ -64,4 +64,26 @@ class Base64Test extends UniTest:
     }
   }
 
+  test("Base64url round trip") {
+    forAll { (bytes: Array[Byte]) =>
+      val encoded = Base64.encodeUrl(bytes)
+      encoded.exists(c => c == '=' || c == '+' || c == '/') shouldBe false
+      Base64.decodeUrl(encoded).toSeq shouldBe bytes.toSeq
+    }
+  }
+
+  test("Base64url uses - and _") {
+    Base64.encodeUrl(Array(0xfb.toByte, 0xff.toByte)) shouldBe "-_8"
+    Base64.decodeUrl("-_8").toSeq shouldBe Seq(0xfb.toByte, 0xff.toByte)
+  }
+
+  test("Base64url decoding is strict") {
+    // padding, the standard alphabet, whitespace, an impossible length, and non-zero trailing bits
+    Seq("-_8=", "+/8", "-_ 8", "A", "-_9").foreach { s =>
+      intercept[IllegalArgumentException] {
+        Base64.decodeUrl(s)
+      }
+    }
+  }
+
 end Base64Test

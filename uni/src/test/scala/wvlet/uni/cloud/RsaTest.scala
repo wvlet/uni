@@ -59,7 +59,7 @@ class RsaTest extends UniTest:
 
   test("RFC 7515 A.2 RS256 signature") {
     val sig = Rsa.signSha256(rfcKey, signingInput.getBytes("UTF-8"))
-    GoogleOAuth.base64Url(sig) shouldBe expectedSignature
+    wvlet.uni.util.Base64.encodeUrl(sig) shouldBe expectedSignature
   }
 
   test("signing twice gives the same signature despite blinding") {
@@ -70,6 +70,18 @@ class RsaTest extends UniTest:
       true
     Rsa.verifySha256(rfcKey.modulus, rfcKey.publicExponent, "hellO".getBytes("UTF-8"), a) shouldBe
       false
+  }
+
+  test("verify rejects signatures of the wrong length or not below the modulus") {
+    val msg = "hello".getBytes("UTF-8")
+    val sig = Rsa.signSha256(rfcKey, msg)
+    Rsa.verifySha256(rfcKey.modulus, rfcKey.publicExponent, msg, sig.drop(1)) shouldBe false
+    Rsa.verifySha256(rfcKey.modulus, rfcKey.publicExponent, msg, Array(0.toByte) ++ sig) shouldBe
+      false
+    // s + n has the same value mod n, so it must be refused rather than reduced
+    val tooLarge = sig.clone()
+    java.util.Arrays.fill(tooLarge, 0xff.toByte)
+    Rsa.verifySha256(rfcKey.modulus, rfcKey.publicExponent, msg, tooLarge) shouldBe false
   }
 
   test("toString hides the key") {

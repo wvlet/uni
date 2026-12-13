@@ -14,4 +14,5 @@ Add a page when an area first needs one, and give it a row here.
 | [Rx](rx.md) | Rx API shape, delivery model, and concurrency tests |
 | [uni-ui](ui.md) | CSS classes, tokens, and attributes as public API; combining Rx inputs |
 | [Data formats](data-formats.md) | Rules shared by readers and writers, and how fixtures are made |
+| [Authentication](auth.md) | Safe defaults of JWT verification, and keeping secrets out of output |
 | [Agent docs](agent-docs.md) | `for-ai-agents.md`, the `uni` skill, and their snippet checks |

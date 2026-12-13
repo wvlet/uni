@@ -13,6 +13,7 @@
  */
 package wvlet.uni.cloud
 
+import wvlet.uni.auth.JwtSigner
 import wvlet.uni.util.Sha256
 
 import wvlet.uni.http.Http
@@ -513,28 +514,21 @@ private[uni] object GoogleOAuth:
   lazy val metadataHttp: HttpClientConfig =
     Http.client.withConnectTimeoutMillis(1000).withReadTimeoutMillis(2000).noRetry.noFollowRedirects
 
-  def base64Url(b: Array[Byte]): String = Base64.getUrlEncoder.withoutPadding.encodeToString(b)
-
   private def jsonString(s: String): String = JSON.JSONString(s).toJSON
 
   /** A signed RS256 JWT asking `key.tokenUri` for a token with `scopes` */
   def jwtAssertion(key: GoogleServiceAccountKey, scopes: Seq[String], nowMillis: Long): String =
     val iat    = nowMillis / 1000
-    val header = (
-      Seq(""""alg":"RS256"""", """"typ":"JWT"""") ++
-        key.privateKeyId.map(id => s""""kid":${jsonString(id)}""")
-    ).mkString("{", ",", "}")
-    val claims = Seq(
-      s""""iss":${jsonString(key.clientEmail)}""",
-      s""""scope":${jsonString(scopes.mkString(" "))}""",
-      s""""aud":${jsonString(key.tokenUri)}""",
-      s""""iat":${iat}""",
-      s""""exp":${iat + JwtLifetimeSeconds}"""
-    ).mkString("{", ",", "}")
-    val signingInput =
-      s"${base64Url(header.getBytes("UTF-8"))}.${base64Url(claims.getBytes("UTF-8"))}"
-    val signature = Rsa.signSha256(key.privateKey, signingInput.getBytes("UTF-8"))
-    s"${signingInput}.${base64Url(signature)}"
+    val claims = JSON.JSONObject(
+      Seq(
+        "iss"   -> JSON.JSONString(key.clientEmail),
+        "scope" -> JSON.JSONString(scopes.mkString(" ")),
+        "aud"   -> JSON.JSONString(key.tokenUri),
+        "iat"   -> JSON.JSONLong(iat),
+        "exp"   -> JSON.JSONLong(iat + JwtLifetimeSeconds)
+      )
+    )
+    JwtSigner.rs256(key.privateKey, claims, key.privateKeyId)
 
   /**
     * Token endpoints get secrets, so they must use HTTPS (plain HTTP only to loopback, for tests)
