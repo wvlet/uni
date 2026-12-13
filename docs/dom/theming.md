@@ -109,13 +109,21 @@ editors:
 
 Each preset has light and dark values and follows `data-theme` like the rest of uni-ui. Presets set
 only code colors, so editors keep your app's surface and border. To change one color of a preset,
-set its variable in your own CSS. A rule on the preset alone applies in both schemes, so give the
-dark value its own rule, as in [Dark values](#dark-values):
+set its variable in your own CSS. A rule on the preset alone applies in both schemes, so repeat
+the dark value for the OS setting and for `data-theme="dark"`, as in [Dark values](#dark-values).
+Each selector lists both forms, for the attribute on `<html>` and on an element inside it:
 
 ```css
 [data-code-theme='solarized'] {
   --uni-code-comment: #4f6066;
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-code-theme='solarized'],
+  :root:not([data-theme='light']) [data-code-theme='solarized'] {
+    --uni-code-comment: #93a1a1;
+  }
+}
+:root[data-theme='dark'][data-code-theme='solarized'],
 :root[data-theme='dark'] [data-code-theme='solarized'] {
   --uni-code-comment: #93a1a1;
 }

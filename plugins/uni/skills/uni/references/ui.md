@@ -337,6 +337,8 @@ Announce.polite("Response complete")  // screen readers only
   - radii: `--uni-radius-sm`, `--uni-radius`, `--uni-radius-lg`;
   - fonts: `--uni-font-sans`, `--uni-font-mono`, `--uni-font-size`;
   - stacking: `--uni-z-popover`, `--uni-z-dialog`, `--uni-z-toast`.
+- `data-code-theme="vivid"`, `"solarized"`, or `"quiet"` on `<html>` (or around the editors) sets
+  every `--uni-code-*` color of CodeEditor and SyntaxHighlighter, in light and dark.
 - `data-theme="light"` or `"dark"` on `<html>` forces a scheme. With no attribute, the OS setting
   decides.
 - Every part has `data-slot`: the component name for its root (`button`, `menu`, `data-table`)

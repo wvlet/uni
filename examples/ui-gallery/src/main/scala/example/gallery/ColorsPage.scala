@@ -413,10 +413,10 @@ class ColorsView(scheme: RxVar[ColorScheme]) extends RxElement:
       .codeThemes
       .map { (label, t) =>
         button(
-          cls                -> "colors-scheme",
-          data("code-theme") -> t.getOrElse("default"),
-          ariaPressed        -> codeTheme.map(c => (c == t).toString),
-          titleAttr          ->
+          cls            -> "colors-scheme",
+          data("preset") -> t.getOrElse("default"),
+          ariaPressed    -> codeTheme.map(c => (c == t).toString),
+          titleAttr      ->
             t.map(v => s"Set data-code-theme=\"${v}\"").getOrElse("Use the default code colors"),
           onclick -> { () =>
             chooseCodeTheme(t)

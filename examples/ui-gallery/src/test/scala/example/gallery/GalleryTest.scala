@@ -550,15 +550,15 @@ class GalleryTest extends DomTestSupport:
           .getPropertyValue("--uni-code-keyword")
           .trim
       def pressed: Seq[String] = m
-        .queryAll("[data-code-theme][aria-pressed='true']")
-        .map(_.getAttribute("data-code-theme"))
+        .queryAll("[data-preset][aria-pressed='true']")
+        .map(_.getAttribute("data-preset"))
       pressed shouldBe Seq("default")
       val default = keyword
-      fireEvent.click(m.get("button[data-code-theme='solarized']"))
+      fireEvent.click(m.get("button[data-preset='solarized']"))
       root.getAttribute("data-code-theme") shouldBe "solarized"
       pressed shouldBe Seq("solarized")
       keyword shouldNotBe default
-      fireEvent.click(m.get("button[data-code-theme='default']"))
+      fireEvent.click(m.get("button[data-preset='default']"))
       root.hasAttribute("data-code-theme") shouldBe false
       keyword shouldBe default
       Rx.const(())
