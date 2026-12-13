@@ -20,6 +20,26 @@ any method, Builder option, factory, or behavior:
 
 If any of the above is unverified, drop the claim.
 
+## Rule #1 — Usage and pointers, nothing else
+
+A reference page tells a user how to use a module and where to look next.
+It is not a changelog, a design note, or a benchmark report.
+
+- **Keep:** what the module is for, how to add it, the common tasks with
+  short runnable snippets, options a user sets, platform scope, and links to
+  the Scaladoc, related pages, and other libraries that fit better.
+- **Leave out:** history ("previously", "now", "no longer", "renamed from",
+  PR or version numbers), internals the user can't act on (buffer layouts,
+  decoder loops, lock and thread mechanics, allocation and JIT notes),
+  benchmark numbers, and design rationale. Rationale and measurements go in
+  the PR description; contracts and traps go in [`design/`](../design/README.md);
+  release notes go in a blog post.
+- **One way per task.** Show the recommended call; skip the equivalent
+  variants a user can find in the Scaladoc.
+- **Short.** Aim for under ~300 lines. A page that grows past that usually
+  lists every option or edge case; link to the Scaladoc instead, or split it
+  by task.
+
 ## Non-obvious VitePress bits
 
 - **`__UNI_VERSION__`** inside code fences and inline code is replaced
