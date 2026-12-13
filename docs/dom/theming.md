@@ -90,6 +90,36 @@ A variable defined with `var()`, such as the `color-mix` halo above, is resolved
 declared. When a region changes `--uni-accent`, declare `--uni-accent-soft` and `--uni-focus` on
 the region too.
 
+## Code colors
+
+`CodeEditor` and `SyntaxHighlighter` output color each token with a `--uni-code-*` variable. To
+switch all of them at once, set `data-code-theme` on `<html>`, or on any element around your
+editors:
+
+```html
+<html data-code-theme="solarized">
+```
+
+| Value | Palette |
+|-------|---------|
+| (none) | Uni's default colors |
+| `vivid` | Saturated colors, close to common desktop-editor defaults |
+| `solarized` | Ethan Schoonover's Solarized accents |
+| `quiet` | Low-chroma colors that keep comments, strings, and keywords apart |
+
+Each preset has light and dark values and follows `data-theme` like the rest of uni-ui. Presets set
+only code colors, so editors keep your app's surface and border. To change one color of a preset,
+set its variable in your own CSS:
+
+```css
+[data-code-theme='solarized'] {
+  --uni-code-comment: #7a8a8c;
+}
+```
+
+The gallery's [Colors](/gallery/index.html#/colors){target="_self"} page has a picker that shows
+each preset on its swatches and on a sample editor.
+
 ## Corners and text size
 
 Radii and font sizes are variables too:
@@ -121,6 +151,7 @@ below as a swatch, in light and dark side by side, with its value; click one to 
 | `--uni-success`, `--uni-success-soft` | Success toasts |
 | `--uni-overlay-shadow`, `--uni-backdrop` | Overlay shadows and the dialog backdrop |
 | `--uni-tooltip-bg`, `--uni-tooltip-fg` | Tooltip colors |
+| `--uni-code-keyword`, `--uni-code-string`, and the other `--uni-code-*` colors | Code token colors, the cursor line, and matching brackets; see [Code colors](#code-colors) |
 | `--uni-z-popover`, `--uni-z-dialog`, `--uni-z-toast` | Stacking order of popovers and menus, dialogs, and toasts and tooltips |
 | `--uni-radius-sm`, `--uni-radius`, `--uni-radius-lg` | Corner radii |
 | `--uni-font-sans`, `--uni-font-mono`, `--uni-font-size`, `--uni-font-size-sm` | Fonts |

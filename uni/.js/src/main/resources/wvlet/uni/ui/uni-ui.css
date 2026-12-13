@@ -159,6 +159,185 @@
     --uni-code-bracket-match: rgb(255 255 255 / 0.45);
   }
 
+  /* Code color presets: data-code-theme on <html>, or on any element around the editors, sets
+     every --uni-code-* color in both schemes. App CSS still overrides single tokens. */
+  /* vivid: saturated colors, close to the common desktop-editor defaults */
+  [data-code-theme='vivid'] {
+    --uni-code-keyword: #0000ff;
+    --uni-code-type: #267f99;
+    --uni-code-function: #795e26;
+    --uni-code-variable: #001080;
+    --uni-code-property: #0451a5;
+    --uni-code-constant: #0070c1;
+    --uni-code-string: #a31515;
+    --uni-code-number: #098658;
+    --uni-code-comment: #008000;
+    --uni-code-operator: #3b3b3b;
+    --uni-code-punctuation: #616161;
+    --uni-code-tag: #800000;
+    --uni-code-invalid: #cd3131;
+    --uni-code-line-highlight: rgb(0 0 0 / 0.04);
+    --uni-code-bracket-match: rgb(0 0 0 / 0.35);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light'])[data-code-theme='vivid'],
+    :root:not([data-theme='light']) [data-code-theme='vivid'] {
+      --uni-code-keyword: #569cd6;
+      --uni-code-type: #4ec9b0;
+      --uni-code-function: #dcdcaa;
+      --uni-code-variable: #9cdcfe;
+      --uni-code-property: #9cdcfe;
+      --uni-code-constant: #4fc1ff;
+      --uni-code-string: #ce9178;
+      --uni-code-number: #b5cea8;
+      --uni-code-comment: #6a9955;
+      --uni-code-operator: #d4d4d4;
+      --uni-code-punctuation: #808080;
+      --uni-code-tag: #569cd6;
+      --uni-code-invalid: #f44747;
+      --uni-code-line-highlight: rgb(255 255 255 / 0.04);
+      --uni-code-bracket-match: rgb(255 255 255 / 0.4);
+    }
+  }
+
+  :root[data-theme='dark'][data-code-theme='vivid'],
+  :root[data-theme='dark'] [data-code-theme='vivid'] {
+    --uni-code-keyword: #569cd6;
+    --uni-code-type: #4ec9b0;
+    --uni-code-function: #dcdcaa;
+    --uni-code-variable: #9cdcfe;
+    --uni-code-property: #9cdcfe;
+    --uni-code-constant: #4fc1ff;
+    --uni-code-string: #ce9178;
+    --uni-code-number: #b5cea8;
+    --uni-code-comment: #6a9955;
+    --uni-code-operator: #d4d4d4;
+    --uni-code-punctuation: #808080;
+    --uni-code-tag: #569cd6;
+    --uni-code-invalid: #f44747;
+    --uni-code-line-highlight: rgb(255 255 255 / 0.04);
+    --uni-code-bracket-match: rgb(255 255 255 / 0.4);
+  }
+
+  /* solarized: Ethan Schoonover's Solarized accents, the same in both schemes */
+  [data-code-theme='solarized'] {
+    --uni-code-keyword: #859900;
+    --uni-code-type: #b58900;
+    --uni-code-function: #268bd2;
+    --uni-code-variable: #6c71c4;
+    --uni-code-property: #cb4b16;
+    --uni-code-constant: #d33682;
+    --uni-code-string: #2aa198;
+    --uni-code-number: #d33682;
+    --uni-code-comment: #93a1a1;
+    --uni-code-operator: #859900;
+    --uni-code-punctuation: #657b83;
+    --uni-code-tag: #268bd2;
+    --uni-code-invalid: #dc322f;
+    --uni-code-line-highlight: rgb(7 54 66 / 0.06);
+    --uni-code-bracket-match: rgb(88 110 117 / 0.5);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light'])[data-code-theme='solarized'],
+    :root:not([data-theme='light']) [data-code-theme='solarized'] {
+      --uni-code-keyword: #859900;
+      --uni-code-type: #b58900;
+      --uni-code-function: #268bd2;
+      --uni-code-variable: #6c71c4;
+      --uni-code-property: #cb4b16;
+      --uni-code-constant: #d33682;
+      --uni-code-string: #2aa198;
+      --uni-code-number: #d33682;
+      --uni-code-comment: #586e75;
+      --uni-code-operator: #859900;
+      --uni-code-punctuation: #839496;
+      --uni-code-tag: #268bd2;
+      --uni-code-invalid: #dc322f;
+      --uni-code-line-highlight: rgb(147 161 161 / 0.07);
+      --uni-code-bracket-match: rgb(147 161 161 / 0.5);
+    }
+  }
+
+  :root[data-theme='dark'][data-code-theme='solarized'],
+  :root[data-theme='dark'] [data-code-theme='solarized'] {
+    --uni-code-keyword: #859900;
+    --uni-code-type: #b58900;
+    --uni-code-function: #268bd2;
+    --uni-code-variable: #6c71c4;
+    --uni-code-property: #cb4b16;
+    --uni-code-constant: #d33682;
+    --uni-code-string: #2aa198;
+    --uni-code-number: #d33682;
+    --uni-code-comment: #586e75;
+    --uni-code-operator: #859900;
+    --uni-code-punctuation: #839496;
+    --uni-code-tag: #268bd2;
+    --uni-code-invalid: #dc322f;
+    --uni-code-line-highlight: rgb(147 161 161 / 0.07);
+    --uni-code-bracket-match: rgb(147 161 161 / 0.5);
+  }
+
+  /* quiet: low-chroma colors that keep comments, strings, and keywords apart */
+  [data-code-theme='quiet'] {
+    --uni-code-keyword: #3b4a8f;
+    --uni-code-type: #3d5a6b;
+    --uni-code-function: #2f4858;
+    --uni-code-variable: #3a3f44;
+    --uni-code-property: #3a4f5c;
+    --uni-code-constant: #6b4f8a;
+    --uni-code-string: #4d7a3a;
+    --uni-code-number: #7a5c2e;
+    --uni-code-comment: #8a8f98;
+    --uni-code-operator: #5a6066;
+    --uni-code-punctuation: #8a9099;
+    --uni-code-tag: #3b4a8f;
+    --uni-code-invalid: #b42318;
+    --uni-code-line-highlight: rgb(0 0 0 / 0.035);
+    --uni-code-bracket-match: rgb(0 0 0 / 0.3);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light'])[data-code-theme='quiet'],
+    :root:not([data-theme='light']) [data-code-theme='quiet'] {
+      --uni-code-keyword: #9fb0d9;
+      --uni-code-type: #a8c0cc;
+      --uni-code-function: #c9d4da;
+      --uni-code-variable: #d3d7db;
+      --uni-code-property: #b8c7cf;
+      --uni-code-constant: #c3aedb;
+      --uni-code-string: #a9c79b;
+      --uni-code-number: #d6bf94;
+      --uni-code-comment: #6b7680;
+      --uni-code-operator: #a0a8b0;
+      --uni-code-punctuation: #78828c;
+      --uni-code-tag: #9fb0d9;
+      --uni-code-invalid: #f97066;
+      --uni-code-line-highlight: rgb(255 255 255 / 0.04);
+      --uni-code-bracket-match: rgb(255 255 255 / 0.35);
+    }
+  }
+
+  :root[data-theme='dark'][data-code-theme='quiet'],
+  :root[data-theme='dark'] [data-code-theme='quiet'] {
+    --uni-code-keyword: #9fb0d9;
+    --uni-code-type: #a8c0cc;
+    --uni-code-function: #c9d4da;
+    --uni-code-variable: #d3d7db;
+    --uni-code-property: #b8c7cf;
+    --uni-code-constant: #c3aedb;
+    --uni-code-string: #a9c79b;
+    --uni-code-number: #d6bf94;
+    --uni-code-comment: #6b7680;
+    --uni-code-operator: #a0a8b0;
+    --uni-code-punctuation: #78828c;
+    --uni-code-tag: #9fb0d9;
+    --uni-code-invalid: #f97066;
+    --uni-code-line-highlight: rgb(255 255 255 / 0.04);
+    --uni-code-bracket-match: rgb(255 255 255 / 0.35);
+  }
+
   /* Button and IconButton */
   .uni-button {
     display: inline-flex;

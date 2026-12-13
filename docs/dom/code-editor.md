@@ -150,7 +150,8 @@ The editor re-tokenizes only the lines an edit changes, and the lines after them
 settles.
 
 `TokenKind` values map to the `--uni-code-*` color variables, so one theme fits every language;
-see [Theming](./theming). The same rules render static HTML, for docs pages or chat messages:
+`data-code-theme` picks a preset palette (see [Code colors](./theming#code-colors)). The same
+rules render static HTML, for docs pages or chat messages:
 
 ```scala
 SyntaxHighlighter.toHtml("select 1", Language.sql)
