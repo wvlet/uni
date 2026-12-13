@@ -625,6 +625,36 @@ trait FileSystemBase:
   /** String-path overload of [[syncDirectory]]. */
   def syncDirectory(path: String): Unit = syncDirectory(IOPath.parse(path))
 
+  /**
+    * Opens a file for positional reads and writes that stays open across calls, for logs and other
+    * files written incrementally and forced to disk often. Close the handle when done.
+    *
+    * {{{
+    * val log = FileSystem.openFile(dir / "segment.log")
+    * try
+    *   log.append(record)
+    *   log.datasync()
+    * finally log.close()
+    * }}}
+    *
+    * @throws NoSuchFileException
+    *   if the file is missing and [[OpenMode.Read]] is used
+    * @throws FileAlreadyExistsException
+    *   if the file exists and [[OpenMode.CreateNew]] is used
+    * @throws UnsupportedOperationException
+    *   in browser environments
+    */
+  def openFile(path: IOPath, options: OpenOptions = OpenOptions.default): FileHandle
+
+  /** String-path overload of [[openFile]]. */
+  def openFile(path: String, options: OpenOptions): FileHandle = openFile(
+    IOPath.parse(path),
+    options
+  )
+
+  /** String-path overload of [[openFile]]. */
+  def openFile(path: String): FileHandle = openFile(IOPath.parse(path))
+
   // ============================================================
   // Temporary file operations
   // ============================================================
@@ -926,6 +956,9 @@ object FileSystem extends FileSystemBase:
   )
 
   override def syncDirectory(path: IOPath): Unit = impl.syncDirectory(path)
+
+  override def openFile(path: IOPath, options: OpenOptions = OpenOptions.default): FileHandle = impl
+    .openFile(path, options)
 
   override def createTempFile(
       prefix: String = "tmp",

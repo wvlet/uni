@@ -278,6 +278,16 @@ private[io] object FileSystemJS extends FileSystemBase:
         finally NodeFSModule.closeSync(fd)
       }
 
+  override def openFile(path: IOPath, options: OpenOptions): FileHandle =
+    if isNodeEnv then
+      if options.mode != OpenMode.Read then
+        NodeErrors.wrap(ensureParentDirectory(path))
+      NodeFileHandle.open(path, options)
+    else if isBrowserEnv then
+      unsupportedInBrowser("openFile")
+    else
+      requireNode("openFile")
+
   override def writeString(path: IOPath, content: String, mode: WriteMode): Unit =
     if isNodeEnv then
       ensureParentDirectory(path)

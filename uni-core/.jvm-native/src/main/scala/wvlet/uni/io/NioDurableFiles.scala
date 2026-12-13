@@ -33,7 +33,7 @@ private[io] object NioDurableFiles:
 
   private def toNioPath(path: IOPath): Path = Paths.get(path.path)
 
-  private def createParentDirectories(path: Path): Unit =
+  def createParentDirectories(path: Path): Unit =
     val parent = path.toAbsolutePath.getParent
     if parent != null && !Files.isDirectory(parent) then
       Files.createDirectories(parent)

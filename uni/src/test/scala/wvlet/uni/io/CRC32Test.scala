@@ -29,4 +29,48 @@ class CRC32Test extends UniTest:
       TableCRC32.compute(data, offset, length) shouldBe expected
   }
 
+  test("match the one-shot CRC when fed in pieces") {
+    val data = Array.tabulate[Byte](3000)(i => (i * 131 + (i >>> 3)).toByte)
+    val crc  = CRC32()
+    for split <- Seq(0, 1, 7, 255, 256, 257, 1000, 2999, 3000) do
+      crc.reset()
+      crc.update(data, 0, split).update(data, split, data.length - split)
+      crc.value shouldBe reference(data, 0, data.length)
+  }
+
+  test("match the one-shot CRC over many small and large updates") {
+    val data = Array.tabulate[Byte](5000)(i => (i * 7 + 3).toByte)
+    val crc  = CRC32()
+    var pos  = 0
+    var step = 1
+    while pos < data.length do
+      val n = math.min(step, data.length - pos)
+      crc.update(data, pos, n)
+      pos += n
+      step = step * 3 + 1
+    crc.value shouldBe CRC32.compute(data)
+  }
+
+  test("start from zero and after reset") {
+    val crc = CRC32()
+    crc.value shouldBe 0
+    crc.update("123456789".getBytes("UTF-8"))
+    crc.value shouldBe 0xcbf43926
+    crc.reset()
+    crc.value shouldBe 0
+    crc.update(Array.emptyByteArray).value shouldBe 0
+  }
+
+  test("reject a slice outside the array") {
+    intercept[IndexOutOfBoundsException] {
+      CRC32().update(new Array[Byte](4), 2, 3)
+    }
+  }
+
+  test("continue a table CRC from a previous value") {
+    val data = Array.tabulate[Byte](100)(i => (i * 13).toByte)
+    TableCRC32.update(TableCRC32.compute(data, 0, 40), data, 40, 60) shouldBe
+      reference(data, 0, 100)
+  }
+
 end CRC32Test

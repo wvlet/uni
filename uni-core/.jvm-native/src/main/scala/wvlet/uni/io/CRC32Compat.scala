@@ -19,3 +19,10 @@ private[io] object CRC32Compat:
     val crc = java.util.zip.CRC32()
     crc.update(data, offset, length)
     crc.getValue.toInt
+
+  /** java.util.zip.CRC32 keeps its own running state */
+  class Incremental:
+    private val crc                                               = java.util.zip.CRC32()
+    def update(data: Array[Byte], offset: Int, length: Int): Unit = crc.update(data, offset, length)
+    def value: Int                                                = crc.getValue.toInt
+    def reset(): Unit                                             = crc.reset()
