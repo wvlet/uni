@@ -56,7 +56,8 @@ selection, and `focus()` and `revealLine(n)` move to it.
 - Ctrl-Space or Alt-Esc opens the completion list; see [Completion and hover](#completion-and-hover).
 - F8 and Shift-F8 move to the next and previous marker and show its message, and Alt-Enter activates a clickable marker. Screen readers read the message of the cursor line's marker as the field's description.
 
-Undo takes these edits back one at a time, like typed text.
+Undo takes these edits back one at a time, like typed text, and puts the cursor and selection back
+where they were before the edit. Redo puts them where the edit left them.
 
 While the editor has focus, it highlights the cursor line (`.uni-code-current-line`) and, when the
 cursor is next to a bracket, that bracket and its partner (`.uni-code-bracket-match`). Brackets in

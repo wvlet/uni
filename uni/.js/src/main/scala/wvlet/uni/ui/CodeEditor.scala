@@ -227,6 +227,8 @@ class CodeEditor(
 
   // The find bar, made on first use
   private var find: CodeFind = null
+  // Selections to restore when the browser undoes or redoes a helper's change
+  private val undoCaret = UndoCaret()
 
   override def beforeRender: Unit = field.mount()
 
@@ -384,6 +386,7 @@ class CodeEditor(
     )
     // Runs after GatedText's listener, which may have put a refused edit back
     listen(input, "input") { e =>
+      undoCaret.onInput(input, e)
       sync(input.value)
       onInputForCompletion(e)
     }
@@ -1084,6 +1087,8 @@ class CodeEditor(
     * the undo history, then select `[caret, caretEnd)`
     */
   private def replace(start: Int, end: Int, s: String, caret: Int, caretEnd: Int = -1): Unit =
+    val before    = input.value
+    val selBefore = (input.selectionStart, input.selectionEnd)
     input.setSelectionRange(start, end)
     val done =
       if s.isEmpty then
@@ -1106,6 +1111,10 @@ class CodeEditor(
       else
         caretEnd
     input.setSelectionRange(caret, ce)
+    if done then
+      undoCaret.recorded(before, selBefore, input.value, (caret, ce))
+    else
+      undoCaret.reset(input.value)
 
   // ---- Completion ----
 
