@@ -123,7 +123,7 @@ CodeEditor(query).withLanguage(Language.sql.withSupport(support))
 - The list also opens on a trigger character, Ctrl-Space, or Alt-Esc (macOS uses Ctrl-Space to switch input sources). Typing narrows it to the items whose label starts with the word before the cursor, in the order the support gave them.
 - Up and Down move, Enter or Tab inserts, and Esc or a click in the text closes the list. The item replaces the word before the cursor; `$0` in `insertText` marks where the cursor goes. Undo takes an insertion back in one step.
 - `CompletionKind` follows LSP's numbering: `CompletionKind.fromLsp(3)` is `Function`.
-- Resting the pointer on text for 300 ms shows the hover's Markdown in a card. `HoverInfo.withRange(start, end)` anchors the card to that text, and the card stays open while the pointer is over it.
+- Resting the pointer on text for 300 ms shows the hover's Markdown in a card. `HoverInfo.withRange(start, end)` anchors the card to that text, and the card stays open while the pointer is over it. A fenced code block in the Markdown is colored when its fence names the editor's language or a built-in one, as in ```` ```sql ````.
 - When a newer request starts, the editor drops the answer of the older one.
 
 ## Languages

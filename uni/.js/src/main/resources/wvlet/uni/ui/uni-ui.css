@@ -2431,9 +2431,8 @@
     max-width: min(520px, 90vw);
     max-height: min(320px, 50vh);
     overflow: auto;
-    padding: 8px 12px;
     border: 1px solid var(--uni-line);
-    border-radius: var(--uni-radius-sm);
+    border-radius: var(--uni-radius);
     background: var(--uni-surface);
     box-shadow: var(--uni-overlay-shadow);
     color: var(--uni-fg);
@@ -2443,25 +2442,28 @@
   .uni-code-hover-card[data-state='open'] {
     display: block;
   }
+  /* Sections run edge to edge, split by hairlines, so a signature reads as the card's header */
+  .uni-code-hover-card > * {
+    margin: 0;
+    padding: 6px 12px;
+  }
   .uni-code-hover-card > :first-child {
-    margin-top: 0;
+    padding-top: 8px;
   }
   .uni-code-hover-card > :last-child {
-    margin-bottom: 0;
+    padding-bottom: 8px;
   }
-  .uni-code-hover-card p,
-  .uni-code-hover-card pre {
-    margin: 6px 0;
+  .uni-code-hover-card > pre + *,
+  .uni-code-hover-card > * + pre {
+    border-top: 1px solid var(--uni-line);
   }
   .uni-code-hover-card code {
     font-family: var(--uni-font-mono);
     font-size: 0.95em;
   }
   .uni-code-hover-card pre {
-    padding: 6px 8px;
     overflow-x: auto;
-    border-radius: 4px;
-    background: var(--uni-hover);
+    background: none;
   }
 
   /* Token colors, shared by CodeEditor and SyntaxHighlighter.toHtml */

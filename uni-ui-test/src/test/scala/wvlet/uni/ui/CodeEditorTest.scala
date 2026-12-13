@@ -1095,7 +1095,7 @@ class CodeEditorTest extends DomTestSupport:
     val support = TestSupport(hoverInfo =
       (text, offset) =>
         asked = offset
-        Some(HoverInfo("**count** rows").withRange(7, 12))
+        Some(HoverInfo("**count** rows\n\n```sql\nselect count(*)\n```").withRange(7, 12))
     )
     val text = Rx.variable("select count(x)\nfrom t")
     val m    = mount(
@@ -1120,6 +1120,8 @@ class CodeEditorTest extends DomTestSupport:
           val card = dom.document.querySelector(".uni-code-hover-card")
           card.getAttribute("data-state") shouldBe "open"
           card.innerHTML shouldContain "<strong>count</strong>"
+          // A fenced block in the editor's language is colored
+          card.querySelector("pre code .uni-code-keyword").textContent shouldBe "select"
           // A key closes the card
           fireEvent.keyDown(ta, "Escape")
           card.hasAttribute("data-state") shouldBe false

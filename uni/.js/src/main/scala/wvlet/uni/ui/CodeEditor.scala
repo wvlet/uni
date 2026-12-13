@@ -224,7 +224,7 @@ class CodeEditor(
     () => suggestWhileTyping
   )
 
-  private val hover         = CodeHover(() => input, () => docCard, () => support, geometry)
+  private val hover         = CodeHover(() => input, () => docCard, () => currentLanguage, geometry)
   private var subscriptions = List.empty[Cancelable]
   private val cleanups      = ArrayBuffer.empty[() => Unit]
   private lazy val keys     = KeyMatcher(keyBindings, macPlatform)

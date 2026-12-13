@@ -16,14 +16,14 @@ package wvlet.uni.ui
 import org.scalajs.dom
 import wvlet.uni.rx.Cancelable
 import wvlet.uni.text.markdown.Markdown
-import wvlet.uni.text.syntax.{HoverInfo, LanguageSupport, TextRange}
+import wvlet.uni.text.syntax.{HoverInfo, Language, LanguageSupport, SyntaxHighlighter, TextRange}
 import wvlet.uni.ui.base.{Anchored, Rect, Side}
 
 /** The hover card of a [[CodeEditor]]: docs for the text under a resting pointer */
 private[ui] class CodeHover(
     inputOf: () => dom.html.TextArea,
     cardOf: () => dom.HTMLElement,
-    supportOf: () => LanguageSupport,
+    languageOf: () => Language,
     geometry: CodeGeometry
 ):
   import CodeHover.*
@@ -36,7 +36,7 @@ private[ui] class CodeHover(
 
   private def input: dom.html.TextArea = inputOf()
   private def card: dom.HTMLElement    = cardOf()
-  private def support: LanguageSupport = supportOf()
+  private def support: LanguageSupport = languageOf().support
 
   def isOpen: Boolean = card != null && card.hasAttribute("data-state")
 
@@ -76,6 +76,26 @@ private[ui] class CodeHover(
                 closeDocCard()
             }
 
+  /**
+    * Color the fenced code blocks of rendered Markdown: the editor's own language, or a built-in
+    * one, named by the fence
+    */
+  private def highlightCodeBlocks(el: dom.Element): Unit =
+    val current = languageOf()
+    val blocks  = el.querySelectorAll("pre > code[class^='language-']")
+    (0 until blocks.length).foreach { i =>
+      val code = blocks(i)
+      val name = code.getAttribute("class").stripPrefix("language-").toLowerCase
+      val lang =
+        if name == current.name then
+          Some(current)
+        else
+          Language.builtIn.get(name)
+      lang.foreach(l =>
+        code.innerHTML = SyntaxHighlighter.toHtml(code.textContent.stripSuffix("\n"), l)
+      )
+    }
+
   private def showDocs(info: HoverInfo, offset: Int): Unit =
     val range = info.range.getOrElse(TextRange(offset, offset + 1))
     geometry
@@ -84,6 +104,7 @@ private[ui] class CodeHover(
         clearHideTimer()
         hoverRange = Some(range)
         card.innerHTML = Markdown.toHtml(info.markdown)
+        highlightCodeBlocks(card)
         card.scrollTop = 0
         card.setAttribute("data-state", "open")
         val p = Anchored.place(
