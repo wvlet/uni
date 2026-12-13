@@ -90,6 +90,48 @@ A variable defined with `var()`, such as the `color-mix` halo above, is resolved
 declared. When a region changes `--uni-accent`, declare `--uni-accent-soft` and `--uni-focus` on
 the region too.
 
+## Code colors
+
+`CodeEditor` and `SyntaxHighlighter` output color each token with a `--uni-code-*` variable. To
+switch all of them at once, set `data-code-theme` on `<html>`, or on any element around your
+editors:
+
+```html
+<html data-code-theme="solarized">
+```
+
+| Value | Palette |
+|-------|---------|
+| (none) | Uni's default colors |
+| `vivid` | Saturated colors, close to common desktop-editor defaults |
+| `solarized` | Solarized-inspired: Ethan Schoonover's accent hues, deepened in light for contrast |
+| `quiet` | Low-chroma colors that keep comments, strings, and keywords apart |
+
+Each preset has light and dark values and follows `data-theme` like the rest of uni-ui. Presets set
+only code colors, so editors keep your app's surface and border. To change one color of a preset,
+set its variable in your own CSS. A rule on the preset alone applies in both schemes, so repeat
+the dark value for the OS setting and for `data-theme="dark"`, as in [Dark values](#dark-values).
+Each selector lists both forms, for the attribute on `<html>` and on an element inside it:
+
+```css
+[data-code-theme='solarized'] {
+  --uni-code-comment: #4f6066;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-code-theme='solarized'],
+  :root:not([data-theme='light']) [data-code-theme='solarized'] {
+    --uni-code-comment: #93a1a1;
+  }
+}
+:root[data-theme='dark'][data-code-theme='solarized'],
+:root[data-theme='dark'] [data-code-theme='solarized'] {
+  --uni-code-comment: #93a1a1;
+}
+```
+
+The gallery's [Colors](/gallery/index.html#/colors){target="_self"} page has a picker that shows
+each preset on its swatches and on a sample editor.
+
 ## Corners and text size
 
 Radii and font sizes are variables too:
@@ -121,6 +163,7 @@ below as a swatch, in light and dark side by side, with its value; click one to 
 | `--uni-success`, `--uni-success-soft` | Success toasts |
 | `--uni-overlay-shadow`, `--uni-backdrop` | Overlay shadows and the dialog backdrop |
 | `--uni-tooltip-bg`, `--uni-tooltip-fg` | Tooltip colors |
+| `--uni-code-keyword`, `--uni-code-string`, and the other `--uni-code-*` colors | Code token colors, the cursor line, and matching brackets; see [Code colors](#code-colors) |
 | `--uni-z-popover`, `--uni-z-dialog`, `--uni-z-toast` | Stacking order of popovers and menus, dialogs, and toasts and tooltips |
 | `--uni-radius-sm`, `--uni-radius`, `--uni-radius-lg` | Corner radii |
 | `--uni-font-sans`, `--uni-font-mono`, `--uni-font-size`, `--uni-font-size-sm` | Fonts |

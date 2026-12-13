@@ -503,6 +503,69 @@ class GalleryTest extends DomTestSupport:
     }
   }
 
+  test("each code theme preset sets every code color in light, system dark, and dark") {
+    val code = ColorsPage.tokens.map(_.name).filter(_.startsWith("code-"))
+    // Innermost rules: the selector after the last brace, then the declarations
+    val rules = """([^{}]+)\{([^{}]*)\}""".r.findAllMatchIn(UiCssTokens.text).toSeq
+    ColorsPage
+      .codeThemes
+      .flatMap(_._2)
+      .foreach { t =>
+        val own = rules.filter(_.group(1).contains(s"[data-code-theme='${t}']"))
+        def decls(body: String): Seq[(String, String)] =
+          """--uni-([a-z-]+):\s*([^;]+);"""
+            .r
+            .findAllMatchIn(body)
+            .map(d => d.group(1) -> d.group(2))
+            .toSeq
+        val byScheme =
+          own
+            .map { r =>
+              val sel    = r.group(1)
+              val scheme =
+                if sel.contains("[data-theme='dark']") then
+                  "dark"
+                else if sel.contains(":not([data-theme='light'])") then
+                  "system-dark"
+                else
+                  "light"
+              scheme -> decls(r.group(2))
+            }
+            .toMap
+        own.size shouldBe 3
+        byScheme.keySet shouldBe Set("light", "system-dark", "dark")
+        byScheme.values.foreach(d => d.map(_._1) shouldBe code)
+        byScheme("system-dark") shouldBe byScheme("dark")
+      }
+  }
+
+  test("the code theme picker sets data-code-theme, and the code colors follow it") {
+    withUniUiCss {
+      val root = dom.document.documentElement
+      root.removeAttribute("data-code-theme")
+      val m               = mount(ColorsView(Rx.variable(ColorScheme.System)))
+      def keyword: String =
+        dom
+          .window
+          .getComputedStyle(m.get(".colors-code-sample"))
+          .getPropertyValue("--uni-code-keyword")
+          .trim
+      def pressed: Seq[String] = m
+        .queryAll("[data-preset][aria-pressed='true']")
+        .map(_.getAttribute("data-preset"))
+      pressed shouldBe Seq("default")
+      val default = keyword
+      fireEvent.click(m.get("button[data-preset='solarized']"))
+      root.getAttribute("data-code-theme") shouldBe "solarized"
+      pressed shouldBe Seq("solarized")
+      keyword shouldNotBe default
+      fireEvent.click(m.get("button[data-preset='default']"))
+      root.hasAttribute("data-code-theme") shouldBe false
+      keyword shouldBe default
+      Rx.const(())
+    }
+  }
+
   test("the Light and Dark buttons switch the gallery's color scheme") {
     val scheme = Rx.variable(ColorScheme.System)
     val m      = mount(ColorsView(scheme))

@@ -5,7 +5,8 @@ import wvlet.uni.dom.Clipboard
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Rx, RxVar}
-import wvlet.uni.ui.ColorScheme
+import wvlet.uni.text.syntax.Language
+import wvlet.uni.ui.{CodeEditor, ColorScheme}
 
 import scala.concurrent.ExecutionContext
 import scala.language.implicitConversions
@@ -137,6 +138,26 @@ object ColorsPage:
 
   val tokens: Seq[ColorToken] = groups.flatMap(_.tokens)
 
+  /** The code color presets of uni-ui.css, as `data-code-theme` values; None is the default. */
+  val codeThemes: Seq[(String, Option[String])] = Seq(
+    "Default"   -> None,
+    "Vivid"     -> Some("vivid"),
+    "Solarized" -> Some("solarized"),
+    "Quiet"     -> Some("quiet")
+  )
+
+  /** Code under the Code row's swatches, with comments, strings, numbers, and constants. */
+  val codeSample: String =
+    """// Totals per region, from orders since 2024
+      |case class Total(region: String, amount: Double, note: Option[String] = None)
+      |
+      |def totals(orders: Seq[Order], all: Boolean = true): Seq[Total] =
+      |  orders
+      |    .filter(o => all || (o.year >= 2024 && !o.cancelled))
+      |    .groupBy(_.region)
+      |    .map((r, os) => Total(r, os.map(_.amount).sum * 1.08, Some(s"${os.size} orders")))
+      |    .toSeq""".stripMargin
+
   /** `--uni-*` variables that are not colors: stacking, radii, fonts, and motion. */
   def isColor(name: String): Boolean =
     !Seq(
@@ -171,6 +192,10 @@ class ThemeProbe(names: Seq[String]):
   def values: Rx[Map[Theme, Map[String, String]]] = vars
   private var frames                              = Seq.empty[dom.html.IFrame]
 
+  private def codeTheme: String = Option(
+    dom.document.documentElement.getAttribute("data-code-theme")
+  ).map(t => s""" data-code-theme="${t}"""").getOrElse("")
+
   private def styles: String =
     val nodes = dom.document.querySelectorAll("link[rel=stylesheet], style")
     (0 until nodes.length)
@@ -204,7 +229,7 @@ class ThemeProbe(names: Seq[String]):
         f.setAttribute(
           "srcdoc",
           s"""<!doctype html><html data-theme="${theme
-              .attr}"><head>${head}</head><body></body></html>"""
+              .attr}"${codeTheme}><head>${head}</head><body></body></html>"""
         )
         dom.document.body.appendChild(f)
         f
@@ -223,8 +248,12 @@ end ThemeProbe
   * the swatches can be seen in either theme.
   */
 class ColorsView(scheme: RxVar[ColorScheme]) extends RxElement:
-  private val probe   = ThemeProbe(ColorsPage.tokens.map(_.variable))
-  private val copied  = Rx.variable(Option.empty[(String, Boolean)])
+  private val probe     = ThemeProbe(ColorsPage.tokens.map(_.variable))
+  private val copied    = Rx.variable(Option.empty[(String, Boolean)])
+  private val codeTheme = Rx.variable(
+    Option(dom.document.documentElement.getAttribute("data-code-theme"))
+  )
+
   private var timer   = 0
   private var mounted = false
 
@@ -360,6 +389,52 @@ class ColorsView(scheme: RxVar[ColorScheme]) extends RxElement:
     s.label
   )
 
+  /**
+    * Sets `data-code-theme` on the gallery's `<html>`, so every code example follows it, and
+    * reloads the probe frames to read the preset's values. The choice stays when leaving the page.
+    */
+  private def chooseCodeTheme(t: Option[String]): Unit =
+    val root = dom.document.documentElement
+    t match
+      case Some(v) =>
+        root.setAttribute("data-code-theme", v)
+      case None =>
+        root.removeAttribute("data-code-theme")
+    codeTheme := t
+    if mounted then
+      probe.stop()
+      probe.start()
+
+  private def codeThemePicker: RxElement = div(
+    cls       -> "colors-legend",
+    role      -> "group",
+    ariaLabel -> "Code theme",
+    ColorsPage
+      .codeThemes
+      .map { (label, t) =>
+        button(
+          cls            -> "colors-scheme",
+          data("preset") -> t.getOrElse("default"),
+          ariaPressed    -> codeTheme.map(c => (c == t).toString),
+          titleAttr      ->
+            t.map(v => s"Set data-code-theme=\"${v}\"").getOrElse("Use the default code colors"),
+          onclick -> { () =>
+            chooseCodeTheme(t)
+          },
+          label
+        )
+      }
+  )
+
+  private def codeSample: RxElement = div(
+    cls -> "colors-code-sample",
+    CodeEditor(Rx.variable(ColorsPage.codeSample))
+      .withLanguage(Language.scala)
+      .withLabel("Code theme sample")
+      .withLineNumbers()
+      .withAutoHeight(120, 320)
+  )
+
   override def render: RxElement = div(
     cls -> "page colors-page",
     PageHeader(
@@ -394,9 +469,11 @@ class ColorsView(scheme: RxVar[ColorScheme]) extends RxElement:
           div(
             cls -> "example-head",
             h2(cls -> "example-title", g.title),
-            p(cls  -> "example-hint", g.summary)
+            p(cls  -> "example-hint", g.summary),
+            Option.when(g.id == "code")(codeThemePicker)
           ),
-          div(cls -> "swatch-row", g.tokens.map(swatch))
+          div(cls -> "swatch-row", g.tokens.map(swatch)),
+          Option.when(g.id == "code")(codeSample)
         )
       )
   )

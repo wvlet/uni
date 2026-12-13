@@ -2120,3 +2120,7 @@ body {
   color: var(--uni-muted);
   font-size: 13px;
 }
+
+.colors-code-sample {
+  max-width: 720px;
+}
