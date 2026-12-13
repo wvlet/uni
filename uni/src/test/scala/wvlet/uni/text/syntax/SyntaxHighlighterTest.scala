@@ -652,6 +652,59 @@ class SyntaxHighlighterTest extends UniTest:
     endState(Seq("/* a /* b */"), Language.kotlin) shouldBe LineState(List("comment", "root"))
   }
 
+  test("names that look like soft keywords stay identifiers") {
+    def words(line: String, lang: Language) = kinds(line, lang).filterNot(_._2 == Text)
+    words("from . import views", Language.python) shouldBe
+      IndexedSeq("from" -> Keyword, "." -> Punctuation, "import" -> Keyword, "views" -> Identifier)
+    words("match = re.search(p, s)", Language.python).take(2) shouldBe
+      IndexedSeq("match" -> Identifier, "=" -> Operator)
+    words("if match:", Language.python) shouldBe
+      IndexedSeq("if" -> Keyword, "match" -> Identifier, ":" -> Operator)
+    words("match x:", Language.python).head shouldBe ("match" -> Keyword)
+    words("for (const type of types)", Language.typescript) shouldBe
+      IndexedSeq(
+        "for"   -> Keyword,
+        "("     -> Punctuation,
+        "const" -> Keyword,
+        "type"  -> Keyword,
+        "of"    -> Keyword,
+        "types" -> Identifier,
+        ")"     -> Punctuation
+      )
+    words("val data = record", Language.kotlin) shouldBe
+      IndexedSeq("val" -> Keyword, "data" -> Identifier, "=" -> Operator, "record" -> Identifier)
+    words("data class A", Language.kotlin) shouldBe
+      IndexedSeq("data" -> Keyword, "class" -> Keyword, "A" -> Type)
+    words("fun String.isEmail()", Language.kotlin) shouldBe
+      IndexedSeq(
+        "fun"     -> Keyword,
+        "String"  -> Type,
+        "."       -> Punctuation,
+        "isEmail" -> Function,
+        "()"      -> Punctuation
+      )
+    words("Record record = find();", Language.java).take(2) shouldBe
+      IndexedSeq("Record" -> Type, "record" -> Identifier)
+    words("record Point(int x)", Language.java).take(2) shouldBe
+      IndexedSeq("record" -> Keyword, "Point" -> Type)
+  }
+
+  test("a JSX tag at the start of a line is a tag") {
+    kinds("<App title=\"a\" />", Language.javascript) shouldBe
+      IndexedSeq(
+        "<App"  -> Tag,
+        " "     -> Text,
+        "title" -> Property,
+        "="     -> Operator,
+        "\"a\"" -> String,
+        " "     -> Text,
+        "/>"    -> Tag
+      )
+    kinds("<>", Language.javascript) shouldBe IndexedSeq("<>" -> Tag)
+    endState(Seq("<Button", "  x"), Language.javascript) shouldBe LineState.initial
+    endState(Seq("const q = `a", "<b>`;"), Language.javascript) shouldBe LineState.initial
+  }
+
   test("built-in languages are found by name and alias") {
     Seq(
       "scala",

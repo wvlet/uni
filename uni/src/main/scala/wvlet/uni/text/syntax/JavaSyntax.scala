@@ -61,9 +61,9 @@ private[syntax] object JavaSyntax:
   import JvmRules.*
 
   private val keywords: Set[String] =
-    """abstract assert break case catch class continue default do else enum exports extends final
-      |finally for if implements import instanceof interface module new non-sealed package permits
-      |private protected public record requires return sealed static strictfp super switch
+    """abstract assert break case catch class continue default do else enum extends final
+      |finally for if implements import instanceof interface new non-sealed package permits
+      |private protected public return sealed static strictfp super switch
       |synchronized this throw throws transient try var void volatile while yield"""
       .stripMargin
       .split("\\s+")
@@ -90,7 +90,7 @@ private[syntax] object JavaSyntax:
       number,
       annotation,
       SyntaxRule.groups(s"(class|interface|enum|record)(\\s+)(${ident})", Keyword, Text, Type),
-      SyntaxRule.groups(s"(\\.)(\\s*)(${ident})", Punctuation, Text, Identifier),
+      SyntaxRule.groups(s"(\\.)(${ident})", Punctuation, Identifier),
       SyntaxRule.classify(s"non-sealed|${ident}")(word(keywords, types))
     ) ++ operators
 
@@ -119,13 +119,13 @@ end JavaSyntax
 private[syntax] object KotlinSyntax:
   import JvmRules.*
 
-  // Soft keywords that often name variables, such as `get`, `set`, and `field`, stay identifiers
+  // Soft keywords that often name variables, such as `data`, `value`, and `field`, stay identifiers
   private val keywords: Set[String] =
-    """abstract actual annotation as break by catch class companion const constructor continue
-      |crossinline data do else enum expect external final finally for fun if import in infix init
-      |inline inner interface internal is lateinit noinline object open operator out override
+    """abstract actual annotation as break catch class companion const constructor continue
+      |crossinline do else enum expect external final finally for fun if import in infix
+      |inline inner interface internal is lateinit noinline object open operator override
       |package private protected public reified return sealed super suspend tailrec this throw try
-      |typealias typeof val value var vararg when where while""".stripMargin.split("\\s+").toSet
+      |typealias typeof val var vararg when where while""".stripMargin.split("\\s+").toSet
 
   private val code: Seq[SyntaxRule] =
     Seq(
@@ -136,9 +136,18 @@ private[syntax] object KotlinSyntax:
       char,
       number,
       annotation,
+      SyntaxRule.groups(
+        s"(fun)(\\s+)(${ident})(\\.)(${ident})",
+        Keyword,
+        Text,
+        Type,
+        Punctuation,
+        Function
+      ),
       SyntaxRule.groups(s"(fun)(\\s+)(${ident})", Keyword, Text, Function),
+      SyntaxRule.groups("(data|value)(\\s+)(class)", Keyword, Text, Keyword),
       SyntaxRule.groups(s"(class|interface|object|typealias)(\\s+)(${ident})", Keyword, Text, Type),
-      SyntaxRule.groups(s"(\\.)(\\s*)(${ident})", Punctuation, Text, Identifier),
+      SyntaxRule.groups(s"(\\.)(${ident})", Punctuation, Identifier),
       SyntaxRule.classify(ident)(word(keywords, Set.empty)),
       SyntaxRule("`[^`]+`", Identifier)
     ) ++ operators

@@ -73,8 +73,10 @@ private[syntax] object PythonSyntax:
     SyntaxRule(s"@${ident}(?:\\.${ident})*", Tag),
     SyntaxRule.groups(s"(def)(\\s+)(${ident})", Keyword, Text, Function),
     SyntaxRule.groups(s"(class)(\\s+)(${ident})", Keyword, Text, Type),
-    // An attribute is never a keyword, as in `re.match`
-    SyntaxRule.groups(s"(\\.)(\\s*)(${ident})", Punctuation, Text, Identifier),
+    SyntaxRule.groups(s"(\\.)(${ident})", Punctuation, Identifier),
+    // `match` and `case` are keywords only as statements, not as names such as `match = re.search(...)`
+    SyntaxRule.groups("(match|case)(\\s*)([=:])", Identifier, Text, Operator),
+    SyntaxRule.groups("(match|case)([.,)\\]])", Identifier, Punctuation),
     SyntaxRule.classify(ident)(word),
     // One character at a time, so a comment right after an operator (`a+# x`) still starts
     SyntaxRule("[-+*/%<>=!|&^~:@]", Operator),

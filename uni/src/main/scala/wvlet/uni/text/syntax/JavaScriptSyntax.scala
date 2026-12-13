@@ -20,8 +20,8 @@ import wvlet.uni.text.syntax.TokenKind.*
   *
   * Without the previous token, two constructs are guessed from what comes right before them: a
   * regular expression literal follows an operator, an opening bracket, a comma, or `return`; a JSX
-  * tag follows whitespace, an opening bracket, or an operator. A JSX tag's attributes color only on
-  * the tag's first line.
+  * tag starts a line or follows whitespace, an opening bracket, or an operator. A JSX tag's
+  * attributes color only on the tag's first line.
   */
 private[syntax] object JavaScriptSyntax:
   private val keywords: Set[String] =
@@ -75,7 +75,6 @@ private[syntax] object JavaScriptSyntax:
       Seq(
         SyntaxRule.groups(s"(\\s+)(<)(${jsxName})", Text, Tag, Tag).push("jsxtag"),
         SyntaxRule.groups("(\\s+)(<>)", Text, Tag),
-        // A closing tag right before the next opening tag, as in `</a><b>`
         SyntaxRule.groups(s"(</(?:${jsxName})?\\s*>)(<)(${jsxName})", Tag, Tag, Tag).push("jsxtag"),
         SyntaxRule(s"</(?:${jsxName})?\\s*>", Tag),
         SyntaxRule(
@@ -84,14 +83,7 @@ private[syntax] object JavaScriptSyntax:
         ),
         SyntaxRule(s"@${ident}(?:\\.${ident})*", Tag),
         SyntaxRule.groups(s"(function\\*?)(\\s+)(${ident})", Keyword, Text, Function),
-        SyntaxRule.groups(
-          s"(class|interface|type|enum|namespace)(\\s+)(${ident})",
-          Keyword,
-          Text,
-          Type
-        ),
-        // A property is never a keyword, as in `event.type`
-        SyntaxRule.groups(s"(\\??\\.)(\\s*)(#?${ident})", Punctuation, Text, Identifier),
+        SyntaxRule.groups(s"(\\??\\.)(#?${ident})", Punctuation, Identifier),
         SyntaxRule.classify(ident)(word),
         SyntaxRule(s"#${ident}", Identifier),
         // One character at a time, so a comment right after an operator (`a+// x`) still starts
@@ -99,7 +91,7 @@ private[syntax] object JavaScriptSyntax:
         SyntaxRule("[(),.;\\[\\]{}]", Punctuation)
       )
 
-  private val tokenizer: Tokenizer = LineScopedTokenizer(
+  private val rules: Tokenizer = LineScopedTokenizer(
     RuleTokenizer(
       SyntaxState("root", code),
       SyntaxState(
@@ -118,9 +110,16 @@ private[syntax] object JavaScriptSyntax:
         String
       ),
       SyntaxState(
+        "jsxstart",
+        Seq(
+          SyntaxRule.groups(s"(<)(${jsxName})", Tag, Tag).switchTo("jsxtag"),
+          SyntaxRule("<>", Tag).pop,
+          SyntaxRule("", Text).pop
+        )
+      ),
+      SyntaxState(
         "jsxtag",
         Seq(
-          // A child tag right after its parent's tag, as in `<a><b>`
           SyntaxRule.groups(s"(>)(<)(${jsxName})", Tag, Tag, Tag),
           SyntaxRule("/?>", Tag).pop,
           SyntaxRule("[A-Za-z_$][A-Za-z0-9_$:-]*", Property),
@@ -138,6 +137,14 @@ private[syntax] object JavaScriptSyntax:
     ),
     Set("jsxtag")
   )
+
+  // A JSX tag at the start of a line has nothing before it for the code rules to see
+  private val tokenizer: Tokenizer =
+    (line: String, state: LineState) =>
+      if line.startsWith("<") && state.top == LineState.root then
+        rules.tokenizeLine(line, state.push("jsxstart"))
+      else
+        rules.tokenizeLine(line, state)
 
   private def language(name: String): Language = Language(
     name,
