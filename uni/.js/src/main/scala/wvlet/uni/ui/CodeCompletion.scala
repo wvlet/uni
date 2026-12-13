@@ -243,8 +243,8 @@ private[ui] class CodeCompletion(
 
   def onClick(e: dom.Event): Unit =
     e.target match
-      case el: dom.Element =>
-        val row = el.closest(".uni-code-completion-item")
+      case target: dom.Element =>
+        val row = target.closest(".uni-code-completion-item")
         if row != null then
           row.getAttribute("data-index").toIntOption.foreach(accept)
       case _ =>
