@@ -868,7 +868,8 @@ class CodeEditor(
             val inner = s"\n${indent}${indentUnit}"
             replace(start, end, inner, start + inner.length)
           case None =>
-            replace(start, end, s"\n${indent}", start + 1 + indent.length)
+            val from = AutoIndent.enterFrom(v, start, end)
+            replace(from, end, s"\n${indent}", from + 1 + indent.length)
         true
       case "Backspace" if plain && start == end =>
         (before, after) match
@@ -892,6 +893,8 @@ class CodeEditor(
         then
           // Type over the closing character the editor inserted
           input.setSelectionRange(start + 1, start + 1)
+          true
+        else if start == end && closing.nonEmpty && alignClosing(start, c) then
           true
         else
           opening match
@@ -917,6 +920,16 @@ class CodeEditor(
     end match
 
   end edit
+
+  /** Line a closing bracket typed on a line of only indent up with its opening bracket's line */
+  private def alignClosing(caret: Int, close: Char): Boolean =
+    val pairs = currentLanguage.closingPairs
+    AutoIndent.closingIndent(input.value, caret, close, lines, lineTokens, pairs) match
+      case Some((from, to, indent)) =>
+        replace(from, to, s"${indent}${close}", from + indent.length + 1)
+        true
+      case None =>
+        false
 
   /** True when the character before `offset` belongs to a token of `kind` */
   private def insideToken(offset: Int, kind: TokenKind): Boolean =

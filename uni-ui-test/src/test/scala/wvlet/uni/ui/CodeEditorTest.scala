@@ -303,6 +303,57 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("a closing bracket typed on a blank line lines up with its opening line") {
+    val text                      = Rx.variable("")
+    val m                         = mount(CodeEditor(text).withLanguage(Language.sql))
+    def ta                        = editorOf(m)
+    def typeText(s: String): Unit = s.foreach(c => typeKey(ta, c.toString))
+    settle()
+      .flatMap { _ =>
+        ta.focus()
+        typeText("select f(")
+        ta.setSelectionRange(9, 10)
+        dom.document.execCommand("delete")
+        typeKey(ta, "Enter")
+        typeText("a")
+        typeKey(ta, "Enter")
+        typeKey(ta, "Enter")
+        // Enter leaves no indent on the blank line it passes
+        text.get shouldBe "select f(\n  a\n\n  "
+        typeText(")")
+        text.get shouldBe "select f(\n  a\n\n)"
+        text := ""
+        settle()
+      }
+      .flatMap { _ =>
+        // Typing the closing bracket the editor already put on the next line steps over it
+        typeText("f(")
+        typeKey(ta, "Enter")
+        typeText("a")
+        typeKey(ta, "Enter")
+        text.get shouldBe "f(\n  a\n  \n)"
+        typeText(")")
+        text.get shouldBe "f(\n  a\n)"
+        ta.selectionStart shouldBe text.get.length
+        // Text after the caret stays put
+        text := "f(\n  x"
+        settle()
+      }
+      .flatMap { _ =>
+        ta.setSelectionRange(5, 5)
+        typeKey(ta, ")")
+        text.get shouldBe "f(\n  )x"
+        // A bracket inside a string doesn't count
+        text := "  x = '{'\n    "
+        settle()
+      }
+      .map { _ =>
+        ta.setSelectionRange(text.get.length, text.get.length)
+        typeKey(ta, "}")
+        text.get shouldBe "  x = '{'\n    }"
+      }
+  }
+
   test("a focused editor highlights the cursor line and the matching bracket") {
     val text = Rx.variable("f(a, ')')\ng[(\n  1)]")
     val m    = mount(
