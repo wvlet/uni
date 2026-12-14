@@ -77,7 +77,7 @@ private[io] object NativeFileLock:
       if err == EAGAIN || err == EACCES then
         None
       else
-        throw IOOperationException(s"Can't lock ${file}: ${fromCString(strerror(err))}")
+        throw FileSystemNative.errnoError(s"Can't lock ${file}", err)
 
   private def lockWindows(file: String): Option[() => Unit] =
     val handle = Zone {

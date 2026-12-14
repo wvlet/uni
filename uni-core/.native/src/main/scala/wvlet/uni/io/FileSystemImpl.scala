@@ -492,9 +492,11 @@ private[io] object FileSystemNative extends FileSystemBase:
     ._3
     .getOrElse(throw statError(path, s"Failed to get group for: ${path.path}"))
 
-  private def errnoError(message: String): java.io.IOException =
+  private[io] def errnoError(
+      message: String,
+      err: CInt = scalanative.libc.errno.errno
+  ): java.io.IOException =
     import scalanative.posix.errno.*
-    val err = scalanative.libc.errno.errno
     val msg = s"${message}: ${fromCString(scalanative.libc.string.strerror(err))}"
     if err == ENOENT then
       NoSuchFileException(msg)

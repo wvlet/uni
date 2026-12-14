@@ -13,11 +13,8 @@
  */
 package wvlet.uni.io
 
-import java.nio.channels.FileChannel
-import java.nio.channels.OverlappingFileLockException
-import java.nio.file.Path
+import java.nio.file.Files
 import java.nio.file.Paths
-import java.nio.file.StandardOpenOption
 import scala.collection.mutable
 
 /**
@@ -74,31 +71,12 @@ private[io] object FileLocks:
           FileErrorCode.IsDirectory
         )
       NioDurableFiles.createParentDirectories(file)
-      parent.toRealPath().resolve(file.getFileName).toString
+      val real =
+        if Files.exists(file) then
+          file.toRealPath()
+        else
+          parent.toRealPath().resolve(file.getFileName)
+      real.toString
     }
-
-  /** Locks with java.nio, which returns null when another process holds the lock */
-  def lockChannel(file: String): Option[() => Unit] =
-    val path    = IOPath.parse(file)
-    val channel =
-      FileErrors.guard(path, forWrite = true) {
-        FileChannel.open(Paths.get(file), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
-      }
-    val lock =
-      try
-        FileErrors.guard(path, forWrite = true)(channel.tryLock())
-      catch
-        // Another lock taken in this JVM through java.nio directly
-        case _: OverlappingFileLockException =>
-          null
-        case e: Throwable =>
-          channel.close()
-          throw e
-    if lock == null then
-      channel.close()
-      None
-    else
-      // Closing the channel releases its lock
-      Some(() => channel.close())
 
 end FileLocks

@@ -63,6 +63,19 @@ class FileLockTest extends UniTest:
     finally lock.close()
   }
 
+  test("a symlink to a held lock file is the same lock") {
+    if IOPath.isWindows then
+      skip("Symlinks need extra privileges on Windows")
+    val file = testDir / "symlink" / "LOCK"
+    val lock = FileSystem.tryLock(file).get
+    try
+      val link = testDir / "symlink" / "LINK"
+      FileSystem.createSymlink(link, file)
+      FileSystem.tryLock(link) shouldBe None
+    finally
+      lock.close()
+  }
+
   test("a directory can't be locked") {
     val dir = testDir / "dir-lock"
     FileSystem.createDirectory(dir)
