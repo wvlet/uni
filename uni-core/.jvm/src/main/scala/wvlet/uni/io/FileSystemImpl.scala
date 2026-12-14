@@ -438,6 +438,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
     options
   )
 
+  override def tryLock(path: IOPath): Option[FileLock] =
+    FileLocks.tryLock(path)(FileLocks.lockChannel)
+
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
     val dir = directory.map(toNioPath).getOrElse(Paths.get(System.getProperty("java.io.tmpdir")))
     FileErrors.guard(fromNioPath(dir), forWrite = true, opensFile = false) {

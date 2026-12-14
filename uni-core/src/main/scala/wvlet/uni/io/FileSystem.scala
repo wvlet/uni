@@ -655,6 +655,32 @@ trait FileSystemBase:
   /** String-path overload of [[openFile]]. */
   def openFile(path: String): FileHandle = openFile(IOPath.parse(path))
 
+  /**
+    * Takes an exclusive lock on the file at `path` without waiting, creating the file and missing
+    * parent directories. Returns `None` when the lock is already held, by another process or by
+    * this one. Close the returned [[FileLock]] to release it; the file stays in place.
+    *
+    * {{{
+    * FileSystem.tryLock(dir / "LOCK") match
+    *   case Some(lock) =>
+    *     try useFolder(dir)
+    *     finally lock.close()
+    *   case None =>
+    *     warn("The folder is in use")
+    * }}}
+    *
+    * The JVM and Scala Native take the same POSIX record lock (`fcntl`), so a JVM process and a
+    * native process exclude each other. Don't open the lock file through other APIs in the same
+    * process: on POSIX, closing any descriptor of the file drops the lock.
+    *
+    * @throws UnsupportedOperationException
+    *   on Scala.js (Node.js and browsers), which have no file lock API
+    */
+  def tryLock(path: IOPath): Option[FileLock]
+
+  /** String-path overload of [[tryLock]]. */
+  def tryLock(path: String): Option[FileLock] = tryLock(IOPath.parse(path))
+
   // ============================================================
   // Temporary file operations
   // ============================================================
@@ -959,6 +985,8 @@ object FileSystem extends FileSystemBase:
 
   override def openFile(path: IOPath, options: OpenOptions = OpenOptions.default): FileHandle = impl
     .openFile(path, options)
+
+  override def tryLock(path: IOPath): Option[FileLock] = impl.tryLock(path)
 
   override def createTempFile(
       prefix: String = "tmp",

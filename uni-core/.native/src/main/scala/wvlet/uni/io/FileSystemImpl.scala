@@ -393,6 +393,9 @@ private[io] object FileSystemNative extends FileSystemBase:
     options
   )
 
+  override def tryLock(path: IOPath): Option[FileLock] =
+    FileLocks.tryLock(path)(NativeFileLock.lock)
+
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
     val dir     = directory.map(toJavaFile).getOrElse(File(System.getProperty("java.io.tmpdir")))
     val dirPath = IOPath.parse(dir.getPath)

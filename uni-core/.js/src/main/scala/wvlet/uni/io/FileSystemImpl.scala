@@ -288,6 +288,11 @@ private[io] object FileSystemJS extends FileSystemBase:
     else
       requireNode("openFile")
 
+  override def tryLock(path: IOPath): Option[FileLock] =
+    throw UnsupportedOperationException(
+      "tryLock is not supported on Scala.js: Node.js and browsers have no file lock API"
+    )
+
   override def writeString(path: IOPath, content: String, mode: WriteMode): Unit =
     if isNodeEnv then
       ensureParentDirectory(path)
