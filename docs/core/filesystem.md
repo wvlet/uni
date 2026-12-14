@@ -182,6 +182,38 @@ checksum, such as a length and a `CRC32` per record. `append` writes after the r
 alone (`setLength`, `ftruncate`) leaves a sparse file, and Linux `posix_fallocate` leaves unwritten
 extents: the first write to each block still makes `datasync()` commit file-system metadata.
 
+### File locks
+
+To keep a second process from using the same folder, such as a store with one writer, take a lock
+on a file in the folder with `IO.tryLock`. It returns `None` without waiting when the lock is held:
+
+```scala
+import wvlet.uni.control.Control
+import wvlet.uni.io.IO
+import wvlet.uni.log.LogSupport
+
+object Store extends LogSupport:
+  def open(dir: String): Unit =
+    IO.tryLock(s"${dir}/LOCK") match
+      case Some(lock) =>
+        Control.withResource(lock) { _ =>
+          info(s"Opened ${dir}")
+        }
+      case None =>
+        warn(s"${dir} is open in this or another process")
+```
+
+- `tryLock` creates the lock file and missing parent folders. Closing the `FileLock` releases the
+  lock and keeps the file.
+- A second `tryLock` on a held file returns `None`, whether this process or another one holds it.
+- The JVM and Scala Native take the same OS lock, so a JVM process and a native process exclude
+  each other. The lock is released when the process exits, including after a crash.
+- The lock only stops other `tryLock` calls on Linux and macOS. Reads and writes of the file still
+  work. Windows also blocks other processes from reading or writing the locked file.
+- Don't open the lock file through `openFile` or other APIs in the same process. On Linux and
+  macOS, closing that file releases the lock.
+- Scala.js throws `UnsupportedOperationException`, because Node.js has no file lock API.
+
 ### Checksums
 
 `CRC32` computes the gzip and zip checksum. For data that arrives in pieces, update a `CRC32()` with
@@ -347,6 +379,7 @@ val info: Future[FileInfo] = IO.infoAsync("file.txt")
 | Temporary files | Yes | Yes | Yes | In memory | No |
 | Durable and atomic writes | Yes | Yes | Yes | No | No |
 | File handles (`openFile`) | Yes | Yes | Yes | No | No |
+| File locks (`tryLock`) | Yes | Yes | No | No | No |
 
 On a browser page, `IO` keeps files in the memory of the page. The files are lost when the page
 reloads or closes, and other tabs don't see them. To keep files, use

@@ -17,11 +17,14 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.FileVisitResult
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
@@ -437,6 +440,31 @@ private[io] object FileSystemJvm extends FileSystemBase:
     path,
     options
   )
+
+  override def tryLock(path: IOPath): Option[FileLock] = FileLocks.tryLock(path)(lockChannel)
+
+  /** Locks with java.nio, which returns null when another process holds the lock */
+  private def lockChannel(file: String): Option[() => Unit] =
+    val path    = IOPath.parse(file)
+    val channel =
+      FileErrors.guard(path, forWrite = true) {
+        FileChannel.open(Paths.get(file), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+      }
+    val lock =
+      try
+        FileErrors.guard(path, forWrite = true)(channel.tryLock())
+      catch
+        // Another lock taken in this JVM through java.nio directly
+        case _: OverlappingFileLockException =>
+          null
+        case e: Throwable =>
+          channel.close()
+          throw e
+    if lock == null then
+      channel.close()
+      None
+    else
+      Some(() => channel.close())
 
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
     val dir = directory.map(toNioPath).getOrElse(Paths.get(System.getProperty("java.io.tmpdir")))

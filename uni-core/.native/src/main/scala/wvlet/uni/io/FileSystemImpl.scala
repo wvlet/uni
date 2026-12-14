@@ -393,6 +393,9 @@ private[io] object FileSystemNative extends FileSystemBase:
     options
   )
 
+  override def tryLock(path: IOPath): Option[FileLock] =
+    FileLocks.tryLock(path)(NativeFileLock.lock)
+
   override def createTempFile(prefix: String, suffix: String, directory: Option[IOPath]): IOPath =
     val dir     = directory.map(toJavaFile).getOrElse(File(System.getProperty("java.io.tmpdir")))
     val dirPath = IOPath.parse(dir.getPath)
@@ -489,9 +492,11 @@ private[io] object FileSystemNative extends FileSystemBase:
     ._3
     .getOrElse(throw statError(path, s"Failed to get group for: ${path.path}"))
 
-  private def errnoError(message: String): java.io.IOException =
+  private[io] def errnoError(
+      message: String,
+      err: CInt = scalanative.libc.errno.errno
+  ): java.io.IOException =
     import scalanative.posix.errno.*
-    val err = scalanative.libc.errno.errno
     val msg = s"${message}: ${fromCString(scalanative.libc.string.strerror(err))}"
     if err == ENOENT then
       NoSuchFileException(msg)
