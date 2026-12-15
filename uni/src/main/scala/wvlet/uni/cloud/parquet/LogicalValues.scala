@@ -112,6 +112,9 @@ private[cloud] object LogicalValues:
       case Some(LogicalType.Geometry(_) | LogicalType.Geography(_, _)) =>
         // WKB, never text
         java.util.Arrays.copyOfRange(data, off, off + len)
+      case Some(LogicalType.Interval) =>
+        // Months, days, and millis as little-endian ints, never text
+        java.util.Arrays.copyOfRange(data, off, off + len)
       case _ if binaryAsString =>
         String(data, off, len, java.nio.charset.StandardCharsets.UTF_8)
       case _ =>
