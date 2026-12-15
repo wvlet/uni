@@ -162,6 +162,24 @@ class ResultCompareTest extends UniTest:
       Some("Results differ: missing rows with sort key <\"US\">")
   }
 
+  test("sort keys within the value tolerance stay apart") {
+    // 0.0 and 4.9E-324 are within the default tolerance, but are two sort keys
+    val c    = ResultCompareConfig().withOrderedBy[(Double, Int)](_._1)
+    val rows = Seq((0.0, 25), (0.0, 55), (4.9e-324, 25))
+    same(rows, rows, c) shouldBe true
+    same(Seq((0.0, 55), (0.0, 25), (4.9e-324, 25)), rows, c) shouldBe true
+    ResultCompare.diff(Seq((0.0, 25), (4.9e-324, 25), (0.0, 55)), rows, c) shouldMatch {
+      case Some(msg)
+          if msg.startsWith("Results are not in sort order") && msg.endsWith("group 2") =>
+    }
+  }
+
+  test("sort keys of the two results still compare within the tolerance") {
+    val c = ResultCompareConfig().withOrderedBy[(Double, Int)](_._1)
+    same(Seq((0.1 + 0.2, 1), (1.0, 2)), Seq((0.3, 1), (1.0, 2)), c) shouldBe true
+    same(Seq((-0.0, 1), (1.0, 2)), Seq((0.0, 1), (1.0, 2)), c) shouldBe true
+  }
+
   test("row count mode compares only sizes") {
     val c = ResultCompareConfig().withRowCountOnly
     same(Seq(1, 2), Seq(3, 4), c) shouldBe true

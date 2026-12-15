@@ -441,13 +441,19 @@ object ResultCompare:
         case None =>
           None
 
+    /**
+      * Runs of rows with the same sort key. Keys within one result are compared exactly: within a
+      * tolerance, distinct keys such as 0.0 and 4.9E-324 would merge, and a sorted result would
+      * look unsorted.
+      */
     private def segments(rows: IndexedSeq[Any], k: Any => Any): Vector[(Any, IndexedSeq[Any])] =
       val out = Vector.newBuilder[(Any, IndexedSeq[Any])]
       var i   = 0
       while i < rows.size do
         val ki = k(rows(i))
+        val ei = key(ki, skeleton = false)
         var j  = i + 1
-        while j < rows.size && equal(k(rows(j)), ki) do
+        while j < rows.size && key(k(rows(j)), skeleton = false) == ei do
           j += 1
         out += ki -> rows.slice(i, j)
         i = j
@@ -461,14 +467,15 @@ object ResultCompare:
       val sa                       = segments(actual, k)
       val se                       = segments(expected, k)
       val n                        = math.min(sa.size, se.size)
-      def unsorted: Option[String] = sa
-        .indices
-        .find(i => (0 until i).exists(j => equal(sa(j)._1, sa(i)._1)))
-        .map(i =>
-          s"Results are not in sort order: rows with sort key <${show(
-              sa(i)._1
-            )}> appear again in group ${i}"
-        )
+      def unsorted: Option[String] =
+        val seen = scala.collection.mutable.HashSet.empty[Any]
+        sa.indices
+          .find(i => !seen.add(key(sa(i)._1, skeleton = false)))
+          .map(i =>
+            s"Results are not in sort order: rows with sort key <${show(
+                sa(i)._1
+              )}> appear again in group ${i}"
+          )
       unsorted.orElse(keyedGroupDiff(sa, se, n))
 
     private def keyedGroupDiff(
