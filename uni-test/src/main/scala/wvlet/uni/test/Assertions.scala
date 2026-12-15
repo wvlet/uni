@@ -257,18 +257,25 @@ trait Assertions:
     * Assert that the given block throws an exception of type E
     */
   inline def intercept[E <: Throwable](body: => Any)(using ct: ClassTag[E], source: TestSource): E =
-    try
-      body
-      throw AssertionFailure(
-        s"Expected exception of type ${ct.runtimeClass.getName} but no exception was thrown",
-        source
-      )
-    catch
-      case e: E if ct.runtimeClass.isInstance(e) =>
+    // Thrown outside the try: inside it, intercept[Exception] would catch its own failure
+    val thrown =
+      try
+        body
+        None
+      catch
+        case e: Throwable =>
+          Some(e)
+    thrown match
+      case None =>
+        throw AssertionFailure(
+          s"Expected exception of type ${ct.runtimeClass.getName} but no exception was thrown",
+          source
+        )
+      case Some(e: E) if ct.runtimeClass.isInstance(e) =>
         e
-      case e: AssertionFailure =>
+      case Some(e: AssertionFailure) =>
         throw e
-      case e: Throwable =>
+      case Some(e) =>
         throw AssertionFailure(
           s"Expected exception of type ${ct.runtimeClass.getName} but got ${e.getClass.getName}: ${e
               .getMessage}",
