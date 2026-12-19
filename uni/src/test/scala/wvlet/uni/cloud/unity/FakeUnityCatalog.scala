@@ -64,6 +64,8 @@ class FakeUnityCatalog extends HttpChannel:
   var denyVending: Boolean       = false
   var vendBodies: Vector[String] = Vector.empty
   var denyWrites: Boolean        = false
+  // Vends a GCP token whatever the location, to test a mismatch with an s3:// table
+  var vendGcsOnly: Boolean = false
 
   // create and delete requests, as sent
   var createBodies: Vector[String] = Vector.empty
@@ -308,7 +310,7 @@ class FakeUnityCatalog extends HttpChannel:
       val n        = vendedCount
       val location = tables(table.get)
       val creds    =
-        if location.contains("\"gs://") then
+        if vendGcsOnly || location.contains("\"gs://") then
           s""""gcp_oauth_token": {"oauth_token": "ya29.vended${n}"}"""
         else if location.contains("\"abfss://") then
           s""""azure_user_delegation_sas": {"sas_token": "sv=2024-05-04&sr=d&sp=rl&sig=vendedsig${n}"}"""

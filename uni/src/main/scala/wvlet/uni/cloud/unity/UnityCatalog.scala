@@ -240,7 +240,6 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
           .withUri(s"${api}/${config.icebergPath}")
           .withWarehouse(catalog)
           .withVendedCredentials
-          // Writes use only what Unity Catalog vends, never the user's own credentials
           .withVendedWritesOnly
           .withHttpClient(config.httpClient)
         config.pageSize.foreach(n => c = c.withPageSize(n))
@@ -314,15 +313,26 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
           s"Unity Catalog returned no table_id for ${table.fullName}"
         )
       )
-    val initial = temporaryCredentials(id, table.fullName, operation)
+    val location = locationOf(table)
+    val initial  = temporaryCredentials(id, table.fullName, operation)
     // With withS3Region, open makes a store even without keys, which would sign with the user's own
-    if operation == "READ_WRITE" && initial.isEmpty then
+    val vendedForScheme =
+      VendedStorage.schemeOf(location) match
+        case "s3" | "s3a" | "s3n" =>
+          initial.aws.isDefined
+        case "gs" =>
+          initial.gcs.isDefined
+        case "abfss" | "abfs" | "wasbs" | "wasb" =>
+          initial.azureSas.isDefined
+        case _ =>
+          !initial.isEmpty
+    if operation == "READ_WRITE" && !vendedForScheme then
       throw CloudException(
         CloudErrorCode.NoCredentials,
         s"Unity Catalog vended no storage credentials to write ${table.fullName}"
       )
     VendedStorage.open(
-      locationOf(table),
+      location,
       VendedStoreSettings(s3Region = config.s3Region),
       initial,
       () => temporaryCredentials(id, table.fullName, operation),
@@ -331,6 +341,8 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
       Source,
       "unity-catalog-vended"
     )
+
+  end storeOf
 
   /** `POST /temporary-table-credentials` for `operation` (`READ` or `READ_WRITE`) */
   private def temporaryCredentials(
@@ -577,7 +589,21 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
       case Some("PARQUET") =>
         requireFormat(ParquetTableFormat.Files, "PARQUET")
         UnityColumnTypes.checkColumns(table, schema)
-        (filesTarget(table), options.withTableFormat(ParquetTableFormat.Files))
+        val partitions = table
+          .columns
+          .filter(_.partitionIndex.isDefined)
+          .sortBy(_.partitionIndex)
+          .map(c => schema.fields.find(_.name.equalsIgnoreCase(c.name)).fold(c.name)(_.name))
+        if options.partitionBy.nonEmpty && options.partitionBy != partitions then
+          throw CloudException(
+            CloudErrorCode.InvalidConfig,
+            s"${table.fullName} is partitioned by (${partitions.mkString(", ")}), but the write " +
+              s"asks for (${options.partitionBy.mkString(", ")})"
+          )
+        (
+          filesTarget(table),
+          options.withTableFormat(ParquetTableFormat.Files).withPartitionBy(partitions*)
+        )
       case Some(other) =>
         refuse(
           s"${table.fullName} is a ${other.take(32)} table; Uni writes ICEBERG and PARQUET tables"

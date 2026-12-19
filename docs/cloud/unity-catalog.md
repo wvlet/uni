@@ -210,6 +210,8 @@ def register(uc: UnityCatalog, orders: Seq[Order]): Unit =
 - Before writing, the client checks that the rows have the table's columns (names, order, and
   types). If they don't, the write fails before it writes anything, and the error names the first
   column that differs.
+- Writes partition files by the table's partition columns (`dt=2026-12-19/` folders). A write
+  that asks for other partition columns with `withPartitionBy` fails.
 - `Append` adds files. `Overwrite` deletes the old files and writes new ones. This isn't atomic:
   a reader can see a partial table until the write finishes. Use an Iceberg table when readers
   need atomic writes.

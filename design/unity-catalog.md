@@ -22,7 +22,7 @@ This page owns the contract of `UnityCatalog` (`uni/src/main/scala/wvlet/uni/clo
 What Uni writes:
 
 - ICEBERG tables, through `icebergCatalog` and the shared Iceberg writer ([Iceberg REST](iceberg-rest.md#writes)). A missing name written with `ParquetTableFormat.Iceberg` is created by the staged create-as-select, which Databricks makes a managed Iceberg table. `POST /tables` can't create managed Iceberg tables.
-- External PARQUET tables, as `ParquetTableFormat.Files` under `storage_location`. `UnityColumnTypes.checkColumns` compares the written schema with the UC columns (names case-insensitive, order, `type_name`; DECIMAL and nested types by `type_text`; CHAR/VARCHAR take STRING) before any credential call. An overwrite isn't atomic, and the docs say so.
+- External PARQUET tables, as `ParquetTableFormat.Files` under `storage_location`. `UnityColumnTypes.checkColumns` compares the written schema with the UC columns (names case-insensitive, order, `type_name`; DECIMAL and nested types by `type_text`; CHAR/VARCHAR take STRING) before any credential call. The UC partition columns (`partition_index`) become the write's `partitionBy`; a different `withPartitionBy` fails. An overwrite isn't atomic, and the docs say so.
 - Not written, refused with `Unsupported` before any credential call or file:
   - DELTA: Uni has no Delta writer yet.
   - Managed DELTA, whatever the server: Databricks lets external engines write it only through catalog-managed commits, and OSS UC managed tables use them too. Writing `_delta_log` directly would bypass the catalog's commit coordinator. Revisit with a Delta writer once catalog-managed commits leave preview.
@@ -31,7 +31,7 @@ What Uni writes:
 - Writes and the routing decision are on `UnityCatalog.writeTarget`; a missing table with no Iceberg format is `NotFound`, never a guessed location.
 - `createTable` sends EXTERNAL only, with `type_json` as the Spark field JSON that Databricks expects. Staging tables, managed OSS tables, and catalogs are out.
 - `dropTable` reads the table first and refuses a MANAGED one without `purge = true`, since `DELETE /tables` deletes its data. `dropSchema` passes `force`.
-- Writes use vended credentials only (always-gate: credentials). `READ_WRITE` that vends nothing throws `NoCredentials` before `VendedStorage.open`, which would otherwise build an S3 store from `withS3Region` alone and sign with the user's keys. The Iceberg catalogs that `icebergCatalog` creates set `IcebergRestConfig.vendedWritesOnly` for the same reason. Tests assert that no storage request is sent.
+- Writes use vended credentials only (always-gate: credentials). `READ_WRITE` that vends nothing for the location's scheme throws `NoCredentials` before `VendedStorage.open`, which would otherwise build an S3 store from `withS3Region` alone and sign with the user's keys. The Iceberg catalogs that `icebergCatalog` creates set `IcebergRestConfig.vendedWritesOnly` for the same reason. Tests assert that no storage request is sent.
 
 ## Credentials
 

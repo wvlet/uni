@@ -211,6 +211,57 @@ class UnityCatalogWriteTest extends UniTest:
       uc.close()
   }
 
+  test("refuse a write when the vended credentials don't fit the location's scheme") {
+    val fake = FakeUnityCatalog()
+    fake.vendGcsOnly = true
+    val uc = catalogOf(fake)
+    try
+      uc.createTable("main.sales.t", eventSchema, "PARQUET", "s3://bucket/written/t")
+      intercept[CloudException](uc.writeDataset("main.sales.t", events(1))).code shouldBe
+        CloudErrorCode.NoCredentials
+      fake.s3Requests shouldBe Vector.empty
+    finally
+      uc.close()
+  }
+
+  test("write a partitioned Parquet table by its Unity Catalog partition columns") {
+    val fake = FakeUnityCatalog()
+    fake.vendExpiresAt = System.currentTimeMillis() + 3600 * 1000L
+    val uc = catalogOf(fake)
+    try
+      val schema = ParquetSchema
+        .builder("t")
+        .required("id", ParquetType.INT64)
+        .optional("country", ParquetType.STRING)
+        .build()
+      uc.createTable(
+        "main.sales.p",
+        schema,
+        "PARQUET",
+        "s3://bucket/written/p",
+        partitionBy = Seq("country")
+      )
+      val w = uc.newDatasetRecordWriter("main.sales.p", schema)
+      w.write(Map("id" -> 1L, "country" -> "jp"))
+      w.write(Map("id" -> 2L, "country" -> "us"))
+      w.close()
+      fake.extraObjects.keys.exists(_.startsWith("written/p/country=jp/")) shouldBe true
+      fake.extraObjects.keys.exists(_.startsWith("written/p/country=us/")) shouldBe true
+
+      val e = intercept[CloudException](
+        uc.newDatasetRecordWriter(
+          "main.sales.p",
+          schema,
+          ParquetDatasetWriteOptions.default.withPartitionBy("id")
+        )
+      )
+      e.code shouldBe CloudErrorCode.InvalidConfig
+      e.getMessage shouldContain "partitioned by (country)"
+    finally
+      uc.close()
+    end try
+  }
+
   test("write credentials are fetched again before they expire") {
     val fake = FakeUnityCatalog()
     // Within 5 minutes of expiry, so every use asks again

@@ -218,7 +218,6 @@ private[unity] object UnityColumnTypes:
     if written.size > expected.size then
       mismatch(s"column ${written(expected.size).name} is not in the table")
 
-  // CHAR and VARCHAR columns are written as strings
   private def sameType(c: UnityColumn, t: ColumnType): Boolean =
     val name = c.typeName.toUpperCase
     if name == "CHAR" || name == "VARCHAR" then
