@@ -47,7 +47,7 @@ Lane: Standard. The work touches a security boundary, and the user's request ("f
   - Each decoder's peak output allocation stays within `ratio × input + constant` on random and adversarial headers.
   - Valid round trips still pass.
   New `*FuzzTest` targets join the nightly fuzz run.
-- **Lean.** `UniSpec/RangeCheck.lean` proves that the shared check agrees with the mathematical bound under 32- and 64-bit wraparound, and that the naive `offset + length` form does not. It generates edge cases that a Scala test replays on JVM, JS, and Native.
+- **Lean.** `UniSpec/DecodeBounds.lean` proves that the shared check agrees with the mathematical bound under 32- and 64-bit wraparound, and that the naive `offset + length` form does not. It generates edge cases that a Scala test replays on JVM, JS, and Native.
 
 ## Alternatives and Why Not?
 
