@@ -276,6 +276,7 @@ class IcebergRestCatalog private[uni] (
     IcebergRestStorage.storeFor(
       loc,
       properties ++ table.storageConfigFor(loc),
+      config.properties,
       config.httpClient,
       clock,
       // Only the fresh credentials: falling back to the table's old config would reuse expired keys

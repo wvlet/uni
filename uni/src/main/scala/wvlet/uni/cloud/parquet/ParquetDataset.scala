@@ -1856,18 +1856,36 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         val base = ObjectUri.parse(tableRoot)
         if uri.scheme != base.scheme || uri.bucket != base.bucket then
           throw outside
-        uri.copy(key = unescape(uri.key)).toString
+        uri.copy(key = checkedPath(tableRoot, p, unescape(uri.key))).toString
       else if p.startsWith("file:") then
         // On Windows, file:///C:/a gives /C:/a, which parses as C:\a
-        localPath(unescape(localPathOfFileUri(p).getOrElse(throw outside)))
+        localPath(
+          checkedPath(tableRoot, p, unescape(localPathOfFileUri(p).getOrElse(throw outside)))
+        )
       else
         throw outside
     else if p.startsWith("/") then
       throw ParquetException(s"The Delta table ${tableRoot} lists ${p}, which is not a URI")
     else if objects then
-      s"${tableRoot}${unescape(p)}"
+      s"${tableRoot}${checkedPath(tableRoot, p, unescape(p))}"
     else
-      localPath(s"${tableRoot}${unescape(p)}")
+      localPath(s"${tableRoot}${checkedPath(tableRoot, p, unescape(p))}")
+
+  /**
+    * `path` (decoded from `listed`, a path in table metadata) when it has no `.` or `..` segment.
+    * Such a segment could leave the table root, or switch buckets behind a proxy that normalizes
+    * dot segments of a path-style URL.
+    */
+  private[cloud] def checkedPath(table: String, listed: String, path: String): String =
+    if hasDotSegment(path) then
+      throw ParquetException(
+        s"The table ${table} lists ${listed}, which has a '.' or '..' path segment"
+      )
+    path
+
+  private[cloud] def hasDotSegment(path: String): Boolean = path
+    .split("[/\\\\]", -1)
+    .exists(s => s == "." || s == "..")
 
   /** The local path of a `file:/a/b`, `file:///a/b`, or `file://localhost/a/b` URI */
   private[cloud] def localPathOfFileUri(p: String): Option[String] =

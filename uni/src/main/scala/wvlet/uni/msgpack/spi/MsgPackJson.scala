@@ -64,7 +64,7 @@ private[uni] object MsgPackJson:
   private final class Scratch:
     var bytes: Array[Byte] = null
 
-  private def write(u: Unpacker, sb: StringBuilder, scratch: Scratch): Unit =
+  private def write(u: Unpacker, sb: StringBuilder, scratch: Scratch, depth: Int = 0): Unit =
     val format = u.getNextFormat
     if format == MessageFormat.NEVER_USED then
       throw MessageException(ErrorCode.NEVER_USED_FORMAT, "Found 0xC1 (NEVER_USED) byte")
@@ -104,16 +104,20 @@ private[uni] object MsgPackJson:
         // Timestamps and other extensions are rare; render them as their Value does
         sb.append(u.unpackExtValue(u.unpackExtTypeHeader).toJson)
       case ValueType.ARRAY =>
+        if depth >= MessageException.MaxNestingDepth then
+          throw MessageException.tooDeep()
         val n = u.unpackArrayHeader
         sb.append('[')
         var i = 0
         while i < n do
           if i > 0 then
             sb.append(',')
-          write(u, sb, scratch)
+          write(u, sb, scratch, depth + 1)
           i += 1
         sb.append(']')
       case ValueType.MAP =>
+        if depth >= MessageException.MaxNestingDepth then
+          throw MessageException.tooDeep()
         val n = u.unpackMapHeader
         sb.append('{')
         var i = 0
@@ -122,7 +126,7 @@ private[uni] object MsgPackJson:
             sb.append(',')
           writeKey(u, sb, scratch)
           sb.append(':')
-          write(u, sb, scratch)
+          write(u, sb, scratch, depth + 1)
           i += 1
         sb.append('}')
     end match

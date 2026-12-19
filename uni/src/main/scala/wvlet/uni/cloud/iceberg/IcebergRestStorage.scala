@@ -31,9 +31,16 @@ import wvlet.uni.json.JSON.*
 private[iceberg] object IcebergRestStorage:
   val Source: String = "Iceberg REST catalog"
 
+  /**
+    * @param props
+    *   the merged catalog and table settings
+    * @param ownProps
+    *   the settings the user gave in `IcebergRestConfig.properties`
+    */
   def storeFor(
       location: String,
       props: Map[String, String],
+      ownProps: Map[String, String],
       http: HttpClientConfig,
       clock: () => Long,
       refresh: () => Map[String, String]
@@ -44,7 +51,7 @@ private[iceberg] object IcebergRestStorage:
       case _ =>
         VendedStorage.open(
           location,
-          settingsOf(props),
+          settingsOf(props, ownProps),
           credentialsOf(location, props),
           () => credentialsOf(location, refresh()),
           http,
@@ -53,9 +60,19 @@ private[iceberg] object IcebergRestStorage:
           "iceberg-vended"
         )
 
-  private def settingsOf(props: Map[String, String]): VendedStoreSettings = VendedStoreSettings(
+  private[iceberg] def settingsOf(
+      props: Map[String, String],
+      ownProps: Map[String, String]
+  ): VendedStoreSettings = VendedStoreSettings(
     s3Region = props.get("s3.region").orElse(props.get("client.region")),
-    s3Endpoint = props.get("s3.endpoint"),
+    // Without vended keys the store signs with the user's own credentials, so it may only talk to
+    // an endpoint the user chose: a catalog-sent endpoint could collect those signed requests
+    s3Endpoint =
+      if awsOf(props).isDefined then
+        props.get("s3.endpoint")
+      else
+        ownProps.get("s3.endpoint")
+    ,
     s3PathStyle = props.get("s3.path-style-access").map(_.equalsIgnoreCase("true")),
     gcsEndpoint = props.get("gcs.service.host")
   )

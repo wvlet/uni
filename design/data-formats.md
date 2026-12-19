@@ -22,6 +22,18 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - Decoder entry points check their input range with `DecodeBounds.checkRange` (`length > size - offset`, never `offset + length > size`), because Native's reads are unchecked. `spec/lean/UniSpec/DecodeBounds.lean` proves the form.
 - `CodecAllocationTest` (JVM) bounds each decoder's allocation by `ratio x input + 32 MiB` for corrupt bytes and sizes up to 2 GiB. A new decoder joins it and `CodecFuzzTest`'s wide-size target.
 
+### Metadata and row files
+
+Files from a bucket are input from whoever can write to it. A crafted file fails with the reader's exception (`ParquetException`, `MPC1Exception`, `MessageException`, `CloudException`); it must not loop on a declared count, recurse without a limit, or let a sum of sizes wrap around.
+
+- Avro (Iceberg manifests): schema and value nesting stop at `Avro.MaxDepth` (128), which also ends a record that contains itself. A block count of a type that takes at least one byte can't exceed the bytes left; zero-width items (null, `fixed` 0, records of those) share a budget of `MaxZeroWidthItems` per file.
+- MessagePack: arrays and maps nest at most `MessageException.MaxNestingDepth` (512) deep in `unpackValue` and the JSON writers. A declared length never reserves more than the bytes left, skip counts are Longs, and `ReadCursor.skipBytes` checks the buffer bounds.
+- XML responses nest at most `XmlReader.MaxDepth` (512) elements.
+- MPC1 block sizes are checked one by one against the bytes left in the file; msgpack errors in headers, names, and columns become `MPC1Exception`.
+- Deletion vectors: positions must strictly increase (keys, runs, and values), a run stays inside its container, and the count stops at the delete file's `record_count`. Blob ranges use `offset > length - size`.
+- Delta and Iceberg paths from metadata may not have a `.` or `..` segment after decoding (`ParquetDataset.checkedPath`). Such a segment could leave the table root, or switch buckets behind a proxy that normalizes a path-style URL.
+- Each rule has a regression test with the attack input (`*HostileInputTest`, `IcebergDeletesHostileTest`, `XmlReaderTest`), and `ReaderFuzzTest` fuzzes Avro, deletion vectors, and MPC1 in the nightly run.
+
 ## Fixtures and cross-checks
 
 - Arrow reader fixtures come from `uni/src/test/resources/arrow/pyarrow/make_reader_fixtures.py` (pyarrow 26.0.1), each with a `.json` file of the values pyarrow sees. The vendored `generated_datetime` and `generated_nested` files hold date64 and fixed_size_list, which the reader rejects, so those types' coverage comes from the pyarrow fixtures.

@@ -37,7 +37,8 @@ object OffsetUnpacker:
     mf
 
   def skipValue(cursor: ReadCursor, skipCount: Int = 1): Unit =
-    var count = skipCount
+    // A Long, so MAP32 entry counts (2^32 values) can't wrap around
+    var count = skipCount.toLong
     while count > 0 do
       val b  = cursor.readByte
       val mf = MessageFormat.of(b)
@@ -81,15 +82,15 @@ object OffsetUnpacker:
         case EXT16 =>
           skipPayload(cursor, readNextLength16(cursor) + 1)
         case EXT32 =>
-          skipPayload(cursor, readNextLength32(cursor) + 1)
+          cursor.skipBytes(readNextLength32(cursor).toLong + 1)
         case ARRAY16 =>
           count += readNextLength16(cursor)
         case ARRAY32 =>
           count += readNextLength32(cursor)
         case MAP16 =>
-          count += readNextLength16(cursor) * 2
+          count += readNextLength16(cursor).toLong * 2
         case MAP32 =>
-          count += readNextLength32(cursor) * 2
+          count += readNextLength32(cursor).toLong * 2
         case NEVER_USED =>
           throw new MessageException(
             NEVER_USED_FORMAT,
@@ -104,7 +105,9 @@ object OffsetUnpacker:
 
   def skipPayload(cursor: ReadCursor, numBytes: Int): Unit = cursor.skipBytes(numBytes)
 
-  def unpackValue(cursor: ReadCursor): Value =
+  def unpackValue(cursor: ReadCursor): Value = unpackValue(cursor, 0)
+
+  private def unpackValue(cursor: ReadCursor, depth: Int): Value =
     val b  = cursor.peekByte
     val mf = MessageFormat.of(b)
     if mf == MessageFormat.NEVER_USED then
@@ -133,23 +136,26 @@ object OffsetUnpacker:
         val extHeader = unpackExtTypeHeader(cursor)
         unpackExt(extHeader, cursor)
       case ValueType.ARRAY =>
+        if depth >= MaxNestingDepth then
+          throw tooDeep()
         val arrayLength = unpackArrayHeader(cursor)
         val arr         = IndexedSeq.newBuilder[Value]
-        arr.sizeHint(arrayLength)
+        // Each element takes at least one byte, so a declared length can't reserve more than that
+        arr.sizeHint(math.min(arrayLength, cursor.remaining))
         var i = 0
         while i < arrayLength do
-          arr += unpackValue(cursor)
+          arr += unpackValue(cursor, depth + 1)
           i += 1
         ArrayValue(arr.result())
       case ValueType.MAP =>
-        var readLen   = 0
+        if depth >= MaxNestingDepth then
+          throw tooDeep()
         val mapLength = unpackMapHeader(cursor)
         val map       = ListMap.newBuilder[Value, Value]
-        map.sizeHint(mapLength)
-        var i = 0
+        var i         = 0
         while i < mapLength do
-          val key   = unpackValue(cursor)
-          val value = unpackValue(cursor)
+          val key   = unpackValue(cursor, depth + 1)
+          val value = unpackValue(cursor, depth + 1)
           map += (key -> value)
           i += 1
         MapValue(map.result())

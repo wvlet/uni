@@ -34,6 +34,11 @@ private[uni] object XmlReader:
 
   def parse(xml: String): Elem = Parser(xml).parseDocument()
 
+  /**
+    * Elements nested deeper than this are rejected, so a hostile endpoint can't exhaust the stack
+    */
+  private[cloud] val MaxDepth = 512
+
   private class Parser(s: String):
     private var i = 0
 
@@ -41,7 +46,7 @@ private[uni] object XmlReader:
       skipMisc()
       if i >= s.length || s.charAt(i) != '<' then
         fail("no root element")
-      parseElement()
+      parseElement(0)
 
     private def fail(msg: String): Nothing =
       throw CloudException(CloudErrorCode.InvalidResponse, s"Malformed XML response: ${msg}")
@@ -74,7 +79,9 @@ private[uni] object XmlReader:
       else
         n
 
-    private def parseElement(): Elem =
+    private def parseElement(depth: Int): Elem =
+      if depth >= MaxDepth then
+        fail(s"elements nest deeper than ${MaxDepth} levels")
       // at '<'
       i += 1
       val nameStart = i
@@ -105,7 +112,7 @@ private[uni] object XmlReader:
           else if s.startsWith("<?", i) then
             i = indexOrFail("?>", i) + 2
           else if s.charAt(i) == '<' then
-            children += parseElement()
+            children += parseElement(depth + 1)
           else
             val end =
               s.indexOf('<', i) match

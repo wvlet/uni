@@ -569,8 +569,8 @@ class IcebergTableTest extends UniTest:
     val body                    = magic ++ bitmap
     val blob                    = be(body.length) ++ body ++ be(wvlet.uni.io.CRC32.compute(body))
     val file                    = "PFA1".getBytes(StandardCharsets.US_ASCII) ++ blob
-    val positions               = IcebergDeletes.deletionVector(file, 4, blob.length, "t.puffin")
-    val bucket1                 = 1L << 32
+    val positions = IcebergDeletes.deletionVector(file, 4, blob.length, "t.puffin", 4119)
+    val bucket1   = 1L << 32
     positions.toSeq shouldBe (
       (5L to 14L) ++
         (100L to 109L) ++ Seq(3L << 16 | 7L, 3L << 16 | 65535L) ++
@@ -578,8 +578,9 @@ class IcebergTableTest extends UniTest:
     )
     val corrupt = file.clone()
     corrupt(20) = (corrupt(20) ^ 1).toByte
-    intercept[ParquetException](IcebergDeletes.deletionVector(corrupt, 4, blob.length, "t.puffin"))
-      .getMessage shouldContain "checksum mismatch"
+    intercept[ParquetException](
+      IcebergDeletes.deletionVector(corrupt, 4, blob.length, "t.puffin", 4119)
+    ).getMessage shouldContain "checksum mismatch"
   }
 
   test("read a shredded variant column of a format version 3 table") {
@@ -682,6 +683,26 @@ class IcebergTableTest extends UniTest:
       )()
     intercept[ParquetException](Parquet.dataset(outside)).getMessage shouldContain
       "outside the table location"
+  }
+
+  test("refuse dot segments that climb out of the table") {
+    val newest = metadataFiles("events").last
+    val climb  =
+      copyOf("events")((rel, b) =>
+        if rel == newest then
+          Some(
+            utf8(
+              text(b).replaceAll(
+                "\"manifest-list\":\"([^\"]+)/metadata/",
+                "\"manifest-list\":\"$1/metadata/../../other/metadata/"
+              )
+            )
+          )
+        else
+          Some(b)
+      )()
+    intercept[ParquetException](Parquet.dataset(climb)).getMessage shouldContain
+      "'.' or '..' path segment"
   }
 
   test("table-format options need the right table") {
