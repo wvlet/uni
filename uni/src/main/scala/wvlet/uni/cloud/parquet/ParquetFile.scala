@@ -26,8 +26,12 @@ import wvlet.uni.weaver.WeaverContext
   * Synchronous methods need a [[ByteSource]] (JVM, Scala Native, and Node.js). The `...Async`
   * methods work with any [[AsyncByteSource]], including HTTP in browsers.
   */
-class ParquetFile private[parquet] (val source: AsyncByteSource, val metadata: FileMetaData)
-    extends AutoCloseable:
+class ParquetFile private[parquet] (
+    val source: AsyncByteSource,
+    val metadata: FileMetaData,
+    // The file's size when it is known from opening it, else -1
+    fileSize: Long = -1L
+) extends AutoCloseable:
 
   val schema: ParquetSchema = ParquetSchema.fromElements(metadata.schema)
 
@@ -353,7 +357,10 @@ class ParquetFile private[parquet] (val source: AsyncByteSource, val metadata: F
           throw ParquetException.unsupported("encrypted Parquet columns")
         val start = meta.startOffset
         val len   = meta.totalCompressedSize
-        if start < 0 || len < 0 then
+        // Written as subtractions of non-negative values, which can't overflow
+        if start < 0 || len < 0 || len > Long.MaxValue - start ||
+          (fileSize >= 0 && (start > fileSize || len > fileSize - start))
+        then
           throw ParquetException.corrupt(
             s"column ${p.pathString} has an invalid range (offset ${start}, ${len} bytes)"
           )
@@ -472,44 +479,51 @@ class ParquetFile private[parquet] (val source: AsyncByteSource, val metadata: F
       }
       .toMap
 
-  private def windowsOf(c: ChunkPlan): IndexedSeq[FetchRange] =
-    (0L until c.length by chunkWindowSize.toLong).map(o =>
-      FetchRange(c.start + o, math.min(chunkWindowSize.toLong, c.length - o).toInt)
-    )
+  private def checkRead(r: FetchRange, b: Array[Byte]): Array[Byte] =
+    if b.length != r.length then
+      throw ParquetException.corrupt(s"${source.name} ended before offset ${r.offset + r.length}")
+    b
+
+  /**
+    * Reads the windows of a chunk one after another. Each window is read before the next is
+    * planned, so a chunk length the file can't back fails at its end instead of planning a range
+    * for every window up front.
+    */
+  private def fetchWindows(c: ChunkPlan): Rx[IndexedSeq[Array[Byte]]] =
+    def loop(o: Long, acc: Vector[Array[Byte]]): Rx[IndexedSeq[Array[Byte]]] =
+      if o >= c.length then
+        Rx.single(acc)
+      else
+        val r = FetchRange(c.start + o, math.min(chunkWindowSize.toLong, c.length - o).toInt)
+        source
+          .readAsync(r.offset, r.length)
+          .flatMap(b => loop(o + r.length, acc :+ checkRead(r, b)))
+    loop(0L, Vector.empty)
 
   /** Reads the merged ranges and every window of the windowed chunks */
   private def fetchAsync(plan: Plan): Rx[Map[Int, ChunkInput]] =
-    val ranges = plan.ranges ++ plan.chunks.filter(_.windowed).flatMap(windowsOf)
+    val windowed = plan.chunks.filter(_.windowed)
     ParquetFile
-      .sequence(ranges.map(r => source.readAsync(r.offset, r.length).map(b => r -> b)))
-      .map { data =>
-        data.foreach { case (r, b) =>
-          if b.length != r.length then
-            throw ParquetException.corrupt(
-              s"${source.name} ended before offset ${r.offset + r.length}"
-            )
-        }
-        val byOffset =
-          data
-            .map { case (r, b) =>
-              r.offset -> b
-            }
-            .toMap
-        plan
-          .chunks
-          .map { c =>
-            val in =
-              if c.windowed then
-                ChunkInput.OfSegments(
-                  windowsOf(c).map(r => byOffset(r.offset)),
-                  chunkWindowSize,
-                  c.length
-                )
-              else
-                chunkInput(c, data)
-            c.field.columnIndex -> in
+      .sequence(
+        plan.ranges.map(r => source.readAsync(r.offset, r.length).map(b => r -> checkRead(r, b)))
+      )
+      .flatMap { data =>
+        ParquetFile
+          .sequence(windowed.map(c => fetchWindows(c).map(c.field.columnIndex -> _)))
+          .map { windows =>
+            val segments = windows.toMap
+            plan
+              .chunks
+              .map { c =>
+                val in =
+                  if c.windowed then
+                    ChunkInput.OfSegments(segments(c.field.columnIndex), chunkWindowSize, c.length)
+                  else
+                    chunkInput(c, data)
+                c.field.columnIndex -> in
+              }
+              .toMap
           }
-          .toMap
       }
 
   end fetchAsync
@@ -566,7 +580,8 @@ class ParquetFile private[parquet] (val source: AsyncByteSource, val metadata: F
       batchHardLimit,
       int32AsLong = asLong.contains(c.field.columnIndex),
       dictionaryCodesOnly = codesOnly.contains(c.field.columnIndex),
-      verifyChecksums = options.verifyChecksums
+      verifyChecksums = options.verifyChecksums,
+      maxDecodedBytes = options.maxDecodedBytes
     )
     val batchSize =
       if whole then
@@ -619,7 +634,8 @@ class ParquetFile private[parquet] (val source: AsyncByteSource, val metadata: F
           inputs(p.columnIndex),
           int32AsLong = asLong.contains(p.columnIndex),
           dictionaryCodesOnly = codesOnly.contains(p.columnIndex),
-          verifyChecksums = options.verifyChecksums
+          verifyChecksums = options.verifyChecksums,
+          maxDecodedBytes = options.maxDecodedBytes
         )
         selective(p.columnIndex) = s
         s.decodedBound <= batchSoftLimit
@@ -768,7 +784,7 @@ object ParquetFile:
     try
       val (tail, size) = source.readTail(TailReadSize)
       val meta         = footerFromTail(tail, size, source.name)(source.read)
-      ParquetFile(source, meta)
+      ParquetFile(source, meta, size)
     catch
       case e: Throwable =>
         source.close()
@@ -798,9 +814,9 @@ object ParquetFile:
       val (start, len) = footerRange(tail, size, source.name)
       val tailStart    = size - tail.length
       if start >= tailStart then
-        Rx.single(ParquetFile(source, parseFooter(tail, (start - tailStart).toInt, len)))
+        Rx.single(ParquetFile(source, parseFooter(tail, (start - tailStart).toInt, len), size))
       else
-        source.readAsync(start, len).map(b => ParquetFile(source, parseFooter(b, 0, len)))
+        source.readAsync(start, len).map(b => ParquetFile(source, parseFooter(b, 0, len), size))
     }
     .tapOn { case scala.util.Failure(_) =>
       // No ParquetFile owns the source yet, so close it here, as open does

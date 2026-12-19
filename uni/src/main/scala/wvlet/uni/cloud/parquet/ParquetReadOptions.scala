@@ -41,6 +41,12 @@ package wvlet.uni.cloud.parquet
   *   that names the column when it doesn't match the page's bytes. Pages without a CRC are
   *   accepted, and pages that are skipped are not checked. Off by default, since it costs decode
   *   time.
+  * @param maxDecodedBytes
+  *   the most bytes one column may hold decoded while a batch is read: its levels, its values, and
+  *   the scratch arrays of the page being decoded. A page that would pass it fails with a
+  *   [[ParquetException]] before anything is allocated. Valid encodings such as RLE can expand a
+  *   few bytes into billions of values, so this keeps a crafted file from exhausting memory. The
+  *   default, 2 GiB, is above what a batch of a real file holds, since batches end near 1 GiB.
   */
 case class ParquetReadOptions(
     columns: Option[Seq[String]] = None,
@@ -51,7 +57,8 @@ case class ParquetReadOptions(
     filter: Option[ParquetFilter] = None,
     int32DecimalAsLong: Boolean = false,
     dictionaryCodesOnly: Set[String] = Set.empty,
-    verifyChecksums: Boolean = false
+    verifyChecksums: Boolean = false,
+    maxDecodedBytes: Long = ParquetReadOptions.DefaultMaxDecodedBytes
 ):
   def withColumns(names: String*): ParquetReadOptions          = copy(columns = Some(names))
   def noColumns(): ParquetReadOptions                          = copy(columns = None)
@@ -80,6 +87,11 @@ case class ParquetReadOptions(
   /** Check the CRC of every page read that carries one (see the class doc) */
   def withVerifyChecksums(enabled: Boolean): ParquetReadOptions = copy(verifyChecksums = enabled)
 
+  /** The most decoded bytes one column may hold while a batch is read (see the class doc) */
+  def withMaxDecodedBytes(bytes: Long): ParquetReadOptions =
+    require(bytes > 0, s"maxDecodedBytes must be positive: ${bytes}")
+    copy(maxDecodedBytes = bytes)
+
   def withBatchSize(rows: Int): ParquetReadOptions =
     require(rows > 0, s"batch size must be positive: ${rows}")
     copy(batchSize = Some(rows))
@@ -95,4 +107,6 @@ case class ParquetReadOptions(
 end ParquetReadOptions
 
 object ParquetReadOptions:
+  final val DefaultMaxDecodedBytes: Long = 2L << 30
+
   val default: ParquetReadOptions = ParquetReadOptions()

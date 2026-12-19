@@ -3,6 +3,7 @@ package wvlet.uni.cloud.parquet.column
 import wvlet.uni.io.codec.Bytes
 import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.parquet.ParquetField
+import wvlet.uni.cloud.parquet.ParquetReadOptions
 import wvlet.uni.cloud.parquet.codec.Codecs
 import wvlet.uni.cloud.parquet.encoding.BitPacking
 import wvlet.uni.cloud.parquet.encoding.RleBitPackedDecoder
@@ -31,7 +32,8 @@ private[parquet] final class SelectiveCursor(
     input: ChunkInput,
     int32AsLong: Boolean = false,
     dictionaryCodesOnly: Boolean = false,
-    verifyChecksums: Boolean = false
+    verifyChecksums: Boolean = false,
+    maxDecodedBytes: Long = ParquetReadOptions.DefaultMaxDecodedBytes
 ):
   import SelectiveCursor.*
 
@@ -337,8 +339,54 @@ private[parquet] final class SelectiveCursor(
 
   end decodedBound
 
+  /**
+    * Fails when a page of `k` entries would need more than maxDecodedBytes for its levels and
+    * values, before any array is sized by `k`
+    */
+  private def checkBudget(header: PageHeader, k: Int): Unit =
+    val encoding =
+      header.pageType match
+        case PageType.DATA_PAGE =>
+          header.dataPage.get.encoding
+        case _ =>
+          header.dataPageV2.get.encoding
+    val tpe      = field.physicalType
+    val perValue =
+      encoding match
+        // Read in place
+        case Encoding.PLAIN =>
+          0
+        // Expanded indices
+        case Encoding.PLAIN_DICTIONARY | Encoding.RLE_DICTIONARY =>
+          4
+        // Decoded into a buffer of their own
+        case _ =>
+          ValueDecoder.slotWidth(tpe, int32AsLong) +
+            ValueDecoder.scratchBytesPerValue(encoding, tpe, field.typeLength)
+    val perEntry =
+      perValue + (
+        if maxDef > 0 then
+          1
+        else
+          0
+      )
+    val bytes = k.toLong * perEntry
+    if bytes > maxDecodedBytes then
+      throw ParquetException.overBudget(field.pathString, bytes, maxDecodedBytes)
+
+  end checkBudget
+
+  /**
+    * Fails when a page would decompress to more than maxDecodedBytes: a codec may legally expand a
+    * page thousands of times
+    */
+  private def checkPageSize(uncompressedSize: Int): Unit =
+    if meta.codec != CompressionCodec.UNCOMPRESSED && uncompressedSize > maxDecodedBytes then
+      throw ParquetException.overBudget(field.pathString, uncompressedSize, maxDecodedBytes)
+
   /** Decodes the levels of a data page of `k` entries, and prepares its values */
   private def load(header: PageHeader, k: Int): Unit =
+    checkBudget(header, k)
     val size      = header.compressedSize
     val chunk     = input.bytes(pos, size)
     val pageStart = input.offset
@@ -413,6 +461,8 @@ private[parquet] final class SelectiveCursor(
         if verifyChecksums then
           PageChecksum.verify(field, dictHeader, dictPage, 0)
         val dictSize = dictHeader.uncompressedSize
+        if meta.codec != CompressionCodec.UNCOMPRESSED then
+          checkPageSize(dictSize)
         // Decoded into an array of its own: the page buffer holds the data page
         val page =
           if meta.codec == CompressionCodec.UNCOMPRESSED then
@@ -446,7 +496,13 @@ private[parquet] final class SelectiveCursor(
       end: Int,
       n: Int
   ): PageValues =
-    val tpe = field.physicalType
+    val tpe   = field.physicalType
+    val least = ValueDecoder.minBytes(encoding, tpe, field.typeLength, n)
+    if least > end - start then
+      throw ParquetException.corrupt(
+        s"a page of column ${field.pathString} has ${n} ${encoding} values in ${end -
+          start} bytes, which need ${least}"
+      )
     encoding match
       case _ if n == 0 =>
         NoValues
@@ -474,7 +530,8 @@ private[parquet] final class SelectiveCursor(
           end,
           n,
           decoded,
-          dictionary
+          dictionary,
+          maxDataBytes = maxDecodedBytes
         )
         if decoded.size != n then
           throw ParquetException.corrupt(
@@ -512,6 +569,7 @@ private[parquet] final class SelectiveCursor(
   ): Array[Byte] =
     // Before any buffer is sized by the header
     Codecs.checkUncompressedSize(meta.codec, length, uncompressedSize)
+    checkPageSize(uncompressedSize)
     if meta.codec == CompressionCodec.UNCOMPRESSED then
       if length != uncompressedSize then
         throw ParquetException.corrupt(

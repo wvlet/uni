@@ -23,3 +23,9 @@ object ParquetException:
   private[parquet] def corrupt(message: String): ParquetException = ParquetException(
     s"Corrupt Parquet data: ${message}"
   )
+
+  /** A page that would decode to more than [[ParquetReadOptions.maxDecodedBytes]] */
+  private[parquet] def overBudget(column: String, bytes: Long, limit: Long): ParquetException =
+    ParquetException(
+      s"column ${column} would hold ${bytes} decoded bytes, more than maxDecodedBytes (${limit}). Use ParquetReadOptions.withMaxDecodedBytes to read a trusted file with larger pages"
+    )

@@ -62,7 +62,7 @@ private[parquet] final class BlobByteSource(blob: dom.Blob, val name: String)
   private def toBytes(b: ArrayBuffer): Array[Byte] = js.typedarray.int8Array2ByteArray(Int8Array(b))
 
   def readAsync(offset: Long, length: Int): Rx[Array[Byte]] =
-    if offset < 0 || length < 0 || offset + length > size then
+    if offset < 0 || length < 0 || length > size - offset then
       Rx.exception(
         ParquetException.corrupt(s"range [${offset}, ${offset + length}) is outside ${name}")
       )
@@ -81,7 +81,7 @@ private[parquet] final class OpfsByteSource(file: OpfsFile) extends ByteSource:
   val size: Long   = file.size
 
   def read(offset: Long, length: Int): Array[Byte] =
-    if offset < 0 || length < 0 || offset + length > size then
+    if offset < 0 || length < 0 || length > size - offset then
       throw ParquetException.corrupt(s"range [${offset}, ${offset + length}) is outside ${name}")
     try
       file.read(offset, length)

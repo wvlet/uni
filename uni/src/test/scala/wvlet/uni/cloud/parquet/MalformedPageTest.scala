@@ -1,5 +1,7 @@
 package wvlet.uni.cloud.parquet
 
+import wvlet.uni.cloud.parquet.column.BinaryBuffer
+import wvlet.uni.cloud.parquet.encoding.DeltaDecoder
 import wvlet.uni.cloud.parquet.encoding.ValueDecoder
 import wvlet.uni.cloud.parquet.format.CompressionCodec
 import wvlet.uni.cloud.parquet.format.Encoding
@@ -10,6 +12,7 @@ import wvlet.uni.cloud.parquet.io.ByteReader
 import wvlet.uni.cloud.parquet.thrift.CompactProtocol
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.test.UniTest
+import wvlet.uni.test.check.Gen
 import wvlet.uni.weaver.Weaver
 
 object MalformedPageTest:
@@ -59,10 +62,22 @@ object MalformedPageTest:
 
 end MalformedPageTest
 
-/** Corrupt files the fuzz targets in [[ParquetFuzzTest]] found */
+/**
+  * Corrupt files the fuzz targets in [[ParquetFuzzTest]] found, and crafted files
+  * ([[HostileInput]]) that are valid enough to reach an allocation sized by a declared count
+  */
 class MalformedPageTest extends UniTest:
   import MalformedPageTest.*
+  import HostileInput.*
+
   FileSystemInit.init()
+
+  private def rejects(
+      file: Array[Byte],
+      options: ParquetReadOptions = ParquetReadOptions.default
+  ): ParquetException = intercept[ParquetException] {
+    Parquet.open(file).readRows(options).foreach(_ => ())
+  }
 
   test("a page claiming more bytes than its codec can decode to fails before allocating") {
     for codec <- Seq(
@@ -78,6 +93,21 @@ class MalformedPageTest extends UniTest:
         Parquet.readRows(withUncompressedSize(codec, Int.MaxValue - 64))
       }
       e.getMessage shouldContain "cannot hold"
+  }
+
+  test("a page header's uncompressed size counts against maxDecodedBytes before its buffer") {
+    // Within what ZSTD may legally expand to, but past the budget: fails before the page buffer
+    val file = withUncompressedSize(CompressionCodec.ZSTD, 2 * 1024 * 1024)
+    for opts <- Seq(
+        ParquetReadOptions.default,
+        // The filter path decodes the filter's column first
+        ParquetReadOptions.default.withFilter(ParquetFilter.col("id").isNotNull)
+      )
+    do
+      val e = intercept[ParquetException] {
+        Parquet.open(file).readRows(opts.withMaxDecodedBytes(1024 * 1024)).foreach(_ => ())
+      }
+      e.getMessage shouldContain "maxDecodedBytes"
   }
 
   test("a byte-array encoding on a column of booleans is unsupported, not a ClassCastException") {
@@ -97,6 +127,198 @@ class MalformedPageTest extends UniTest:
         )
       }
       e.getMessage shouldContain "Unsupported"
+  }
+
+  test("Thrift lists and maps nested past the depth limit fail instead of overflowing the stack") {
+    // Field 1 is a list whose one element is a list, and so on: 0x19 repeated
+    val lists = Array.fill[Byte](100000)(0x19)
+    intercept[ParquetException] {
+      CompactProtocol.readStruct(ByteReader(lists, 0, lists.length))
+    }.getMessage shouldContain "nested too deeply"
+    // Field 1 is a map of one entry whose key and value are maps (0xbb), and so on
+    val maps = Array[Byte](0x1b) ++ Array.fill(50000)(Array[Byte](0x01, 0xbb.toByte)).flatten
+    intercept[ParquetException] {
+      CompactProtocol.readStruct(ByteReader(maps, 0, maps.length))
+    }.getMessage shouldContain "nested too deeply"
+    // The same bytes as a file's footer
+    val footer = lists.take(20000)
+    val file = "PAR1".getBytes("UTF-8") ++ footer ++ le32(footer.length) ++ "PAR1".getBytes("UTF-8")
+    intercept[ParquetException] {
+      Parquet.open(file)
+    }
+  }
+
+  test("crafted pages read back as written, so the hostile variants test the checks") {
+    Parquet.readRows(optLongPage(3, nulls = false, valueBytes = 24)).size shouldBe 3
+    Parquet.readRows(optLongPage(5, nulls = true, valueBytes = 0)) shouldBe
+      Seq.fill(5)(Map("v" -> null))
+    val strs = Parquet.readRows(
+      withChunk(strFile, 300, dataPage(300, Encoding.DELTA_BYTE_ARRAY, prefixBomb(300, 5)))
+    )
+    strs.size shouldBe 300
+    strs.last shouldBe Map("s" -> "xxxxx")
+  }
+
+  test("a page declaring 2^31 values in a few bytes fails before sizing a buffer by them") {
+    val n = Int.MaxValue - 10
+    // One RLE run of set definition levels and one value: before, a 16 GB array of row slots
+    rejects(optLongPage(n, nulls = false, valueBytes = 8)).getMessage shouldContain
+      "maxDecodedBytes"
+    // One RLE run of nulls: before, an Int position per null
+    rejects(optLongPage(n, nulls = true, valueBytes = 0)).getMessage shouldContain "maxDecodedBytes"
+  }
+
+  test("PLAIN values that the page's bytes can't hold are corrupt, within the budget too") {
+    rejects(optLongPage(50000000, nulls = false, valueBytes = 8)).getMessage shouldContain
+      "which need 400000000"
+    // A dictionary page's count is bounded only by its bytes: 4 bytes per BYTE_ARRAY length
+    val out = ValueDecoder.newBuffer(PhysicalType.BYTE_ARRAY, 16)
+    intercept[ParquetException] {
+      ValueDecoder.decodePlain(
+        PhysicalType.BYTE_ARRAY,
+        0,
+        new Array[Byte](4),
+        0,
+        4,
+        Int.MaxValue,
+        out
+      )
+    }
+    out.capacity shouldBe 16
+    val dict = withChunk(
+      strFile,
+      1,
+      dictionaryPage(Int.MaxValue, le32(0)) ++
+        dataPage(1, Encoding.RLE_DICTIONARY, Array[Byte](0) ++ rleRun(1, 0)),
+      dictionary = true
+    )
+    rejects(dict).getMessage shouldContain "bytes of values"
+    intercept[ParquetException] {
+      ValueDecoder.decodePlain(PhysicalType.BOOLEAN, 0, new Array[Byte](1), 0, 1, Int.MaxValue, out)
+    }
+  }
+
+  test("pages that decode past maxDecodedBytes fail, and read with a larger budget") {
+    val file = Parquet.writeBytes(
+      (0 until 100000).map(i => Value(i)),
+      ParquetWriteOptions.default.noDictionary()
+    )
+    rejects(file, ParquetReadOptions.default.withMaxDecodedBytes(64 * 1024))
+      .getMessage shouldContain "maxDecodedBytes"
+    Parquet
+      .readRows(file, ParquetReadOptions.default.withMaxDecodedBytes(8 * 1024 * 1024))
+      .size shouldBe 100000
+    // Valid RLE: a 10-byte page of 10M nulls
+    val nulls = optLongPage(10000000, nulls = true, valueBytes = 0)
+    rejects(nulls, ParquetReadOptions.default.withMaxDecodedBytes(1024 * 1024))
+      .getMessage shouldContain "maxDecodedBytes"
+  }
+
+  test("DELTA_BYTE_ARRAY prefixes that expand a page many times over stop at the budget") {
+    // 4 KB values repeated 100k times: 400 MB from a few KB
+    val page = prefixBomb(100000, 4096)
+    (page.length < 16 * 1024) shouldBe true
+    val out = BinaryBuffer(16)
+    intercept[ParquetException] {
+      DeltaDecoder.decodeByteArray(page, 0, page.length, 100000, out, maxDataBytes = 1024 * 1024)
+    }.getMessage shouldContain "maxDecodedBytes"
+    (out.data.length <= 2 * 1024 * 1024) shouldBe true
+    val file = withChunk(strFile, 100000, dataPage(100000, Encoding.DELTA_BYTE_ARRAY, page))
+    rejects(file, ParquetReadOptions.default.withMaxDecodedBytes(8 * 1024 * 1024))
+      .getMessage shouldContain "maxDecodedBytes"
+  }
+
+  test("column chunk ranges past the end of the file fail without reading or planning them") {
+    val page = dataPage(1, Encoding.PLAIN, levels(rleRun(1, 1)) ++ new Array[Byte](8))
+    for len <- Seq(Long.MaxValue - 2, 1L << 62, page.length + 1000L) do
+      val file = withChunk(optLongFile, 1, page, length = Some(len))
+      rejects(file).getMessage shouldContain "invalid range"
+      // Opened with a footer from elsewhere, the file size is unknown: the read must still fail
+      val meta = Parquet.open(file).metadata
+      intercept[ParquetException] {
+        ParquetFile.open(ByteSource.ofBytes(file), meta).readRows().foreach(_ => ())
+      }
+  }
+
+  test("an async read of a huge chunk with an unknown file size fails at the file's end") {
+    val page = dataPage(1, Encoding.PLAIN, levels(rleRun(1, 1)) ++ new Array[Byte](8))
+    val file = withChunk(optLongFile, 1, page, length = Some(1L << 62))
+    val meta = Parquet.open(file).metadata
+    ParquetFile
+      .open(ByteSource.ofBytes(file), meta)
+      .readAllRowsAsync()
+      .map(_ => "read")
+      .recover { case e: ParquetException =>
+        "failed"
+      }
+      .map(_ shouldBe "failed")
+  }
+
+  test("byte ranges whose end overflows a Long are outside the source") {
+    val src = ByteSource.ofBytes(new Array[Byte](16))
+    for offset <- Seq(Long.MaxValue - 1, Long.MaxValue, 17L) do
+      intercept[ParquetException] {
+        src.read(offset, 10)
+      }
+    src.read(6, 10).length shouldBe 10
+  }
+
+  test("a row group read without columns can't claim more rows than a batch holds") {
+    val page = dataPage(1, Encoding.PLAIN, levels(rleRun(1, 0)))
+    val file = withChunk(optLongFile, 1L << 62, page)
+    intercept[ParquetException] {
+      Parquet.open(file).readBatches(ParquetReadOptions.default.withColumns()).foreach(_ => ())
+    }.getMessage shouldContain "without columns"
+  }
+
+  test("RLE booleans decode in blocks across runs") {
+    // Runs of 3000 trues and 2000 falses: longer than a block of the decoder
+    val runs = rleRun(3000, 1) ++ rleRun(2000, 0)
+    val data = le32(runs.length) ++ runs
+    val out  = ValueDecoder.newBuffer(PhysicalType.BOOLEAN, 16)
+    ValueDecoder.decode(
+      Encoding.RLE,
+      PhysicalType.BOOLEAN,
+      0,
+      data,
+      0,
+      data.length,
+      5000,
+      out,
+      None
+    )
+    val b = out.asInstanceOf[wvlet.uni.cloud.parquet.column.BooleanBuffer]
+    b.size shouldBe 5000
+    (0 until 5000).forall(i => b.values(i) == (i < 3000)) shouldBe true
+  }
+
+  test("any declared page count reads under a small budget or fails with ParquetException") {
+    // The budget bounds every allocation: a count the bytes can't back never sizes a buffer
+    val budget = ParquetReadOptions.default.withMaxDecodedBytes(1024 * 1024)
+    forAll(Gen.chooseNum(0, Int.MaxValue), Gen.oneOf(true, false), Gen.chooseNum(0, 64)) {
+      (n: Int, nulls: Boolean, valueBytes: Int) =>
+        try
+          val rows = Parquet.readRows(optLongPage(n, nulls, valueBytes), budget)
+          rows.size shouldBe n
+        catch
+          case e: ParquetException =>
+    }
+  }
+
+  test("decodePlain grows its buffer by the bytes it reads, never by the declared count") {
+    forAll(
+      Gen.oneOf(PhysicalType.values.toSeq),
+      Gen.chooseNum(0, Int.MaxValue),
+      Gen.chooseNum(0, 64)
+    ) { (tpe: PhysicalType, n: Int, len: Int) =>
+      val out = ValueDecoder.newBuffer(tpe, 16)
+      try
+        ValueDecoder.decodePlain(tpe, 4, new Array[Byte](len), 0, len, n, out)
+      catch
+        case e: ParquetException =>
+      // Doubling may round up to twice the 8 values per byte of PLAIN booleans
+      (out.capacity <= 16 * len + 16) shouldBe true
+    }
   }
 
 end MalformedPageTest

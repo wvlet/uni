@@ -186,7 +186,7 @@ private[parquet] final class AsyncObjectSource(
 private[parquet] final class BytesSource(bytes: Array[Byte], val name: String) extends ByteSource:
   def size: Long                                   = bytes.length.toLong
   def read(offset: Long, length: Int): Array[Byte] =
-    if offset < 0 || length < 0 || offset + length > bytes.length then
+    if offset < 0 || length < 0 || length > bytes.length - offset then
       throw ParquetException.corrupt(
         s"range [${offset}, ${offset + length}) is outside ${name} (${bytes.length} bytes)"
       )
