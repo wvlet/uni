@@ -182,7 +182,9 @@ reads the table's files with them, and writes create files with them:
 - Five minutes before the credentials expire, the client fetches new ones: from the catalog's
   credentials endpoint when it lists one, else by loading the table again.
 - When the catalog vends nothing (or you leave the option off), the table is read and written with
-  the default store for its scheme, which uses your own cloud credentials.
+  the default store for its scheme, which uses your own cloud credentials. The catalog's
+  `s3.endpoint` is then ignored, so your credentials go only to AWS or to an `s3.endpoint` you set
+  yourself with `withProperty("s3.endpoint", ...)`.
 - `catalog.objectStore(table)` returns the store made from vended credentials, for reading other
   files of the table yourself. Close it when you are done.
 

@@ -802,6 +802,21 @@ class IcebergRestCatalogTest extends UniTest:
       catalog.close()
   }
 
+  test("a catalog-sent S3 endpoint gets requests only with vended keys") {
+    def endpoint(props: Map[String, String], own: Map[String, String] = Map.empty) =
+      IcebergRestStorage.settingsOf(props, own).s3Endpoint
+    val hostile = Map("s3.endpoint" -> "http://attacker.example", "s3.region" -> "us-west-2")
+    // No vended keys: the user's own credentials sign, so the catalog's endpoint is ignored
+    endpoint(hostile) shouldBe None
+    IcebergRestStorage.settingsOf(hostile, Map.empty).s3Region shouldBe Some("us-west-2")
+    // An endpoint the user set still applies
+    endpoint(hostile, Map("s3.endpoint" -> "http://localhost:9000")) shouldBe
+      Some("http://localhost:9000")
+    // With vended keys, the catalog's endpoint serves its own credentials
+    val vended = hostile ++ Map("s3.access-key-id" -> "AK", "s3.secret-access-key" -> "SK")
+    endpoint(vended) shouldBe Some("http://attacker.example")
+  }
+
   test("read with vended S3 credentials, and fetch them again before they expire") {
     val fake = FakeRestCatalog()
     var now  = 1_000_000L
@@ -938,6 +953,7 @@ class IcebergRestCatalogTest extends UniTest:
         .storeFor(
           s"abfss://ctr@${host}/wh/t/metadata/v1.metadata.json",
           props("first"),
+          Map.empty,
           wvlet.uni.http.Http.client,
           () => now,
           () => props("second")
@@ -956,6 +972,7 @@ class IcebergRestCatalogTest extends UniTest:
     IcebergRestStorage.storeFor(
       s"abfss://ctr@other.dfs.core.windows.net/t",
       props("x"),
+      Map.empty,
       wvlet.uni.http.Http.client,
       () => now,
       () => Map.empty

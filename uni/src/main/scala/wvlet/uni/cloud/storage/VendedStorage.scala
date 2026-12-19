@@ -39,7 +39,10 @@ private[uni] case class VendedCredentials(
 private[uni] case class VendedSas(token: String, expiresAtMillis: Option[Long] = None):
   override def toString: String = AzureCredentials.Sas(token).toString
 
-/** Store settings that come with vended credentials or from the catalog */
+/**
+  * Store settings that come with vended credentials or from the catalog. An S3 store without vended
+  * keys signs with ambient credentials, so its `s3Endpoint` must be one the user chose.
+  */
 private[uni] case class VendedStoreSettings(
     s3Region: Option[String] = None,
     s3Endpoint: Option[String] = None,
