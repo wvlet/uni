@@ -18,7 +18,6 @@ import wvlet.uni.json.JSON.JSONObject
 /** A catalog namespace: one level (`db`) or nested levels (`a`, `b`) */
 case class IcebergNamespace(levels: Seq[String]):
   def isRoot: Boolean                        = levels.isEmpty
-  def child(level: String): IcebergNamespace = IcebergNamespace(levels :+ level)
   def table(name: String): IcebergTableId    = IcebergTableId(this, name)
   override def toString: String              = levels.mkString(".")
 

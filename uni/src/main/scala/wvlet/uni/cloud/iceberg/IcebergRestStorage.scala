@@ -144,15 +144,13 @@ private[iceberg] object IcebergRestStorage:
       case JSONDouble(v) =>
         v.toLong
 
-  /** String values of a JSON object; other values are written as JSON */
+  /** String values of a JSON object; nulls are dropped and other values written as JSON */
   def stringMap(o: JSONObject): Map[String, String] =
     o.v
       .collect {
         case (k, JSONString(s)) =>
           k -> s
-        case (k, _: JSONNull) =>
-          k -> ""
-        case (k, v) =>
+        case (k, v) if !v.isInstanceOf[JSONNull] =>
           k -> v.toJSON
       }
       .toMap

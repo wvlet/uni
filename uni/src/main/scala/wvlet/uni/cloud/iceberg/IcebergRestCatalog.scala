@@ -31,7 +31,7 @@ import wvlet.uni.http.Request
 import wvlet.uni.http.Response
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
-import wvlet.uni.log.LogSupport
+import wvlet.uni.util.Sha256
 import wvlet.uni.util.URLEncoder
 
 /**
@@ -45,8 +45,7 @@ import wvlet.uni.util.URLEncoder
   * `CloudErrorCode.NotFound` for a missing namespace or table, `AccessDenied` for 401 and 403.
   */
 class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () => Long)
-    extends AutoCloseable
-    with LogSupport:
+    extends AutoCloseable:
 
   def this(config: IcebergRestConfig) = this(config, () => System.currentTimeMillis())
 
@@ -363,7 +362,7 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
           canonicalPath,
           query,
           Nil,
-          wvlet.uni.util.Sha256.hex(payload)
+          Sha256.hex(payload)
         ),
         creds,
         s.region,
