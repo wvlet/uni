@@ -26,7 +26,8 @@ import scala.collection.immutable.VectorMap
   * @param path
   *   a local path, or an object URI such as `s3://bucket/events/dt=2026-11-20/part-0.parquet`
   * @param size
-  *   the size in bytes, or -1 for an object given in a list of files, which is not listed
+  *   the size in bytes, or -1 when unknown, as for an object given in a list of files. Column
+  *   chunks that end past a known size fail as corrupt before they are read.
   * @param partitions
   *   the values of the `key=value` folders above the file, typed as the dataset's partition
   *   columns; null for `__HIVE_DEFAULT_PARTITION__`
@@ -297,7 +298,7 @@ class ParquetDataset private[parquet] (
         val found   = scala.collection.mutable.ArrayBuilder.ofLong()
         val rows    = IndexedSeq.newBuilder[R]
         val rowIds  = IndexedSeq.newBuilder[Any]
-        val file    = ParquetFile(wrapErrors(s.file)(openSource(s.file)), meta)
+        val file    = ParquetFile(wrapErrors(s.file)(openSource(s.file)), meta, s.file.size)
         try
           wrapErrors(s.file) {
             val opts = fileOptions(s, plan, file.schema)
@@ -388,7 +389,7 @@ class ParquetDataset private[parquet] (
     val plan     = buildPlan(options, selected, metas)
     val s        = selected.head
     val deleted  = rowDeletes.getOrElse(file.path, Array.emptyLongArray)
-    val pf       = ParquetFile(wrapErrors(file)(openSource(file)), metas.head)
+    val pf       = ParquetFile(wrapErrors(file)(openSource(file)), metas.head, file.size)
     try
       wrapErrors(file) {
         val opts  = fileOptions(s, plan, pf.schema)
@@ -614,7 +615,7 @@ class ParquetDataset private[parquet] (
           if nextFile < files.size then
             val (s, meta) = files(nextFile)
             nextFile += 1
-            current = track(ParquetFile(openAsyncSource(s.file), meta))
+            current = track(ParquetFile(openAsyncSource(s.file), meta, s.file.size))
             currentSel = s
             opts = fileOptions(s, plan, current.schema)
             rowGroups = current.selectRowGroups(opts).toList
@@ -1112,7 +1113,7 @@ class ParquetDataset private[parquet] (
 
       private def start(): Unit =
         if it == null && !done then
-          file = track(ParquetFile(wrapErrors(s.file)(openSource(s.file)), meta))
+          file = track(ParquetFile(wrapErrors(s.file)(openSource(s.file)), meta, s.file.size))
           val opts = fileOptions(s, plan, file.schema)
           it = wrapIterator(
             s.file,
@@ -1136,7 +1137,7 @@ class ParquetDataset private[parquet] (
         it.next()
 
   private def fileBatchesAsync(s: Selected, meta: FileMetaData, plan: Plan): Rx[ColumnBatch] = Rx
-    .single(track(ParquetFile(openAsyncSource(s.file), meta)))
+    .single(track(ParquetFile(openAsyncSource(s.file), meta, s.file.size)))
     .flatMap { file =>
       val opts                                 = fileOptions(s, plan, file.schema)
       val rowGroups: Seq[Rx[Seq[ColumnBatch]]] = file

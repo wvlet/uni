@@ -17,6 +17,7 @@ object HostileInput:
   case class OptLong(v: Option[Long]) derives Weaver
   case class Str(s: String) derives Weaver
   case class OptBool(b: Option[Boolean]) derives Weaver
+  case class OptLongList(xs: Seq[Option[Long]]) derives Weaver
 
   private inline def template[A: Weaver](row: A): Array[Byte] = Parquet.writeBytes(
     Seq(row),
@@ -26,6 +27,8 @@ object HostileInput:
   lazy val optLongFile: Array[Byte] = template(OptLong(Some(1L)))
   lazy val strFile: Array[Byte]     = template(Str("a"))
   lazy val optBoolFile: Array[Byte] = template(OptBool(Some(true)))
+  // xs.list.element: repetition level 1, definition level 2 (1 is a null element)
+  lazy val listFile: Array[Byte] = template(OptLongList(Seq(Some(1L))))
 
   def le32(n: Int): Array[Byte] = Array[Byte](
     n.toByte,
@@ -79,14 +82,16 @@ object HostileInput:
 
   /**
     * The one-column `template` file with `chunk` as its column chunk at offset 4, declaring
-    * `numRows` rows (and values). `length` overrides the chunk length the footer declares.
+    * `numRows` rows (and values). `length` overrides the chunk length the footer declares, and
+    * `numValues` the chunk's value count.
     */
   def withChunk(
       template: Array[Byte],
       numRows: Long,
       chunk: Array[Byte],
       dictionary: Boolean = false,
-      length: Option[Long] = None
+      length: Option[Long] = None,
+      numValues: Option[Long] = None
   ): Array[Byte] =
     val meta = Parquet.open(template).metadata
     val rg   = meta.rowGroups.head
@@ -95,7 +100,7 @@ object HostileInput:
       .head
       .copy(
         codec = CompressionCodec.UNCOMPRESSED,
-        numValues = numRows,
+        numValues = numValues.getOrElse(numRows),
         dataPageOffset = 4,
         dictionaryPageOffset = Option.when(dictionary)(4L),
         totalCompressedSize = length.getOrElse(chunk.length.toLong),
@@ -132,6 +137,21 @@ object HostileInput:
       n.toLong,
       dataPage(n, Encoding.PLAIN, levels(rleRun(n, run)) ++ new Array[Byte](valueBytes))
     )
+
+  /** A page of [[listFile]] holding one row: a list of `n` null elements, in a few bytes of RLE */
+  def nullElementsPage(n: Int): Array[Byte] = dataPage(
+    n,
+    Encoding.PLAIN,
+    levels(rleRun(1, 0) ++ rleRun(n - 1, 1)) ++ levels(rleRun(n, 1))
+  )
+
+  /** [[listFile]] with `rows` rows, each a list of `n` null elements on a page of its own */
+  def nullElementLists(rows: Int, n: Int): Array[Byte] = withChunk(
+    listFile,
+    rows.toLong,
+    Array.fill(rows)(nullElementsPage(n)).flatten,
+    numValues = Some(rows.toLong * n)
+  )
 
   /** DELTA_BINARY_PACKED bytes of `values`: blocks of 128 values in 4 miniblocks */
   def deltaPacked(values: Array[Long]): Array[Byte] =

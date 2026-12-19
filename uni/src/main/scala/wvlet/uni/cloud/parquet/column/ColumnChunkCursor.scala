@@ -45,8 +45,9 @@ private[parquet] final class ColumnData(
   * and can stop before a page that would push its values past `hardLimit`.
   *
   * `maxDecodedBytes` bounds the bytes the cursor holds decoded (levels, values, and a page's
-  * scratch arrays). Every array sized by a page's value count is checked against it first, so a few
-  * bytes of RLE that declare billions of values fail instead of exhausting memory.
+  * scratch arrays), plus what Assembly allocates per entry to build the batch's vectors. Every
+  * array sized by a page's value count is checked against it first, so a few bytes of RLE that
+  * declare billions of values fail instead of exhausting memory.
   */
 private[parquet] final class ColumnChunkCursor(
     val field: ParquetField.Primitive,
@@ -196,6 +197,16 @@ private[parquet] final class ColumnChunkCursor(
         0
     )
 
+  // Bytes Assembly allocates per level entry, null or not: a value slot, a null flag, and its Int
+  // indexes (value index, pick, starts and ends per list level). Keep in step with Assembly.
+  private val assemblyWidth: Int =
+    if rowSlots || (maxDef == 0 && maxRep == 0) then
+      0
+    else if maxRep == 0 then
+      valueWidth + 1 + 4
+    else
+      valueWidth + 1 + 8 + 8 * maxRep
+
   /** An upper bound of the bytes decoding the held page adds: its values and scratch arrays */
   private def valueBytes(h: HeldPage): Long =
     slotsOf(h).toLong * valueWidth + h.dataBytes +
@@ -235,7 +246,7 @@ private[parquet] final class ColumnChunkCursor(
         0
     )
 
-  private def pendingBytes: Long = values.byteSize + levelEnd.toLong * levelArrays
+  private def pendingBytes: Long = values.byteSize + levelEnd.toLong * (levelArrays + assemblyWidth)
 
   private def exhausted: Boolean = levelsRead >= total || pos >= input.length
 
@@ -498,7 +509,7 @@ private[parquet] final class ColumnChunkCursor(
         4L * n
       else
         0L
-    val bytes = needed * levelWidth + positions + values.byteSize
+    val bytes = needed * (levelWidth + assemblyWidth) + positions + values.byteSize
     if bytes > maxDecodedBytes then
       throw ParquetException.overBudget(field.pathString, bytes, maxDecodedBytes)
     if (defLevels != null && defLevels.length < needed) ||

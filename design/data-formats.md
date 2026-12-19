@@ -10,7 +10,9 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - The Parquet reader treats every count in the footer and page headers as hostile:
   - Before a value count sizes a buffer, it checks the count against the bytes that can hold it, for example 8 bytes per PLAIN INT64 or 4 per BYTE_ARRAY length.
   - Encodings that legally expand (RLE levels, dictionary indices, DELTA, codec output) count against `ParquetReadOptions.maxDecodedBytes`, which defaults to 2 GiB per column. The reader checks a page's level, value, scratch, and decompressed bytes against it before it allocates them.
-  - Chunk ranges are checked as `length > size - offset`, never `offset + length > size`.
+  - The budget also covers what `Assembly` allocates per level entry (a value slot, a null flag, and Int indexes), through `ColumnChunkCursor.assemblyWidth`. A change to Assembly's per-entry arrays updates that width, or a few bytes of RLE null list elements can fill the heap.
+  - Decode work has no cap of its own. It is bounded by the value counts the footer declares, and per input byte by what a valid all-null page costs, which no cap may break. A hostile list column must cost no more per byte than that.
+  - Chunk ranges are checked as `length > size - offset`, never `offset + length > size`, and against the file size whenever it is known: from opening the file, or from `DatasetFile.size` (listing, Iceberg, Delta). A new `DatasetFile` source gives the exact size or -1.
   - Thrift lists and maps count toward the struct depth limit.
   - A new decoder or encoding path adds its scratch bytes to `ValueDecoder.scratchBytesPerValue`, and a crafted test to `MalformedPageTest` ([`HostileInput`](../uni/src/test/scala/wvlet/uni/cloud/parquet/HostileInput.scala) builds such pages).
 - Iceberg and Delta reads and Iceberg appends run in browsers through the `...Async` methods; the other `Iceberg.*` operations and `IcebergRestCatalog` are synchronous and run on the JVM, Native, and Node.js. Searching `uni/.js` for "iceberg" finds nothing, because browser support comes through shared async code.

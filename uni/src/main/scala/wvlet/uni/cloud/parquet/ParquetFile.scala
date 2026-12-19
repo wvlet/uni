@@ -29,7 +29,8 @@ import wvlet.uni.weaver.WeaverContext
 class ParquetFile private[parquet] (
     val source: AsyncByteSource,
     val metadata: FileMetaData,
-    // The file's size when it is known from opening it, else -1
+    // The file's size when it is known, from opening it or from a dataset's listing or table
+    // metadata, else -1. Column chunks past it are corrupt.
     fileSize: Long = -1L
 ) extends AutoCloseable:
 
