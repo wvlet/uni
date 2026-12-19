@@ -22,7 +22,7 @@ schema changes are on `Iceberg` in `wvlet.uni.cloud.iceberg`.
 
 Uni commits to Hadoop tables, which keep `metadata/vN.metadata.json` and need no catalog. You can
 read a table that a catalog such as Glue, REST, Hive, or SQL owns by passing the catalog's current
-metadata file. Commit to such a table through its catalog, for example with Spark, Trino, Flink,
+metadata file, or through [an Iceberg REST catalog](./iceberg-rest). Commit to such a table through its catalog, for example with Spark, Trino, Flink,
 or pyiceberg. See [When to use another engine](#when-to-use-another-engine).
 
 The examples below share this setup:

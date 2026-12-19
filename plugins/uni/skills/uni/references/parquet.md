@@ -279,6 +279,13 @@ def typedDataset(root: String) = Parquet.dataset(
   deletion vectors, and equality deletes (Flink upserts) are applied before row filters.
   `variant` columns read as Scala values and `geometry`/`geography` as WKB bytes. Encrypted
   tables (`encryption-keys`; they need a KMS) and non-Parquet data files fail by name.
+- Tables in an Iceberg REST catalog (Glue, S3 Tables, Polaris, Unity Catalog, Lakekeeper, Nessie,
+  R2) read through `wvlet.uni.cloud.iceberg.IcebergRestCatalog(IcebergRestConfig()
+  .withUri(uri).withWarehouse(w).withBearerToken(t))` (or `withOAuth2(id, secret)`,
+  `withSigV4(region, "glue")`): `listNamespaces()`, `listTables(IcebergNamespace.of("db"))`,
+  `loadTable(IcebergTableId.of("db", "t"))`, and `dataset(id)` for a `ParquetDataset`.
+  `withVendedCredentials` reads with the catalog's short-lived S3 or GCS credentials, fetched
+  again before they expire. Reads only; blocking (JVM, Native, Node.js).
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)` writes an
   Iceberg table (Hadoop table, format v2; `withTableProperties(Map("format-version" -> "3"))`
   for v3 with row lineage and nanosecond timestamps): `ErrorIfExists` creates it, `Append` commits a

@@ -96,6 +96,45 @@ object AwsCredentialsProvider:
     ProfileProvider(name, AwsEnv.system)
   )
 
+  /**
+    * Temporary credentials of `roleArn` through STS `AssumeRole`, signed with `source`'s
+    * credentials, as a `~/.aws/config` profile with `role_arn` and `source_profile` does. Pass the
+    * `externalId` that a third party's role trust policy requires. The credentials are cached and
+    * fetched again 5 minutes before they expire.
+    *
+    * @param region
+    *   the STS region. When unset: `AWS_REGION`, then `AWS_DEFAULT_REGION`, else the global
+    *   endpoint
+    */
+  def assumeRole(
+      source: AwsCredentialsProvider,
+      roleArn: String,
+      externalId: Option[String] = None,
+      sessionName: String = AwsSts.defaultSessionName,
+      durationSeconds: Option[Int] = None,
+      region: Option[String] = None
+  ): AwsCredentialsProvider = assumeRoleOf(
+    source,
+    roleArn,
+    externalId,
+    sessionName,
+    durationSeconds,
+    region,
+    AwsEnv.system
+  )
+
+  private[uni] def assumeRoleOf(
+      source: AwsCredentialsProvider,
+      roleArn: String,
+      externalId: Option[String],
+      sessionName: String,
+      durationSeconds: Option[Int],
+      region: Option[String],
+      env: AwsEnv
+  ): AwsCredentialsProvider = Cached(
+    AssumeRoleProvider(source, roleArn, externalId, sessionName, durationSeconds, region, env)
+  )
+
   /** The ECS / EKS Pod Identity container credentials endpoint */
   def container: AwsCredentialsProvider = Cached(ContainerProvider(AwsEnv.system))
 
@@ -145,6 +184,31 @@ object AwsCredentialsProvider:
         id     <- env("AWS_ACCESS_KEY_ID")
         secret <- env("AWS_SECRET_ACCESS_KEY")
       yield AwsCredentials(id, secret, env("AWS_SESSION_TOKEN"))
+
+  private final class AssumeRoleProvider(
+      source: AwsCredentialsProvider,
+      roleArn: String,
+      externalId: Option[String],
+      sessionName: String,
+      durationSeconds: Option[Int],
+      region: Option[String],
+      env: AwsEnv
+  ) extends AwsCredentialsProvider:
+    def name: String = "assume-role"
+
+    def credentials: Option[AwsCredentials] =
+      val src = source
+        .credentials
+        .getOrElse(
+          throw CloudException(
+            CloudErrorCode.NoCredentials,
+            s"No source credentials (${source.name}) to assume ${roleArn}"
+          )
+        )
+      val stsRegion = region.orElse(env("AWS_REGION")).orElse(env("AWS_DEFAULT_REGION"))
+      Some(
+        AwsSts(env, stsRegion).assumeRole(src, roleArn, sessionName, externalId, durationSeconds)
+      )
 
   private final class WebIdentityEnvProvider(env: AwsEnv) extends AwsCredentialsProvider:
     def name: String                        = "web-identity"
