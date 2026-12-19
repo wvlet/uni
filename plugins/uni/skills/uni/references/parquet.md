@@ -284,8 +284,15 @@ def typedDataset(root: String) = Parquet.dataset(
   .withUri(uri).withWarehouse(w).withBearerToken(t))` (or `withOAuth2(id, secret)`,
   `withSigV4(region, "glue")`): `listNamespaces()`, `listTables(IcebergNamespace.of("db"))`,
   `loadTable(IcebergTableId.of("db", "t"))`, and `dataset(id)` for a `ParquetDataset`.
-  `withVendedCredentials` reads with the catalog's short-lived S3 or GCS credentials, fetched
-  again before they expire. Reads only; blocking (JVM, Native, Node.js).
+  `withVendedCredentials` reads and writes with the catalog's short-lived S3 or GCS credentials,
+  fetched again before they expire. Writes commit through the catalog with requirements and
+  updates: `createNamespace(ns)`, `createTable(id, schema, options)`, `dropTable(id, purge)`,
+  `renameTable(from, to)`, `registerTable(id, metadataLocation)`, `dropNamespace(ns)`;
+  `writeDataset(id, rows, options)` / `newDatasetWriter[A](id, options)` append or overwrite and
+  create a missing table in one staged commit (create table as select); `deleteRows`,
+  `updateRows`, `alterTable`, `compactTable`, `expireSnapshots` take an `IcebergTableId`. A 409
+  from another writer rebases or plans again; an unknown commit state (500/502/504) keeps the
+  written files. One table per commit; blocking (JVM, Native, Node.js).
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)` writes an
   Iceberg table (Hadoop table, format v2; `withTableProperties(Map("format-version" -> "3"))`
   for v3 with row lineage and nanosecond timestamps): `ErrorIfExists` creates it, `Append` commits a

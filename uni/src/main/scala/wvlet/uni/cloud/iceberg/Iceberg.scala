@@ -76,7 +76,7 @@ object Iceberg:
     retainLast
   )
 
-  private def expireAt(target: DatasetTarget, retainLast: Int): Int =
+  private[cloud] def expireAt(target: DatasetTarget, retainLast: Int): Int =
     val layout = DatasetWriterCore.icebergLayout(target)
     DatasetWriterCore.runStepsSync(target, IcebergWrite.expire(layout, retainLast)) match
       case None =>
@@ -106,7 +106,7 @@ object Iceberg:
     filter
   )
 
-  private def deleteRowsAt(target: DatasetTarget, filter: ParquetFilter): Long =
+  private[cloud] def deleteRowsAt(target: DatasetTarget, filter: ParquetFilter): Long =
     commitRowChange(target, "Deleted rows from") { (layout, t, snapshotId) =>
       val found =
         withSnapshot(target, snapshotId) { ds =>
@@ -176,13 +176,13 @@ object Iceberg:
     * How an update reads rows from matching batches and packs new ones for the writer: MessagePack
     * maps, to which the row lineage columns are added
     */
-  private trait RowCodec[R]:
+  private[cloud] trait RowCodec[R]:
     def decode(batch: ColumnBatch): Iterator[R]
 
     /** Packs a row as a MessagePack map; it must not be null */
     def pack(packer: PureScalaBufferPacker, row: R): Unit
 
-  private object RowCodec:
+  private[cloud] object RowCodec:
     val maps: RowCodec[Map[String, Any]] =
       new RowCodec[Map[String, Any]]:
         def decode(batch: ColumnBatch): Iterator[Map[String, Any]] = batch.rows
@@ -235,7 +235,7 @@ object Iceberg:
 
   end writeWithLineage
 
-  private def updateRowsAt[R](
+  private[cloud] def updateRowsAt[R](
       target: DatasetTarget,
       filter: ParquetFilter,
       codec: RowCodec[R],
@@ -365,15 +365,23 @@ object Iceberg:
   private def withSnapshot[A](target: DatasetTarget, snapshotId: Long)(
       body: ParquetDataset => A
   ): A =
-    val options = ParquetDatasetOptions.default.withSnapshotId(snapshotId)
-    val ds      =
-      target match
-        case DatasetTarget.Local(root) =>
-          dataset(root.path, options)
-        case DatasetTarget.Objects(store, root, _) =>
-          dataset(store, root.toString, options)
+    val ds = openAt(target, ParquetDatasetOptions.default.withSnapshotId(snapshotId))
     try body(ds)
     finally ds.close()
+
+  /** Opens the table at `target`; a catalog table from its current metadata file */
+  private def openAt(target: DatasetTarget, options: ParquetDatasetOptions): ParquetDataset =
+    target match
+      case DatasetTarget.Local(root) =>
+        dataset(root.path, options)
+      case DatasetTarget.Objects(store, _, _, Some(c)) =>
+        val location = c
+          .load()
+          .map(_._1)
+          .getOrElse(throw ParquetException(s"${c.name} is not in its catalog"))
+        dataset(store, location, options)
+      case DatasetTarget.Objects(store, root, _, None) =>
+        dataset(store, root.toString, options)
 
   /**
     * Commits a merge-on-read row change, prepared on the table's current version. When another
@@ -467,6 +475,11 @@ object Iceberg:
               try
                 DatasetWriterCore.runStepsSync(target, verify)
               catch
+                case u: IcebergCatalogTable.CommitStateUnknown =>
+                  // The catalog may still apply the commit: its files must stay
+                  if u ne e then
+                    e.addSuppressed(u)
+                  throw e
                 case NonFatal(_) =>
                   None
             else
@@ -475,19 +488,20 @@ object Iceberg:
             cleanUpFiles(target, written ++ keptOnRace)
             throw e
           verified
-    committed.foreach { done =>
-      val (path, bytes) = IcebergWrite.hint(layout, done)
-      DatasetWriterCore.runSync(
-        target,
-        DatasetWriterCore
-          .RootAction
-          .Put(
-            path,
-            bytes,
-            s"${what} ${target.rootName} (${done.metadataPath}), but writing ${path} failed"
-          )
-      )
-    }
+    committed
+      .flatMap(done => IcebergWrite.hint(layout, done).map(done -> _))
+      .foreach { case (done, (path, bytes)) =>
+        DatasetWriterCore.runSync(
+          target,
+          DatasetWriterCore
+            .RootAction
+            .Put(
+              path,
+              bytes,
+              s"${what} ${target.rootName} (${done.metadataPath}), but writing ${path} failed"
+            )
+        )
+      }
     committed
 
   end runTableCommit
@@ -541,7 +555,7 @@ object Iceberg:
       case NonFatal(_) =>
   }
 
-  private def compactAt(
+  private[cloud] def compactAt(
       target: DatasetTarget,
       options: IcebergCompactionOptions
   ): IcebergCompaction =
@@ -554,14 +568,9 @@ object Iceberg:
         case None =>
           IcebergCompaction.empty
         case Some(id) =>
-          val live   = DatasetWriterCore.runStepsSync(target, IcebergWrite.liveFiles(layout, t))
-          val dsOpts = ParquetDatasetOptions.default.withSnapshotId(id)
-          val ds     =
-            target match
-              case DatasetTarget.Local(root) =>
-                dataset(root.path, dsOpts)
-              case DatasetTarget.Objects(store, root, _) =>
-                dataset(store, root.toString, dsOpts)
+          val live    = DatasetWriterCore.runStepsSync(target, IcebergWrite.liveFiles(layout, t))
+          val dsOpts  = ParquetDatasetOptions.default.withSnapshotId(id)
+          val ds      = openAt(target, dsOpts)
           val written = scala.collection.mutable.ArrayBuffer.empty[String]
           try
             val selected = options
@@ -795,17 +804,20 @@ object Iceberg:
       e: IcebergWrite.Expired,
       what: String
   ): Unit =
-    val (path, bytes) = IcebergWrite.hint(layout, e.version)
-    DatasetWriterCore.runSync(
-      target,
-      DatasetWriterCore
-        .RootAction
-        .Put(
-          path,
-          bytes,
-          s"${what} ${target.rootName} (${e.metadataPath}), but writing ${path} failed"
+    IcebergWrite
+      .hint(layout, e.version)
+      .foreach { (path, bytes) =>
+        DatasetWriterCore.runSync(
+          target,
+          DatasetWriterCore
+            .RootAction
+            .Put(
+              path,
+              bytes,
+              s"${what} ${target.rootName} (${e.metadataPath}), but writing ${path} failed"
+            )
         )
-    )
+      }
     // Every file is tried: one that fails to delete stays as an unreferenced file
     val failed = e
       .unreferenced
@@ -844,26 +856,29 @@ object Iceberg:
     DatasetTarget.Objects(store, ParquetDataset.objectRoot(root), ownsStore = false)
   )
 
-  private def withTarget[A](target: DatasetTarget)(body: DatasetTarget => A): A =
+  private[cloud] def withTarget[A](target: DatasetTarget)(body: DatasetTarget => A): A =
     try body(target)
     finally target.closeStore()
 
-  private def alterAt(target: DatasetTarget, changes: Seq[IcebergTableChange]): Unit =
+  private[cloud] def alterAt(target: DatasetTarget, changes: Seq[IcebergTableChange]): Unit =
     require(changes.nonEmpty, "No schema change is given")
-    val layout        = DatasetWriterCore.icebergLayout(target)
-    val altered       = DatasetWriterCore.runStepsSync(target, IcebergWrite.alter(layout, changes))
-    val (path, bytes) = IcebergWrite.hint(layout, altered)
-    DatasetWriterCore.runSync(
-      target,
-      DatasetWriterCore
-        .RootAction
-        .Put(
-          path,
-          bytes,
-          s"Committed the schema change to ${target.rootName} (${altered
-              .metadataPath}), but writing ${path} failed"
+    val layout  = DatasetWriterCore.icebergLayout(target)
+    val altered = DatasetWriterCore.runStepsSync(target, IcebergWrite.alter(layout, changes))
+    IcebergWrite
+      .hint(layout, altered)
+      .foreach { (path, bytes) =>
+        DatasetWriterCore.runSync(
+          target,
+          DatasetWriterCore
+            .RootAction
+            .Put(
+              path,
+              bytes,
+              s"Committed the schema change to ${target.rootName} (${altered
+                  .metadataPath}), but writing ${path} failed"
+            )
         )
-    )
+      }
 
   private def dropAt(target: DatasetTarget): Unit =
     val layout   = DatasetWriterCore.icebergLayout(target)
@@ -890,7 +905,7 @@ object Iceberg:
     target match
       case DatasetTarget.Local(root) =>
         FileSystem.deleteRecursively(root)
-      case DatasetTarget.Objects(store, root, _) =>
+      case DatasetTarget.Objects(store, root, _, _) =>
         store.list(root, recursive = true).foreach(o => store.delete(o.uri))
 
 end Iceberg

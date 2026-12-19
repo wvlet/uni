@@ -17,10 +17,22 @@ This page owns the contract of `IcebergRestCatalog` (`uni/src/main/scala/wvlet/u
 
 ## Vended credentials
 
-- `X-Iceberg-Access-Delegation: vended-credentials` goes only on load-table and credentials calls, and only when `withVendedCredentials` is on.
+- `X-Iceberg-Access-Delegation: vended-credentials` goes only on load-table, create-table (staged or not), and credentials calls, and only when `withVendedCredentials` is on. A create carries it because a staged create's data is written under the location it returns.
 - A table's storage settings are the catalog properties, then the load-table `config`, then the `storage-credentials` entry with the longest prefix of the metadata location. One store serves the table.
 - Providers fetch new credentials 5 minutes before the `...expires-at...` time, through the `.../credentials` endpoint when `/v1/config` lists it in `endpoints`, else by loading the table again. A refresh that returns no credentials throws `NoCredentials`; it never falls back to ambient credentials.
 - Azure SAS vending is not mapped: Iceberg's `abfss://container@account...` locations need a translation to Uni's `az://` store first.
+
+## Writes
+
+- Every write runs Uni's Iceberg writer (`IcebergWrite`) on a `DatasetTarget.Objects` whose `catalog` is an `IcebergCatalogTable`. The writer's `load` and metadata commit become `Step.LoadCatalog` and `Step.CommitCatalog`; everything else (data files, manifests, manifest lists, rebase and replan rules, `MaxAttempts`) is shared with Hadoop tables. Only the sync interpreter runs catalog steps; the async one rejects them.
+- The commit sends the difference between the loaded metadata and the writer's new metadata (`IcebergRestCommit.diff`), with the requirements iceberg-java derives: `assert-table-uuid` always; `assert-ref-snapshot-id` for each changed ref, and for `main` whenever snapshots are added or removed; `assert-current-schema-id` / `assert-last-assigned-field-id`, `assert-default-spec-id` / `assert-last-assigned-partition-id`, and `assert-default-sort-order-id` with those changes. A newly added schema, spec, or sort order is set current as `-1`, since a catalog may renumber it.
+- Keys the catalog maintains (`last-updated-ms`, `snapshot-log`, `metadata-log`, `last-sequence-number`, `next-row-id`, `last-column-id`, `last-partition-id`, `current-snapshot-id`, statistics) are not diffed. Any other top-level change without an update fails before the POST.
+- A write to a missing table stages the create and commits it with `assert-create` plus `assign-uuid`, `upgrade-format-version`, the schema, spec, and sort order, `set-location`, properties, and the first snapshot. A 409 on it means another client created the table: the write fails ("created the Iceberg table") and deletes its files.
+- Catalog writes go through a `noRetry` client. A retried POST that had landed would fail its requirements, and the 409 would be read as another writer's commit.
+- 409 is a lost race: reload, take the commit as landed when its snapshot is there, else rebase or plan again. 500, 502, 504, and a transport failure are an unknown state (`CommitStateUnknown`): reload, and when the snapshot isn't there, throw and keep every written file.
+- A catalog target never lists its location (staged and uncommitted files of other writers may be there), writes no `version-hint.text`, and its expiry never deletes metadata files, which the catalog owns.
+- Files go under `{location}/data` and `{location}/metadata`. A table whose `write.data.path` or `write.metadata.path` points elsewhere is refused before writing, as are non-object-store locations.
+- Renames and drops are catalog calls; no file moves. `purge` is passed as `purgeRequested`.
 
 ## No secrets in output
 
@@ -30,3 +42,4 @@ This page owns the contract of `IcebergRestCatalog` (`uni/src/main/scala/wvlet/u
 ## Tests
 
 - `IcebergRestCatalogTest` runs a fake catalog and a path-style S3 endpoint behind one `HttpChannelFactory` on every platform, including an end-to-end read of the `v2_deletes` fixture from an `s3://` location signed with vended keys.
+- `IcebergRestWriteTest` writes through the same fake: it checks requirements and applies updates as a server does (`FakeTableMetadata`), keeps written objects in memory, runs another writer from a `beforeCommit` hook to force 409s, and answers commits with 502/504 (`commitFailures`, applied or not) for the unknown state.

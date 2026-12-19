@@ -250,6 +250,13 @@ private[parquet] object AsyncDatasetDriver:
           .flatMap(v => runSteps(s, next(v.isDefined)))
       case Step.Delete(path, next) =>
         s.deleteAsync(ObjectUri.parse(path)).flatMap(_ => runSteps(s, next()))
+      case Step.LoadCatalog(t, _) =>
+        Rx.exception(catalogIsSync(t))
+      case Step.CommitCatalog(t, _, _, _) =>
+        Rx.exception(catalogIsSync(t))
+
+  private def catalogIsSync(t: wvlet.uni.cloud.iceberg.IcebergCatalogTable): ParquetException =
+    ParquetException(s"Catalog table ${t.name} is written with sync calls only")
 
   /** Lists the root and reads an old `_common_metadata` with async calls, then creates the core */
   def create(

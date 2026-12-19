@@ -1,5 +1,5 @@
 ---
-description: List and read Apache Iceberg tables through an Iceberg REST catalog (AWS Glue, S3 Tables, Polaris, Snowflake Open Catalog, Unity Catalog, Lakekeeper, Nessie, R2) in pure Scala, with vended credentials and no iceberg-java.
+description: List, read, and write Apache Iceberg tables through an Iceberg REST catalog (AWS Glue, S3 Tables, Polaris, Snowflake Open Catalog, Unity Catalog, Lakekeeper, Nessie, R2) in pure Scala, with vended credentials and no iceberg-java.
 ---
 
 # Iceberg REST catalogs
@@ -9,14 +9,17 @@ Hosted lakehouses expose their Iceberg tables through the
 S3 Tables, Apache Polaris and Snowflake Open Catalog, Databricks Unity Catalog, Lakekeeper,
 Nessie, and Cloudflare R2 Data Catalog among them. `IcebergRestCatalog` in
 `wvlet.uni.cloud.iceberg` lists their namespaces and tables, loads a table, and opens it with
-Uni's [Iceberg reader](./iceberg), so filters, time travel, and deletes work as for a path.
+Uni's [Iceberg reader](./iceberg), so filters, time travel, and deletes work as for a path. It
+also creates namespaces and tables and commits to them with Uni's Iceberg writer: appends,
+overwrites, row deletes and updates, schema changes, compaction, and snapshot expiry.
 
-The client reads tables. To create tables or commit to them, use the catalog's own engine, or
-Spark, Trino, Flink, or pyiceberg, which work well alongside Uni.
+Uni commits to the same tables as Spark, Trino, Flink, and pyiceberg, so these engines can share a
+catalog and write to the same tables.
 
 | | JVM | Scala Native | Node.js | Browsers |
 |---|---|---|---|---|
 | List namespaces and tables, load and read tables | Yes | Yes | Yes | No |
+| Create, write to, and drop tables and namespaces | Yes | Yes | Yes | No |
 
 ## Reading a table
 
@@ -57,6 +60,97 @@ object CatalogExample extends LogSupport:
   message, such as `NoSuchTableException: Table does not exist`. Its `code` is
   `CloudErrorCode.NotFound` for a missing table or namespace and `AccessDenied` for 401 and 403.
 
+## Writing to a table
+
+The client writes with Uni's [Iceberg writer](./iceberg): data and manifest files go under the
+table's location, written with the vended credentials, and each change is committed through the
+catalog. The catalog checks that the table is still where the change started, so two writers never
+overwrite each other's commits.
+
+```scala
+import wvlet.uni.cloud.iceberg.{IcebergNamespace, IcebergRestCatalog, IcebergRestConfig, IcebergTableId}
+import wvlet.uni.cloud.parquet.{ParquetDatasetWriteOptions, ParquetFilter, ParquetWriteMode}
+import wvlet.uni.log.LogSupport
+import wvlet.uni.weaver.Weaver
+
+case class Visit(id: Long, page: String, country: String) derives Weaver
+
+object CatalogWriteExample extends LogSupport:
+  def run(catalog: IcebergRestCatalog): Unit =
+    val visits = IcebergTableId.of("web", "visits")
+    val append = ParquetDatasetWriteOptions.default.withMode(ParquetWriteMode.Append)
+
+    // The first write creates the table, partitioned by country, with its rows in one commit
+    catalog.writeDataset(
+      visits,
+      Seq(Visit(1, "/", "JP"), Visit(2, "/docs", "US")),
+      append.withPartitionBy("country")
+    )
+    catalog.writeDataset(visits, Seq(Visit(3, "/blog", "JP")), append)
+
+    val deleted = catalog.deleteRows(visits, ParquetFilter.col("page") === "/blog")
+    info(s"Deleted ${deleted} rows")
+```
+
+- `writeDataset(id, rows, options)` and `newDatasetWriter[A](id, options)` write case classes;
+  `newDatasetRecordWriter` and `newDatasetBatchWriter` write records and column batches with a
+  schema you give. `options` takes the same settings as a [dataset write](./parquet): the mode
+  (`Append`, `Overwrite`), `withReplacedFiles`, partitioning, and file sizes.
+- Writing to a table that doesn't exist yet creates it from the rows' schema
+  (create table as select). The table is staged, so no reader sees it before the rows are
+  committed with it. When another writer creates the same table first, the write fails and its
+  files are deleted.
+- `deleteRows`, `updateRows`, `alterTable`, `compactTable`, and `expireSnapshots` take a table ID
+  and work as their [`Iceberg.*` counterparts](./iceberg) do on a path: deletes and updates are
+  merge-on-read, and an update keeps row IDs in a format version 3 table.
+- `expireSnapshots` deletes the data and manifest files that only expired snapshots used. The
+  catalog's own metadata files are left for the catalog to clean up.
+
+### Concurrent writers
+
+When another writer commits first, the catalog answers HTTP 409 and Uni retries on the new
+snapshot, as it does for a table at a path. An append is moved onto the new snapshot. A delete or
+update finds its rows again, because the other commit may have changed them. Uni stops after four
+attempts.
+
+When the catalog can't tell whether a commit landed (HTTP 500, 502, or 504, or a connection that
+breaks after sending), Uni loads the table again. If the new snapshot is there, the write
+succeeded. Otherwise the write throws, and the written files are kept, since the commit may still
+land. Commit requests are never retried automatically, so a retry can't be mistaken for another
+writer's commit.
+
+## Managing namespaces and tables
+
+```scala
+import wvlet.uni.cloud.parquet.{ParquetDatasetWriteOptions, ParquetSchema}
+import wvlet.uni.surface.Surface
+
+def manage(catalog: IcebergRestCatalog): Unit =
+  val web = IcebergNamespace.of("web")
+  catalog.createNamespace(web, Map("owner" -> "analytics"))
+
+  val schema = ParquetSchema.fromSurface(Surface.of[Visit])
+  catalog.createTable(
+    IcebergTableId.of("web", "pages"),
+    schema,
+    ParquetDatasetWriteOptions.default.withPartitionBy("country")
+  )
+
+  catalog.renameTable(IcebergTableId.of("web", "pages"), IcebergTableId.of("web", "page_views"))
+  catalog.dropTable(IcebergTableId.of("web", "page_views"))
+  catalog.dropNamespace(web)
+```
+
+- `createTable(id, schema, options, location)` creates an empty table. `options` gives the
+  partitioning (`withPartitionBy`, `withBucketBy`) and table properties (`withTableProperties`;
+  `format-version` picks version 2 or 3). The catalog picks the location unless you pass one.
+- `dropTable(id)` removes the table from the catalog and leaves its files. `dropTable(id,
+  purge = true)` asks the catalog to delete the files too.
+- `renameTable(from, to)` renames or moves a table between namespaces. The files stay where they
+  are.
+- `registerTable(id, metadataLocation)` adds an existing table to the catalog by its metadata file.
+- `dropNamespace(ns)` drops an empty namespace.
+
 ## Authentication
 
 | Method | Use it for |
@@ -77,8 +171,8 @@ object CatalogExample extends LogSupport:
 ## Vended credentials
 
 With `withVendedCredentials`, the client asks the catalog for short-lived storage credentials
-(`X-Iceberg-Access-Delegation: vended-credentials`), and `dataset(id)` reads the table's files with
-them:
+(`X-Iceberg-Access-Delegation: vended-credentials`) when it loads or creates a table. `dataset(id)`
+reads the table's files with them, and writes create files with them:
 
 - S3 keys (`s3.access-key-id`, `s3.secret-access-key`, `s3.session-token`, with `s3.region`,
   `s3.endpoint`, and `s3.path-style-access`) and GCS tokens (`gcs.oauth2.token`) are used. When the
@@ -86,8 +180,8 @@ them:
   metadata location wins.
 - Five minutes before the credentials expire, the client fetches new ones: from the catalog's
   credentials endpoint when it lists one, else by loading the table again.
-- When the catalog vends nothing (or you leave the option off), the table is read with the default
-  store for its scheme, which uses your own cloud credentials.
+- When the catalog vends nothing (or you leave the option off), the table is read and written with
+  the default store for its scheme, which uses your own cloud credentials.
 - `catalog.objectStore(table)` returns the store made from vended credentials, for reading other
   files of the table yourself. Close it when you are done.
 
@@ -203,9 +297,16 @@ settings page, and an R2 API token with catalog and storage access is the bearer
 
 ## Limits
 
-- Reads only: creating, committing to, renaming, or dropping tables through the catalog is not
-  supported yet.
 - The calls are blocking, so they don't run in browsers.
+- Each commit changes one table. The catalog's multi-table transactions
+  (`/v1/{prefix}/transactions/commit`) are not used yet.
+- Uni writes a table's files under `{location}/data` and `{location}/metadata`. A table whose
+  `write.data.path` or `write.metadata.path` property points elsewhere is refused before anything
+  is written.
+- Uni writes catalog tables in object stores (`s3://`, `gs://`), not at local `file:` locations.
+- A write that creates its table (create table as select) can't fetch new vended credentials,
+  since the staged table isn't in the catalog yet. Keep it shorter than the credentials last, or
+  create the table first with `createTable` and append to it.
 - Vended Azure SAS tokens are not used yet, since Iceberg's `abfss://` locations need mapping to
   Uni's `az://` store. Read such tables with `dataset(store, id)` and an `AzureConfig` of your own.
 - One store serves a table. When a catalog vends different credentials for its data than for its

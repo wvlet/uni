@@ -19,10 +19,22 @@ import wvlet.uni.cloud.CloudErrorCode
 import wvlet.uni.cloud.CloudException
 import wvlet.uni.cloud.SigV4
 import wvlet.uni.cloud.SigV4Request
+import wvlet.uni.cloud.parquet.DatasetTarget
+import wvlet.uni.cloud.parquet.DatasetWriterCore
 import wvlet.uni.cloud.parquet.Parquet
 import wvlet.uni.cloud.parquet.ParquetDataset
+import wvlet.uni.cloud.parquet.ParquetDatasetBatchWriter
 import wvlet.uni.cloud.parquet.ParquetDatasetOptions
+import wvlet.uni.cloud.parquet.ParquetDatasetRecordWriter
+import wvlet.uni.cloud.parquet.ParquetDatasetWriteOptions
+import wvlet.uni.cloud.parquet.ParquetDatasetWriter
+import wvlet.uni.cloud.parquet.ParquetException
+import wvlet.uni.cloud.parquet.ParquetFilter
+import wvlet.uni.cloud.parquet.ParquetSchema
+import wvlet.uni.cloud.parquet.ParquetTableFormat
+import wvlet.uni.cloud.parquet.WrittenFile
 import wvlet.uni.cloud.storage.ObjectStore
+import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.http.HttpContent
 import wvlet.uni.http.HttpException
 import wvlet.uni.http.HttpMaxRetryException
@@ -31,14 +43,25 @@ import wvlet.uni.http.Request
 import wvlet.uni.http.Response
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
+import wvlet.uni.surface.Surface
 import wvlet.uni.util.Sha256
 import wvlet.uni.util.URLEncoder
+import wvlet.uni.weaver.Weaver
+
+import scala.util.control.NonFatal
 
 /**
   * A client of an Apache Iceberg REST catalog: AWS Glue, S3 Tables, Apache Polaris (Snowflake Open
   * Catalog), Unity Catalog's Iceberg endpoint, Lakekeeper, Nessie, Cloudflare R2, and others that
   * follow the REST catalog spec. It lists namespaces and tables, loads tables, and opens them with
   * Uni's Iceberg reader, so deletes, pruning, and time travel work as for a path.
+  *
+  * It also writes: it creates and drops namespaces and tables, and appends, overwrites, deletes and
+  * updates rows, changes schemas, compacts, and expires snapshots with Uni's Iceberg writer. The
+  * writer puts data and manifest files under the table's location (with vended credentials when the
+  * catalog sends them) and commits each change through the catalog, which checks that the table
+  * hasn't changed underneath. When another writer commits first (HTTP 409), the change is rebased
+  * or planned again, as for a path.
   *
   * The calls are blocking (JVM, Scala Native, and Node.js). A failed call throws a
   * [[CloudException]] with the HTTP status and the catalog's error type and message;
@@ -67,6 +90,7 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
         uri
 
   private var clientOpt: Option[HttpSyncClient]      = None
+  private var writeClientOpt: Option[HttpSyncClient] = None
   private var tokenClientOpt: Option[HttpSyncClient] = None
 
   private var closed = false
@@ -77,6 +101,20 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
     clientOpt.getOrElse {
       val c = config.httpClient.newSyncClient
       clientOpt = Some(c)
+      c
+    }
+  }
+
+  /**
+    * The client for requests that change the catalog: never retried, since a retried commit that
+    * already landed would fail its requirements and look like another writer's
+    */
+  private def writeClient: HttpSyncClient = synchronized {
+    if closed then
+      throw IllegalStateException("The Iceberg REST catalog is closed")
+    writeClientOpt.getOrElse {
+      val c = config.httpClient.noRetry.newSyncClient
+      writeClientOpt = Some(c)
       c
     }
   }
@@ -144,8 +182,11 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
 
   /** Loads a table: its metadata location, metadata, and vended settings */
   def loadTable(id: IcebergTableId): IcebergLoadedTable =
-    val req  = withDelegation(Request.get(tableUri(resolved, id)))
-    val o    = json(s"load table ${id}", send(req))
+    val req = withDelegation(Request.get(tableUri(resolved, id)))
+    loadedTable(id, json(s"load table ${id}", send(req)))
+
+  /** A `LoadTableResult` */
+  private def loadedTable(id: IcebergTableId, o: JSONObject): IcebergLoadedTable =
     val meta =
       o.get("metadata") match
         case Some(m: JSONObject) =>
@@ -209,8 +250,12 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
     * credentials are fetched again shortly before they expire. None when the catalog sent nothing
     * usable for the location's scheme. The caller closes the store.
     */
-  def objectStore(table: IcebergLoadedTable): Option[ObjectStore] =
-    val loc = metadataLocation(table)
+  def objectStore(table: IcebergLoadedTable): Option[ObjectStore] = storeAt(
+    table,
+    metadataLocation(table)
+  )
+
+  private def storeAt(table: IcebergLoadedTable, loc: String): Option[ObjectStore] =
     IcebergRestStorage.storeFor(
       loc,
       properties ++ table.storageConfigFor(loc),
@@ -224,16 +269,362 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
             .storageConfigFor(loc)
     )
 
+  // --- namespaces and tables
+
+  /** Creates a namespace with optional properties; fails when it exists */
+  def createNamespace(
+      namespace: IcebergNamespace,
+      properties: Map[String, String] = Map.empty
+  ): Unit =
+    require(!namespace.isRoot, "Give the namespace to create")
+    val body = JSONObject(
+      Seq(
+        "namespace"  -> JSONArray(namespace.levels.map(JSONString(_)).toIndexedSeq),
+        "properties" -> stringObject(properties)
+      )
+    )
+    val r = resolved
+    json(s"create namespace ${namespace}", sendWrite(postJson(path(r, "namespaces"), body)))
+
+  /** Drops an empty namespace */
+  def dropNamespace(namespace: IcebergNamespace): Unit =
+    require(!namespace.isRoot, "Give the namespace to drop")
+    val r = resolved
+    expectSuccess(
+      s"drop namespace ${namespace}",
+      sendWrite(Request.delete(path(r, "namespaces", ns(r, namespace))))
+    )
+
+  /**
+    * Creates an empty table with `schema`, partitioned and with properties as `options` says
+    * (`withPartitionBy`, `withBucketBy`, `withTableProperties`, where `format-version` picks the
+    * format version). The catalog picks the location unless `location` is given. Field IDs are
+    * assigned as for a table Uni creates; the catalog may assign its own.
+    */
+  def createTable(
+      id: IcebergTableId,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions = ParquetDatasetWriteOptions.default,
+      location: Option[String] = None
+  ): IcebergLoadedTable = createTableRequest(id, schema, options, location, stage = false)
+
+  /**
+    * Drops a table from the catalog. With `purge`, the catalog is asked to delete its files too;
+    * without, the files stay where they are.
+    */
+  def dropTable(id: IcebergTableId, purge: Boolean = false): Unit =
+    val uri =
+      if purge then
+        s"${tableUri(resolved, id)}?purgeRequested=true"
+      else
+        tableUri(resolved, id)
+    expectSuccess(s"drop table ${id}", sendWrite(Request.delete(uri)))
+
+  /** Renames or moves a table in the catalog; its files stay where they are */
+  def renameTable(from: IcebergTableId, to: IcebergTableId): Unit =
+    val body = JSONObject(Seq("source" -> identifier(from), "destination" -> identifier(to)))
+    expectSuccess(
+      s"rename table ${from} to ${to}",
+      sendWrite(postJson(path(resolved, "tables", "rename"), body))
+    )
+
+  /** Registers an existing table by its metadata file, as table `id` */
+  def registerTable(id: IcebergTableId, metadataLocation: String): IcebergLoadedTable =
+    val r    = resolved
+    val body = JSONObject(
+      Seq("name" -> JSONString(id.name), "metadata-location" -> JSONString(metadataLocation))
+    )
+    loadedTable(
+      id,
+      json(
+        s"register table ${id}",
+        sendWrite(postJson(path(r, "namespaces", ns(r, id.namespace), "register"), body))
+      )
+    )
+
+  // --- writes
+
+  /**
+    * A dataset writer of case classes to the table, as [[Parquet.newDatasetWriter]] writes to a
+    * path: `options` sets the mode (append, overwrite), partitioning of a new table, and file
+    * sizes. When the table doesn't exist, it is created with the schema of `A` as one commit with
+    * the written rows (create table as select): other readers never see it empty. Closing the
+    * writer commits through the catalog.
+    */
+  inline def newDatasetWriter[A](
+      id: IcebergTableId,
+      options: ParquetDatasetWriteOptions = ParquetDatasetWriteOptions.default
+  )(using weaver: Weaver[A]): ParquetDatasetWriter[A] =
+    val schema = ParquetSchema.fromSurface(Surface.of[A], options.writeOptions)
+    val opts   = tableOptions(options)
+    ParquetDatasetWriter.create(writeTarget(id, schema, opts), schema, opts, weaver)
+
+  /** Writes rows to the table and commits them, as [[newDatasetWriter]] does */
+  inline def writeDataset[A](
+      id: IcebergTableId,
+      rows: IterableOnce[A],
+      options: ParquetDatasetWriteOptions = ParquetDatasetWriteOptions.default
+  )(using weaver: Weaver[A]): Seq[WrittenFile] =
+    val w = newDatasetWriter[A](id, options)
+    try
+      w.writeAll(rows)
+      w.close()
+      w.writtenFiles
+    catch
+      case e: Throwable =>
+        w.abort()
+        throw e
+
+  /** A writer of records (maps, JSON, or value sequences) to the table, with `schema` */
+  def newDatasetRecordWriter(
+      id: IcebergTableId,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions = ParquetDatasetWriteOptions.default
+  ): ParquetDatasetRecordWriter =
+    val opts = tableOptions(options)
+    ParquetDatasetRecordWriter(
+      DatasetWriterCore.create(writeTarget(id, schema, opts), schema, opts)
+    )
+
+  /** A writer of column batches to the table, with `schema` */
+  def newDatasetBatchWriter(
+      id: IcebergTableId,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions = ParquetDatasetWriteOptions.default
+  ): ParquetDatasetBatchWriter =
+    val opts = tableOptions(options)
+    ParquetDatasetBatchWriter(DatasetWriterCore.create(writeTarget(id, schema, opts), schema, opts))
+
+  /** Deletes the rows `filter` matches, merge-on-read, as [[Iceberg.deleteRows]] does */
+  def deleteRows(id: IcebergTableId, filter: ParquetFilter): Long =
+    Iceberg.withTarget(tableTarget(id))(Iceberg.deleteRowsAt(_, filter))
+
+  /** Updates the rows `filter` matches, merge-on-read, as [[Iceberg.updateRows]] does */
+  def updateRows(id: IcebergTableId, filter: ParquetFilter)(
+      update: Map[String, Any] => Map[String, Any]
+  ): Long =
+    Iceberg.withTarget(tableTarget(id))(
+      Iceberg.updateRowsAt(_, filter, Iceberg.RowCodec.maps, update)
+    )
+
+  /** Updates the rows `filter` matches as `A`, as [[Iceberg.updateRows]] does */
+  def updateRows[A](id: IcebergTableId, filter: ParquetFilter)(
+      update: A => A
+  )(using weaver: Weaver[A]): Long =
+    Iceberg.withTarget(tableTarget(id))(
+      Iceberg.updateRowsAt(_, filter, Iceberg.RowCodec.of(weaver), update)
+    )
+
+  /** Commits schema and property changes, as [[Iceberg.alterTable]] does */
+  def alterTable(id: IcebergTableId, changes: IcebergTableChange*): Unit =
+    Iceberg.withTarget(tableTarget(id))(Iceberg.alterAt(_, changes))
+
+  /**
+    * Expires snapshots, as [[Iceberg.expireSnapshots]] does: then deletes the data, manifest, and
+    * manifest-list files only expired snapshots referenced. Old metadata files are the catalog's to
+    * clean up.
+    */
+  def expireSnapshots(id: IcebergTableId, retainLast: Int): Int =
+    Iceberg.withTarget(tableTarget(id))(Iceberg.expireAt(_, retainLast))
+
+  /** Compacts the table, as [[Iceberg.compactTable]] does */
+  def compactTable(
+      id: IcebergTableId,
+      options: IcebergCompactionOptions = IcebergCompactionOptions.default
+  ): IcebergCompaction = Iceberg.withTarget(tableTarget(id))(Iceberg.compactAt(_, options))
+
   def close(): Unit = synchronized {
     closed = true
     clientOpt.foreach(_.close())
+    writeClientOpt.foreach(_.close())
     tokenClientOpt.foreach(_.close())
     clientOpt = None
+    writeClientOpt = None
     tokenClientOpt = None
     cachedToken = None
   }
 
   override def toString: String = s"IcebergRestCatalog(${config})"
+
+  // --- write internals
+
+  /** A catalog table is always written as an Iceberg table, even before it has files */
+  private[iceberg] def tableOptions(
+      options: ParquetDatasetWriteOptions
+  ): ParquetDatasetWriteOptions = options.withTableFormat(ParquetTableFormat.Iceberg)
+
+  /** The target of a write to an existing table */
+  private def tableTarget(id: IcebergTableId): DatasetTarget = targetOf(loadTable(id))
+
+  /**
+    * The target of a dataset write: the table, or, when it doesn't exist, a staged create whose
+    * first commit creates it with the written rows
+    */
+  private[iceberg] def writeTarget(
+      id: IcebergTableId,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions
+  ): DatasetTarget =
+    val table =
+      try
+        loadTable(id)
+      catch
+        case e: CloudException if e.code == CloudErrorCode.NotFound && e.statusCode.contains(404) =>
+          createTableRequest(id, schema, options, None, stage = true)
+    targetOf(table)
+
+  /** The table's location as an object store target, with the catalog to commit through */
+  private def targetOf(table: IcebergLoadedTable): DatasetTarget =
+    val location = IcebergRestCatalog
+      .str(table.metadata, "location")
+      .map(_.stripSuffix("/"))
+      .getOrElse(
+        throw CloudException(
+          CloudErrorCode.InvalidResponse,
+          s"The catalog returned no location for ${table.id}"
+        )
+      )
+    checkWritePaths(table.id, location, table.metadata)
+    if !ParquetDataset.isObjectUri(location) then
+      throw ParquetException(
+        s"Uni writes catalog tables in object stores (s3://, gs://), but ${table
+            .id} is at ${location}"
+      )
+    val probe = s"${location}/metadata/"
+    val store = storeAt(table, probe).getOrElse(Parquet.storeFor(location))
+    DatasetTarget.Objects(
+      store,
+      ParquetDataset.objectRoot(location),
+      ownsStore = true,
+      Some(RestTable(table.id))
+    )
+
+  /** Uni places files under `{location}/data` and `{location}/metadata` only */
+  private def checkWritePaths(id: IcebergTableId, location: String, m: JSONObject): Unit =
+    val props =
+      m.get("properties") match
+        case Some(o: JSONObject) =>
+          IcebergRestStorage.stringMap(o)
+        case _ =>
+          Map.empty
+    Seq("write.data.path" -> "data", "write.metadata.path" -> "metadata").foreach { (key, dir) =>
+      props
+        .get(key)
+        .filter(_.stripSuffix("/") != s"${location}/${dir}")
+        .foreach { p =>
+          throw ParquetException(
+            s"${id} sets ${key} to ${p}; Uni writes files only under ${location}/${dir}"
+          )
+        }
+    }
+
+  private def createTableRequest(
+      id: IcebergTableId,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions,
+      location: Option[String],
+      stage: Boolean
+  ): IcebergLoadedTable =
+    val (schemaJson, spec, props, version) = IcebergWrite.newTable(
+      id.toString,
+      schema,
+      options.partitionBy,
+      options.bucketBy,
+      options.tableProperties
+    )
+    val r    = resolved
+    val body = JSONObject(
+      Seq("name" -> JSONString(id.name)) ++ location.map("location" -> JSONString(_)) ++
+        Seq(
+          "schema"         -> schemaJson,
+          "partition-spec" -> spec,
+          "stage-create"   -> JSONBoolean(stage),
+          "properties"     ->
+            stringObject(props + (IcebergWrite.FormatVersionProperty -> version.toString))
+        )
+    )
+    val req = withDelegation(postJson(path(r, "namespaces", ns(r, id.namespace), "tables"), body))
+    loadedTable(id, json(s"create table ${id}", sendWrite(req)))
+
+  /** A table whose metadata the writer loads from and commits to this catalog */
+  private class RestTable(id: IcebergTableId) extends IcebergCatalogTable:
+    def name: String = id.toString
+
+    def load(): Option[(String, JSONObject)] =
+      try
+        val t = loadTable(id)
+        Some(metadataLocation(t) -> t.metadata)
+      catch
+        case e: CloudException if e.code == CloudErrorCode.NotFound =>
+          None
+
+    def commit(base: Option[JSONObject], metadata: JSONObject): IcebergCatalogTable.Outcome =
+      val change =
+        base match
+          case Some(b) =>
+            IcebergRestCommit.diff(b, metadata)
+          case None =>
+            IcebergRestCommit.create(metadata)
+      val body                                               = change.toJSON(Some(identifier(id)))
+      def unknown(e: Throwable): IcebergCatalogTable.Outcome = IcebergCatalogTable
+        .Outcome
+        .Unknown(
+          IcebergCatalogTable.CommitStateUnknown(
+            s"The commit to ${id} may or may not have landed: ${e.getMessage}",
+            e
+          )
+        )
+      try
+        val resp = sendWrite(postJson(tableUri(resolved, id), body))
+        resp.statusCode match
+          case c if c >= 200 && c < 300 =>
+            val location = str(json(s"commit to ${id}", resp), "metadata-location").getOrElse(
+              throw CloudException(
+                CloudErrorCode.InvalidResponse,
+                s"The catalog returned no metadata-location for the commit to ${id}"
+              )
+            )
+            IcebergCatalogTable.Outcome.Committed(location)
+          case 409 =>
+            IcebergCatalogTable.Outcome.Conflict
+          case 500 | 502 | 504 =>
+            try
+              fail(s"commit to ${id}", resp)
+            catch
+              case e: CloudException =>
+                unknown(e)
+          case _ =>
+            fail(s"commit to ${id}", resp)
+      catch
+        case e: CloudException =>
+          throw e
+        case NonFatal(e) =>
+          // The request may have reached the catalog before the connection failed
+          unknown(e)
+      end try
+
+    end commit
+
+    override def toString: String = s"RestTable(${id})"
+
+  end RestTable
+
+  private def identifier(id: IcebergTableId): JSONObject = JSONObject(
+    Seq(
+      "namespace" -> JSONArray(id.namespace.levels.map(JSONString(_)).toIndexedSeq),
+      "name"      -> JSONString(id.name)
+    )
+  )
+
+  private def postJson(uri: String, body: JSONObject): Request = Request
+    .post(uri)
+    .withJsonContent(body.toJSON)
+
+  private def sendWrite(req: Request): Response = send(req, writeClient)
+
+  private def expectSuccess(op: String, resp: Response): Unit =
+    if !resp.isSuccessful then
+      fail(op, resp)
 
   // --- requests
 
@@ -317,13 +708,13 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
     out.result()
 
   /** Sends a catalog request with auth and headers; on a 401 with OAuth2, gets a new token once */
-  private def send(req: Request): Response =
+  private def send(req: Request, c: => HttpSyncClient = client): Response =
     val base =
       config
         .headers
         .foldLeft(req.setHeader("Accept", "application/json"))((r, kv) => r.setHeader(kv._1, kv._2))
     val sent = authorize(base)
-    val resp = exchange(client, sent)
+    val resp = exchange(c, sent)
     config.auth match
       case _: IcebergRestAuth.OAuth2 if resp.statusCode == 401 =>
         synchronized {
@@ -331,7 +722,7 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
           if cachedToken.map(t => s"Bearer ${t._1}") == sent.header("Authorization") then
             cachedToken = None
         }
-        exchange(client, authorize(base))
+        exchange(c, authorize(base))
       case _ =>
         resp
 
@@ -578,7 +969,7 @@ object IcebergRestCatalog:
       case _: Exception =>
         None
 
-  private def str(o: JSONObject, key: String): Option[String] = o
+  private[iceberg] def str(o: JSONObject, key: String): Option[String] = o
     .get(key)
     .collect { case JSONString(s) =>
       s
@@ -590,6 +981,10 @@ object IcebergRestCatalog:
         v
       case _ =>
         IndexedSeq.empty
+
+  private def stringObject(m: Map[String, String]): JSONObject = JSONObject(
+    m.toSeq.sortBy(_._1).map((k, v) => k -> JSONString(v))
+  )
 
   private def stringMap(o: JSONObject, key: String): Map[String, String] =
     o.get(key) match

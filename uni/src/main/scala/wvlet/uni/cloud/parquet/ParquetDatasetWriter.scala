@@ -71,7 +71,7 @@ class ParquetDatasetWriter[A] private[parquet] (core: DatasetWriterCore, weaver:
 end ParquetDatasetWriter
 
 object ParquetDatasetWriter:
-  private[parquet] def create[A](
+  private[cloud] def create[A](
       target: DatasetTarget,
       schema: ParquetSchema,
       options: ParquetDatasetWriteOptions,
@@ -87,7 +87,7 @@ object ParquetDatasetWriter:
   * with [[Parquet.newDatasetRecordWriter]]; see [[ParquetDatasetWriter]] for how files are
   * published and discarded.
   */
-class ParquetDatasetRecordWriter private[parquet] (core: DatasetWriterCore) extends AutoCloseable:
+class ParquetDatasetRecordWriter private[cloud] (core: DatasetWriterCore) extends AutoCloseable:
   private val packer = PureScalaBufferPacker()
 
   def schema: ParquetSchema          = core.schema
@@ -117,7 +117,7 @@ class ParquetDatasetRecordWriter private[parquet] (core: DatasetWriterCore) exte
   * a `BinaryColumn` for STRING. A batch whose rows all share one partition is written without a
   * copy.
   */
-class ParquetDatasetBatchWriter private[parquet] (core: DatasetWriterCore) extends AutoCloseable:
+class ParquetDatasetBatchWriter private[cloud] (core: DatasetWriterCore) extends AutoCloseable:
   def schema: ParquetSchema          = core.schema
   def root: String                   = core.rootName
   def numRows: Long                  = core.numRows
@@ -132,7 +132,14 @@ class ParquetDatasetBatchWriter private[parquet] (core: DatasetWriterCore) exten
 /** Where a dataset is written */
 private[cloud] enum DatasetTarget:
   case Local(root: IOPath)
-  case Objects(store: ObjectStore, root: ObjectUri, ownsStore: Boolean)
+
+  /** With `catalog`, an Iceberg table whose catalog loads and commits its metadata */
+  case Objects(
+      store: ObjectStore,
+      root: ObjectUri,
+      ownsStore: Boolean,
+      catalog: Option[wvlet.uni.cloud.iceberg.IcebergCatalogTable] = None
+  )
 
   def rootName: String =
     this match
@@ -142,12 +149,12 @@ private[cloud] enum DatasetTarget:
           p
         else
           s"${p}${IOPath.separator}"
-      case Objects(_, r, _) =>
+      case Objects(_, r, _, _) =>
         r.toString
 
   def closeStore(): Unit =
     this match
-      case Objects(store, _, true) =>
+      case Objects(store, _, true, _) =>
         store.close()
       case _ =>
 
@@ -953,7 +960,7 @@ private[cloud] final class DatasetWriterCore private (
               FileSystem.deleteIfExists(tmp)
               throw e
         OpenFile(partitionDir, partitions, w, Committed.LocalFile(fin), Some(tmp))
-      case DatasetTarget.Objects(store, root, _) =>
+      case DatasetTarget.Objects(store, root, _, _) =>
         val uri = root.resolve(s"${dir}${name}")
         if async then
           // The async writer uploads the whole file with one put once it is finished
@@ -1354,8 +1361,8 @@ private[cloud] final class DatasetWriterCore private (
     if iceberg.isDefined then
       snapshot
         .toSeq
-        .map { c =>
-          val (path, bytes) = IcebergWrite.hint(iceberg.get.layout, c)
+        .flatMap(c => IcebergWrite.hint(iceberg.get.layout, c).map(c -> _))
+        .map { case (c, (path, bytes)) =>
           RootAction.Put(
             path,
             bytes,
@@ -1415,7 +1422,7 @@ private[cloud] final class DatasetWriterCore private (
       target match
         case DatasetTarget.Local(root) =>
           root.resolve(name).path
-        case DatasetTarget.Objects(_, root, _) =>
+        case DatasetTarget.Objects(_, root, _, _) =>
           root.resolve(name).toString
     RootAction.Put(
       path,
@@ -1443,7 +1450,7 @@ private[cloud] final class DatasetWriterCore private (
             target match
               case DatasetTarget.Local(_) =>
                 Some(FileSystem.readBytes(IOPath.parse(l.path)))
-              case DatasetTarget.Objects(store, _, _) =>
+              case DatasetTarget.Objects(store, _, _, _) =>
                 Some(store.get(ObjectUri.parse(l.path)))
       bytes.flatMap(b => DatasetMetadata.parse(b, l.path))
     }
@@ -1489,7 +1496,11 @@ private[cloud] final class DatasetWriterCore private (
         target match
           case DatasetTarget.Local(root) =>
             ParquetDataset.listLocal(root)
-          case DatasetTarget.Objects(store, root, _) =>
+          case DatasetTarget.Objects(_, _, _, Some(_)) =>
+            // A catalog table's files are what its catalog says, not what the location holds:
+            // staged creates and other writers' uncommitted files may be there
+            Seq.empty
+          case DatasetTarget.Objects(store, root, _, None) =>
             ParquetDataset.listObjects(store, root)
 
   private def checkExisting(): Seq[ParquetDataset.Listed] =
@@ -1530,7 +1541,7 @@ private[cloud] final class DatasetWriterCore private (
       case DatasetTarget.Local(root) =>
         // A filesystem root: `/`, a drive root `C:\`, or a share root `\\server\share`
         root.isAbsolute && root.parent.isEmpty
-      case DatasetTarget.Objects(_, root, _) =>
+      case DatasetTarget.Objects(_, root, _, _) =>
         root.key.stripSuffix("/").isEmpty
 
 end DatasetWriterCore
@@ -1697,7 +1708,7 @@ private[cloud] object DatasetWriterCore:
             target match
               case DatasetTarget.Local(_) =>
                 FileSystem.readBytes(IOPath.parse(path))
-              case DatasetTarget.Objects(store, _, _) =>
+              case DatasetTarget.Objects(store, _, _, _) =>
                 store.get(ObjectUri.parse(path))
           )
         case Step.Put(path, bytes, next) =>
@@ -1713,12 +1724,16 @@ private[cloud] object DatasetWriterCore:
                 catch
                   case _: FileAlreadyExistsException =>
                     false
-              case DatasetTarget.Objects(store, _, _) =>
+              case DatasetTarget.Objects(store, _, _, _) =>
                 store.putIfAbsent(ObjectUri.parse(path), bytes).isDefined
           step = next(created)
         case Step.Delete(path, next) =>
           runSync(target, RootAction.Delete(path, s"Failed to delete ${path}"))
           step = next()
+        case Step.LoadCatalog(t, next) =>
+          step = next(t.load())
+        case Step.CommitCatalog(t, base, metadata, next) =>
+          step = next(t.commit(base, metadata))
     end while
     done.get
 
@@ -1731,7 +1746,7 @@ private[cloud] object DatasetWriterCore:
         val p = IOPath.parse(path)
         p.parent.foreach(FileSystem.createDirectoryIfNotExists)
         FileSystem.writeStream(p)
-      case DatasetTarget.Objects(store, _, _) =>
+      case DatasetTarget.Objects(store, _, _, _) =>
         store.newOutputStream(ObjectUri.parse(path))
 
   def listDirSync(target: DatasetTarget, dir: String): Seq[String] =
@@ -1742,7 +1757,7 @@ private[cloud] object DatasetWriterCore:
           FileSystem.list(d).filter(FileSystem.isFile).map(_.fileName)
         else
           Seq.empty
-      case DatasetTarget.Objects(store, _, _) =>
+      case DatasetTarget.Objects(store, _, _, _) =>
         IcebergWrite.namesUnder(
           ObjectUri.parse(dir),
           store.list(ObjectUri.parse(dir), recursive = false)
@@ -1755,11 +1770,11 @@ private[cloud] object DatasetWriterCore:
         case (RootAction.Put(path, bytes, _), DatasetTarget.Local(root)) =>
           FileSystem.createDirectoryIfNotExists(root)
           FileSystem.writeBytes(IOPath.parse(path), bytes)
-        case (RootAction.Put(path, bytes, _), DatasetTarget.Objects(store, _, _)) =>
+        case (RootAction.Put(path, bytes, _), DatasetTarget.Objects(store, _, _, _)) =>
           store.put(ObjectUri.parse(path), bytes)
         case (RootAction.Delete(path, _), DatasetTarget.Local(_)) =>
           FileSystem.deleteIfExists(IOPath.parse(path))
-        case (RootAction.Delete(path, _), DatasetTarget.Objects(store, _, _)) =>
+        case (RootAction.Delete(path, _), DatasetTarget.Objects(store, _, _, _)) =>
           store.delete(ObjectUri.parse(path))
     catch
       case NonFatal(e) =>
@@ -1774,8 +1789,13 @@ private[cloud] object DatasetWriterCore:
           else
             FileSystem.currentDirectory.resolve(root.path)
         IcebergWrite.Layout(target.rootName, objects = false, IcebergWrite.fileUri(abs.path))
-      case DatasetTarget.Objects(_, root, _) =>
-        IcebergWrite.Layout(target.rootName, objects = true, root.toString.stripSuffix("/"))
+      case DatasetTarget.Objects(_, root, _, catalog) =>
+        IcebergWrite.Layout(
+          target.rootName,
+          objects = true,
+          root.toString.stripSuffix("/"),
+          catalog
+        )
 
   /** A finished in-memory file for the async writer to upload */
   final class Upload(val file: WrittenFile, val bytes: Array[Byte], val target: Committed)
