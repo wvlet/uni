@@ -15,7 +15,6 @@ private[uni] object Brotli:
     d.run()
     if d.outPos != expectedSize then
       fail(s"decoded ${d.outPos} bytes, expected ${expectedSize}")
-    // The output grows only up to expectedSize, so it is exactly that long here
     d.out
 
   // Block count codes (RFC 7932, section 6)

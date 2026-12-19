@@ -61,7 +61,6 @@ trait GzipCompat extends GzipApi:
       try
         maxSize match
           case Some(max) =>
-            // zlib stops with ERR_BUFFER_TOO_LARGE once the output passes the limit
             NodeZlibModule.gunzipSync(
               input,
               js.Dynamic.literal(maxOutputLength = math.max(max, 1).toDouble)

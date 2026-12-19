@@ -111,7 +111,6 @@ private[parquet] object Codecs:
             Inflate.gunzip(in, uncompressedSize, uncompressedSize)
           else
             try
-              // Capped at the header's size, so a page of zeros can't inflate to gigabytes first
               Gzip.decompress(in, uncompressedSize)
             catch
               case e: java.io.IOException =>
