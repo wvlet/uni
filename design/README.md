@@ -14,6 +14,7 @@ Add a page when an area first needs one, and give it a row here.
 | [Rx](rx.md) | Rx API shape, delivery model, and concurrency tests |
 | [uni-ui](ui.md) | CSS classes, tokens, and attributes as public API; combining Rx inputs |
 | [Data formats](data-formats.md) | Rules shared by readers and writers, and how fixtures are made |
+| [Unity Catalog](unity-catalog.md) | The read client's contract: format routing, temporary credentials, auth, and errors |
 | [Iceberg REST catalog](iceberg-rest.md) | The catalog client's contract: config precedence, auth, vended credentials, and keeping secrets out of output |
 | [Authentication](auth.md) | Safe defaults of JWT verification, keeping secrets out of output, and `AuthFilter`'s answers and path rules |
 | [Agent docs](agent-docs.md) | `for-ai-agents.md`, the `uni` skill, and their snippet checks |

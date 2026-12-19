@@ -175,7 +175,8 @@ With `withVendedCredentials`, the client asks the catalog for short-lived storag
 reads the table's files with them, and writes create files with them:
 
 - S3 keys (`s3.access-key-id`, `s3.secret-access-key`, `s3.session-token`, with `s3.region`,
-  `s3.endpoint`, and `s3.path-style-access`) and GCS tokens (`gcs.oauth2.token`) are used. When the
+  `s3.endpoint`, and `s3.path-style-access`), GCS tokens (`gcs.oauth2.token`), and ADLS SAS tokens
+  (`adls.sas-token.<account host>`, read from `abfss://` locations as Uni's `az://` store) are used. When the
   catalog sends a `storage-credentials` list, the entry with the longest prefix of the table's
   metadata location wins.
 - Five minutes before the credentials expire, the client fetches new ones: from the catalog's
@@ -255,6 +256,9 @@ val polaris = IcebergRestCatalog(
 
 ### Unity Catalog
 
+To list every Unity Catalog table and read Delta and Parquet tables as well, use the
+[Unity Catalog client](./unity-catalog), which reads Iceberg tables through this endpoint for you.
+
 Unity Catalog serves Iceberg reads of its tables (including Delta tables with UniForm) under
 `/api/2.1/unity-catalog/iceberg-rest`. The warehouse is the Unity Catalog name. Use a personal
 access token, or a service principal's OAuth credentials with the workspace token endpoint:
@@ -307,7 +311,6 @@ settings page, and an R2 API token with catalog and storage access is the bearer
 - A write that creates its table (create table as select) can't fetch new vended credentials,
   since the staged table isn't in the catalog yet. Keep it shorter than the credentials last, or
   create the table first with `createTable` and append to it.
-- Vended Azure SAS tokens are not used yet, since Iceberg's `abfss://` locations need mapping to
-  Uni's `az://` store. Read such tables with `dataset(store, id)` and an `AzureConfig` of your own.
+- Tables at Azure `abfss://` locations are read with vended SAS tokens, but not written.
 - One store serves a table. When a catalog vends different credentials for its data than for its
   metadata location, read the data with a store you configure.

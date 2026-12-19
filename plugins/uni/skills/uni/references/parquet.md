@@ -293,6 +293,13 @@ def typedDataset(root: String) = Parquet.dataset(
   `updateRows`, `alterTable`, `compactTable`, `expireSnapshots` take an `IcebergTableId`. A 409
   from another writer rebases or plans again; an unknown commit state (500/502/504) keeps the
   written files. One table per commit; blocking (JVM, Native, Node.js).
+- Tables that Unity Catalog governs (Databricks or open source) read through
+  `wvlet.uni.cloud.unity.UnityCatalog(UnityCatalogConfig().withUri("https://<workspace>")
+  .withToken(pat))` (or `withOAuthM2M(clientId, secret)`; `withS3Region(r)`, since vended AWS keys
+  carry no region): `listCatalogs()`, `listSchemas(c)`, `listTables(c, s)`, `getTable("c.s.t")`,
+  and `dataset("c.s.t")`. Delta tables read through the Delta log and Parquet tables as files, with
+  temporary READ credentials (S3, GCS, Azure SAS) fetched again before they expire; Iceberg and
+  UniForm tables read through `icebergCatalog(c)`, Unity Catalog's Iceberg REST endpoint. Read-only.
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)` writes an
   Iceberg table (Hadoop table, format v2; `withTableProperties(Map("format-version" -> "3"))`
   for v3 with row lineage and nanosecond timestamps): `ErrorIfExists` creates it, `Append` commits a

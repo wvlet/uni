@@ -50,3 +50,6 @@ val rawFiles = Parquet.dataset(
 - **Deletion vectors, column mapping, and v2 checkpoints** fail when the dataset opens, and the
   error names the feature. Spark, delta-rs, and DuckDB read these tables.
 - **Delta UniForm.** A root with both `_delta_log/` and Iceberg metadata reads as Delta.
+
+To find and read Delta tables that Unity Catalog governs, with the credentials it vends, see
+[Unity Catalog](./unity-catalog).
