@@ -186,7 +186,7 @@ private[parquet] object DeltaDecoder:
       decoded += len
       if decoded > maxDataBytes then
         throw ParquetException(
-          s"a DELTA_BYTE_ARRAY page decodes to more than ${maxDataBytes} bytes, past ParquetReadOptions.maxDecodedBytes"
+          s"a DELTA_BYTE_ARRAY page decodes to more than ${maxDataBytes} bytes, the rest of the maxDecodedBytes budget. Use ParquetReadOptions.withMaxDecodedBytes to read a trusted file with larger pages"
         )
       out.ensureData(len)
       val start = out.dataSize

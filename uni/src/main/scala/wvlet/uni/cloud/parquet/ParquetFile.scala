@@ -686,7 +686,7 @@ class ParquetFile private[parquet] (
     val b = it.next()
     if it.hasNext then
       throw ParquetException.unsupported(
-        s"reading row group ${index} as one batch: a column has more than 2 GiB of values. Use readBatches, which splits it"
+        s"reading row group ${index} as one batch: a column has more than 2 GiB of values, or more than ParquetReadOptions.maxDecodedBytes. Use readBatches, which splits it"
       )
     b
 

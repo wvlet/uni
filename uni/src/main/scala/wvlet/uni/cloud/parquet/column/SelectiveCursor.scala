@@ -461,8 +461,7 @@ private[parquet] final class SelectiveCursor(
         if verifyChecksums then
           PageChecksum.verify(field, dictHeader, dictPage, 0)
         val dictSize = dictHeader.uncompressedSize
-        if meta.codec != CompressionCodec.UNCOMPRESSED then
-          checkPageSize(dictSize)
+        checkPageSize(dictSize)
         // Decoded into an array of its own: the page buffer holds the data page
         val page =
           if meta.codec == CompressionCodec.UNCOMPRESSED then
