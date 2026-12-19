@@ -21,8 +21,8 @@ new sessions and auto-merge is allowed with auto-pr process".
 - Deletion vectors: strictly increasing positions, runs that stay inside their container, a cap at
   the delete file's `record_count`, and an overflow-safe blob range.
 - Delta/Iceberg: reject `.` and `..` path segments after decoding.
-- REST catalog `s3.endpoint` with ambient credentials: the leak is confirmed. The fix changes
-  behavior that users can notice, so it needs a card before it ships.
+- REST catalog `s3.endpoint` with ambient credentials: the leak is confirmed. The user chose to
+  ship the fix in this PR: without vended keys, only the user's own `s3.endpoint` applies.
 
 ## Tests
 

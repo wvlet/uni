@@ -198,7 +198,7 @@ private[cloud] object Avro:
   ): Schema =
     def fail(msg: String): Nothing =
       throw ParquetException(s"${source} has an Avro schema that Uni can't read: ${msg}")
-    if depth > MaxDepth then
+    if depth >= MaxDepth then
       fail(s"it nests deeper than ${MaxDepth} levels")
     def fullName(name: String, ns: String): String =
       if name.contains('.') || ns.isEmpty then
@@ -440,7 +440,7 @@ private[cloud] object Avro:
         count = long()
 
     def value(s: Schema, depth: Int = 0): Any =
-      if depth > MaxDepth then
+      if depth >= MaxDepth then
         fail(s"a value nests deeper than ${MaxDepth} levels")
       s match
         case Schema.Null =>

@@ -328,7 +328,7 @@ object MPC1Decoder:
   )
 
   /** Runs `body`, reporting a malformed value of column `name` as MPC1Exception */
-  private def corrupt[A](name: String)(body: => A): A =
+  private[plazma] def corrupt[A](name: String)(body: => A): A =
     try
       body
     catch
@@ -340,13 +340,8 @@ object MPC1Decoder:
             s" in column ${name}"
         throw MPC1Exception(s"Corrupt MPC1 data${in}: ${e.getMessage}", e)
 
-  /** Skips a value that is not read, failing on the never-used byte 0xc1 */
-  private def skip(name: String, cursor: ReadCursor): Unit =
-    try
-      OffsetUnpacker.skipValue(cursor)
-    catch
-      case e: MessageException =>
-        throw MPC1Exception(s"Corrupt MPC1 data in column ${name}: ${e.getMessage}", e)
+  /** Skips a value that is not read; callers run inside [[corrupt]] */
+  private def skip(name: String, cursor: ReadCursor): Unit = OffsetUnpacker.skipValue(cursor)
 
   // Code.UINT64 values over Long.MaxValue are negative as a signed long
   private def unsignedToDouble(v: Long): Double =

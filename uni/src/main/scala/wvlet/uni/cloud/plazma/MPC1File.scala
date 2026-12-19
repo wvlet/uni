@@ -5,7 +5,6 @@ import wvlet.uni.cloud.parquet.ColumnVector.BinaryColumn
 import wvlet.uni.cloud.parquet.ColumnVector.BooleanColumn
 import wvlet.uni.cloud.parquet.ColumnVector.DoubleColumn
 import wvlet.uni.cloud.parquet.ColumnVector.LongColumn
-import wvlet.uni.msgpack.spi.MessageException
 import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.msgpack.spi.Value
 import wvlet.uni.msgpack.spi.Value.MapValue
@@ -156,11 +155,7 @@ class MPC1File private (
       def next(): Value    =
         if !unpacker.hasNext then
           throw java.util.NoSuchElementException(s"no more values in column ${column.name}")
-        try
-          unpacker.unpackValue
-        catch
-          case e: MessageException =>
-            throw MPC1Exception(s"Corrupt MPC1 data in column ${column.name}: ${e.getMessage}", e)
+        MPC1Decoder.corrupt(column.name)(unpacker.unpackValue)
 
   /**
     * The number of rows, counted by scanning the smallest column block. A file without columns has
@@ -173,13 +168,11 @@ class MPC1File private (
       case Some(c) =>
         val unpacker = MessagePack.newUnpacker(readColumnBlock(c))
         var n        = 0L
-        try
+        MPC1Decoder.corrupt(c.name) {
           while unpacker.hasNext do
             unpacker.skipValue
             n += 1
-        catch
-          case e: MessageException =>
-            throw MPC1Exception(s"Corrupt MPC1 data in column ${c.name}: ${e.getMessage}", e)
+        }
         n
 
   /**
