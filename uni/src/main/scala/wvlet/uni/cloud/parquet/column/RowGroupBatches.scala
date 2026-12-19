@@ -21,6 +21,12 @@ private[parquet] final class RowGroupBatches(
   if numRows < 0 then
     throw ParquetException.corrupt(s"row group has ${numRows} rows")
 
+  // Without columns, no data bounds the rows, and a footer could claim 2^62 rows for nothing
+  if cursors.isEmpty && numRows > ValueBuffer.MaxArrayLength then
+    throw ParquetException.unsupported(
+      s"reading a row group of ${numRows} rows without columns. Select a column to read it"
+    )
+
   private var remaining = numRows
   // A row group without rows still gives one (empty) batch
   private var first = true

@@ -9,10 +9,13 @@ import wvlet.uni.cloud.parquet.io.ByteReader
 private[parquet] object DeltaDecoder:
 
   /**
-    * Decodes DELTA_BINARY_PACKED values. Returns the decoded values and the position right after
+    * Decodes DELTA_BINARY_PACKED values, passing each to `emit` with its index, after `header` gets
+    * their count (at most `maxValues`) before any is decoded. Returns the position right after
     * them, which DELTA_LENGTH_BYTE_ARRAY needs to find the byte data that follows.
     */
-  def readBinaryPacked(buf: Array[Byte], start: Int, end: Int, maxValues: Int): (Array[Long], Int) =
+  private inline def unpack(buf: Array[Byte], start: Int, end: Int, maxValues: Int)(
+      inline header: Int => Unit
+  )(inline emit: (Int, Long) => Unit): Int =
     val r                  = ByteReader(buf, start, end)
     val blockSize          = r.readUnsignedVarInt()
     val miniBlocksPerBlock = r.readUnsignedVarInt()
@@ -34,9 +37,9 @@ private[parquet] object DeltaDecoder:
       throw ParquetException.corrupt(
         s"DELTA_BINARY_PACKED holds ${totalCount} values, more than the page's ${maxValues}"
       )
-    val out = new Array[Long](totalCount)
+    header(totalCount)
     if totalCount > 0 then
-      out(0) = last
+      emit(0, last)
     var n         = 1
     val bitWidths = new Array[Int](miniBlocksPerBlock)
     val mini      = new Array[Long](perMiniBlock)
@@ -58,15 +61,33 @@ private[parquet] object DeltaDecoder:
         var k = 0
         while k < perMiniBlock && n < totalCount do
           last = last + minDelta + mini(k)
-          out(n) = last
+          emit(n, last)
           n += 1
           k += 1
         m += 1
     end while
-    (out, r.pos)
+    r.pos
 
-  end readBinaryPacked
+  end unpack
 
+  /**
+    * Decodes DELTA_BINARY_PACKED values. Returns the decoded values and the position right after
+    * them, which DELTA_LENGTH_BYTE_ARRAY needs to find the byte data that follows.
+    */
+  def readBinaryPacked(buf: Array[Byte], start: Int, end: Int, maxValues: Int): (Array[Long], Int) =
+    var out: Array[Long] = null
+    val pos              =
+      unpack(buf, start, end, maxValues)(c => out = new Array[Long](c)) { (i, v) =>
+        out(i) = v
+      }
+    (out, pos)
+
+  /** Fails unless a page of `n` values holds all of them, before the output grows for them */
+  private def checkCount(count: Int, n: Int): Unit =
+    if count < n then
+      throw ParquetException.corrupt(s"DELTA_BINARY_PACKED has ${count} values, need ${n}")
+
+  /** Decodes DELTA_BINARY_PACKED values straight into `out`, with no array of their own */
   def decodeBinaryPacked(
       tpe: PhysicalType,
       buf: Array[Byte],
@@ -75,32 +96,35 @@ private[parquet] object DeltaDecoder:
       n: Int,
       out: ValueBuffer
   ): Unit =
-    val (values, _) = readBinaryPacked(buf, start, end, n)
-    if values.length < n then
-      throw ParquetException.corrupt(s"DELTA_BINARY_PACKED has ${values.length} values, need ${n}")
     tpe match
       case PhysicalType.INT32 =>
         out match
           case b: LongBuffer =>
             // INT32 values read as Long: truncate to 32 bits as an Int column would, then widen
-            b.ensure(n)
-            var i = 0
-            while i < n do
-              b.values(b.size + i) = values(i).toInt.toLong
-              i += 1
+            unpack(buf, start, end, n) { c =>
+              checkCount(c, n)
+              b.ensure(n)
+            } { (i, v) =>
+              b.values(b.size + i) = v.toInt.toLong
+            }
             b.size += n
           case _ =>
             val b = out.asInstanceOf[IntBuffer]
-            b.ensure(n)
-            var i = 0
-            while i < n do
-              b.values(b.size + i) = values(i).toInt
-              i += 1
+            unpack(buf, start, end, n) { c =>
+              checkCount(c, n)
+              b.ensure(n)
+            } { (i, v) =>
+              b.values(b.size + i) = v.toInt
+            }
             b.size += n
       case PhysicalType.INT64 =>
         val b = out.asInstanceOf[LongBuffer]
-        b.ensure(n)
-        System.arraycopy(values, 0, b.values, b.size, n)
+        unpack(buf, start, end, n) { c =>
+          checkCount(c, n)
+          b.ensure(n)
+        } { (i, v) =>
+          b.values(b.size + i) = v
+        }
         b.size += n
       case other =>
         throw ParquetException.unsupported(s"DELTA_BINARY_PACKED encoding for ${other} values")
@@ -130,7 +154,18 @@ private[parquet] object DeltaDecoder:
       pos += len.toInt
       i += 1
 
-  def decodeByteArray(buf: Array[Byte], start: Int, end: Int, n: Int, out: BinaryBuffer): Unit =
+  /**
+    * Decodes DELTA_BYTE_ARRAY values. A value copies a prefix of the one before it, so a page can
+    * expand to many times its size: decoding fails once the values pass `maxDataBytes`.
+    */
+  def decodeByteArray(
+      buf: Array[Byte],
+      start: Int,
+      end: Int,
+      n: Int,
+      out: BinaryBuffer,
+      maxDataBytes: Long = Long.MaxValue
+  ): Unit =
     val (prefixes, suffixStart) = readBinaryPacked(buf, start, end, n)
     val (suffixLens, dataStart) = readBinaryPacked(buf, suffixStart, end, n)
     if prefixes.length < n || suffixLens.length < n then
@@ -139,6 +174,7 @@ private[parquet] object DeltaDecoder:
     // Each value starts with a prefix of the previous one, copied within the output buffer
     var prevStart = 0
     var prevLen   = 0
+    var decoded   = 0L
     out.ensureValues(n)
     var i = 0
     while i < n do
@@ -147,6 +183,11 @@ private[parquet] object DeltaDecoder:
       if p < 0 || p > prevLen || s < 0 || s > end - pos then
         throw ParquetException.corrupt("DELTA_BYTE_ARRAY prefix or suffix is out of range")
       val len = (p + s).toInt
+      decoded += len
+      if decoded > maxDataBytes then
+        throw ParquetException(
+          s"a DELTA_BYTE_ARRAY page decodes to more than ${maxDataBytes} bytes, the rest of the maxDecodedBytes budget. Use ParquetReadOptions.withMaxDecodedBytes to read a trusted file with larger pages"
+        )
       out.ensureData(len)
       val start = out.dataSize
       System.arraycopy(out.data, prevStart, out.data, start, p.toInt)
@@ -157,5 +198,7 @@ private[parquet] object DeltaDecoder:
       prevStart = start
       prevLen = len
       i += 1
+
+  end decodeByteArray
 
 end DeltaDecoder

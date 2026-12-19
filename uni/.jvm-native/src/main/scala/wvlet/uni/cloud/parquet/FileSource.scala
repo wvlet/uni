@@ -77,7 +77,7 @@ private[parquet] final class FileChannelSource(path: IOPath) extends ByteSource:
       pos += n
 
   private def checkRange(offset: Long, length: Int): Unit =
-    if offset < 0 || length < 0 || offset + length > size then
+    if offset < 0 || length < 0 || length > size - offset then
       throw ParquetException.corrupt(s"range [${offset}, ${offset + length}) is outside ${name}")
 
   override def close(): Unit = synchronized {

@@ -147,8 +147,7 @@ private[parquet] object CompactProtocol:
   def readStruct(r: ByteReader): TStruct = readStruct(r, 0)
 
   private def readStruct(r: ByteReader, depth: Int): TStruct =
-    if depth > MaxDepth then
-      throw ParquetException.corrupt("Thrift structs are nested too deeply")
+    checkDepth(depth)
     val fields  = Map.newBuilder[Int, Any]
     var fieldId = 0
     var done    = false
@@ -194,6 +193,7 @@ private[parquet] object CompactProtocol:
         val len = r.readUnsignedVarInt()
         r.readBytes(len)
       case TList | TSet =>
+        checkDepth(depth + 1)
         val header   = r.readUnsignedByte()
         val elemType = header & 0x0f
         val size     =
@@ -204,6 +204,7 @@ private[parquet] object CompactProtocol:
         checkSize(size, r)
         IndexedSeq.fill(size)(readValue(r, elemType, depth + 1))
       case TMap =>
+        checkDepth(depth + 1)
         val size = r.readUnsignedVarInt()
         checkSize(size, r)
         if size == 0 then
@@ -219,6 +220,11 @@ private[parquet] object CompactProtocol:
         readStruct(r, depth + 1)
       case other =>
         throw ParquetException.corrupt(s"unknown Thrift type ${other}")
+
+  // Lists and maps nest like structs, so they count toward the same depth
+  private def checkDepth(depth: Int): Unit =
+    if depth > MaxDepth then
+      throw ParquetException.corrupt("Thrift values are nested too deeply")
 
   // Every element takes at least one byte, so a size beyond the remaining bytes is corrupt
   private def checkSize(size: Int, r: ByteReader): Unit =

@@ -23,7 +23,7 @@ private[parquet] final class NodeFileSource(path: IOPath) extends ByteSource:
   val size: Long   = fs.fstatSync(fd).size.asInstanceOf[Double].toLong
 
   def read(offset: Long, length: Int): Array[Byte] =
-    if offset < 0 || length < 0 || offset + length > size then
+    if offset < 0 || length < 0 || length > size - offset then
       throw ParquetException.corrupt(s"range [${offset}, ${offset + length}) is outside ${name}")
     val buf = Uint8Array(length)
     var pos = 0

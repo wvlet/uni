@@ -31,6 +31,20 @@ private[parquet] object ValueDecoder:
       case PhysicalType.INT96 | PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY =>
         BinaryBuffer(capacity)
 
+  /** Bytes per value in the buffer [[newBuffer]] makes: the offset of a binary value */
+  def slotWidth(tpe: PhysicalType, int32AsLong: Boolean = false): Int =
+    tpe match
+      case PhysicalType.BOOLEAN =>
+        1
+      case PhysicalType.INT32 if int32AsLong =>
+        8
+      case PhysicalType.INT32 | PhysicalType.FLOAT =>
+        4
+      case PhysicalType.INT64 | PhysicalType.DOUBLE =>
+        8
+      case PhysicalType.INT96 | PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY =>
+        4
+
   /** The byte width of fixed-size values, or -1 for BYTE_ARRAY */
   def fixedWidth(tpe: PhysicalType, typeLength: Int): Int =
     tpe match
@@ -50,6 +64,44 @@ private[parquet] object ValueDecoder:
   /** How many dictionary indices are expanded at a time */
   final val DictionaryBlock = 1024
 
+  /**
+    * The fewest bytes that `n` values of this encoding take in a page, so a value count that the
+    * page's bytes cannot hold is rejected before a buffer is sized by it. Encodings with runs (RLE,
+    * dictionary indices, DELTA) can hold any count in a few bytes, so theirs is 0.
+    */
+  def minBytes(encoding: Encoding, tpe: PhysicalType, typeLength: Int, n: Int): Long =
+    encoding match
+      case Encoding.PLAIN =>
+        tpe match
+          case PhysicalType.BOOLEAN =>
+            (n.toLong + 7) / 8
+          case PhysicalType.BYTE_ARRAY =>
+            // A 4-byte length per value
+            4L * n
+          case _ =>
+            n.toLong * fixedWidth(tpe, typeLength)
+      case Encoding.BYTE_STREAM_SPLIT =>
+        n.toLong * math.max(fixedWidth(tpe, typeLength), 0)
+      case _ =>
+        0L
+
+  /**
+    * Bytes per value that decoding a page of this encoding allocates besides the value buffer, for
+    * checking a page against the decode budget before it is decoded
+    */
+  def scratchBytesPerValue(encoding: Encoding, tpe: PhysicalType, typeLength: Int): Int =
+    encoding match
+      // DELTA_BINARY_PACKED lengths, and prefix lengths too, as Long arrays
+      case Encoding.DELTA_LENGTH_BYTE_ARRAY =>
+        8
+      case Encoding.DELTA_BYTE_ARRAY =>
+        16
+      // The values joined back into PLAIN order
+      case Encoding.BYTE_STREAM_SPLIT =>
+        math.max(fixedWidth(tpe, typeLength), 0)
+      case _ =>
+        0
+
   def decode(
       encoding: Encoding,
       tpe: PhysicalType,
@@ -60,7 +112,8 @@ private[parquet] object ValueDecoder:
       n: Int,
       out: ValueBuffer,
       dictionary: Option[ValueBuffer],
-      scratch: Array[Int] = null
+      scratch: Array[Int] = null,
+      maxDataBytes: Long = Long.MaxValue
   ): Unit =
     if n > 0 then
       encoding match
@@ -87,15 +140,21 @@ private[parquet] object ValueDecoder:
           val r   = ByteReader(buf, start, end)
           val len = r.readIntLE()
           r.ensure(len)
-          val bits = new Array[Int](n)
-          RleBitPackedDecoder(buf, r.pos, r.pos + len, 1).read(bits, 0, n)
-          val b = out.asInstanceOf[BooleanBuffer]
+          // Expanded one block at a time, so a long run needs no Int array of the page's size
+          val bits = new Array[Int](math.min(n, DictionaryBlock))
+          val d    = RleBitPackedDecoder(buf, r.pos, r.pos + len, 1)
+          val b    = out.asInstanceOf[BooleanBuffer]
           b.ensure(n)
-          var i = 0
-          while i < n do
-            b.values(b.size + i) = bits(i) != 0
-            i += 1
-          b.size += n
+          var done = 0
+          while done < n do
+            val k = math.min(bits.length, n - done)
+            d.read(bits, 0, k)
+            var i = 0
+            while i < k do
+              b.values(b.size + i) = bits(i) != 0
+              i += 1
+            b.size += k
+            done += k
         case Encoding.DELTA_BINARY_PACKED =>
           DeltaDecoder.decodeBinaryPacked(tpe, buf, start, end, n, out)
         // The column's type comes from the file, so an encoding for byte arrays may arrive on a
@@ -104,7 +163,14 @@ private[parquet] object ValueDecoder:
           DeltaDecoder.decodeLengthByteArray(buf, start, end, n, out.asInstanceOf[BinaryBuffer])
         case Encoding.DELTA_BYTE_ARRAY
             if tpe == PhysicalType.BYTE_ARRAY || tpe == PhysicalType.FIXED_LEN_BYTE_ARRAY =>
-          DeltaDecoder.decodeByteArray(buf, start, end, n, out.asInstanceOf[BinaryBuffer])
+          DeltaDecoder.decodeByteArray(
+            buf,
+            start,
+            end,
+            n,
+            out.asInstanceOf[BinaryBuffer],
+            maxDataBytes
+          )
         case Encoding.BYTE_STREAM_SPLIT =>
           decodeByteStreamSplit(tpe, typeLength, buf, start, end, n, out)
         case other =>
@@ -122,7 +188,7 @@ private[parquet] object ValueDecoder:
     val r = ByteReader(buf, start, end)
     tpe match
       case PhysicalType.BOOLEAN =>
-        r.ensure((n + 7) / 8)
+        ensureBytes(r, (n.toLong + 7) / 8)
         val b = out.asInstanceOf[BooleanBuffer]
         b.ensure(n)
         var i = 0
@@ -162,6 +228,8 @@ private[parquet] object ValueDecoder:
         Bytes.doublesLE(buf, start, b.values, b.size, n)
         b.size += n
       case PhysicalType.BYTE_ARRAY =>
+        // Before the count sizes anything: a dictionary page's count is not bounded otherwise
+        ensureBytes(r, 4L * n)
         val b = out.asInstanceOf[BinaryBuffer]
         b.ensureValues(n)
         // The values' bytes are the page's bytes less a 4-byte length per value. Reserving them

@@ -2,6 +2,7 @@ package wvlet.uni.cloud.parquet.column
 
 import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.parquet.ParquetField
+import wvlet.uni.cloud.parquet.ParquetReadOptions
 import wvlet.uni.cloud.parquet.codec.Codecs
 import wvlet.uni.cloud.parquet.encoding.BitPacking
 import wvlet.uni.cloud.parquet.encoding.NullMask
@@ -42,6 +43,10 @@ private[parquet] final class ColumnData(
   * column of the batch can give, and keeps the rest for the next batch. A page's levels are decoded
   * before its values (the page is "held"), so the cursor knows whether its last row is complete,
   * and can stop before a page that would push its values past `hardLimit`.
+  *
+  * `maxDecodedBytes` bounds the bytes the cursor holds decoded (levels, values, and a page's
+  * scratch arrays). Every array sized by a page's value count is checked against it first, so a few
+  * bytes of RLE that declare billions of values fail instead of exhausting memory.
   */
 private[parquet] final class ColumnChunkCursor(
     val field: ParquetField.Primitive,
@@ -51,7 +56,8 @@ private[parquet] final class ColumnChunkCursor(
     hardLimit: Long,
     int32AsLong: Boolean = false,
     dictionaryCodesOnly: Boolean = false,
-    verifyChecksums: Boolean = false
+    verifyChecksums: Boolean = false,
+    maxDecodedBytes: Long = ParquetReadOptions.DefaultMaxDecodedBytes
 ):
   private val total: Long = meta.numValues
   if total < 0 then
@@ -160,7 +166,10 @@ private[parquet] final class ColumnChunkCursor(
     else
       h.nonNull
 
-  /** Whether decoding the held page would push an array past the hard limit (elements or bytes) */
+  /**
+    * Whether decoding the held page would push an array past the hard limit (elements or bytes), or
+    * the cursor past maxDecodedBytes
+    */
   private def overflows(h: HeldPage): Boolean =
     values.size.toLong + slotsOf(h) > hardLimit || (
       values match
@@ -168,7 +177,33 @@ private[parquet] final class ColumnChunkCursor(
           b.dataSize.toLong + h.dataBytes > hardLimit
         case _ =>
           false
+    ) || pendingBytes + valueBytes(h) > maxDecodedBytes
+
+  // Bytes per value slot, of the value arrays (offsets for binary values)
+  private val valueWidth: Int = ValueDecoder.slotWidth(field.physicalType, int32AsLong)
+
+  // Bytes per level entry: a byte per level array, the null mask with rowSlots
+  private val levelWidth: Int =
+    (
+      if maxDef > 0 then
+        1
+      else
+        0
+    ) + (
+      if maxRep > 0 then
+        1
+      else
+        0
     )
+
+  /** An upper bound of the bytes decoding the held page adds: its values and scratch arrays */
+  private def valueBytes(h: HeldPage): Long =
+    slotsOf(h).toLong * valueWidth + h.dataBytes +
+      h.nonNull.toLong *
+      ValueDecoder.scratchBytesPerValue(h.encoding, field.physicalType, field.typeLength)
+
+  /** The most entries of `width` bytes that an array may grow to within maxDecodedBytes */
+  private def budgetCap(width: Int): Long = math.max(1L, maxDecodedBytes / math.max(width, 1))
 
   private def newValues(capacity: Int): ValueBuffer =
     val b = ValueDecoder.newBuffer(field.physicalType, capacity, int32AsLong)
@@ -436,15 +471,17 @@ private[parquet] final class ColumnChunkCursor(
     * the chunk can still add (`left`), so the last page fills it exactly and the array can become
     * the vector without a copy. Otherwise it doubles.
     */
-  private def grownSize(current: Int, needed: Long, ahead: Long, left: Long): Int =
+  private def grownSize(current: Int, needed: Long, ahead: Long, left: Long, width: Int = 1): Int =
     val doubled = ValueBuffer.grow(current, needed.toInt)
+    // Room beyond what is needed stays within the decode budget
+    val cap = math.max(needed, budgetCap(width))
     if !toChunkEnd then
-      doubled
+      math.min(doubled.toLong, cap).toInt
     else
       math
         .min(
           math.max(needed + ahead, math.min(doubled.toLong, needed + left)),
-          ValueBuffer.MaxArrayLength.toLong
+          math.min(cap, ValueBuffer.MaxArrayLength.toLong)
         )
         .toInt
 
@@ -454,6 +491,16 @@ private[parquet] final class ColumnChunkCursor(
       throw ParquetException.unsupported(
         s"a batch with more than ${ValueBuffer.MaxArrayLength} values in column ${field.pathString}"
       )
+    // Levels decode before values, so the page's levels must fit next to the values held. With
+    // rowSlots, NullMask keeps an Int position per null of the page.
+    val positions =
+      if rowSlots then
+        4L * n
+      else
+        0L
+    val bytes = needed * levelWidth + positions + values.byteSize
+    if bytes > maxDecodedBytes then
+      throw ParquetException.overBudget(field.pathString, bytes, maxDecodedBytes)
     if (defLevels != null && defLevels.length < needed) ||
       (repLevels != null && repLevels.length < needed) ||
       (rowSlots && levelCap < needed)
@@ -476,6 +523,8 @@ private[parquet] final class ColumnChunkCursor(
           levelEnd,
           grownSize(repLevels.length, needed, ahead, left)
         )
+
+  end ensureLevels
 
   /**
     * When the batch takes the rest of the chunk, sizes the value buffer for it before the held
@@ -503,10 +552,19 @@ private[parquet] final class ColumnChunkCursor(
       else
         (ahead.toDouble * nonNull / (levelEnd - base)).toLong + 1
     if toChunkEnd && capacity > values.capacity && capacity <= ValueBuffer.MaxArrayLength then
-      values.reserve(grownSize(values.capacity, capacity, projectedAhead(), entriesLeft(0)))
+      values.reserve(
+        grownSize(values.capacity, capacity, projectedAhead(), entriesLeft(0), valueWidth)
+      )
     else if rowSlots && capacity > values.capacity then
       // Room for the slots now, so neither the decoder nor the spread grows the buffer
-      values.reserve(ValueBuffer.grow(values.capacity, capacity.toInt))
+      values.reserve(
+        math
+          .min(
+            ValueBuffer.grow(values.capacity, capacity.toInt).toLong,
+            math.max(capacity, budgetCap(valueWidth))
+          )
+          .toInt
+      )
     values match
       case b: BinaryBuffer if toChunkEnd && b.size > valueBase =>
         // Size the data for the rest of the chunk from the bytes per value so far, once this page
@@ -517,7 +575,8 @@ private[parquet] final class ColumnChunkCursor(
           val more = projectedAhead()
           // A little headroom, so values slightly longer than the average don't grow it again
           val bytes = (b.dataSize + perValue * (h.nonNull + more)) * 1.0625
-          b.reserveData(math.min(bytes, ValueBuffer.MaxArrayLength.toDouble).toInt)
+          val cap   = math.min(ValueBuffer.MaxArrayLength.toLong, maxDecodedBytes).toDouble
+          b.reserveData(math.min(bytes, cap).toInt)
       case _ =>
 
   end reserveValues
@@ -525,6 +584,16 @@ private[parquet] final class ColumnChunkCursor(
   /** Decodes the held page's values */
   private def commit(): Unit =
     val h = held
+    // A value count the page's bytes can't hold is corrupt, whatever the budget
+    val least = ValueDecoder.minBytes(h.encoding, field.physicalType, field.typeLength, h.nonNull)
+    if least > h.end - h.start then
+      throw ParquetException.corrupt(
+        s"a page of column ${field.pathString} has ${h.nonNull} ${h.encoding} values in ${h.end -
+            h.start} bytes, which need ${least}"
+      )
+    val added = valueBytes(h)
+    if pendingBytes + added > maxDecodedBytes then
+      throw ParquetException.overBudget(field.pathString, pendingBytes + added, maxDecodedBytes)
     reserveValues(h)
     if (h.encoding == Encoding.RLE_DICTIONARY || h.encoding == Encoding.PLAIN_DICTIONARY) &&
       indices == null
@@ -555,7 +624,9 @@ private[parquet] final class ColumnChunkCursor(
       h.nonNull,
       values,
       dictionary,
-      indices
+      indices,
+      // DELTA_BYTE_ARRAY values can outgrow the page's bytes, which dataBytes assumes they don't
+      maxDecodedBytes - pendingBytes - (added - h.dataBytes)
     )
     if rowSlots then
       val written =
@@ -727,6 +798,16 @@ private[parquet] final class ColumnChunkCursor(
   ): Array[Byte] =
     // Before any buffer is sized by the header
     Codecs.checkUncompressedSize(meta.codec, length, uncompressedSize)
+    // A codec may legally expand a page thousands of times (ZSTD runs), so the buffer the header
+    // asks for counts against the decode budget too
+    if meta.codec != CompressionCodec.UNCOMPRESSED &&
+      pendingBytes + uncompressedSize > maxDecodedBytes
+    then
+      throw ParquetException.overBudget(
+        field.pathString,
+        pendingBytes + uncompressedSize,
+        maxDecodedBytes
+      )
     if meta.codec == CompressionCodec.UNCOMPRESSED then
       if length != uncompressedSize then
         throw ParquetException.corrupt(
@@ -744,6 +825,8 @@ private[parquet] final class ColumnChunkCursor(
     else
       pageOffset = 0
       Codecs.decompress(meta.codec, chunk, start, length, uncompressedSize)
+
+  end pageBytes
 
   /** Holds a page of `n` level entries, `nonNull` of which have a value */
   private def hold(
