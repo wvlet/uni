@@ -252,7 +252,7 @@ class RxJoinThreadTest extends UniTest:
     }
 
     test(s"${name} goes on after the downstream throws") {
-      val p = whileDelivering(throw IllegalStateException("thrown"))(_.b.put(11))
+      val p = whileDelivering(throw ThrownInHook())(_.b.put(11))
       // The queue's source reports the exception as an OnError of `a`, until `a` sends a value
       p.a.put(2)
       p.b.put(12)
@@ -261,13 +261,13 @@ class RxJoinThreadTest extends UniTest:
     }
 
     test(s"${name} reports an exception that a failure of another thread overtook") {
-      whileDelivering(throw IllegalStateException("thrown"))(_.b.add(OnFailure(bad))).seen shouldBe
+      whileDelivering(throw ThrownInHook())(_.b.add(OnFailure(bad))).seen shouldBe
         Seq("failure bad")
     }
 
     test(s"${name} sends nothing after an end that throws for another thread") {
       val p =
-        whileDelivering(hook = _ => throw IllegalStateException("thrown")) { p =>
+        whileDelivering(hook = _ => throw ThrownInHook()) { p =>
           p.b.add(OnFailure(bad))
         }
       p.a.put(2)
@@ -555,7 +555,7 @@ class RxJoinThreadTest extends UniTest:
                 reactTo(others.get()(1 - id))
                 done.countDown()
               if throws then
-                throw IllegalStateException("thrown")
+                throw ThrownInHook()
             answer(ev)
         val pairs = Vector.tabulate(2)(i => Pair(wrap, hook, i))
         others.set(pairs)
@@ -594,7 +594,7 @@ class RxJoinThreadTest extends UniTest:
               case OnNext((x: Int, _)) if x > 0 && x < 100 =>
                 vars(1 - i).update(v => math.max(v, x + random.nextInt(2)))
                 if random.nextInt(16) == 0 then
-                  throw IllegalStateException("thrown")
+                  throw ThrownInHook()
                 RxResult.Continue
               case ev =>
                 answer(ev)
@@ -657,7 +657,7 @@ class RxJoinThreadTest extends UniTest:
         op,
         {
           case _: OnError =>
-            throw IllegalStateException("thrown")
+            throw ThrownInHook()
           case ev =>
             answer(ev)
         }
@@ -699,7 +699,7 @@ class RxJoinThreadTest extends UniTest:
         op,
         {
           case OnNext((1, 10)) =>
-            throw IllegalStateException("thrown")
+            throw ThrownInHook()
           case ev =>
             answer(ev)
         }
@@ -724,7 +724,7 @@ class RxJoinThreadTest extends UniTest:
           case _: OnError =>
             entered.countDown()
             await(release)
-            throw IllegalStateException("thrown")
+            throw ThrownInHook()
           case ev =>
             answer(ev)
         }
@@ -748,7 +748,7 @@ class RxJoinThreadTest extends UniTest:
         {
           case OnNext((1, 10)) =>
             probe.get().a(OnNext(2))
-            throw IllegalStateException("thrown")
+            throw ThrownInHook()
           case ev =>
             answer(ev)
         }
@@ -774,7 +774,7 @@ class RxJoinThreadTest extends UniTest:
         op,
         {
           case OnNext((1, 10)) =>
-            throw IllegalStateException("thrown")
+            throw ThrownInHook()
           case ev =>
             answer(ev)
         }
@@ -826,7 +826,7 @@ class RxJoinThreadTest extends UniTest:
       _.zip(_),
       {
         case OnCompletion =>
-          throw IllegalStateException("thrown")
+          throw ThrownInHook()
         case ev =>
           answer(ev)
       }
@@ -842,7 +842,7 @@ class RxJoinThreadTest extends UniTest:
       _.zip(_),
       {
         case OnCompletion =>
-          throw IllegalStateException("thrown")
+          throw ThrownInHook()
         case ev =>
           answer(ev)
       }
@@ -898,7 +898,7 @@ class RxJoinThreadTest extends UniTest:
       ev =>
         gate.pass(ev)
         if ev == OnNext((1, 11)) then
-          throw IllegalStateException("thrown")
+          throw ThrownInHook()
         answer(ev)
     )
     p.b.put(10)

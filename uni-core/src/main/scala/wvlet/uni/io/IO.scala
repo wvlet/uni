@@ -265,6 +265,7 @@ object IO extends IOCompat:
     appendString,
     appendBytes,
     list,
+    listInfo,
     createDirectory,
     createDirectoryIfNotExists,
     delete,

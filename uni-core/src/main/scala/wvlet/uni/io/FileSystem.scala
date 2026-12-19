@@ -464,6 +464,26 @@ trait FileSystemBase:
   def list(path: String): Seq[IOPath] = list(IOPath.parse(path))
 
   /**
+    * Lists the direct children of a directory with their metadata, sorted by name. Hidden entries
+    * are included. Each entry costs one directory read plus at most one attribute read, so this is
+    * much faster than calling [[info]] for each path returned by [[list]].
+    *
+    * Each [[FileInfo]] has the path, file type, size, last-modified time (at millisecond
+    * precision), POSIX permissions where the platform has them, and `isHidden` (the name starts
+    * with a dot). Symbolic links are not followed: a link is reported as [[FileType.SymbolicLink]]
+    * with the size and time of the link itself. Access checks, owner, group, and the access and
+    * creation times are left out: `isReadable` and `isWritable` are true, and `isExecutable`
+    * reflects the execute bits of the permissions. Call [[info]] for those fields.
+    *
+    * A missing path or a path that is not a directory gives an empty list, as [[list]] does. An
+    * entry deleted during the listing is left out.
+    */
+  def listInfo(path: IOPath): Seq[FileInfo]
+
+  /** String-path overload of [[listInfo]]. */
+  def listInfo(path: String): Seq[FileInfo] = listInfo(IOPath.parse(path))
+
+  /**
     * Creates a directory (and parent directories if needed). Does nothing if the directory exists.
     *
     * @throws FileAlreadyExistsException
@@ -953,6 +973,8 @@ object FileSystem extends FileSystemBase:
 
   override def list(path: IOPath, options: ListOptions = ListOptions.default): Seq[IOPath] = impl
     .list(path, options)
+
+  override def listInfo(path: IOPath): Seq[FileInfo] = impl.listInfo(path)
 
   override def createDirectory(path: IOPath): Unit = impl.createDirectory(path)
 

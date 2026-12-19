@@ -167,7 +167,7 @@ class RxTerminalErrorThreadTest extends UniTest:
   }
 
   test("a waiting failure is sent when the handler throws") {
-    whileDelivering(_ => throw IllegalStateException("thrown")) shouldBe Seq("5", "failure bad")
+    whileDelivering(_ => throw ThrownInHook()) shouldBe Seq("5", "failure bad")
   }
 
   test("a failure raised by the delivering thread does not wait") {
