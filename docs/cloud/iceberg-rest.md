@@ -32,7 +32,7 @@ object CatalogExample extends LogSupport:
         .withUri("https://catalog.example.com/api/catalog")
         .withWarehouse("analytics")
         .withBearerToken(sys.env("CATALOG_TOKEN"))
-        .withVendedCredentials()
+        .withVendedCredentials
     )
     try
       info(catalog.listNamespaces())                       // Seq(sales, web, ...)
@@ -76,7 +76,7 @@ object CatalogExample extends LogSupport:
 
 ## Vended credentials
 
-With `withVendedCredentials()`, the client asks the catalog for short-lived storage credentials
+With `withVendedCredentials`, the client asks the catalog for short-lived storage credentials
 (`X-Iceberg-Access-Delegation: vended-credentials`), and `dataset(id)` reads the table's files with
 them:
 
@@ -106,7 +106,7 @@ val glue = IcebergRestCatalog(
     .withUri("https://glue.us-east-1.amazonaws.com/iceberg")
     .withWarehouse("123456789012")
     .withSigV4("us-east-1", "glue")
-    .withVendedCredentials()
+    .withVendedCredentials
 )
 ```
 
@@ -124,7 +124,7 @@ val sharedGlue = IcebergRestCatalog(
     .withUri("https://glue.us-east-1.amazonaws.com/iceberg")
     .withWarehouse("210987654321")
     .withSigV4("us-east-1", "glue", sharedRole)
-    .withVendedCredentials()
+    .withVendedCredentials
 )
 ```
 
@@ -155,7 +155,7 @@ val polaris = IcebergRestCatalog(
     .withWarehouse("analytics")
     .withOAuth2(sys.env("POLARIS_CLIENT_ID"), sys.env("POLARIS_CLIENT_SECRET"))
     .withOAuth2Scope("PRINCIPAL_ROLE:ALL")
-    .withVendedCredentials()
+    .withVendedCredentials
 )
 ```
 
@@ -171,7 +171,7 @@ val unity = IcebergRestCatalog(
     .withUri("https://my-workspace.cloud.databricks.com/api/2.1/unity-catalog/iceberg-rest")
     .withWarehouse("main")
     .withBearerToken(sys.env("DATABRICKS_TOKEN"))
-    .withVendedCredentials()
+    .withVendedCredentials
 )
 
 val unityM2M = IcebergRestCatalog(
@@ -181,7 +181,7 @@ val unityM2M = IcebergRestCatalog(
     .withOAuth2(sys.env("DATABRICKS_CLIENT_ID"), sys.env("DATABRICKS_CLIENT_SECRET"))
     .withOAuth2ServerUri("https://my-workspace.cloud.databricks.com/oidc/v1/token")
     .withOAuth2Scope("all-apis")
-    .withVendedCredentials()
+    .withVendedCredentials
 )
 ```
 

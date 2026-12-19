@@ -44,9 +44,10 @@ class FakeRestCatalog extends HttpChannel:
   var requests: Vector[Request] = Vector.empty
 
   // config
-  var prefix: Option[String]    = Some("cat%2F1")
-  var endpoints: Seq[String]    = Seq.empty
-  var separator: Option[String] = None
+  var prefix: Option[String]      = Some("cat%2F1")
+  var endpoints: Seq[String]      = Seq.empty
+  var separator: Option[String]   = None
+  var uriOverride: Option[String] = None
 
   // namespaces: each listing page holds at most two
   var namespaces: Seq[Seq[String]]       = Seq(Seq("a"), Seq("b"), Seq("c"), Seq("a", "x"))
@@ -63,6 +64,7 @@ class FakeRestCatalog extends HttpChannel:
   var vendExpiresAt: Long      = 0
   var vendedCount: Int         = 0
   var useStorageCredentials    = false
+  var stopVending              = false
 
   def factory: HttpChannelFactory =
     val self = this
@@ -120,7 +122,8 @@ class FakeRestCatalog extends HttpChannel:
     if path == s"${v1}/config" then
       val overrides = (
         prefix.map(x => s""""prefix": ${q(x)}""") ++
-          separator.map(s => s""""namespace-separator": ${q(s)}""")
+          separator.map(s => s""""namespace-separator": ${q(s)}""") ++
+          uriOverride.map(u => s""""uri": ${q(u)}""")
       ).mkString(", ")
       json(s"""{"defaults": {"clients": "2", "owner": "server"}, "overrides": {${overrides}},
            | "endpoints": [${endpoints.map(q).mkString(", ")}]}""".stripMargin)
@@ -181,7 +184,7 @@ class FakeRestCatalog extends HttpChannel:
        | "s3.region": "us-west-2"""".stripMargin
 
   private def storageCredential(ok: Boolean): String =
-    if ok && vend then
+    if ok && vend && !stopVending then
       s"""{"prefix": "s3://bucket/", "config": {${credentialConfig()}}}"""
     else
       ""
@@ -455,7 +458,7 @@ class IcebergRestCatalogTest extends UniTest:
     fake.vend = true
     fake.vendExpiresAt = now + 3600 * 1000L
     fake.metadataLocation = s"s3://bucket/v2_deletes/metadata/${fake.metadataName}"
-    val catalog = catalogOf(fake, _.withVendedCredentials(), () => now)
+    val catalog = catalogOf(fake, _.withVendedCredentials, () => now)
     try
       val t = catalog.loadTable(IcebergTableId.of("a", "events"))
       fake.catalogRequests.last.header("X-Iceberg-Access-Delegation") shouldBe
@@ -495,7 +498,7 @@ class IcebergRestCatalogTest extends UniTest:
     fake.endpoints = Seq(IcebergRestCatalog.CredentialsEndpoint)
     fake.vendExpiresAt = now + 60 * 1000L
     fake.metadataLocation = s"s3://bucket/v2_deletes/metadata/${fake.metadataName}"
-    val catalog = catalogOf(fake, _.withVendedCredentials(), () => now)
+    val catalog = catalogOf(fake, _.withVendedCredentials, () => now)
     try
       val t = catalog.loadTable(IcebergTableId.of("a", "events"))
       t.storageCredentials.map(_.prefix) shouldBe Seq("s3://bucket/")
@@ -511,6 +514,54 @@ class IcebergRestCatalogTest extends UniTest:
         store.close()
     finally
       catalog.close()
+  }
+
+  test("a refresh that vends nothing fails instead of reusing expired keys") {
+    val fake = FakeRestCatalog()
+    var now  = 1_000_000L
+    fake.vend = true
+    fake.endpoints = Seq(IcebergRestCatalog.CredentialsEndpoint)
+    fake.vendExpiresAt = now + 3600 * 1000L
+    fake.metadataLocation = s"s3://bucket/v2_deletes/metadata/${fake.metadataName}"
+    val catalog = catalogOf(fake, _.withVendedCredentials, () => now)
+    try
+      val store = catalog.objectStore(catalog.loadTable(IcebergTableId.of("a", "events"))).get
+      try
+        val provider = store.asInstanceOf[S3ObjectStore].config.credentials
+        provider.credentials.get.accessKeyId shouldBe "ASIAVENDED1"
+        fake.stopVending = true
+        now = fake.vendExpiresAt
+        val e = intercept[CloudException] {
+          provider.credentials
+        }
+        e.code shouldBe CloudErrorCode.NoCredentials
+      finally
+        store.close()
+    finally
+      catalog.close()
+  }
+
+  test("refuse a plain-HTTP uri from the server when sending tokens") {
+    val fake = FakeRestCatalog()
+    fake.uriOverride = Some("http://catalog.example.com/api")
+    val catalog = catalogOf(fake, _.withBearerToken("tok"))
+    try
+      val e = intercept[CloudException] {
+        catalog.listNamespaces()
+      }
+      e.code shouldBe CloudErrorCode.InvalidConfig
+      fake.catalogRequests.size shouldBe 1
+    finally
+      catalog.close()
+  }
+
+  test("a closed catalog refuses requests") {
+    val fake    = FakeRestCatalog()
+    val catalog = catalogOf(fake)
+    catalog.close()
+    intercept[IllegalStateException] {
+      catalog.listNamespaces()
+    }
   }
 
   test("without vended credentials no delegation header is sent") {

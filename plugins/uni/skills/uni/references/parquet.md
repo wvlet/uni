@@ -284,7 +284,7 @@ def typedDataset(root: String) = Parquet.dataset(
   .withUri(uri).withWarehouse(w).withBearerToken(t))` (or `withOAuth2(id, secret)`,
   `withSigV4(region, "glue")`): `listNamespaces()`, `listTables(IcebergNamespace.of("db"))`,
   `loadTable(IcebergTableId.of("db", "t"))`, and `dataset(id)` for a `ParquetDataset`.
-  `withVendedCredentials()` reads with the catalog's short-lived S3 or GCS credentials, fetched
+  `withVendedCredentials` reads with the catalog's short-lived S3 or GCS credentials, fetched
   again before they expire. Reads only; blocking (JVM, Native, Node.js).
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)` writes an
   Iceberg table (Hadoop table, format v2; `withTableProperties(Map("format-version" -> "3"))`

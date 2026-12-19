@@ -126,11 +126,8 @@ case class IcebergRestConfig(
     headers + (name -> value)
   )
 
-  def withVendedCredentials(enabled: Boolean = true): IcebergRestConfig = copy(vendedCredentials =
-    enabled
-  )
-
-  def noVendedCredentials: IcebergRestConfig = withVendedCredentials(false)
+  def withVendedCredentials: IcebergRestConfig = copy(vendedCredentials = true)
+  def noVendedCredentials: IcebergRestConfig   = copy(vendedCredentials = false)
 
   def withPageSize(size: Int): IcebergRestConfig =
     require(size > 0, s"pageSize must be positive: ${size}")

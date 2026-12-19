@@ -53,18 +53,27 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
 
   require(config.uri.nonEmpty, "Set the catalog URI with withUri")
 
-  config.auth match
-    case _: IcebergRestAuth.Bearer | _: IcebergRestAuth.OAuth2 if !AuthHttp.isSecure(config.uri) =>
-      throw CloudException(
-        CloudErrorCode.InvalidConfig,
-        s"A token must not be sent over plain HTTP to ${config.uri} (HTTPS, or HTTP to loopback)"
-      )
-    case _ =>
+  checkSecure(config.uri)
+
+  /** Tokens go only over HTTPS, or HTTP to loopback; also for a `uri` the server overrides */
+  private def checkSecure(uri: String): String =
+    config.auth match
+      case _: IcebergRestAuth.Bearer | _: IcebergRestAuth.OAuth2 if !AuthHttp.isSecure(uri) =>
+        throw CloudException(
+          CloudErrorCode.InvalidConfig,
+          s"A token must not be sent over plain HTTP to ${uri} (HTTPS, or HTTP to loopback)"
+        )
+      case _ =>
+        uri
 
   private var clientOpt: Option[HttpSyncClient]      = None
   private var tokenClientOpt: Option[HttpSyncClient] = None
 
+  private var closed = false
+
   private def client: HttpSyncClient = synchronized {
+    if closed then
+      throw IllegalStateException("The Iceberg REST catalog is closed")
     clientOpt.getOrElse {
       val c = config.httpClient.newSyncClient
       clientOpt = Some(c)
@@ -178,7 +187,12 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
     val loc   = metadataLocation(table)
     objectStore(table) match
       case Some(store) =>
-        Parquet.datasetOwningStore(store, loc, options)
+        try
+          Parquet.datasetOwningStore(store, loc, options)
+        catch
+          case e: Throwable =>
+            store.close()
+            throw e
       case None =>
         Parquet.dataset(loc, options)
 
@@ -202,12 +216,16 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
       properties ++ table.storageConfigFor(loc),
       config.httpClient,
       clock,
+      // Only the fresh credentials: falling back to the table's old config would reuse expired keys
       () =>
         properties ++
-          table.copy(storageCredentials = loadCredentials(table.id)).storageConfigFor(loc)
+          table
+            .copy(config = Map.empty, storageCredentials = loadCredentials(table.id))
+            .storageConfigFor(loc)
     )
 
   def close(): Unit = synchronized {
+    closed = true
     clientOpt.foreach(_.close())
     tokenClientOpt.foreach(_.close())
     clientOpt = None
@@ -258,7 +276,7 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
       )
       val props = stringMap(o, "defaults") ++ config.properties ++ stringMap(o, "overrides")
       val r     = Resolved(
-        base = props.get("uri").map(_.stripSuffix("/")).getOrElse(config.uri),
+        base = props.get("uri").map(_.stripSuffix("/")).map(checkSecure).getOrElse(config.uri),
         prefix = props.get("prefix").map(_.stripPrefix("/").stripSuffix("/")).filter(_.nonEmpty),
         separator = props
           .get("namespace-separator")
@@ -304,11 +322,14 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
       config
         .headers
         .foldLeft(req.setHeader("Accept", "application/json"))((r, kv) => r.setHeader(kv._1, kv._2))
-    val resp = exchange(client, authorize(base))
+    val sent = authorize(base)
+    val resp = exchange(client, sent)
     config.auth match
       case _: IcebergRestAuth.OAuth2 if resp.statusCode == 401 =>
         synchronized {
-          cachedToken = None
+          // Another thread may have fetched a new token already
+          if cachedToken.map(t => s"Bearer ${t._1}") == sent.header("Authorization") then
+            cachedToken = None
         }
         exchange(client, authorize(base))
       case _ =>
