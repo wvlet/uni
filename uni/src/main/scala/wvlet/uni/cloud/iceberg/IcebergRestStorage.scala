@@ -77,6 +77,10 @@ private[iceberg] object IcebergRestStorage:
     gcsEndpoint = props.get("gcs.service.host")
   )
 
+  /** Whether `props` hold storage credentials for `location`, rather than only settings */
+  def hasCredentials(location: String, props: Map[String, String]): Boolean =
+    !credentialsOf(location, props).isEmpty
+
   private def credentialsOf(location: String, props: Map[String, String]): VendedCredentials =
     VendedCredentials(awsOf(props), googleOf(props), azureOf(location, props))
 

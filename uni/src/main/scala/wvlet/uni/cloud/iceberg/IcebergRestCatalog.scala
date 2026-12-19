@@ -459,9 +459,8 @@ class IcebergRestCatalog private[uni] (
   // --- write internals
 
   /** A catalog table is always written as an Iceberg table, even before it has files */
-  private[iceberg] def tableOptions(
-      options: ParquetDatasetWriteOptions
-  ): ParquetDatasetWriteOptions = options.withTableFormat(ParquetTableFormat.Iceberg)
+  private[cloud] def tableOptions(options: ParquetDatasetWriteOptions): ParquetDatasetWriteOptions =
+    options.withTableFormat(ParquetTableFormat.Iceberg)
 
   /** The target of a write to an existing table */
   private def tableTarget(id: IcebergTableId): DatasetTarget = targetOf(loadTable(id))
@@ -470,7 +469,7 @@ class IcebergRestCatalog private[uni] (
     * The target of a dataset write: the table, or, when it doesn't exist, a staged create whose
     * first commit creates it with the written rows
     */
-  private[iceberg] def writeTarget(
+  private[cloud] def writeTarget(
       id: IcebergTableId,
       schema: ParquetSchema,
       options: ParquetDatasetWriteOptions
@@ -506,6 +505,14 @@ class IcebergRestCatalog private[uni] (
         s"Uni writes catalog tables in S3 and GCS (s3://, gs://), but ${table.id} is at ${location}"
       )
     val probe = s"${location}/metadata/"
+    // A store made from settings alone (a region, an endpoint) signs with the user's own keys
+    if config.vendedWritesOnly &&
+      !IcebergRestStorage.hasCredentials(probe, properties ++ table.storageConfigFor(probe))
+    then
+      throw CloudException(
+        CloudErrorCode.NoCredentials,
+        s"The catalog vended no storage credentials to write ${table.id}"
+      )
     val store = storeAt(table, probe).map(_.store).getOrElse(Parquet.storeFor(location))
     DatasetTarget.Objects(
       store,
@@ -513,6 +520,8 @@ class IcebergRestCatalog private[uni] (
       ownsStore = true,
       Some(RestTable(table.id))
     )
+
+  end targetOf
 
   /** Uni places files under `{location}/data` and `{location}/metadata` only */
   private def checkWritePaths(id: IcebergTableId, location: String, m: JSONObject): Unit =

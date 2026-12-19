@@ -299,7 +299,14 @@ def typedDataset(root: String) = Parquet.dataset(
   carry no region): `listCatalogs()`, `listSchemas(c)`, `listTables(c, s)`, `getTable("c.s.t")`,
   and `dataset("c.s.t")`. Delta tables read through the Delta log and Parquet tables as files, with
   temporary READ credentials (S3, GCS, Azure SAS) fetched again before they expire; Iceberg and
-  UniForm tables read through `icebergCatalog(c)`, Unity Catalog's Iceberg REST endpoint. Read-only.
+  UniForm tables read through `icebergCatalog(c)`, Unity Catalog's Iceberg REST endpoint.
+  Writes: `createSchema(c, s)`, `createTable("c.s.t", parquetSchema, "PARQUET", location)`
+  (EXTERNAL), and `writeDataset("c.s.t", rows, options)` / `newDatasetWriter[A]("c.s.t", options)`
+  write ICEBERG tables through `icebergCatalog(c)` (a missing name with
+  `withTableFormat(ParquetTableFormat.Iceberg)` creates a managed Iceberg table) and external
+  PARQUET tables as files after a column check. Writes use only vended credentials (`READ_WRITE`),
+  never your own. Delta, managed Delta, and UniForm tables are not written. `dropTable("c.s.t",
+  purge)` needs `purge = true` for a managed table.
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)` writes an
   Iceberg table (Hadoop table, format v2; `withTableProperties(Map("format-version" -> "3"))`
   for v3 with row lineage and nanosecond timestamps): `ErrorIfExists` creates it, `Append` commits a

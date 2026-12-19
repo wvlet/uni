@@ -185,6 +185,9 @@ reads the table's files with them, and writes create files with them:
   the default store for its scheme, which uses your own cloud credentials. The catalog's
   `s3.endpoint` is then ignored, so your credentials go only to AWS or to an `s3.endpoint` you set
   yourself with `withProperty("s3.endpoint", ...)`.
+- `withVendedWritesOnly` refuses a write, with `NoCredentials`, when the catalog vends no
+  credentials for the table, instead of writing with your own. Reads are unchanged. The catalogs
+  that the [Unity Catalog client](./unity-catalog) creates turn it on.
 - `catalog.objectStore(table)` returns the store made from vended credentials, for reading other
   files of the table yourself. Close it when you are done.
 
@@ -258,10 +261,12 @@ val polaris = IcebergRestCatalog(
 
 ### Unity Catalog
 
-To list every Unity Catalog table and read Delta and Parquet tables as well, use the
-[Unity Catalog client](./unity-catalog), which reads Iceberg tables through this endpoint for you.
+To list every Unity Catalog table, read Delta and Parquet tables as well, and write managed
+Iceberg tables by their Unity Catalog names, use the [Unity Catalog client](./unity-catalog). It
+goes through this endpoint for Iceberg tables.
 
-Unity Catalog serves Iceberg reads of its tables (including Delta tables with UniForm) under
+Unity Catalog serves Iceberg reads of its tables (including Delta tables with UniForm), and
+writes of managed Iceberg tables, under
 `/api/2.1/unity-catalog/iceberg-rest`. The warehouse is the Unity Catalog name. Use a personal
 access token, or a service principal's OAuth credentials with the workspace token endpoint:
 

@@ -64,6 +64,9 @@ end IcebergRestAuth
   * @param vendedCredentials
   *   ask the catalog for short-lived storage credentials (`X-Iceberg-Access-Delegation:
   *   vended-credentials`) and read tables with them
+  * @param vendedWritesOnly
+  *   refuse a write when the catalog vends no credentials for the table, instead of writing with
+  *   the scheme's default store (the user's own credentials). Reads are unchanged.
   * @param pageSize
   *   the page size for listings; all pages are read either way
   * @param httpClient
@@ -76,6 +79,7 @@ case class IcebergRestConfig(
     properties: Map[String, String] = Map.empty,
     headers: Map[String, String] = Map.empty,
     vendedCredentials: Boolean = false,
+    vendedWritesOnly: Boolean = false,
     pageSize: Option[Int] = None,
     httpClient: HttpClientConfig = Http.client
 ):
@@ -128,6 +132,9 @@ case class IcebergRestConfig(
 
   def withVendedCredentials: IcebergRestConfig = copy(vendedCredentials = true)
   def noVendedCredentials: IcebergRestConfig   = copy(vendedCredentials = false)
+
+  def withVendedWritesOnly: IcebergRestConfig = copy(vendedWritesOnly = true)
+  def noVendedWritesOnly: IcebergRestConfig   = copy(vendedWritesOnly = false)
 
   def withPageSize(size: Int): IcebergRestConfig =
     require(size > 0, s"pageSize must be positive: ${size}")

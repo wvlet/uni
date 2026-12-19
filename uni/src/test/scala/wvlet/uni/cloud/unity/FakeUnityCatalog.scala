@@ -35,7 +35,9 @@ import wvlet.uni.util.URLEncoder
   * An in-memory Unity Catalog (`https://uc.test`), its Iceberg REST endpoint (a [[FakeRestCatalog]]
   * under `/api/2.1/unity-catalog/iceberg-rest`), and S3 (virtual-hosted, `bucket.s3.<region>
   * .amazonaws.com`) and Azure Blob (`acct.blob.core.windows.net`) endpoints that serve the Delta
-  * fixtures under `parquet/delta` as `delta/...`, behind one channel factory.
+  * fixtures under `parquet/delta` as `delta/...`, behind one channel factory. The Iceberg fake's
+  * path-style S3 (`https://s3.test/bucket/...`) serves its written tables, and S3 keys under
+  * `written/` are kept in memory for Parquet writes.
   */
 class FakeUnityCatalog extends HttpChannel:
   val base = "https://uc.test"
@@ -45,7 +47,7 @@ class FakeUnityCatalog extends HttpChannel:
 
   // catalogs and schemas: each listing page holds at most two
   val catalogs: Seq[String]               = Seq("main", "dev", "sandbox")
-  val schemas: Map[String, Seq[String]]   = Map("main" -> Seq("sales", "a", "ops"))
+  var schemas: Map[String, Seq[String]]   = Map("main" -> Seq("sales", "a", "ops"))
   var tables: Map[String, String]         = Map.empty // full name -> TableInfo JSON
   var hasExistsEndpoint: Boolean          = true
   var acceptedTokens: Option[Set[String]] = None
@@ -61,6 +63,11 @@ class FakeUnityCatalog extends HttpChannel:
   var vendNothing: Boolean       = false
   var denyVending: Boolean       = false
   var vendBodies: Vector[String] = Vector.empty
+  var denyWrites: Boolean        = false
+
+  // create and delete requests, as sent
+  var createBodies: Vector[String] = Vector.empty
+  var deleted: Vector[String]      = Vector.empty
 
   val iceberg: FakeRestCatalog =
     new FakeRestCatalog:
@@ -112,7 +119,7 @@ class FakeUnityCatalog extends HttpChannel:
   override def send(req: Request, config: HttpClientConfig): Response =
     val forIceberg = synchronized {
       requests :+= req
-      req.uri.startsWith(iceberg.base)
+      req.uri.startsWith(iceberg.base) || req.uri.startsWith("https://s3.test/")
     }
     if forIceberg then
       iceberg.send(req, config)
@@ -203,11 +210,76 @@ class FakeUnityCatalog extends HttpChannel:
           error(HttpStatus.NotFound_404, "NOT_FOUND", "No such endpoint")
     else if !get && path == s"${api}/temporary-table-credentials" then
       vend(req)
+    else if req.method.toString == "POST" && path == s"${api}/schemas" then
+      createSchema(req)
+    else if req.method.toString == "DELETE" && path.startsWith(s"${api}/schemas/") then
+      dropSchema(req, URLEncoder.decode(path.stripPrefix(s"${api}/schemas/")))
+    else if req.method.toString == "POST" && path == s"${api}/tables" then
+      createTable(req)
+    else if req.method.toString == "DELETE" && path.startsWith(s"${api}/tables/") then
+      val n = URLEncoder.decode(path.stripPrefix(s"${api}/tables/"))
+      if tables.contains(n) then
+        tables -= n
+        deleted :+= n
+        json("{}")
+      else
+        error(HttpStatus.NotFound_404, "TABLE_DOES_NOT_EXIST", s"Table '${n}' does not exist.")
     else
       error(HttpStatus.NotFound_404, "NOT_FOUND", s"No route for ${path}")
     end if
 
   end catalog
+
+  private def field(o: JSON.JSONObject, key: String): String = o
+    .get(key)
+    .collect { case JSON.JSONString(s) =>
+      s
+    }
+    .getOrElse("")
+
+  private def createSchema(req: Request): Response =
+    val body = req.content.toContentString
+    createBodies :+= body
+    val o    = JSON.parse(body).asInstanceOf[JSON.JSONObject]
+    val c    = field(o, "catalog_name")
+    val name = field(o, "name")
+    if !catalogs.contains(c) then
+      error(HttpStatus.NotFound_404, "CATALOG_DOES_NOT_EXIST", s"Catalog '${c}' does not exist.")
+    else if schemas.getOrElse(c, Nil).contains(name) then
+      error(HttpStatus.Conflict_409, "SCHEMA_ALREADY_EXISTS", s"Schema '${c}.${name}' exists.")
+    else
+      schemas += c -> (schemas.getOrElse(c, Nil) :+ name)
+      json(s"""{"name": ${q(name)}, "catalog_name": ${q(c)}}""")
+
+  private def dropSchema(req: Request, full: String): Response =
+    val Array(c, name) = full.split("\\.")
+    if !schemas.getOrElse(c, Nil).contains(name) then
+      error(HttpStatus.NotFound_404, "SCHEMA_DOES_NOT_EXIST", s"Schema '${full}' does not exist.")
+    else if tables.keys.exists(_.startsWith(s"${full}.")) &&
+      !req.getQueryParam("force").contains("true")
+    then
+      error(HttpStatus.BadRequest_400, "SCHEMA_NOT_EMPTY", s"Schema '${full}' is not empty.")
+    else
+      schemas += c -> schemas(c).filterNot(_ == name)
+      tables = tables.filterNot(_._1.startsWith(s"${full}."))
+      deleted :+= full
+      json("{}")
+
+  /** Stores the request as the table, as open-source Unity Catalog does for an external table */
+  private def createTable(req: Request): Response =
+    val body = req.content.toContentString
+    createBodies :+= body
+    val o       = JSON.parse(body).asInstanceOf[JSON.JSONObject]
+    val catalog = field(o, "catalog_name")
+    val full    = s"${catalog}.${field(o, "schema_name")}.${field(o, "name")}"
+    if !schemas.getOrElse(catalog, Nil).contains(field(o, "schema_name")) then
+      error(HttpStatus.NotFound_404, "SCHEMA_DOES_NOT_EXIST", s"No schema for '${full}'.")
+    else if tables.contains(full) then
+      error(HttpStatus.Conflict_409, "TABLE_ALREADY_EXISTS", s"Table '${full}' already exists.")
+    else
+      val info = JSON.JSONObject(o.v :+ ("table_id" -> JSON.JSONString(s"id-${full}")))
+      tables += full -> info.toJSON
+      json(info.toJSON)
 
   private def vend(req: Request): Response =
     val body = req.content.toContentString
@@ -220,7 +292,8 @@ class FakeUnityCatalog extends HttpChannel:
       }
       .getOrElse("")
     val table = tables.keys.find(n => s"id-${n}" == tableId)
-    if denyVending then
+    val write = o.get("operation").contains(JSON.JSONString("READ_WRITE"))
+    if denyVending || (write && denyWrites) then
       error(
         HttpStatus.Forbidden_403,
         "PERMISSION_DENIED",
@@ -295,7 +368,14 @@ class FakeUnityCatalog extends HttpChannel:
 
   private def s3(req: Request): Response =
     val key = req.path.substring(req.path.indexOf(".amazonaws.com/") + 15)
-    if req.getQueryParam("list-type").isDefined then
+    val k   = URLEncoder.decode(key)
+    if req.method.toString == "PUT" && k.startsWith("written/") then
+      extraObjects += k -> req.content.toContentBytes
+      Response.ok.setHeader("ETag", "e")
+    else if req.method.toString == "DELETE" && k.startsWith("written/") then
+      extraObjects -= k
+      Response(HttpStatus.NoContent_204)
+    else if req.getQueryParam("list-type").isDefined then
       val (files, dirs) = listing(
         req.getQueryParam("prefix").getOrElse(""),
         req.getQueryParam("delimiter").isDefined
