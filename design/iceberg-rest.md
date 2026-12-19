@@ -12,7 +12,7 @@ This page owns the contract of `IcebergRestCatalog` (`uni/src/main/scala/wvlet/u
 ## Auth
 
 - One auth mode per catalog (`IcebergRestAuth`). Bearer and OAuth2 refuse a plain-HTTP catalog or token endpoint unless the host is loopback (`AuthHttp.isSecure`, shared with `wvlet.uni.auth`).
-- The OAuth2 client-credentials token call has `AuthHttp`'s limits: no redirects, no retries, 1 MiB bodies. A token is fetched again 60 s before `expires_in` runs out, and once after a 401; a second 401 is the caller's error. The client secret lives here, not in `wvlet.uni.auth`, whose login is public-client only ([Authentication](auth.md#client-login)).
+- The OAuth2 client-credentials token call has `AuthHttp`'s limits: no redirects, no retries, 1 MiB bodies. A token is fetched again 60 s before `expires_in` runs out, and once after a 401; a second 401 is the caller's error. The client secret lives in `wvlet.uni.cloud.OAuth2ClientCredentials`, shared with the [Unity Catalog client](unity-catalog.md), not in `wvlet.uni.auth`, whose login is public-client only ([Authentication](auth.md#client-login)).
 - SigV4 signs every catalog request. Services other than `s3` sign the path encoded a second time, as the AWS SDKs do; changing that breaks Glue and S3 Tables for namespaces with encoded characters.
 
 ## Vended credentials
@@ -20,7 +20,7 @@ This page owns the contract of `IcebergRestCatalog` (`uni/src/main/scala/wvlet/u
 - `X-Iceberg-Access-Delegation: vended-credentials` goes only on load-table, create-table (staged or not), and credentials calls, and only when `withVendedCredentials` is on. A create carries it because a staged create's data is written under the location it returns.
 - A table's storage settings are the catalog properties, then the load-table `config`, then the `storage-credentials` entry with the longest prefix of the metadata location. One store serves the table.
 - Providers fetch new credentials 5 minutes before the `...expires-at...` time, through the `.../credentials` endpoint when `/v1/config` lists it in `endpoints`, else by loading the table again. A refresh that returns no credentials throws `NoCredentials`; it never falls back to ambient credentials.
-- Azure SAS vending is not mapped: Iceberg's `abfss://container@account...` locations need a translation to Uni's `az://` store first.
+- The stores come from `wvlet.uni.cloud.storage.VendedStorage`, shared with the [Unity Catalog client](unity-catalog.md). An `abfss://container@account.dfs...` location reads as `az://container/...` on the account's Blob endpoint with the `adls.sas-token.<host>` (or `.<account>`) token; Iceberg metadata paths under the table location are relocated, as for a moved table. Writes to Azure locations are refused, since written metadata would need `abfss://` paths.
 
 ## Writes
 

@@ -14,25 +14,22 @@
 package wvlet.uni.cloud.iceberg
 
 import wvlet.uni.cloud.AwsCredentials
-import wvlet.uni.cloud.AwsCredentialsProvider
-import wvlet.uni.cloud.CloudErrorCode
-import wvlet.uni.cloud.CloudException
+import wvlet.uni.cloud.CloudRest
 import wvlet.uni.cloud.GoogleAccessToken
-import wvlet.uni.cloud.GoogleCredentialsProvider
-import wvlet.uni.cloud.storage.GcsConfig
-import wvlet.uni.cloud.storage.ObjectStore
-import wvlet.uni.cloud.storage.S3Config
+import wvlet.uni.cloud.storage.VendedCredentials
+import wvlet.uni.cloud.storage.VendedSas
+import wvlet.uni.cloud.storage.VendedStorage
+import wvlet.uni.cloud.storage.VendedStore
+import wvlet.uni.cloud.storage.VendedStoreSettings
 import wvlet.uni.http.HttpClientConfig
 import wvlet.uni.json.JSON.*
 
 /**
-  * Turns the storage settings an Iceberg REST catalog sends (`config` keys or a
-  * `storage-credentials` entry) into an object store. Vended credentials are fetched again through
-  * `refresh` shortly before they expire.
+  * Reads the storage settings an Iceberg REST catalog sends (`config` keys or a
+  * `storage-credentials` entry) as vended credentials for [[VendedStorage]].
   */
 private[iceberg] object IcebergRestStorage:
-  /** Vended credentials are fetched again this long before they expire, as for AWS profiles */
-  val RefreshMarginMillis: Long = 5 * 60 * 1000L
+  val Source: String = "Iceberg REST catalog"
 
   def storeFor(
       location: String,
@@ -40,38 +37,31 @@ private[iceberg] object IcebergRestStorage:
       http: HttpClientConfig,
       clock: () => Long,
       refresh: () => Map[String, String]
-  ): Option[ObjectStore] =
-    val scheme =
-      location.indexOf("://") match
-        case i if i > 0 =>
-          location.substring(0, i).toLowerCase
-        case _ =>
-          ""
-    scheme match
-      case "s3" | "s3a" | "s3n" if hasS3Settings(props) =>
-        Some(ObjectStore.s3(s3Config(props, http, clock, refresh)))
-      case "gs" if props.contains(GcsToken) =>
-        var c = GcsConfig().withHttpClient(http).withCredentials(VendedGcs(props, clock, refresh))
-        props.get("gcs.service.host").foreach(h => c = c.withEndpoint(h))
-        Some(ObjectStore.gcs(c))
-      case _ =>
+  ): Option[VendedStore] =
+    VendedStorage.schemeOf(location) match
+      case "s3" | "s3a" | "s3n" if !hasS3Settings(props) =>
         None
+      case _ =>
+        VendedStorage.open(
+          location,
+          settingsOf(props),
+          credentialsOf(location, props),
+          () => credentialsOf(location, refresh()),
+          http,
+          clock,
+          Source,
+          "iceberg-vended"
+        )
 
-  private[iceberg] def s3Config(
-      props: Map[String, String],
-      http: HttpClientConfig,
-      clock: () => Long,
-      refresh: () => Map[String, String]
-  ): S3Config =
-    var c = S3Config().withHttpClient(http)
-    props.get("s3.region").orElse(props.get("client.region")).foreach(r => c = c.withRegion(r))
-    props.get("s3.endpoint").foreach(e => c = c.withEndpoint(e))
-    props.get("s3.path-style-access").foreach(p => c = c.withPathStyle(p.equalsIgnoreCase("true")))
-    if awsOf(props).isDefined then
-      c = c.withCredentials(VendedAws(props, clock, refresh))
-    c
+  private def settingsOf(props: Map[String, String]): VendedStoreSettings = VendedStoreSettings(
+    s3Region = props.get("s3.region").orElse(props.get("client.region")),
+    s3Endpoint = props.get("s3.endpoint"),
+    s3PathStyle = props.get("s3.path-style-access").map(_.equalsIgnoreCase("true")),
+    gcsEndpoint = props.get("gcs.service.host")
+  )
 
-  private val GcsToken = "gcs.oauth2.token"
+  private def credentialsOf(location: String, props: Map[String, String]): VendedCredentials =
+    VendedCredentials(awsOf(props), googleOf(props), azureOf(location, props))
 
   private def hasS3Settings(props: Map[String, String]): Boolean = Seq(
     "s3.access-key-id",
@@ -91,68 +81,31 @@ private[iceberg] object IcebergRestStorage:
     )
 
   private def googleOf(props: Map[String, String]): Option[GoogleAccessToken] = props
-    .get(GcsToken)
+    .get("gcs.oauth2.token")
     .filter(_.nonEmpty)
     .map(t =>
       GoogleAccessToken(t, props.get("gcs.oauth2.token-expires-at").flatMap(_.toLongOption))
     )
 
-  private def fresh(expiresAt: Option[Long], clock: () => Long): Boolean = expiresAt.forall(
-    _ - RefreshMarginMillis > clock()
-  )
-
-  private def noCredentials(): Nothing =
-    throw CloudException(
-      CloudErrorCode.NoCredentials,
-      "The Iceberg REST catalog vended no storage credentials when they were fetched again"
+  /**
+    * Iceberg's ADLS SAS keys, `adls.sas-token.<host>` (such as `acct.dfs.core.windows.net`) or
+    * `adls.sas-token.<account>`, with `adls.sas-token-expires-at-ms.<same>`
+    */
+  private def azureOf(location: String, props: Map[String, String]): Option[VendedSas] =
+    for
+      loc <- VendedStorage.azureLocation(location)
+      key <- Seq(loc.host, loc.account).find(k =>
+        props.get(s"adls.sas-token.${k}").exists(_.nonEmpty)
+      )
+      token <- props.get(s"adls.sas-token.${key}")
+    yield VendedSas(
+      token,
+      props.get(s"adls.sas-token-expires-at-ms.${key}").flatMap(_.toLongOption)
     )
 
-  private final class VendedAws(
-      initial: Map[String, String],
-      clock: () => Long,
-      refresh: () => Map[String, String]
-  ) extends AwsCredentialsProvider:
-    def name: String = "iceberg-vended"
-
-    private var current: Option[AwsCredentials] = awsOf(initial)
-
-    def credentials: Option[AwsCredentials] = synchronized {
-      if !current.exists(c => fresh(c.expirationMillis, clock)) then
-        current = Some(awsOf(refresh()).getOrElse(noCredentials()))
-      current
-    }
-
-  private final class VendedGcs(
-      initial: Map[String, String],
-      clock: () => Long,
-      refresh: () => Map[String, String]
-  ) extends GoogleCredentialsProvider:
-    def name: String = "iceberg-vended"
-
-    private var current: Option[GoogleAccessToken] = googleOf(initial)
-
-    def accessToken: Option[GoogleAccessToken] = synchronized {
-      if !current.exists(t => fresh(t.expiresAtMillis, clock)) then
-        current = Some(googleOf(refresh()).getOrElse(noCredentials()))
-      current
-    }
-
-  def toLong(n: JSONNumber): Long =
-    n match
-      case JSONLong(v) =>
-        v
-      case JSONDouble(v) =>
-        v.toLong
+  def toLong(n: JSONNumber): Long = CloudRest.toLong(n)
 
   /** String values of a JSON object; nulls are dropped and other values written as JSON */
-  def stringMap(o: JSONObject): Map[String, String] =
-    o.v
-      .collect {
-        case (k, JSONString(s)) =>
-          k -> s
-        case (k, v) if !v.isInstanceOf[JSONNull] =>
-          k -> v.toJSON
-      }
-      .toMap
+  def stringMap(o: JSONObject): Map[String, String] = CloudRest.stringMap(o)
 
 end IcebergRestStorage

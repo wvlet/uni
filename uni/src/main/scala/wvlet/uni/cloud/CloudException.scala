@@ -32,6 +32,9 @@ object CloudErrorCode:
   /** The configuration can't work, such as a bearer token over plain HTTP */
   val InvalidConfig: String = "InvalidConfig"
 
+  /** The resource exists but Uni can't use it, such as a table in a format Uni doesn't read */
+  val Unsupported: String = "Unsupported"
+
 /**
   * A cloud service or credential provider refused or failed a request. Object stores throw the
   * subclass `wvlet.uni.cloud.storage.StorageException`.
