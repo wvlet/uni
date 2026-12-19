@@ -17,6 +17,8 @@ import wvlet.uni.auth.AuthHttp
 import wvlet.uni.cloud.AwsCredentials
 import wvlet.uni.cloud.CloudErrorCode
 import wvlet.uni.cloud.CloudException
+import wvlet.uni.cloud.CloudRest
+import wvlet.uni.cloud.OAuth2ClientCredentials
 import wvlet.uni.cloud.SigV4
 import wvlet.uni.cloud.SigV4Request
 import wvlet.uni.cloud.parquet.DatasetTarget
@@ -35,9 +37,8 @@ import wvlet.uni.cloud.parquet.ParquetTableFormat
 import wvlet.uni.cloud.parquet.WrittenFile
 import wvlet.uni.cloud.storage.ObjectStore
 import wvlet.uni.cloud.storage.ObjectUri
-import wvlet.uni.http.HttpContent
-import wvlet.uni.http.HttpException
-import wvlet.uni.http.HttpMaxRetryException
+import wvlet.uni.cloud.storage.VendedStorage
+import wvlet.uni.cloud.storage.VendedStore
 import wvlet.uni.http.HttpSyncClient
 import wvlet.uni.http.Request
 import wvlet.uni.http.Response
@@ -67,12 +68,18 @@ import scala.util.control.NonFatal
   * [[CloudException]] with the HTTP status and the catalog's error type and message;
   * `CloudErrorCode.NotFound` for a missing namespace or table, `AccessDenied` for 401 and 403.
   */
-class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () => Long)
-    extends AutoCloseable:
+class IcebergRestCatalog private[uni] (
+    val config: IcebergRestConfig,
+    clock: () => Long,
+    sharedToken: Option[OAuth2ClientCredentials]
+) extends AutoCloseable:
 
-  def this(config: IcebergRestConfig) = this(config, () => System.currentTimeMillis())
+  def this(config: IcebergRestConfig) = this(config, () => System.currentTimeMillis(), None)
+
+  private[uni] def this(config: IcebergRestConfig, clock: () => Long) = this(config, clock, None)
 
   import IcebergRestCatalog.*
+  import CloudRest.{arr, exchange, parseObject, short, withQuery}
 
   require(config.uri.nonEmpty, "Set the catalog URI with withUri")
 
@@ -91,7 +98,6 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
 
   private var clientOpt: Option[HttpSyncClient]      = None
   private var writeClientOpt: Option[HttpSyncClient] = None
-  private var tokenClientOpt: Option[HttpSyncClient] = None
 
   private var closed = false
 
@@ -119,22 +125,29 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
     }
   }
 
-  private def tokenClient: HttpSyncClient = synchronized {
-    tokenClientOpt.getOrElse {
-      val c =
-        config
-          .httpClient
-          .noRetry
-          .noFollowRedirects
-          .withMaxResponseBytes(AuthHttp.MaxBodyBytes)
-          .newSyncClient
-      tokenClientOpt = Some(c)
-      c
-    }
-  }
-
   private var resolvedOpt: Option[Resolved]               = None
-  private var cachedToken: Option[(String, Option[Long])] = None
+
+  /** The OAuth2 token this catalog fetches, unless another client shares its own */
+  private val ownToken: Option[OAuth2ClientCredentials] =
+    config.auth match
+      case o: IcebergRestAuth.OAuth2 if sharedToken.isEmpty =>
+        Some(
+          OAuth2ClientCredentials(
+            o.serverUri
+              .orElse(config.properties.get("oauth2-server-uri"))
+              .getOrElse(s"${config.uri}/v1/oauth/tokens"),
+            o.clientId,
+            o.clientSecret,
+            o.scope,
+            basicAuth = false,
+            config.httpClient,
+            clock
+          )
+        )
+      case _ =>
+        None
+
+  private val oauth: Option[OAuth2ClientCredentials] = sharedToken.orElse(ownToken)
 
   /** The catalog properties: server defaults, then the client's, then server overrides */
   def properties: Map[String, String] = resolved.properties
@@ -226,10 +239,10 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
   def dataset(id: IcebergTableId, options: ParquetDatasetOptions): ParquetDataset =
     val table = loadTable(id)
     val loc   = metadataLocation(table)
-    objectStore(table) match
-      case Some(store) =>
+    storeAt(table, loc) match
+      case Some(VendedStore(store, root)) =>
         try
-          Parquet.datasetOwningStore(store, loc, options)
+          Parquet.datasetOwningStore(store, root, options)
         catch
           case e: Throwable =>
             store.close()
@@ -253,9 +266,10 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
   def objectStore(table: IcebergLoadedTable): Option[ObjectStore] = storeAt(
     table,
     metadataLocation(table)
-  )
+  ).map(_.store)
 
-  private def storeAt(table: IcebergLoadedTable, loc: String): Option[ObjectStore] =
+  /** The store and the location as it reads it (an Azure `abfss://` location reads as `az://`) */
+  private def storeAt(table: IcebergLoadedTable, loc: String): Option[VendedStore] =
     IcebergRestStorage.storeFor(
       loc,
       properties ++ table.storageConfigFor(loc),
@@ -431,11 +445,9 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
     closed = true
     clientOpt.foreach(_.close())
     writeClientOpt.foreach(_.close())
-    tokenClientOpt.foreach(_.close())
+    ownToken.foreach(_.close())
     clientOpt = None
     writeClientOpt = None
-    tokenClientOpt = None
-    cachedToken = None
   }
 
   override def toString: String = s"IcebergRestCatalog(${config})"
@@ -484,8 +496,13 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
         s"Uni writes catalog tables in object stores (s3://, gs://), but ${table
             .id} is at ${location}"
       )
+    // Azure locations are read as az://, but written metadata would need their abfss:// paths
+    if VendedStorage.azureLocation(location).isDefined then
+      throw ParquetException(
+        s"Uni writes catalog tables in S3 and GCS (s3://, gs://), but ${table.id} is at ${location}"
+      )
     val probe = s"${location}/metadata/"
-    val store = storeAt(table, probe).getOrElse(Parquet.storeFor(location))
+    val store = storeAt(table, probe).map(_.store).getOrElse(Parquet.storeFor(location))
     DatasetTarget.Objects(
       store,
       ParquetDataset.objectRoot(location),
@@ -711,11 +728,7 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
     val resp = exchange(c, sent)
     config.auth match
       case _: IcebergRestAuth.OAuth2 if resp.statusCode == 401 =>
-        synchronized {
-          // Another thread may have fetched a new token already
-          if cachedToken.map(t => s"Bearer ${t._1}") == sent.header("Authorization") then
-            cachedToken = None
-        }
+        oauth.foreach(_.invalidate(sent.header("Authorization")))
         exchange(c, authorize(base))
       case _ =>
         resp
@@ -726,8 +739,8 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
         req
       case IcebergRestAuth.Bearer(token) =>
         req.withBearerToken(token)
-      case o: IcebergRestAuth.OAuth2 =>
-        req.withBearerToken(oauthToken(o))
+      case _: IcebergRestAuth.OAuth2 =>
+        req.withBearerToken(oauth.get.token)
       case s: IcebergRestAuth.SigV4 =>
         sign(req, s)
 
@@ -779,75 +792,6 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
 
   end sign
 
-  private def oauthToken(o: IcebergRestAuth.OAuth2): String = synchronized {
-    val now = clock()
-    cachedToken match
-      case Some((token, expires)) if expires.forall(now < _ - RefreshMarginMillis) =>
-        token
-      case _ =>
-        val endpoint = o
-          .serverUri
-          .orElse(config.properties.get("oauth2-server-uri"))
-          .getOrElse(s"${config.uri}/v1/oauth/tokens")
-        if !AuthHttp.isSecure(endpoint) then
-          throw CloudException(
-            CloudErrorCode.InvalidConfig,
-            "The OAuth2 token endpoint must use HTTPS (plain HTTP only to loopback)"
-          )
-        val form = Seq(
-          "grant_type"    -> "client_credentials",
-          "client_id"     -> o.clientId,
-          "client_secret" -> o.clientSecret,
-          "scope"         -> o.scope
-        ).map((k, v) => s"${URLEncoder.encode(k)}=${URLEncoder.encode(v)}").mkString("&")
-        val resp = exchange(
-          tokenClient,
-          Request
-            .post(endpoint)
-            .setHeader("Accept", "application/json")
-            .setHeader("Content-Type", "application/x-www-form-urlencoded")
-            .withContent(HttpContent.bytes(form.getBytes("UTF-8")))
-        )
-        if !resp.isSuccessful then
-          // The token endpoint's error code only: its description may echo the request
-          val code = parseObject(resp)
-            .flatMap(str(_, "error"))
-            .filter(_.matches("[A-Za-z0-9_.-]{1,64}"))
-            .map(c => s": ${c}")
-            .getOrElse("")
-          throw CloudException(
-            if resp.statusCode == 401 || resp.statusCode == 403 || resp.statusCode == 400 then
-              CloudErrorCode.InvalidCredentials
-            else
-              CloudErrorCode.InvalidResponse
-            ,
-            s"The OAuth2 token request for client ${o.clientId} failed: HTTP ${resp
-                .statusCode}${code}",
-            Some(resp.statusCode)
-          )
-        val body  = parseObject(resp).getOrElse(JSONObject(Seq.empty))
-        val token = str(body, "access_token").getOrElse(
-          throw CloudException(
-            CloudErrorCode.InvalidResponse,
-            "The OAuth2 token response has no access_token"
-          )
-        )
-        val tokenType = str(body, "token_type").getOrElse("bearer").toLowerCase
-        if tokenType != "bearer" && tokenType != "n_a" then
-          throw CloudException(
-            CloudErrorCode.InvalidResponse,
-            s"Unsupported OAuth2 token type: ${tokenType.take(32)}"
-          )
-        val expires = body
-          .get("expires_in")
-          .collect { case n: JSONNumber =>
-            now + IcebergRestStorage.toLong(n) * 1000L
-          }
-        cachedToken = Some((token, expires))
-        token
-    end match
-  }
-
   // --- responses
 
   private def json(op: String, resp: Response): JSONObject =
@@ -894,9 +838,6 @@ object IcebergRestCatalog:
 
   private val DefaultSeparator: String = "\u001f"
 
-  /** Tokens are fetched again this long before they expire */
-  private val RefreshMarginMillis: Long = 60 * 1000L
-
   private case class Resolved(
       base: String,
       prefix: Option[String],
@@ -904,14 +845,6 @@ object IcebergRestCatalog:
       properties: Map[String, String],
       endpoints: Set[String]
   )
-
-  private def withQuery(uri: String, query: Seq[(String, String)]): String =
-    if query.isEmpty then
-      uri
-    else
-      s"${uri}?${query
-          .map((k, v) => s"${URLEncoder.encode(k)}=${URLEncoder.encode(v)}")
-          .mkString("&")}"
 
   /** (authority, path, query) of an absolute URI, the path still encoded */
   private def splitUri(uri: String): (String, String, Option[String]) =
@@ -933,48 +866,7 @@ object IcebergRestCatalog:
       case i =>
         (authority, rest.substring(0, i), Some(rest.substring(i + 1)))
 
-  /** Returns HTTP error responses instead of throwing; connection failures still throw */
-  private def exchange(client: HttpSyncClient, req: Request): Response =
-    try
-      client.send(req)
-    catch
-      case e: HttpMaxRetryException if hasResponse(e.getCause) =>
-        e.response
-      case e: HttpException if e.response.isDefined =>
-        e.response.get
-
-  private def hasResponse(cause: Throwable): Boolean =
-    cause match
-      case e: HttpException =>
-        e.response.isDefined
-      case e: HttpMaxRetryException =>
-        hasResponse(e.getCause)
-      case _ =>
-        false
-
-  private def parseObject(resp: Response): Option[JSONObject] =
-    try
-      resp.contentAsString.filter(_.nonEmpty).map(JSON.parse) match
-        case Some(o: JSONObject) =>
-          Some(o)
-        case _ =>
-          None
-    catch
-      case _: Exception =>
-        None
-
-  private[iceberg] def str(o: JSONObject, key: String): Option[String] = o
-    .get(key)
-    .collect { case JSONString(s) =>
-      s
-    }
-
-  private def arr(o: JSONObject, key: String): IndexedSeq[JSONValue] =
-    o.get(key) match
-      case Some(JSONArray(v)) =>
-        v
-      case _ =>
-        IndexedSeq.empty
+  private[iceberg] def str(o: JSONObject, key: String): Option[String] = CloudRest.str(o, key)
 
   private def stringObject(m: Map[String, String]): JSONObject = JSONObject(
     m.toSeq.sortBy(_._1).map((k, v) => k -> JSONString(v))
@@ -987,7 +879,7 @@ object IcebergRestCatalog:
       case _ =>
         Map.empty
 
-  private def storageCredentials(o: JSONObject): Seq[IcebergStorageCredential] = arr(
+  private def storageCredentials(o: JSONObject): Seq[IcebergStorageCredential] = CloudRest.arr(
     o,
     "storage-credentials"
   ).collect { case c: JSONObject =>
@@ -1000,13 +892,5 @@ object IcebergRestCatalog:
           Map.empty
     )
   }
-
-  /** One line of at most 300 characters, for messages from the server */
-  private def short(msg: String): String =
-    val line = msg.linesIterator.nextOption().getOrElse("").trim
-    if line.length > 300 then
-      s"${line.take(300)}..."
-    else
-      line
 
 end IcebergRestCatalog
