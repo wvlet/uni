@@ -24,7 +24,8 @@ private[parquet] object Codecs:
     * decode to. Decoders allocate the claimed size up front, so without this a few corrupt bytes
     * could ask for 2 GB. The bounds are each format's largest expansion: a 3-byte Snappy copy of 64
     * bytes, a 255-byte LZ4 match per length byte, DEFLATE's 1032:1, and a 4-byte zstd RLE block of
-    * 128 KiB. Brotli can expand further than any useful bound, so only its sign is checked.
+    * 128 KiB. Brotli can expand further than any useful bound, so only its sign is checked; its
+    * decoder grows the output as meta-blocks decode instead of allocating the claimed size.
     */
   def checkUncompressedSize(codec: CompressionCodec, length: Int, uncompressedSize: Int): Unit =
     if uncompressedSize < 0 then
@@ -107,10 +108,10 @@ private[parquet] object Codecs:
         val in  = java.util.Arrays.copyOfRange(src, offset, offset + length)
         val out =
           if FileSystem.isBrowser then
-            Inflate.gunzip(in, uncompressedSize)
+            Inflate.gunzip(in, uncompressedSize, uncompressedSize)
           else
             try
-              Gzip.decompress(in)
+              Gzip.decompress(in, uncompressedSize)
             catch
               case e: java.io.IOException =>
                 throw ParquetException(s"Corrupt Parquet data: gzip: ${e.getMessage}", e)

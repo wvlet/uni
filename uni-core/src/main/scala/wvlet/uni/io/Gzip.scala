@@ -48,6 +48,12 @@ trait GzipApi:
   def decompress(data: Array[Byte]): Array[Byte]
 
   /**
+    * Decompresses gzip data, failing with an IOException as soon as it decodes to more than
+    * `maxSize` bytes. Use it for data from an untrusted source: a few KB of gzip can expand to GBs.
+    */
+  def decompress(data: Array[Byte], maxSize: Int): Array[Byte]
+
+  /**
     * Compresses a file using gzip.
     *
     * Platform implementations use streaming where possible to avoid loading entire files into

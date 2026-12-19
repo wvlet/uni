@@ -46,9 +46,14 @@ private[uni] object Lz4Frame:
 
   /** Decodes one or more LZ4 frames into `expectedSize` bytes, or any size when it is negative */
   def decompress(src: Array[Byte], offset: Int, length: Int, expectedSize: Int): Array[Byte] =
-    val end                 = offset + length
-    val out                 = ByteBuf(math.max(expectedSize, 64))
-    var pos                 = offset
+    DecodeBounds.checkRange("LZ4 frame", src.length, offset, length)
+    if expectedSize >= 0 then
+      DecodeBounds.checkExpansion("LZ4 frame", length, expectedSize, Lz4.MaxRatio)
+    val end = offset + length
+    val out = ByteBuf(math.max(DecodeBounds.initialCapacity(expectedSize, length), 64))
+    var pos = offset
+    // Shared by the frames, so that many tiny frames don't each allocate a block of up to 4 MiB
+    var block: Array[Byte]  = null
     def int32(at: Int): Int =
       if at + 4 > end then
         fail("truncated")
@@ -85,8 +90,7 @@ private[uni] object Lz4Frame:
         val blockMax = 1 << (8 + 2 * ((bd >>> 4) & 0x7))
         if blockMax < (64 << 10) then
           fail(s"bad block maximum size ${(bd >>> 4) & 0x7}")
-        var block: Array[Byte] = null
-        var done               = false
+        var done = false
         while !done do
           val size = int32(pos)
           pos += 4
@@ -99,9 +103,11 @@ private[uni] object Lz4Frame:
             if (size & 0x80000000) != 0 then
               out.write(src, pos, n)
             else
-              if block == null then
+              if block == null || block.length < blockMax then
                 block = new Array[Byte](blockMax)
               out.write(block, 0, Lz4.decompressInto(src, pos, n, block, 0, blockMax))
+            if expectedSize >= 0 && out.size > expectedSize then
+              fail(s"decoded more than the ${expectedSize} bytes expected")
             pos += n
             if blockChecksum then
               pos += 4

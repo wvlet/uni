@@ -11,10 +11,23 @@ private[uni] object Zstd:
 
   private[codec] def fail(msg: String): Nothing = throw CodecException.corrupt(s"ZSTD: ${msg}")
 
+  /**
+    * The most a frame can expand: a 4-byte RLE block writes 128 KiB. A size within this bound can
+    * still be a lie, so sizes past [[DecodeBounds.EagerAllocation]] grow as blocks decode.
+    */
+  final val MaxRatio = 32768L
+
   def decompress(src: Array[Byte], offset: Int, length: Int, expectedSize: Int): Array[Byte] =
-    val out = new Array[Byte](expectedSize)
-    decompressInto(src, offset, length, out, expectedSize)
-    out
+    DecodeBounds.checkExpansion("ZSTD", length, expectedSize, MaxRatio)
+    if expectedSize <= DecodeBounds.EagerAllocation then
+      val out = new Array[Byte](expectedSize)
+      decompressInto(src, offset, length, out, expectedSize)
+      out
+    else
+      val out = decompressUnknownSize(src, offset, length, expectedSize, verifyChecksum = false)
+      if out.length != expectedSize then
+        fail(s"decoded ${out.length} bytes, expected ${expectedSize}")
+      out
 
   /**
     * Decodes into `out(0)` to `out(expectedSize - 1)`, so a caller can reuse one buffer for many
@@ -82,6 +95,7 @@ private[uni] object Zstd:
       out: FrameOutput,
       verifyChecksum: Boolean
   ): Int =
+    DecodeBounds.checkRange("ZSTD", src.length, offset, length)
     var ip  = offset
     val end = offset + length
     var op  = 0

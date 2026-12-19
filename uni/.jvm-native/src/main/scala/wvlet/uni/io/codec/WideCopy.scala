@@ -16,7 +16,11 @@ private[uni] object WideCopy:
 
   /** Copies `len` bytes from `src(sp)` to `out(op)`; the ranges don't overlap */
   def literal(src: Array[Byte], sp: Int, out: Array[Byte], op: Int, len: Int, limit: Int): Unit =
-    if len <= 16 && sp <= src.length - 16 && op <= limit - 16 then
+    // The sign and limit checks keep Native's unchecked moves inside the arrays even if a caller
+    // missed a bound
+    if len <= 16 && sp >= 0 && op >= 0 && sp <= src.length - 16 && op <= limit - 16 &&
+      limit <= out.length
+    then
       Word8.copy(src, sp, out, op)
       Word8.copy(src, sp + 8, out, op + 8)
     else
@@ -28,7 +32,7 @@ private[uni] object WideCopy:
     * overlap.
     */
   def matchCopy(out: Array[Byte], op: Int, offset: Int, len: Int, limit: Int): Unit =
-    if offset >= 8 && len <= 16 && op <= limit - 16 then
+    if offset >= 8 && offset <= op && len <= 16 && op <= limit - 16 && limit <= out.length then
       val from = op - offset
       Word8.copy(out, from, out, op)
       Word8.copy(out, from + 8, out, op + 8)

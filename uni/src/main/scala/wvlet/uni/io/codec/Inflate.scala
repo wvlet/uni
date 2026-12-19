@@ -76,11 +76,37 @@ private[uni] object Inflate:
 
   private lazy val fixedDist: Huffman = huffman(Array.fill(30)(5), 0, 30)
 
-  private final class State(src: Array[Byte], var pos: Int, end: Int, expected: Int):
-    var out: Array[Byte] = new Array[Byte](math.max(expected, 16))
-    var outPos: Int      = 0
+  /** DEFLATE's largest expansion: a 258-byte match costs at least 2 bits */
+  final val MaxRatio = 1032L
+
+  /** The largest output a decoder can return */
+  final val MaxOutputSize = Int.MaxValue - 8
+
+  /** The default output cap for `length` input bytes: as much as DEFLATE can expand to */
+  def maxSizeOf(length: Int): Int = math.min(length.toLong * MaxRatio + 64, MaxOutputSize).toInt
+
+  /**
+    * Decoding state. Every gzip member writes to the same output, which grows up to `maxSize`
+    * bytes, so a run of tiny members costs no more than one large one.
+    */
+  private final class State(
+      src: Array[Byte],
+      var pos: Int,
+      end: Int,
+      var out: Array[Byte],
+      maxSize: Int
+  ):
+    var outPos: Int = 0
+    // Where the current member's output starts: back-references cannot reach before it
+    var memberStart: Int = 0
     private var bitBuf   = 0
     private var bitCnt   = 0
+
+    def startMember(at: Int): Unit =
+      pos = at
+      memberStart = outPos
+      bitBuf = 0
+      bitCnt = 0
 
     def bits(n: Int): Int =
       while bitCnt < n do
@@ -99,10 +125,11 @@ private[uni] object Inflate:
       bitCnt = 0
 
     def ensureOut(n: Int): Unit =
-      if outPos + n > out.length then
-        if outPos.toLong + n > Int.MaxValue - 8 then
-          fail("output is too large")
-        out = java.util.Arrays.copyOf(out, math.max(out.length * 2, outPos + n))
+      if n > out.length - outPos then
+        if n > maxSize - outPos then
+          throw CodecSizeLimitException(maxSize)
+        val size = math.min(math.max(out.length.toLong * 2, outPos.toLong + n), maxSize.toLong)
+        out = java.util.Arrays.copyOf(out, size.toInt)
 
     def decode(h: Huffman): Int =
       var code  = 0
@@ -210,18 +237,44 @@ private[uni] object Inflate:
         if di >= 30 then
           fail("invalid distance code")
         val d = DistBase(di) + s.bits(DistExtra(di))
-        if d > s.outPos then
+        if d > s.outPos - s.memberStart then
           fail("distance is too far back")
         s.ensureOut(len)
         Lz77.copyMatch(s.out, s.outPos, d, len)
         s.outPos += len
 
-  /** Decodes gzip data, including several members back to back */
-  def gunzip(src: Array[Byte], expectedSize: Int): Array[Byte] =
-    val end    = src.length
-    var pos    = 0
-    var out    = new Array[Byte](math.max(expectedSize, 16))
-    var outLen = 0
+  private def newState(
+      src: Array[Byte],
+      offset: Int,
+      length: Int,
+      sizeHint: Int,
+      maxSize: Int
+  ): State =
+    DecodeBounds.checkRange("gzip", src.length, offset, length)
+    if maxSize < 0 then
+      throw IllegalArgumentException(s"gzip: negative maxSize ${maxSize}")
+    val cap     = math.min(maxSize, MaxOutputSize)
+    val initial = DecodeBounds.initialCapacity(math.min(math.max(sizeHint, 16), cap), length)
+    State(src, offset, offset + length, new Array[Byte](initial), cap)
+
+  private def result(s: State): Array[Byte] =
+    if s.outPos == s.out.length then
+      s.out
+    else
+      java.util.Arrays.copyOf(s.out, s.outPos)
+
+  /**
+    * Decodes gzip data, including several members back to back.
+    *
+    * @param sizeHint
+    *   the expected output size, used for the first buffer
+    * @param maxSize
+    *   decoding more bytes than this fails with a [[CodecSizeLimitException]]
+    */
+  def gunzip(src: Array[Byte], sizeHint: Int, maxSize: Int): Array[Byte] =
+    val end = src.length
+    val s   = newState(src, 0, end, sizeHint, maxSize)
+    var pos = 0
     while pos < end do
       if end - pos < 18 then
         fail("member is truncated")
@@ -247,25 +300,45 @@ private[uni] object Inflate:
         p += 2
       if p > end then
         fail("header is truncated")
-      val s = State(src, p, end, math.max(expectedSize - outLen, 16))
+      s.startMember(p)
       inflateBlocks(s)
-      if s.outPos > out.length - outLen then
-        out = java.util.Arrays.copyOf(out, outLen + s.outPos)
-      System.arraycopy(s.out, 0, out, outLen, s.outPos)
-      outLen += s.outPos
       // Skip the CRC32 and size trailer
       pos = s.pos + 8
       if pos > end then
         fail("trailer is truncated")
     end while
-    java.util.Arrays.copyOf(out, outLen)
+    result(s)
 
   end gunzip
 
-  /** Decodes raw DEFLATE data with no gzip or zlib wrapper, as Avro's deflate codec stores it */
-  def inflate(src: Array[Byte], offset: Int, length: Int, sizeHint: Int): Array[Byte] =
-    val s = State(src, offset, offset + length, sizeHint)
+  /** [[gunzip]] with an output cap of the most `src` can expand to */
+  def gunzip(src: Array[Byte], sizeHint: Int): Array[Byte] = gunzip(
+    src,
+    sizeHint,
+    maxSizeOf(src.length)
+  )
+
+  /**
+    * Decodes raw DEFLATE data with no gzip or zlib wrapper, as Avro's deflate codec stores it.
+    * Decoding more than `maxSize` bytes fails with a [[CodecSizeLimitException]].
+    */
+  def inflate(
+      src: Array[Byte],
+      offset: Int,
+      length: Int,
+      sizeHint: Int,
+      maxSize: Int
+  ): Array[Byte] =
+    val s = newState(src, offset, length, sizeHint, maxSize)
     inflateBlocks(s)
-    java.util.Arrays.copyOf(s.out, s.outPos)
+    result(s)
+
+  def inflate(src: Array[Byte], offset: Int, length: Int, sizeHint: Int): Array[Byte] = inflate(
+    src,
+    offset,
+    length,
+    sizeHint,
+    maxSizeOf(length)
+  )
 
 end Inflate
