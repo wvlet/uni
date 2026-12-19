@@ -261,12 +261,15 @@ class IcebergRestCatalog private[uni] (
     * A store for the table's files made from the settings the catalog sent: vended S3 keys (with
     * `s3.region`, `s3.endpoint`, `s3.path-style-access`) or a GCS `gcs.oauth2.token`. Vended
     * credentials are fetched again shortly before they expire. None when the catalog sent nothing
-    * usable for the location's scheme. The caller closes the store.
+    * usable for the location's scheme, and for Azure locations, which the store reads as `az://`
+    * paths. The caller closes the store.
     */
-  def objectStore(table: IcebergLoadedTable): Option[ObjectStore] = storeAt(
-    table,
-    metadataLocation(table)
-  ).map(_.store)
+  def objectStore(table: IcebergLoadedTable): Option[ObjectStore] =
+    val loc = metadataLocation(table)
+    if VendedStorage.azureLocation(loc).isDefined then
+      None
+    else
+      storeAt(table, loc).map(_.store)
 
   /** The store and the location as it reads it (an Azure `abfss://` location reads as `az://`) */
   private def storeAt(table: IcebergLoadedTable, loc: String): Option[VendedStore] =

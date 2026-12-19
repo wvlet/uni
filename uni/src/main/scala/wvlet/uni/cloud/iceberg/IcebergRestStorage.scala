@@ -49,7 +49,8 @@ private[iceberg] object IcebergRestStorage:
           () => credentialsOf(location, refresh()),
           http,
           clock,
-          Source
+          Source,
+          "iceberg-vended"
         )
 
   private def settingsOf(props: Map[String, String]): VendedStoreSettings = VendedStoreSettings(
@@ -93,8 +94,9 @@ private[iceberg] object IcebergRestStorage:
   private def azureOf(location: String, props: Map[String, String]): Option[VendedSas] =
     for
       loc <- VendedStorage.azureLocation(location)
-      host = location.substring(location.indexOf('@') + 1).takeWhile(c => c != '/' && c != '?')
-      key <- Seq(host, loc.account).find(k => props.get(s"adls.sas-token.${k}").exists(_.nonEmpty))
+      key <- Seq(loc.host, loc.account).find(k =>
+        props.get(s"adls.sas-token.${k}").exists(_.nonEmpty)
+      )
       token <- props.get(s"adls.sas-token.${key}")
     yield VendedSas(
       token,

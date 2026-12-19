@@ -66,7 +66,9 @@ private[uni] object VendedStorage:
     * are given.
     *
     * @param source
-    *   who vended the credentials, for the provider name and errors, such as `Unity Catalog`
+    *   who vended the credentials, for errors, such as `Unity Catalog`
+    * @param providerName
+    *   the name of the credential providers, such as `unity-catalog-vended`
     */
   def open(
       location: String,
@@ -75,8 +77,10 @@ private[uni] object VendedStorage:
       refresh: () => VendedCredentials,
       http: HttpClientConfig,
       clock: () => Long,
-      source: String
+      source: String,
+      providerName: String
   ): Option[VendedStore] =
+    val vended = Vended(clock, refresh, source, providerName)
     schemeOf(location) match
       case "s3" | "s3a" | "s3n"
           if initial.aws.isDefined || settings.s3Endpoint.isDefined ||
@@ -86,12 +90,10 @@ private[uni] object VendedStorage:
         settings.s3Endpoint.foreach(e => c = c.withEndpoint(e))
         settings.s3PathStyle.foreach(p => c = c.withPathStyle(p))
         if initial.aws.isDefined then
-          c = c.withCredentials(VendedAws(initial.aws, clock, refresh, source))
+          c = c.withCredentials(VendedAws(initial.aws, vended))
         Some(VendedStore(ObjectStore.s3(c), location))
       case "gs" if initial.gcs.isDefined =>
-        var c = GcsConfig()
-          .withHttpClient(http)
-          .withCredentials(VendedGcs(initial.gcs, clock, refresh, source))
+        var c = GcsConfig().withHttpClient(http).withCredentials(VendedGcs(initial.gcs, vended))
         settings.gcsEndpoint.foreach(e => c = c.withEndpoint(e))
         Some(VendedStore(ObjectStore.gcs(c), location))
       case "abfss" | "abfs" | "wasbs" | "wasb" if initial.azureSas.isDefined =>
@@ -100,11 +102,13 @@ private[uni] object VendedStorage:
             .withHttpClient(http)
             .withAccount(loc.account)
             .withEndpoint(loc.endpoint)
-            .withCredentials(VendedAzure(initial.azureSas, clock, refresh, source))
+            .withCredentials(VendedAzure(initial.azureSas, vended))
           VendedStore(ObjectStore.azure(c), loc.root)
         }
       case _ =>
         None
+
+  end open
 
   /** The lowercase scheme of a URI, or "" */
   def schemeOf(location: String): String =
@@ -116,27 +120,21 @@ private[uni] object VendedStorage:
 
   /**
     * An ADLS Gen2 or Blob location (`abfss://container@account.dfs.core.windows.net/path`) as Uni's
-    * `az://container/path` on the account's Blob endpoint
+    * `az://container/path` on the account's Blob endpoint. The endpoint is always HTTPS, since the
+    * vended SAS goes in every request.
     */
-  case class AzureLocation(account: String, endpoint: String, root: String)
+  case class AzureLocation(account: String, host: String, endpoint: String, root: String)
 
   private val AzurePattern = """(?i)(abfss?|wasbs?)://([^@/]+)@([^/?#]+)(/[^?#]*)?""".r
 
   def azureLocation(location: String): Option[AzureLocation] =
     location match
-      case AzurePattern(scheme, container, host, path) =>
-        val account = host.takeWhile(_ != '.')
-        val secure  = scheme.toLowerCase.endsWith("s")
-        val blob    = host.replaceFirst("(?i)\\.dfs\\.", ".blob.")
+      case AzurePattern(_, container, host, path) =>
         Some(
           AzureLocation(
-            account,
-            s"${
-                if secure then
-                  "https"
-                else
-                  "http"
-              }://${blob}",
+            host.takeWhile(_ != '.'),
+            host,
+            s"https://${host.replaceFirst("(?i)\\.dfs\\.", ".blob.")}",
             s"az://${container}${Option(path).getOrElse("")}"
           )
         )
@@ -153,51 +151,43 @@ private[uni] object VendedStorage:
       s"The ${source} vended no storage credentials when they were fetched again"
     )
 
-  /** Holds the current vended value and fetches a new one when it is close to expiry */
-  private final class Refreshing[A](
-      initial: Option[A],
-      expiresAt: A => Option[Long],
-      pick: VendedCredentials => Option[A],
+  /** Where refreshed credentials come from, shared by one store's providers */
+  private case class Vended(
       clock: () => Long,
       refresh: () => VendedCredentials,
-      source: String
+      source: String,
+      providerName: String
   ):
-    private var current: Option[A] = initial
+    /** The current value, fetched again when it is close to expiry */
+    def refreshing[A](
+        initial: Option[A],
+        expiresAt: A => Option[Long],
+        pick: VendedCredentials => Option[A]
+    ): () => Option[A] =
+      var current = initial
+      () =>
+        synchronized {
+          if !current.exists(c => fresh(expiresAt(c), clock)) then
+            current = Some(pick(refresh()).getOrElse(noCredentials(source)))
+          current
+        }
 
-    def get: Option[A] = synchronized {
-      if !current.exists(c => fresh(expiresAt(c), clock)) then
-        current = Some(pick(refresh()).getOrElse(noCredentials(source)))
-      current
-    }
+  private final class VendedAws(initial: Option[AwsCredentials], v: Vended)
+      extends AwsCredentialsProvider:
+    def name: String                        = v.providerName
+    private val get                         = v.refreshing(initial, _.expirationMillis, _.aws)
+    def credentials: Option[AwsCredentials] = get()
 
-  private final class VendedAws(
-      initial: Option[AwsCredentials],
-      clock: () => Long,
-      refresh: () => VendedCredentials,
-      source: String
-  ) extends AwsCredentialsProvider:
-    def name: String = s"${source.toLowerCase.replace(' ', '-')}-vended"
-    private val r    = Refreshing(initial, _.expirationMillis, _.aws, clock, refresh, source)
-    def credentials: Option[AwsCredentials] = r.get
+  private final class VendedGcs(initial: Option[GoogleAccessToken], v: Vended)
+      extends GoogleCredentialsProvider:
+    def name: String                           = v.providerName
+    private val get                            = v.refreshing(initial, _.expiresAtMillis, _.gcs)
+    def accessToken: Option[GoogleAccessToken] = get()
 
-  private final class VendedGcs(
-      initial: Option[GoogleAccessToken],
-      clock: () => Long,
-      refresh: () => VendedCredentials,
-      source: String
-  ) extends GoogleCredentialsProvider:
-    def name: String = s"${source.toLowerCase.replace(' ', '-')}-vended"
-    private val r    = Refreshing(initial, _.expiresAtMillis, _.gcs, clock, refresh, source)
-    def accessToken: Option[GoogleAccessToken] = r.get
-
-  private final class VendedAzure(
-      initial: Option[VendedSas],
-      clock: () => Long,
-      refresh: () => VendedCredentials,
-      source: String
-  ) extends AzureCredentialsProvider:
-    def name: String = s"${source.toLowerCase.replace(' ', '-')}-vended"
-    private val r    = Refreshing(initial, _.expiresAtMillis, _.azureSas, clock, refresh, source)
-    def credentials: Option[AzureCredentials] = r.get.map(s => AzureCredentials.Sas(s.token))
+  private final class VendedAzure(initial: Option[VendedSas], v: Vended)
+      extends AzureCredentialsProvider:
+    def name: String                          = v.providerName
+    private val get                           = v.refreshing(initial, _.expiresAtMillis, _.azureSas)
+    def credentials: Option[AzureCredentials] = get().map(s => AzureCredentials.Sas(s.token))
 
 end VendedStorage

@@ -298,7 +298,8 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
       () => temporaryCredentials(id, table.fullName),
       config.httpClient,
       clock,
-      Source
+      Source,
+      "unity-catalog-vended"
     )
 
   /** `POST /temporary-table-credentials` for reading */
@@ -378,12 +379,14 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
       config
         .headers
         .foldLeft(req.setHeader("Accept", "application/json"))((r, kv) => r.setHeader(kv._1, kv._2))
+    // The client first: a closed catalog must not fetch a token
+    val c    = client
     val sent = authorize(base)
-    val resp = exchange(client, sent)
+    val resp = exchange(c, sent)
     oauth match
       case Some(o) if resp.statusCode == 401 =>
         o.invalidate(sent.header("Authorization"))
-        exchange(client, authorize(base))
+        exchange(c, authorize(base))
       case _ =>
         resp
 

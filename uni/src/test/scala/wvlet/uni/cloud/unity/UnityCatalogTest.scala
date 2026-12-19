@@ -339,10 +339,25 @@ class UnityCatalogTest extends UniTest:
   test("an Azure SAS reads abfss:// locations as az:// on the Blob endpoint") {
     VendedStorage.azureLocation("abfss://ctr@acct.dfs.core.windows.net/a/b") shouldBe
       Some(
-        VendedStorage.AzureLocation("acct", "https://acct.blob.core.windows.net", "az://ctr/a/b")
+        VendedStorage.AzureLocation(
+          "acct",
+          "acct.dfs.core.windows.net",
+          "https://acct.blob.core.windows.net",
+          "az://ctr/a/b"
+        )
       )
     VendedStorage.azureLocation("wasbs://ctr@acct.blob.core.windows.net") shouldBe
-      Some(VendedStorage.AzureLocation("acct", "https://acct.blob.core.windows.net", "az://ctr"))
+      Some(
+        VendedStorage.AzureLocation(
+          "acct",
+          "acct.blob.core.windows.net",
+          "https://acct.blob.core.windows.net",
+          "az://ctr"
+        )
+      )
+    // Plain abfs:// still sends the SAS over HTTPS
+    VendedStorage.azureLocation("abfs://ctr@acct.dfs.core.windows.net/a").map(_.endpoint) shouldBe
+      Some("https://acct.blob.core.windows.net")
     VendedStorage.azureLocation("s3://bucket/a") shouldBe None
 
     val fake = fakeWithTables()
@@ -434,11 +449,12 @@ class UnityCatalogTest extends UniTest:
       .contains("m2m-secret") shouldBe false
   }
 
-  test("a closed client refuses requests") {
+  test("a closed client refuses requests without fetching a token") {
     val fake = fakeWithTables()
-    val uc   = catalogOf(fake)
+    val uc   = catalogOf(fake, _.withOAuthM2M("client", "s3cret"))
     uc.close()
     intercept[IllegalStateException](uc.listCatalogs())
+    fake.tokensIssued shouldBe 0
   }
 
 end UnityCatalogTest
