@@ -228,7 +228,7 @@ class RxFanInThreadTest extends UniTest:
 
     test(s"${name} goes on after the downstream throws") {
       val p =
-        whileDelivering(throw IllegalStateException("thrown")) { p =>
+        whileDelivering(throw ThrownInHook()) { p =>
           p.b.put(2)
         }
       p.b.put(3)
@@ -247,7 +247,7 @@ class RxFanInThreadTest extends UniTest:
             await(release)
             RxResult.Continue
           case OnNext(2) =>
-            throw IllegalStateException("thrown")
+            throw ThrownInHook()
           case ev =>
             answer(ev)
         }
@@ -283,7 +283,7 @@ class RxFanInThreadTest extends UniTest:
               await(release)
             RxResult.Continue
           case OnError(_) =>
-            throw IllegalStateException("thrown")
+            throw ThrownInHook()
           case ev =>
             seen.add("end")
             answer(ev)
@@ -341,7 +341,7 @@ class RxFanInThreadTest extends UniTest:
             await(release)
             RxResult.Continue
           case OnNext(2) =>
-            throw IllegalStateException("thrown")
+            throw ThrownInHook()
           case ev =>
             answer(ev)
         }
