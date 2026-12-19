@@ -23,8 +23,9 @@ import scala.scalajs.js.typedarray.Uint8Array
 @js.native
 @JSImport("zlib", JSImport.Namespace)
 private[io] object NodeZlibModule extends js.Object:
-  def gzipSync(buffer: Uint8Array): Uint8Array   = js.native
-  def gunzipSync(buffer: Uint8Array): Uint8Array = js.native
+  def gzipSync(buffer: Uint8Array): Uint8Array                       = js.native
+  def gunzipSync(buffer: Uint8Array): Uint8Array                     = js.native
+  def gunzipSync(buffer: Uint8Array, options: js.Object): Uint8Array = js.native
 
 /**
   * Scala.js (Node.js) implementation of gzip compression using zlib module.
@@ -43,7 +44,14 @@ trait GzipCompat extends GzipApi:
     val compressed = NodeZlibModule.gzipSync(input)
     uint8ArrayToByteArray(compressed)
 
-  override def decompress(data: Array[Byte]): Array[Byte] =
+  override def decompress(data: Array[Byte]): Array[Byte] = gunzip(data, None)
+
+  override def decompress(data: Array[Byte], maxSize: Int): Array[Byte] = gunzip(
+    data,
+    Some(maxSize)
+  )
+
+  private def gunzip(data: Array[Byte], maxSize: Option[Int]): Array[Byte] =
     if FileSystem.isBrowser then
       throw UnsupportedOperationException(
         "Gzip decompression is not supported in browser environments"
@@ -51,11 +59,21 @@ trait GzipCompat extends GzipApi:
     val input        = byteArrayToUint8Array(data)
     val decompressed =
       try
-        NodeZlibModule.gunzipSync(input)
+        maxSize match
+          case Some(max) =>
+            // zlib stops with ERR_BUFFER_TOO_LARGE once the output passes the limit
+            NodeZlibModule.gunzipSync(
+              input,
+              js.Dynamic.literal(maxOutputLength = math.max(max, 1).toDouble)
+            )
+          case None =>
+            NodeZlibModule.gunzipSync(input)
       catch
         // zlib throws a JavaScript Error on corrupt data; the JVM and Native throw ZipException
         case e: js.JavaScriptException =>
           throw java.io.IOException(s"Corrupt gzip data: ${e.getMessage}", e)
+    if maxSize.exists(decompressed.length > _) then
+      throw java.io.IOException(s"gzip data decompresses to more than ${maxSize.get} bytes")
     uint8ArrayToByteArray(decompressed)
 
   override def compressFile(source: IOPath, target: IOPath): Unit =

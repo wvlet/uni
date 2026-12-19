@@ -3,7 +3,14 @@ package wvlet.uni.io.codec
 /** Decoder for the raw Snappy format (not the framing format), as Parquet stores it */
 private[uni] object Snappy:
 
+  /**
+    * The most a Snappy stream can expand: a 3-byte copy writes 64 bytes. Checked before allocating,
+    * so a forged length preamble cannot ask for gigabytes.
+    */
+  private final val MaxRatio = 32L
+
   def decompress(src: Array[Byte], offset: Int, length: Int, expectedSize: Int): Array[Byte] =
+    DecodeBounds.checkExpansion("Snappy", length, expectedSize, MaxRatio)
     val out = new Array[Byte](expectedSize)
     decompressInto(src, offset, length, out, expectedSize)
     out
@@ -40,6 +47,7 @@ private[uni] object Snappy:
 
   /** [[decompress]] with the pure-Scala decoder on every platform */
   def decode(src: Array[Byte], offset: Int, length: Int, expectedSize: Int): Array[Byte] =
+    DecodeBounds.checkExpansion("Snappy", length, expectedSize, MaxRatio)
     val out = new Array[Byte](expectedSize)
     decodeInto(src, offset, length, out, expectedSize)
     out
@@ -51,10 +59,7 @@ private[uni] object Snappy:
       out: Array[Byte],
       expectedSize: Int
   ): Unit =
-    if offset < 0 || length < 0 || length > src.length - offset then
-      throw IndexOutOfBoundsException(
-        s"Snappy: input range ${offset} + ${length} is outside an array of ${src.length} bytes"
-      )
+    DecodeBounds.checkRange("Snappy", src.length, offset, length)
     if expectedSize < 0 || out.length < expectedSize then
       throw IllegalArgumentException(
         s"Snappy: the output buffer holds ${out.length} bytes, fewer than ${expectedSize}"
@@ -94,10 +99,7 @@ private[uni] object Snappy:
       out: Array[Byte],
       expectedSize: Int
   ): Unit =
-    if out.length < expectedSize then
-      throw IllegalArgumentException(
-        s"Snappy: the output buffer holds ${out.length} bytes, fewer than ${expectedSize}"
-      )
+    checkArgs(src, offset, length, out, expectedSize)
     val end = offset + length
     var ip  = checkPreamble(src, offset, end, expectedSize)
     var op  = 0

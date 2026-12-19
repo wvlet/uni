@@ -259,7 +259,7 @@ private[plazma] object MPC1Format:
           if FileSystem.isBrowser then
             Inflate.gunzip(data, data.length * 4)
           else
-            Gzip.decompress(data)
+            Gzip.decompress(data, Inflate.maxSizeOf(data.length))
         catch
           case e: CodecException =>
             throw MPC1Exception(s"Corrupt MPC1 data: gzip: ${e.getMessage}", e)

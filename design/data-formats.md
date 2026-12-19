@@ -9,6 +9,13 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - `LocalDate` and `LocalTime` have shared Weavers on every platform. Other `java.time` types exist only in the JVM-only `JvmWeaver` and otherwise fall back to `{}`. A new shared one follows the `LocalDate` pattern and checks what Scala.js's `java.time` provides ([Platforms](platforms.md#scalajs)).
 - Iceberg and Delta reads and Iceberg appends run in browsers through the `...Async` methods; the other `Iceberg.*` operations and `IcebergRestCatalog` are synchronous and run on the JVM, Native, and Node.js. Searching `uni/.js` for "iceberg" finds nothing, because browser support comes through shared async code.
 
+## Untrusted input
+
+- Every decoder checks a declared output size against its input before allocating (`DecodeBounds.checkExpansion`: Snappy 32x, LZ4 256x, DEFLATE 1032x, zstd 32768x). Brotli has no useful bound, so it, zstd, and gzip start sizes past `DecodeBounds.EagerAllocation` (1 MiB) small and grow as bytes decode. A forged header then costs only what the input really decodes to.
+- gzip and DEFLATE take a `maxSize` (`Gzip.decompress(data, maxSize)` on every platform). Pass the size you expect, or `Inflate.maxSizeOf(length)`, never no limit. Decoding into a fixed buffer must also not allocate per gzip member or LZ4 frame: thousands of empty members are a few KB.
+- Decoder entry points check their input range with `DecodeBounds.checkRange` (`length > size - offset`, never `offset + length > size`), because Native's reads are unchecked. `spec/lean/UniSpec/DecodeBounds.lean` proves the form.
+- `CodecAllocationTest` (JVM) bounds each decoder's allocation by `ratio x input + 32 MiB` for corrupt bytes and sizes up to 2 GiB. A new decoder joins it and `CodecFuzzTest`'s wide-size target.
+
 ## Fixtures and cross-checks
 
 - Arrow reader fixtures come from `uni/src/test/resources/arrow/pyarrow/make_reader_fixtures.py` (pyarrow 26.0.1), each with a `.json` file of the values pyarrow sees. The vendored `generated_datetime` and `generated_nested` files hold date64 and fixed_size_list, which the reader rejects, so those types' coverage comes from the pyarrow fixtures.

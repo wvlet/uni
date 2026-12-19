@@ -3,7 +3,14 @@ package wvlet.uni.io.codec
 /** Decoder for the LZ4 block format, which Parquet's LZ4_RAW codec uses */
 private[uni] object Lz4:
 
+  /**
+    * The most an LZ4 block can expand: each extra length byte adds 255 bytes to a match. Checked
+    * before allocating, so a forged size cannot ask for gigabytes.
+    */
+  final val MaxRatio = 256L
+
   def decompress(src: Array[Byte], offset: Int, length: Int, expectedSize: Int): Array[Byte] =
+    DecodeBounds.checkExpansion("LZ4", length, expectedSize, MaxRatio)
     val out = new Array[Byte](expectedSize)
     val n   = decompressInto(src, offset, length, out, 0, expectedSize)
     if n != expectedSize then
@@ -24,10 +31,12 @@ private[uni] object Lz4:
       outLimit: Int
   ): Int =
     def fail(msg: String): Nothing = throw CodecException.corrupt(s"LZ4: ${msg}")
-    val end                        = offset + length
-    var ip                         = offset
-    var op                         = outOffset
-    val oe                         = outOffset + outLimit
+    DecodeBounds.checkRange("LZ4", src.length, offset, length)
+    DecodeBounds.checkRange("LZ4", out.length, outOffset, outLimit)
+    val end = offset + length
+    var ip  = offset
+    var op  = outOffset
+    val oe  = outOffset + outLimit
 
     def byteAt(i: Int): Int =
       if i >= end then

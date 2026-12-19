@@ -8,10 +8,14 @@ private[uni] object Brotli:
   private[codec] def fail(msg: String): Nothing = throw CodecException.corrupt(s"Brotli: ${msg}")
 
   def decompress(src: Array[Byte], offset: Int, length: Int, expectedSize: Int): Array[Byte] =
+    DecodeBounds.checkRange("Brotli", src.length, offset, length)
+    if expectedSize < 0 then
+      fail(s"negative expected size ${expectedSize}")
     val d = BrotliDecoder(src, offset, offset + length, expectedSize)
     d.run()
     if d.outPos != expectedSize then
       fail(s"decoded ${d.outPos} bytes, expected ${expectedSize}")
+    // The output grows only up to expectedSize, so it is exactly that long here
     d.out
 
   // Block count codes (RFC 7932, section 6)
@@ -93,8 +97,19 @@ private[codec] final class PrefixCode(
 private[codec] final class BrotliDecoder(src: Array[Byte], start: Int, end: Int, expected: Int):
   import Brotli.*
 
-  val out: Array[Byte] = new Array[Byte](expected)
+  // Brotli can expand past any useful ratio, so a large declared size grows with the meta-blocks
+  // instead of being allocated up front
+  var out: Array[Byte] = new Array[Byte](DecodeBounds.initialCapacity(expected, end - start))
   var outPos: Int      = 0
+
+  /** Makes room for a meta-block of `mlen` bytes, which must fit in the declared size */
+  private def reserve(mlen: Int): Unit =
+    if mlen > expected - outPos then
+      fail("meta-block exceeds the expected output")
+    val need = outPos + mlen
+    if need > out.length then
+      val size = math.min(math.max(need.toLong, out.length.toLong * 2), expected.toLong).toInt
+      out = java.util.Arrays.copyOf(out, size)
 
   // ---- Bit reading, least significant bit first ----
   private var pos    = start
@@ -374,6 +389,10 @@ private[codec] final class BrotliDecoder(src: Array[Byte], start: Int, end: Int,
       c.remaining = 1 << 28
 
   private def switchBlock(c: BlockCategory): Unit =
+    if c.numTypes < 2 then
+      // One block type has no switch codes: its block never ends
+      c.remaining = 1 << 28
+      return
     val t    = decode(c.typeCode)
     val next =
       t match
@@ -456,8 +475,7 @@ private[codec] final class BrotliDecoder(src: Array[Byte], start: Int, end: Int,
             mlen |= nb << (4 * i)
             i += 1
           mlen += 1
-          if mlen > out.length - outPos then
-            fail("meta-block exceeds the expected output")
+          reserve(mlen)
           val uncompressed = !last && bit() == 1
           if uncompressed then
             alignToByte()
@@ -499,6 +517,7 @@ private[codec] final class BrotliDecoder(src: Array[Byte], start: Int, end: Int,
     val metaEnd      = outPos + mlen
 
     while outPos < metaEnd do
+      val commandStart = outPos
       if cmd.remaining == 0 then
         switchBlock(cmd)
       cmd.remaining -= 1
@@ -635,6 +654,10 @@ private[codec] final class BrotliDecoder(src: Array[Byte], start: Int, end: Int,
             dist(1) = dist(0)
             dist(0) = distance
       end if
+      // Single-symbol prefix codes read no bits, so a command that writes nothing could repeat
+      // forever on no input. Encoders never emit one.
+      if outPos == commandStart then
+        fail("command writes no bytes")
     end while
     if outPos != metaEnd then
       fail("meta-block length does not match its commands")

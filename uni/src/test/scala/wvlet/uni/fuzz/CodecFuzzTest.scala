@@ -117,6 +117,36 @@ class CodecFuzzTest extends UniTest:
     )
   }
 
+  test("decoders reject declared sizes up to 2 GiB with CodecException") {
+    // A 4-byte expected size, so the fuzzer reaches sizes that would allocate gigabytes
+    def wide(target: String, seeds: Seq[Array[Byte]])(f: (Array[Byte], Int, Int, Int) => Any) =
+      fuzz(target).withSeedBytes(seeds.map(s => Array[Byte](0x7f, -1, -1, -9) ++ s)*) { bytes =>
+        if bytes.length >= 4 then
+          val size =
+            ((bytes(0) & 0xff) << 24) |
+              ((bytes(1) & 0xff) << 16) |
+              ((bytes(2) & 0xff) << 8) |
+              (bytes(3) & 0xff)
+          f(bytes, 4, bytes.length - 4, size)
+      }
+    wide("snappy-decode-wide-size", plain.map(p => SnappyCompressor.compress(p, p.length)))(
+      Snappy.decompress
+    )
+    wide("lz4-decode-wide-size", plain.map(p => Lz4Compressor.compress(p, p.length)))(
+      Lz4.decompress
+    )
+    wide("lz4-frame-decode-wide-size", plain.map(p => Lz4Frame.compress(p, 0, p.length)))(
+      Lz4Frame.decompress
+    )
+    wide("zstd-decode-wide-size", plain.map(p => ZstdCompressor.compress(p, p.length)))(
+      Zstd.decompress
+    )
+    wide("brotli-decode-wide-size", Seq(CodecTestData.file("small.q5.br")))(Brotli.decompress)
+    wide("deflate-decode-wide-size", Seq(CodecTestData.file("small.gz").drop(10)))(
+      (b, off, len, size) => Inflate.inflate(b, off, len, size, math.max(0, size))
+    )
+  }
+
   // Literal runs, byte runs, and repeats of earlier output, so matches of every length and
   // distance appear
   private val data: Gen[Array[Byte]] =

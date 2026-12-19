@@ -45,14 +45,20 @@ trait GzipCompat extends GzipApi:
     finally
       gzip.close()
 
-  override def decompress(data: Array[Byte]): Array[Byte] =
+  override def decompress(data: Array[Byte]): Array[Byte] = decompress(data, Int.MaxValue - 8)
+
+  override def decompress(data: Array[Byte], maxSize: Int): Array[Byte] =
     val bais = ByteArrayInputStream(data)
     val gzip = GzipStreams.decoder(bais, BufferSize)
     try
       val baos   = ByteArrayOutputStream()
       val buffer = Array.ofDim[Byte](BufferSize)
+      var total  = 0L
       var len    = gzip.read(buffer)
       while len > 0 do
+        total += len
+        if total > maxSize then
+          throw java.io.IOException(s"gzip data decompresses to more than ${maxSize} bytes")
         baos.write(buffer, 0, len)
         len = gzip.read(buffer)
       baos.toByteArray
