@@ -501,7 +501,7 @@ object Parquet:
     }
 
   /** The default store for a URI's scheme */
-  private def storeFor(root: String): ObjectStore =
+  private[cloud] def storeFor(root: String): ObjectStore =
     ObjectUri.parse(root).scheme match
       case "s3" =>
         ObjectStore.s3()
@@ -719,7 +719,10 @@ object Parquet:
     rows
   )
 
-  private def writeAllTo[A](w: ParquetDatasetWriter[A], rows: IterableOnce[A]): Seq[WrittenFile] =
+  private[cloud] def writeAllTo[A](
+      w: ParquetDatasetWriter[A],
+      rows: IterableOnce[A]
+  ): Seq[WrittenFile] =
     try
       w.writeAll(rows)
       w.close()

@@ -40,8 +40,34 @@ private[cloud] object IcebergWrite:
     case class Delete[A](path: String, next: () => Step[A]) extends Step[A]
     case class Done[A](value: A)                            extends Step[A]
 
-  /** Where the table's files go: `root` ends with the platform separator or `/` */
-  case class Layout(root: String, objects: Boolean, location: String):
+    /**
+      * Loads a catalog table's metadata location and metadata: none when the catalog has no such
+      * table
+      */
+    case class LoadCatalog[A](
+        table: IcebergCatalogTable,
+        next: Option[(String, JSONObject)] => Step[A]
+    ) extends Step[A]
+
+    /** Commits `metadata` over `base` through the table's catalog */
+    case class CommitCatalog[A](
+        table: IcebergCatalogTable,
+        base: Option[JSONObject],
+        metadata: JSONObject,
+        next: IcebergCatalogTable.Outcome => Step[A]
+    ) extends Step[A]
+
+  /**
+    * Where the table's files go: `root` ends with the platform separator or `/`. With `catalog`,
+    * the table's metadata is loaded from and committed to the catalog instead of `metadata/vN`
+    * files
+    */
+  case class Layout(
+      root: String,
+      objects: Boolean,
+      location: String,
+      catalog: Option[IcebergCatalogTable] = None
+  ):
     private val sep =
       if objects then
         "/"
@@ -98,8 +124,21 @@ private[cloud] object IcebergWrite:
 
   // ---- Loading ----
 
-  /** Reads the newest `vN.metadata.json`, or none when the table doesn't exist yet */
-  def load(layout: Layout): Step[Option[Table]] = Step.ListDir(
+  /**
+    * Reads the newest `vN.metadata.json`, or none when the table doesn't exist yet; a catalog table
+    * is loaded from its catalog
+    */
+  def load(layout: Layout): Step[Option[Table]] =
+    layout.catalog match
+      case Some(c) =>
+        Step.LoadCatalog(
+          c,
+          loaded => Step.Done(loaded.map((loc, m) => Table(0, catalogPath(layout, loc), m)))
+        )
+      case None =>
+        loadHadoop(layout)
+
+  private def loadHadoop(layout: Layout): Step[Option[Table]] = Step.ListDir(
     layout.metadataDir,
     names =>
       val metadataFiles = names.filter(IcebergTable.isMetadataFile)
@@ -359,6 +398,31 @@ private[cloud] object IcebergWrite:
         planCreate(layout, schema, requested)
 
   end plan
+
+  /**
+    * The schema (with `schema-id` 0), partition spec (`spec-id` 0), properties, and format version
+    * of a new table, as a catalog's create-table request takes them
+    */
+  def newTable(
+      name: String,
+      schema: ParquetSchema,
+      partitionBy: Seq[String],
+      bucketBy: Seq[(String, Int)],
+      properties: Map[String, String]
+  ): (JSONObject, JSONObject, Map[String, String], Int) =
+    val p = plan(
+      Layout(name, objects = true, ""),
+      None,
+      schema,
+      partitionBy,
+      ParquetWriteMode.Append,
+      Seq.empty,
+      bucketBy
+    ).withProperties(properties)
+    val spec = JSONObject(
+      Seq("spec-id" -> JSONLong(0), "fields" -> JSONArray(p.spec.map(specFieldJson)))
+    )
+    (p.schema, spec, p.properties, p.formatVersion)
 
   private def planCreate(
       layout: Layout,
@@ -654,29 +718,32 @@ private[cloud] object IcebergWrite:
         case Some(t) =>
           val json = alteredMetadata(layout, t, changes)
           val path = layout.metadata(s"v${t.version + 1}.metadata.json")
-          Step.Create(
-            path,
-            json.toJSON.getBytes(StandardCharsets.UTF_8),
-            created =>
-              if created then
-                Step.Done(Altered(t.version + 1, path))
-              else if n < MaxAttempts then
+          commitMetadata(layout, Some(t), path, json) {
+            case Some(committed) =>
+              Step.Done(Altered(t.version + 1, committed))
+            case None =>
+              if n < MaxAttempts then
                 attempt(n + 1)
               else
                 throw ParquetException(
                   s"Another writer kept committing to ${layout
                       .root} first; gave up after ${n} attempts"
                 )
-          )
+          }
       }
     attempt(1)
 
   /** The hint after a schema change */
-  def hint(layout: Layout, a: Altered): (String, Array[Byte]) = hint(layout, a.version)
+  def hint(layout: Layout, a: Altered): Option[(String, Array[Byte])] = hint(layout, a.version)
 
-  /** `version-hint.text` naming metadata version `version` */
-  def hint(layout: Layout, version: Int): (String, Array[Byte]) =
-    layout.metadata(VersionHint) -> version.toString.getBytes(StandardCharsets.UTF_8)
+  /**
+    * `version-hint.text` naming metadata version `version`; none for a catalog table, whose catalog
+    * tracks the current version
+    */
+  def hint(layout: Layout, version: Int): Option[(String, Array[Byte])] =
+    Option.when(layout.catalog.isEmpty)(
+      layout.metadata(VersionHint) -> version.toString.getBytes(StandardCharsets.UTF_8)
+    )
 
   private def alteredMetadata(
       layout: Layout,
@@ -2219,13 +2286,11 @@ private[cloud] object IcebergWrite:
               lineage
             )
             createAttempted = true
-            Step.Create(
-              path,
-              json.toJSON.getBytes(StandardCharsets.UTF_8),
-              created =>
-                if created then
-                  Step.Done(Committed(snapshotId, version, path))
-                else
+            val commit =
+              commitMetadata(layout, base, path, json, e => unknown = Some(e)) {
+                case Some(committed) =>
+                  Step.Done(Committed(snapshotId, version, committed))
+                case None =>
                   // Another writer committed this version first: rebase on it, unless it is our
                   // own commit whose response was lost and retried
                   flatMap(load(layout)) {
@@ -2261,7 +2326,8 @@ private[cloud] object IcebergWrite:
                             .root} first; gave up after ${n} attempts"
                       )
                   }
-            )
+              }
+            commit
           }
         }
       }
@@ -2295,12 +2361,22 @@ private[cloud] object IcebergWrite:
 
     private var createAttempted = false
 
-    /** After an ambiguous failure: the commit, if the newest metadata holds this snapshot */
+    /** A catalog commit whose outcome the catalog didn't report */
+    private var unknown = Option.empty[Throwable]
+
+    /**
+      * After an ambiguous failure: the commit, if the newest metadata holds this snapshot. When a
+      * catalog left the commit state unknown and the snapshot isn't there yet, it may still land,
+      * so this throws rather than let the caller delete the files
+      */
     def verify(): Step[Option[Committed]] =
       flatMap(load(layout)) {
         case Some(t) if hasSnapshot(t, snapshotId) =>
           Step.Done(Some(Committed(snapshotId, t.version, t.path)))
         case _ =>
+          unknown.foreach { e =>
+            throw IcebergCatalogTable.CommitStateUnknown(e.getMessage, e)
+          }
           Step.Done(None)
       }
 
@@ -3526,7 +3602,7 @@ private[cloud] object IcebergWrite:
   )
 
   /** The hint readers such as DuckDB use to find the current version */
-  def hint(layout: Layout, c: Committed): (String, Array[Byte]) = hint(layout, c.version)
+  def hint(layout: Layout, c: Committed): Option[(String, Array[Byte])] = hint(layout, c.version)
 
   // ---- Steps ----
 
@@ -3544,6 +3620,54 @@ private[cloud] object IcebergWrite:
         Step.Create(p, b, ok => flatMap(next(ok))(f))
       case Step.Delete(p, next) =>
         Step.Delete(p, () => flatMap(next())(f))
+      case Step.LoadCatalog(c, next) =>
+        Step.LoadCatalog(c, t => flatMap(next(t))(f))
+      case Step.CommitCatalog(c, b, m, next) =>
+        Step.CommitCatalog(c, b, m, o => flatMap(next(o))(f))
+
+  /**
+    * Commits new metadata: on a Hadoop table, creates `path` only if absent; on a catalog table,
+    * commits it over `base` through the catalog. Continues with the new metadata path, or none when
+    * another writer committed first. An unknown commit state on a catalog throws
+    * [[IcebergCatalogTable.CommitStateUnknown]].
+    */
+  private def commitMetadata[A](
+      layout: Layout,
+      base: Option[Table],
+      path: String,
+      json: JSONObject,
+      onUnknown: Throwable => Unit = _ => ()
+  )(next: Option[String] => Step[A]): Step[A] =
+    layout.catalog match
+      case Some(c) =>
+        Step.CommitCatalog(
+          c,
+          base.map(_.metadata),
+          json,
+          {
+            case IcebergCatalogTable.Outcome.Committed(location) =>
+              next(Some(catalogPath(layout, location)))
+            case IcebergCatalogTable.Outcome.Conflict =>
+              next(None)
+            case IcebergCatalogTable.Outcome.Unknown(e) =>
+              onUnknown(e)
+              throw e
+          }
+        )
+      case None =>
+        Step.Create(
+          path,
+          json.toJSON.getBytes(StandardCharsets.UTF_8),
+          created => next(Option.when(created)(path))
+        )
+
+  /**
+    * The path of a catalog table's metadata file under the layout, as the writer names files of the
+    * table: catalogs write it into the table's `metadata/` folder
+    */
+  def catalogPath(layout: Layout, metadataLocation: String): String =
+    val name = metadataLocation.substring(metadataLocation.lastIndexOf('/') + 1)
+    layout.metadata(name)
 
   // ---- Snapshot expiry ----
 
@@ -3864,8 +3988,13 @@ private[cloud] object IcebergWrite:
         o
       }
       .partition(e => long(e, "timestamp-ms").exists(_ < oldest))
-    val oldMetadata = oldLog.flatMap(string(_, "metadata-file")).map(resolvePath(layout, t, _))
-    val deleted     =
+    // A catalog owns its metadata files, and cleans them up itself
+    val oldMetadata =
+      if layout.catalog.isDefined then
+        IndexedSeq.empty
+      else
+        oldLog.flatMap(string(_, "metadata-file")).map(resolvePath(layout, t, _))
+    val deleted =
       (
         candidates.filterNot(keep.contains) ++ oldMetadata
       ).distinct.filter(_.startsWith(root))
@@ -3898,7 +4027,19 @@ private[cloud] object IcebergWrite:
     val bytes  = json.toJSON.getBytes(StandardCharsets.UTF_8)
     val result = Some(Expired(t.version + 1, path, expired.size, deleted))
     // Another writer committed first: reload and choose the snapshots again
-    createMetadata(n, layout, path, bytes, result)(retry, () => Step.Done(()))
+    if layout.catalog.isDefined then
+      commitMetadata(layout, Some(t), path, json) {
+        case Some(committed) =>
+          Step.Done(result.map(_.copy(metadataPath = committed)))
+        case None if n < MaxAttempts =>
+          retry()
+        case None =>
+          throw ParquetException(
+            s"Another writer kept committing to ${layout.root} first; gave up after ${n} attempts"
+          )
+      }
+    else
+      createMetadata(n, layout, path, bytes, result)(retry, () => Step.Done(()))
 
   end commitExpiry
 

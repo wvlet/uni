@@ -31,10 +31,15 @@ import wvlet.uni.io.IOPath
 import wvlet.uni.json.JSON
 import wvlet.uni.test.UniTest
 import wvlet.uni.util.URLEncoder
+import wvlet.uni.json.JSON.*
+
+import scala.collection.mutable
 
 /**
   * An in-memory Iceberg REST catalog, plus a path-style S3 endpoint (`https://s3.test/bucket/...`)
-  * serving the `v2_deletes` fixture, behind one channel factory
+  * serving the `v2_deletes` fixture, behind one channel factory. Tables it creates live in memory,
+  * with their files in the same S3 endpoint; commits check requirements and apply updates as a REST
+  * server does ([[FakeTableMetadata]]).
   */
 class FakeRestCatalog extends HttpChannel:
   val base                 = "https://catalog.test/api"
@@ -65,6 +70,29 @@ class FakeRestCatalog extends HttpChannel:
   var vendedCount: Int         = 0
   var useStorageCredentials    = false
   var stopVending              = false
+
+  // writes: tables the catalog created, by namespace and name, with their files in `objects`
+  case class Stored(location: String, metadata: JSONObject)
+  val stored: mutable.Map[(Seq[String], String), Stored] = mutable.Map.empty
+  val objects: mutable.TreeMap[String, Array[Byte]]      = mutable.TreeMap.empty
+  var purged: Seq[String]                                = Seq.empty
+  var commitBodies: Vector[JSONObject]                   = Vector.empty
+
+  /** Runs before the next commits check their requirements, one per commit: another writer */
+  var beforeCommit: List[() => Unit] = Nil
+
+  /** Answers the next commits with these statuses, after applying them when the flag is set */
+  var commitFailures: List[(HttpStatus, Boolean)] = Nil
+  var commitCount: Int                            = 0
+  var conflictCount: Int                          = 0
+
+  /** Loads of a created table that answer 503 after the next failed commit */
+  var failLoadsAfterCommit: Int = 0
+  private var failingLoads      = 0
+  private var metadataCount     = 0
+  private var uuidCount         = 0
+
+  def tableOf(namespace: Seq[String], name: String): Option[Stored] = stored.get(namespace -> name)
 
   def factory: HttpChannelFactory =
     val self = this
@@ -118,6 +146,15 @@ class FakeRestCatalog extends HttpChannel:
     val sep                                  = separator.map(URLEncoder.decode).getOrElse("\u001f")
     def levels(encoded: String): Seq[String] =
       URLEncoder.decode(encoded).split(java.util.regex.Pattern.quote(sep)).toSeq
+    writes(req, p, levels).getOrElse(reads(req, v1, p, sep, levels))
+
+  private def reads(
+      req: Request,
+      v1: String,
+      p: String,
+      sep: String,
+      levels: String => Seq[String]
+  ): Response =
     val path = req.path
     if path == s"${v1}/config" then
       val overrides = (
@@ -147,7 +184,7 @@ class FakeRestCatalog extends HttpChannel:
           else
             page(
               req,
-              tables
+              (tables ++ stored.keys.toSeq.sortBy(_._2))
                 .filter(_._1 == n)
                 .map((t, name) =>
                   s"""{"namespace": [${t.map(q).mkString(", ")}], "name": ${q(name)}}"""
@@ -170,7 +207,259 @@ class FakeRestCatalog extends HttpChannel:
       Response.notFound
     end if
 
-  end catalog
+  end reads
+
+  private def body(req: Request): JSONObject =
+    JSON.parse(req.content.toContentString) match
+      case o: JSONObject =>
+        o
+      case _ =>
+        throw IllegalArgumentException("Not a JSON object")
+
+  private def nextUuid(): String =
+    uuidCount += 1
+    f"00000000-0000-4000-8000-${uuidCount}%012d"
+
+  /** Writes a metadata file of `m` into the table's `metadata/` folder and returns its location */
+  private def writeMetadata(m: JSONObject): String =
+    metadataCount += 1
+    val dir = s"${FakeTableMetadata.str(m, "location").get}/metadata"
+    val loc = s"${dir}/${f"${metadataCount}%05d"}-${nextUuid()}.metadata.json"
+    objects(loc.stripPrefix("s3://bucket/")) = m.toJSON.getBytes("UTF-8")
+    loc
+
+  private def loadResult(req: Request, s: Stored): Response =
+    val config =
+      if vend && delegated(req) then
+        credentialConfig()
+      else
+        ""
+    json(
+      s"""{"metadata-location": ${q(s.location)}, "metadata": ${s
+          .metadata
+          .toJSON}, "config": {${config}}}"""
+    )
+
+  private def badRequest(msg: String): Response = error(
+    HttpStatus.BadRequest_400,
+    "BadRequestException",
+    msg
+  )
+
+  private def noTable(name: String): Response = error(
+    HttpStatus.NotFound_404,
+    "NoSuchTableException",
+    s"Table does not exist: ${name}"
+  )
+
+  private def exists(what: String): Response = error(
+    HttpStatus.Conflict_409,
+    "AlreadyExistsException",
+    s"${what} already exists"
+  )
+
+  private def stringsOf(v: Option[JSONValue]): Seq[String] =
+    v match
+      case Some(JSONArray(vs)) =>
+        vs.collect { case JSONString(s) =>
+            s
+          }
+          .toSeq
+      case _ =>
+        Seq.empty
+
+  private def idOf(o: JSONObject, key: String): (Seq[String], String) =
+    val id = o.get(key).get.asInstanceOf[JSONObject]
+    stringsOf(id.get("namespace")) -> FakeTableMetadata.str(id, "name").get
+
+  /** Write requests, and reads of tables this catalog created */
+  private def writes(req: Request, p: String, levels: String => Seq[String]): Option[Response] =
+    val path   = req.path
+    val method = req.method.toString
+    if path == s"${p}/namespaces" && method == "POST" then
+      val o = body(req)
+      val n = stringsOf(o.get("namespace"))
+      if namespaces.contains(n) then
+        Some(exists(s"Namespace ${n.mkString(".")}"))
+      else
+        namespaces :+= n
+        Some(json(s"""{"namespace": [${n.map(q).mkString(", ")}], "properties": {}}"""))
+    else if path == s"${p}/tables/rename" && method == "POST" then
+      val o    = body(req)
+      val from = idOf(o, "source")
+      val to   = idOf(o, "destination")
+      stored.get(from) match
+        case None =>
+          Some(noTable(from._2))
+        case Some(_) if stored.contains(to) =>
+          Some(exists(s"Table ${to._2}"))
+        case Some(t) =>
+          stored -= from
+          stored(to) = t
+          Some(Response(HttpStatus.NoContent_204))
+    else if path.startsWith(s"${p}/namespaces/") then
+      path.stripPrefix(s"${p}/namespaces/").split("/").toSeq match
+        case Seq(ns) if method == "DELETE" =>
+          val n = levels(ns)
+          if !namespaces.contains(n) then
+            Some(
+              error(
+                HttpStatus.NotFound_404,
+                "NoSuchNamespaceException",
+                s"Namespace does not exist: ${n.mkString(".")}"
+              )
+            )
+          else if tables.exists(_._1 == n) || stored.keys.exists(_._1 == n) then
+            Some(
+              error(
+                HttpStatus.Conflict_409,
+                "NamespaceNotEmptyException",
+                s"Namespace is not empty: ${n.mkString(".")}"
+              )
+            )
+          else
+            namespaces = namespaces.filterNot(_ == n)
+            Some(Response(HttpStatus.NoContent_204))
+        case Seq(ns, "tables") if method == "POST" =>
+          Some(createTable(req, levels(ns)))
+        case Seq(ns, "register") if method == "POST" =>
+          val n    = levels(ns)
+          val o    = body(req)
+          val name = FakeTableMetadata.str(o, "name").get
+          val loc  = FakeTableMetadata.str(o, "metadata-location").get
+          objects.get(loc.stripPrefix("s3://bucket/")) match
+            case None =>
+              Some(badRequest(s"No metadata file at ${loc}"))
+            case Some(_) if stored.contains(n -> name) =>
+              Some(exists(s"Table ${name}"))
+            case Some(bytes) =>
+              val m = JSON.parse(String(bytes, "UTF-8")).asInstanceOf[JSONObject]
+              val t = Stored(loc, m)
+              stored(n -> name) = t
+              Some(loadResult(req, t))
+        case Seq(ns, "tables", name) =>
+          val key = levels(ns) -> URLEncoder.decode(name)
+          (stored.get(key), method) match
+            case (_, "POST") =>
+              Some(commit(req, key))
+            case (Some(t), "DELETE") =>
+              stored -= key
+              if req.getQueryParam("purgeRequested").contains("true") then
+                purged :+= t.location
+              Some(Response(HttpStatus.NoContent_204))
+            case (None, "DELETE") if tables.contains(key) =>
+              tables = tables.filterNot(_ == key)
+              Some(Response(HttpStatus.NoContent_204))
+            case (None, "DELETE") =>
+              Some(noTable(key._2))
+            case (Some(_), "HEAD") =>
+              Some(Response(HttpStatus.NoContent_204))
+            case (Some(_), "GET") if failingLoads > 0 =>
+              failingLoads -= 1
+              Some(error(HttpStatus.ServiceUnavailable_503, "ServiceUnavailableException", "Down"))
+            case (Some(t), _) =>
+              Some(loadResult(req, t))
+            case (None, _) =>
+              None
+        case _ =>
+          None
+    else
+      None
+    end if
+
+  end writes
+
+  private def createTable(req: Request, n: Seq[String]): Response =
+    val o     = body(req)
+    val name  = FakeTableMetadata.str(o, "name").get
+    val stage = o.get("stage-create").exists(_.toJSON == "true")
+    if !namespaces.contains(n) then
+      error(
+        HttpStatus.NotFound_404,
+        "NoSuchNamespaceException",
+        s"Namespace does not exist: ${n.mkString(".")}"
+      )
+    else if stored.contains(n -> name) || tables.contains(n -> name) then
+      exists(s"Table ${name}")
+    else
+      val location = FakeTableMetadata
+        .str(o, "location")
+        .getOrElse(s"s3://bucket/wh/${n.mkString("/")}/${name}")
+      val m = FakeTableMetadata.create(o, location, nextUuid())
+      if stage then
+        val config =
+          if vend && delegated(req) then
+            credentialConfig()
+          else
+            ""
+        json(s"""{"metadata": ${m.toJSON}, "config": {${config}}}""")
+      else
+        val t = Stored(writeMetadata(m), m)
+        stored(n -> name) = t
+        loadResult(req, t)
+
+  private def commit(req: Request, key: (Seq[String], String)): Response =
+    commitCount += 1
+    beforeCommit match
+      case hook :: rest =>
+        beforeCommit = rest
+        hook()
+      case Nil =>
+    val o       = body(req)
+    val reqs    = FakeTableMetadata.objects(o, "requirements")
+    val updates = FakeTableMetadata.objects(o, "updates")
+    commitBodies :+= o
+    def apply(): Response =
+      val current  = stored.get(key)
+      val creating = reqs.exists(r => FakeTableMetadata.str(r, "type").contains("assert-create"))
+      FakeTableMetadata.failedRequirement(current.map(_.metadata), reqs) match
+        case Some(failed) =>
+          conflictCount += 1
+          error(HttpStatus.Conflict_409, "CommitFailedException", s"Requirement failed: ${failed}")
+        case None if current.isEmpty && !creating =>
+          noTable(key._2)
+        case None =>
+          try
+            val m = FakeTableMetadata.applyUpdates(
+              current.map(_.metadata).getOrElse(JSONObject(Seq.empty)),
+              updates,
+              System.currentTimeMillis()
+            )
+            val logged =
+              current.fold(m) { old =>
+                FakeTableMetadata.set(
+                  m,
+                  "metadata-log" ->
+                    JSONArray(
+                      FakeTableMetadata.objects(m, "metadata-log") :+
+                        JSONObject(
+                          Seq(
+                            "timestamp-ms"  -> JSONLong(0),
+                            "metadata-file" -> JSONString(old.location)
+                          )
+                        )
+                    )
+                )
+              }
+            val t = Stored(writeMetadata(logged), logged)
+            stored(key) = t
+            json(s"""{"metadata-location": ${q(t.location)}, "metadata": ${logged.toJSON}}""")
+          catch
+            case e: IllegalArgumentException =>
+              badRequest(e.getMessage)
+      end match
+    end apply
+    commitFailures match
+      case (status, applyFirst) :: rest =>
+        commitFailures = rest
+        failingLoads = failLoadsAfterCommit
+        if applyFirst then
+          apply()
+        error(status, "CommitStateUnknownException", "Gateway timed out")
+      case Nil =>
+        apply()
+
+  end commit
 
   private def delegated(req: Request): Boolean = req
     .header("X-Iceberg-Access-Delegation")
@@ -212,9 +501,9 @@ class FakeRestCatalog extends HttpChannel:
 
   /** Path-style S3 serving the fixture under `s3://bucket/v2_deletes/` */
   private def s3(req: Request): Response =
-    val key = req.path.stripPrefix("https://s3.test/bucket/")
+    val key = req.path.stripPrefix("https://s3.test/bucket").stripPrefix("/")
     if !key.startsWith("v2_deletes/") then
-      Response.notFound
+      memoryS3(req, key)
     else
       val file = fixtureRoot.resolve(URLEncoder.decode(key.stripPrefix("v2_deletes/")))
       if !FileSystem.exists(file) then
@@ -232,6 +521,65 @@ class FakeRestCatalog extends HttpChannel:
             Response.ok.setHeader("Content-Length", bytes.length.toString)
           case None =>
             Response.ok.withBytesContent(bytes)
+
+  /** The bucket's objects outside the fixture, in memory */
+  private def memoryS3(req: Request, key: String): Response =
+    val k = URLEncoder.decode(key)
+    req.method.toString match
+      case "GET" if req.getQueryParam("list-type").isDefined =>
+        val prefix        = req.getQueryParam("prefix").getOrElse("")
+        val nested        = req.getQueryParam("delimiter").isDefined
+        val keys          = objects.keys.filter(_.startsWith(prefix)).toSeq
+        val (dirs, files) =
+          if nested then
+            val (deeper, direct) = keys.partition(_.substring(prefix.length).contains('/'))
+            (
+              deeper
+                .map(x => s"${prefix}${x.substring(prefix.length).takeWhile(_ != '/')}/")
+                .distinct,
+              direct
+            )
+          else
+            (Seq.empty, keys)
+        val contents = files.map(f =>
+          s"<Contents><Key>${f}</Key><Size>${objects(f).length}</Size><ETag>e</ETag></Contents>"
+        )
+        val common = dirs.map(d => s"<CommonPrefixes><Prefix>${d}</Prefix></CommonPrefixes>")
+        val xml    =
+          s"<ListBucketResult><IsTruncated>false</IsTruncated>${(contents ++ common)
+              .mkString}</ListBucketResult>"
+        Response.ok.withBytesContent(xml.getBytes("UTF-8"))
+      case "PUT" =>
+        if req.header("If-None-Match").contains("*") && objects.contains(k) then
+          Response(HttpStatus.PreconditionFailed_412)
+        else
+          objects(k) = req.content.toContentBytes
+          Response.ok.setHeader("ETag", "e")
+      case "DELETE" =>
+        objects -= k
+        Response(HttpStatus.NoContent_204)
+      case method =>
+        objects.get(k) match
+          case None =>
+            Response.notFound
+          case Some(bytes) =>
+            req.header("Range") match
+              case Some(r) =>
+                val Array(from, to) = r.stripPrefix("bytes=").split("-").map(_.toLong)
+                val end             = math.min(to, bytes.length - 1L)
+                Response(HttpStatus.PartialContent_206)
+                  .withBytesContent(bytes.slice(from.toInt, end.toInt + 1))
+                  .setHeader("Content-Range", s"bytes ${from}-${end}/${bytes.length}")
+              case None if method == "HEAD" =>
+                Response
+                  .ok
+                  .setHeader("Content-Length", bytes.length.toString)
+                  .setHeader("ETag", "e")
+              case None =>
+                Response.ok.withBytesContent(bytes).setHeader("ETag", "e")
+    end match
+
+  end memoryS3
 
 end FakeRestCatalog
 
