@@ -719,7 +719,10 @@ object Parquet:
     rows
   )
 
-  private def writeAllTo[A](w: ParquetDatasetWriter[A], rows: IterableOnce[A]): Seq[WrittenFile] =
+  private[cloud] def writeAllTo[A](
+      w: ParquetDatasetWriter[A],
+      rows: IterableOnce[A]
+  ): Seq[WrittenFile] =
     try
       w.writeAll(rows)
       w.close()

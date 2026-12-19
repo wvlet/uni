@@ -85,8 +85,12 @@ class FakeRestCatalog extends HttpChannel:
   var commitFailures: List[(HttpStatus, Boolean)] = Nil
   var commitCount: Int                            = 0
   var conflictCount: Int                          = 0
-  private var metadataCount                       = 0
-  private var uuidCount                           = 0
+
+  /** Loads of a created table that answer 503 after the next failed commit */
+  var failLoadsAfterCommit: Int = 0
+  private var failingLoads      = 0
+  private var metadataCount     = 0
+  private var uuidCount         = 0
 
   def tableOf(namespace: Seq[String], name: String): Option[Stored] = stored.get(namespace -> name)
 
@@ -350,6 +354,9 @@ class FakeRestCatalog extends HttpChannel:
               Some(noTable(key._2))
             case (Some(_), "HEAD") =>
               Some(Response(HttpStatus.NoContent_204))
+            case (Some(_), "GET") if failingLoads > 0 =>
+              failingLoads -= 1
+              Some(error(HttpStatus.ServiceUnavailable_503, "ServiceUnavailableException", "Down"))
             case (Some(t), _) =>
               Some(loadResult(req, t))
             case (None, _) =>
@@ -445,6 +452,7 @@ class FakeRestCatalog extends HttpChannel:
     commitFailures match
       case (status, applyFirst) :: rest =>
         commitFailures = rest
+        failingLoads = failLoadsAfterCommit
         if applyFirst then
           apply()
         error(status, "CommitStateUnknownException", "Gateway timed out")

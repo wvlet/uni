@@ -265,6 +265,18 @@ class IcebergRestWriteTest extends UniTest:
       e.getMessage shouldContain "may or may not have landed"
       fake.objects.keys.count(_.endsWith(".parquet")) shouldBe files + 1
       ids(catalog) shouldBe Seq(1L, 2L)
+
+      // A delete keeps its files too when the reload that checks the table fails as well
+      fake.commitFailures = List(HttpStatus.GatewayTimeout_504 -> false)
+      fake.failLoadsAfterCommit = 1
+      val before = fake.objects.keySet.toSet
+      intercept[IcebergCatalogTable.CommitStateUnknown] {
+        catalog.deleteRows(events, col("id") === 1L)
+      }
+      (fake.objects.keySet.toSet -- before).nonEmpty shouldBe true
+      before.subsetOf(fake.objects.keySet) shouldBe true
+      fake.failLoadsAfterCommit = 0
+      ids(catalog) shouldBe Seq(1L, 2L)
     finally
       catalog.close()
   }

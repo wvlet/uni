@@ -364,16 +364,10 @@ class IcebergRestCatalog private[uni] (val config: IcebergRestConfig, clock: () 
       id: IcebergTableId,
       rows: IterableOnce[A],
       options: ParquetDatasetWriteOptions = ParquetDatasetWriteOptions.default
-  )(using weaver: Weaver[A]): Seq[WrittenFile] =
-    val w = newDatasetWriter[A](id, options)
-    try
-      w.writeAll(rows)
-      w.close()
-      w.writtenFiles
-    catch
-      case e: Throwable =>
-        w.abort()
-        throw e
+  )(using weaver: Weaver[A]): Seq[WrittenFile] = Parquet.writeAllTo(
+    newDatasetWriter[A](id, options),
+    rows
+  )
 
   /** A writer of records (maps, JSON, or value sequences) to the table, with `schema` */
   def newDatasetRecordWriter(

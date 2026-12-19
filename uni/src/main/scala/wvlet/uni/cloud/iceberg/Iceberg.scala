@@ -480,6 +480,10 @@ object Iceberg:
                   if u ne e then
                     e.addSuppressed(u)
                   throw e
+                case NonFatal(v) if e.isInstanceOf[IcebergCatalogTable.CommitStateUnknown] =>
+                  // The check failed too, so whether the commit landed is still unknown
+                  e.addSuppressed(v)
+                  throw e
                 case NonFatal(_) =>
                   None
             else
