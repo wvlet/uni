@@ -643,6 +643,7 @@ private[cloud] object IcebergTable:
       str("referenced_data_file").map(paths.resolve),
       num("content_offset"),
       num("content_size_in_bytes"),
+      num("record_count"),
       equalityIds,
       specId,
       partitionOf(entry)
@@ -1315,7 +1316,7 @@ private[cloud] object IcebergTable:
     def resolve(p: String): String =
       val n = normalize(p)
       if n.startsWith(s"${base}/") then
-        local(s"${root}${n.substring(base.length + 1)}")
+        local(s"${root}${checked(p, n.substring(base.length + 1))}")
       else if objects then
         if !n.contains("://") then
           outside(p)
@@ -1323,9 +1324,10 @@ private[cloud] object IcebergTable:
         val here = ObjectUri.parse(root)
         if uri.scheme != here.scheme || uri.bucket != here.bucket then
           outside(p)
+        checked(p, uri.key)
         n
       else if n.startsWith("/") then
-        local(n)
+        local(checked(p, n))
       else
         outside(p)
 
@@ -1335,6 +1337,12 @@ private[cloud] object IcebergTable:
         path
       else
         ParquetDataset.localPath(path)
+
+    private def checked(p: String, path: String): String = ParquetDataset.checkedPath(
+      location,
+      p,
+      path
+    )
 
     private def outside(p: String): Nothing =
       throw ParquetException(

@@ -439,6 +439,32 @@ class MPC1Test extends UniTest:
     }
   }
 
+  test("reject block sizes whose sum wraps around") {
+    val header = MPC1Format.encodeHeader(
+      MPC1Compression.NONE,
+      NilValue,
+      Seq(10L, Long.MaxValue - 5, Long.MaxValue - 5)
+    )
+    intercept[MPC1Exception](MPC1Format.parseHeader(header, header.length + 100L))
+      .getMessage shouldContain "overruns the file"
+    // A single block larger than the file
+    val one = MPC1Format.encodeHeader(MPC1Compression.NONE, NilValue, Seq(1L, 1000L))
+    intercept[MPC1Exception](MPC1Format.parseHeader(one, one.length + 100L))
+  }
+
+  test("reject a deeply nested header with MPC1Exception") {
+    val body  = Array.fill(100_000)(0x91.toByte) :+ 0xc0.toByte
+    val bytes =
+      MPC1Format.ContainerMagic ++
+        Array(
+          (body.length >>> 24).toByte,
+          (body.length >>> 16).toByte,
+          (body.length >>> 8).toByte,
+          body.length.toByte
+        ) ++ body
+    intercept[MPC1Exception](MPC1.open(bytes)).getMessage shouldContain "TOO_DEEP_NESTING"
+  }
+
   test("accept no rows after writing") {
     val writer = MPC1.newWriter(MPC1WriteOptions().noCompression())
     writer.toByteArray

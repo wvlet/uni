@@ -31,7 +31,17 @@ case class ReadCursor(var buf: ReadBuffer, var position: Int):
     offset = 0
     diff
 
-  def skipBytes(n: Int): Unit = offset += n
+  def skipBytes(n: Int): Unit = skipBytes(n.toLong)
+
+  /** Skips `n` bytes, which must lie within the buffer */
+  def skipBytes(n: Long): Unit =
+    val at = position.toLong + offset
+    if n < 0 || n > buf.size - at then
+      throw InsufficientBufferException(at, n)
+    offset += n.toInt
+
+  /** The bytes left in the buffer after the cursor */
+  def remaining: Int = math.max(0, buf.size - position - offset)
 
   def peekByte: Byte = buf.readByte(position + offset)
 

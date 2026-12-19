@@ -5,6 +5,7 @@ import wvlet.uni.cloud.parquet.*
 import wvlet.uni.io.CRC32
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
+import wvlet.uni.json.JSONParseException
 import wvlet.uni.io.codec.ByteBuf
 import wvlet.uni.io.codec.Inflate
 import wvlet.uni.io.codec.Snappy
@@ -43,9 +44,36 @@ private[cloud] object Avro:
     final class Record(
         val name: String,
         var fields: IndexedSeq[(String, Schema)] = IndexedSeq.empty
-    ) extends Schema
+    ) extends Schema:
+      // Whether a value may encode to zero bytes; set once the fields are parsed. A record that
+      // refers to itself before that counts as zero-width, so its block counts stay budgeted.
+      private[Avro] var zeroWidth: scala.Boolean = true
 
   private val Magic = Array[Byte]('O', 'b', 'j', 1)
+
+  /** Schema nesting and value nesting deeper than this are rejected before the stack is at risk */
+  private[iceberg] val MaxDepth = 128
+
+  /**
+    * Values that encode to zero bytes (null, fixed(0), records of those) are free to declare, so a
+    * tiny block could claim 2^62 of them. One file may hold at most this many.
+    */
+  private[iceberg] val MaxZeroWidthItems = 1L << 20
+
+  private def mayBeEmpty(s: Schema): scala.Boolean =
+    s match
+      case Schema.Null =>
+        true
+      case Schema.Fixed(n) =>
+        n == 0
+      case r: Schema.Record =>
+        r.zeroWidth
+      case _ =>
+        false
+
+  /** Counts zero-width items across all blocks of one file */
+  private final class ItemBudget:
+    var zeroWidth: Long = 0L
 
   /** The file metadata and the decoded records of an Avro object container file */
   case class Container(metadata: Map[String, Array[Byte]], records: IndexedSeq[Any]):
@@ -56,9 +84,10 @@ private[cloud] object Avro:
       throw ParquetException(s"${source} is not a valid Avro file: ${msg}")
     if bytes.length < 4 || !(0 until 4).forall(i => bytes(i) == Magic(i)) then
       fail("no Avro magic")
-    val header = Decoder(bytes, 4, bytes.length, source)
+    val budget = ItemBudget()
+    val header = Decoder(bytes, 4, bytes.length, source, budget)
     val meta   = mutable.LinkedHashMap.empty[String, Array[Byte]]
-    header.blocks { () =>
+    header.blocks(Schema.Str) { () =>
       val k = header.string()
       meta(k) = header.bytes()
     }
@@ -68,20 +97,28 @@ private[cloud] object Avro:
       .get("avro.schema")
       .map(String(_, StandardCharsets.UTF_8))
       .getOrElse(fail("no avro.schema in the header"))
-    val schema = parseSchema(JSON.parse(schemaJson), "", mutable.HashMap.empty, source)
+    val schemaTree =
+      // A schema may be a bare type name such as "long"
+      try
+        JSON.parseAny(schemaJson)
+      catch
+        case e: JSONParseException =>
+          fail(s"its avro.schema is not JSON: ${e.getMessage}")
+    val schema = parseSchema(schemaTree, "", mutable.HashMap.empty, source, 0)
     val codec  = metadata.get("avro.codec").map(String(_, StandardCharsets.UTF_8)).getOrElse("null")
     val records = IndexedSeq.newBuilder[Any]
     var pos     = header.pos
     while pos < bytes.length do
-      val d     = Decoder(bytes, pos, bytes.length, source)
+      val d     = Decoder(bytes, pos, bytes.length, source, budget)
       val count = d.long()
       val size  = d.long()
       if count < 0 || size < 0 || size > bytes.length - d.pos then
         fail(s"a block at byte ${pos} is truncated")
       val start = d.pos
       val data  = decompress(codec, bytes, start, size.toInt, source)
-      val body  = Decoder(data, 0, data.length, source)
-      var i     = 0L
+      val body  = Decoder(data, 0, data.length, source, budget)
+      body.checkCount(count, schema)
+      var i = 0L
       while i < count do
         records += body.value(schema)
         i += 1
@@ -156,10 +193,13 @@ private[cloud] object Avro:
       json: JSONValue,
       namespace: String,
       named: mutable.HashMap[String, Schema],
-      source: String
+      source: String,
+      depth: Int
   ): Schema =
     def fail(msg: String): Nothing =
       throw ParquetException(s"${source} has an Avro schema that Uni can't read: ${msg}")
+    if depth > MaxDepth then
+      fail(s"it nests deeper than ${MaxDepth} levels")
     def fullName(name: String, ns: String): String =
       if name.contains('.') || ns.isEmpty then
         name
@@ -211,7 +251,7 @@ private[cloud] object Avro:
               .orElse(named.get(ref))
               .getOrElse(fail(s"unknown type ${ref}"))
       case JSONArray(types) =>
-        Schema.Union(types.map(parseSchema(_, namespace, named, source)))
+        Schema.Union(types.map(parseSchema(_, namespace, named, source, depth + 1)))
       case o: JSONObject =>
         o.get("type") match
           case Some(JSONString("record" | "error")) =>
@@ -239,13 +279,15 @@ private[cloud] object Avro:
                           f.get("type").getOrElse(fail(s"field ${n} has no type")),
                           ns,
                           named,
-                          source
+                          source,
+                          depth + 1
                         )
                     case other =>
                       fail(s"a field is not an object: ${other.toJSON}")
                   }
                 case _ =>
                   fail(s"record ${r.name} has no fields")
+            r.zeroWidth = r.fields.forall((_, t) => mayBeEmpty(t))
             r
           case Some(JSONString("enum")) =>
             val symbols =
@@ -268,6 +310,8 @@ private[cloud] object Avro:
                   n.toInt
                 case _ =>
                   fail("a fixed type has no size")
+            if size < 0 then
+              fail(s"a fixed type has a negative size ${size}")
             val f = Schema.Fixed(size)
             register(o, f)
             f
@@ -277,7 +321,8 @@ private[cloud] object Avro:
                 o.get("items").getOrElse(fail("an array has no items")),
                 namespace,
                 named,
-                source
+                source,
+                depth + 1
               )
             )
           case Some(JSONString("map")) =>
@@ -286,12 +331,13 @@ private[cloud] object Avro:
                 o.get("values").getOrElse(fail("a map has no values")),
                 namespace,
                 named,
-                source
+                source,
+                depth + 1
               )
             )
           case Some(t) =>
             // A primitive with attributes, such as {"type": "long", "logicalType": ...}
-            parseSchema(t, namespace, named, source)
+            parseSchema(t, namespace, named, source, depth + 1)
           case None =>
             fail(s"a type has no type: ${o.toJSON}")
       case other =>
@@ -302,7 +348,13 @@ private[cloud] object Avro:
 
   // ---- Binary decoding ----
 
-  private final class Decoder(buf: Array[Byte], var pos: Int, end: Int, source: String):
+  private final class Decoder(
+      buf: Array[Byte],
+      var pos: Int,
+      end: Int,
+      source: String,
+      budget: ItemBudget
+  ):
     private def fail(msg: String): Nothing =
       throw ParquetException(s"${source} is not a valid Avro file: ${msg}")
 
@@ -358,20 +410,38 @@ private[cloud] object Avro:
       pos += n
       v
 
-    /** Reads array or map blocks, calling `item` once per item */
-    def blocks(item: () => Unit): Unit =
+    /**
+      * Rejects a block count the remaining bytes can't hold: every item of a type that can't be
+      * empty takes at least one byte. Zero-width items draw on the file's budget instead.
+      */
+    def checkCount(count: Long, item: Schema): Unit =
+      if !mayBeEmpty(item) then
+        if count > end - pos then
+          fail(s"a block declares ${count} items but only ${end - pos} bytes remain")
+      else
+        budget.zeroWidth += count
+        if budget.zeroWidth > MaxZeroWidthItems then
+          fail(s"it declares more than ${MaxZeroWidthItems} zero-width items")
+
+    /** Reads array or map blocks of `item` values, calling `read` once per item */
+    def blocks(item: Schema)(read: () => Unit): Unit =
       var count = long()
       while count != 0 do
         if count < 0 then
+          if count == Long.MinValue then
+            fail("a block count is out of range")
           count = -count
           long() // The block's size in bytes
+        checkCount(count, item)
         var i = 0L
         while i < count do
-          item()
+          read()
           i += 1
         count = long()
 
-    def value(s: Schema): Any =
+    def value(s: Schema, depth: Int = 0): Any =
+      if depth > MaxDepth then
+        fail(s"a value nests deeper than ${MaxDepth} levels")
       s match
         case Schema.Null =>
           null
@@ -401,21 +471,25 @@ private[cloud] object Avro:
           symbols(i)
         case Schema.ArrayOf(items) =>
           val b = IndexedSeq.newBuilder[Any]
-          blocks(() => b += value(items))
+          blocks(items)(() => b += value(items, depth + 1))
           b.result()
         case Schema.MapOf(values) =>
           val m = Map.newBuilder[String, Any]
-          blocks(() => m += string() -> value(values))
+          // A map entry starts with its string key, so it is never empty
+          blocks(Schema.Str)(() => m += string() -> value(values, depth + 1))
           m.result()
         case Schema.Union(types) =>
           val i = long()
           if i < 0 || i >= types.size then
             fail(s"union index ${i} is out of range")
-          value(types(i.toInt))
+          value(types(i.toInt), depth + 1)
         case r: Schema.Record =>
           val m = Map.newBuilder[String, Any]
-          r.fields.foreach((n, t) => m += n -> value(t))
+          r.fields.foreach((n, t) => m += n -> value(t, depth + 1))
           m.result()
+      end match
+
+    end value
 
   end Decoder
 
@@ -429,8 +503,14 @@ private[cloud] object Avro:
     * written, so attributes such as Iceberg's `field-id` reach the readers.
     */
   def write(schemaJson: String, metadata: Seq[(String, String)], records: Seq[Any]): Array[Byte] =
-    val schema = parseSchema(JSON.parse(schemaJson), "", mutable.HashMap.empty, "the Avro schema")
-    val out    = ByteBuf(1024)
+    val schema = parseSchema(
+      JSON.parseAny(schemaJson),
+      "",
+      mutable.HashMap.empty,
+      "the Avro schema",
+      0
+    )
+    val out = ByteBuf(1024)
     out.write(Magic)
     val meta = Seq("avro.schema" -> schemaJson, "avro.codec" -> "null") ++ metadata
     val head = Encoder(out)

@@ -8,6 +8,7 @@ import wvlet.uni.msgpack.impl.ByteArrayBuffer
 import wvlet.uni.msgpack.impl.PureScalaBufferPacker
 import wvlet.uni.msgpack.spi.OffsetUnpacker
 import wvlet.uni.msgpack.spi.ReadCursor
+import wvlet.uni.msgpack.spi.MessageException
 import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.msgpack.spi.Value
 import wvlet.uni.msgpack.spi.Value.ArrayValue
@@ -222,10 +223,15 @@ private[plazma] object MPC1Format:
         IndexedSeq(fileSize - total)
       else
         sizes
-    if total + blockSizes.sum > fileSize then
-      throw MPC1Exception.corrupt(
-        s"blocks need ${total + blockSizes.sum} bytes, but the file has ${fileSize}"
-      )
+    // Checked block by block: a sum of sizes near 2^63 would wrap around and pass
+    var end = total.toLong
+    blockSizes.foreach { size =>
+      if size < 0 || size > fileSize - end then
+        throw MPC1Exception.corrupt(
+          s"a block of ${size} bytes at offset ${end} overruns the file of ${fileSize} bytes"
+        )
+      end += size
+    }
     MPC1Header(compression, header(2), blockSizes, total)
 
   end parseHeader
@@ -234,9 +240,13 @@ private[plazma] object MPC1Format:
   def parseNames(block: Array[Byte]): IndexedSeq[String] =
     val names    = IndexedSeq.newBuilder[String]
     val unpacker = MessagePack.newUnpacker(block)
-    while unpacker.hasNext do
-      val len = unpacker.unpackRawStringHeader
-      names += String(unpacker.readPayload(len), StandardCharsets.UTF_8)
+    try
+      while unpacker.hasNext do
+        val len = unpacker.unpackRawStringHeader
+        names += String(unpacker.readPayload(len), StandardCharsets.UTF_8)
+    catch
+      case e: MessageException =>
+        throw MPC1Exception(s"Corrupt MPC1 data: unreadable column names: ${e.getMessage}", e)
     names.result()
 
   def compress(compression: MPC1Compression, data: Array[Byte], len: Int): Array[Byte] =

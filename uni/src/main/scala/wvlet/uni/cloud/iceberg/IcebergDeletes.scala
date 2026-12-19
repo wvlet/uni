@@ -28,6 +28,8 @@ private[cloud] object IcebergDeletes:
       /** The deletion vector's blob in the Puffin file */
       contentOffset: Option[Long],
       contentSize: Option[Long],
+      /** The number of rows it deletes: for a deletion vector, its cardinality */
+      recordCount: Option[Long] = None,
       /** For an equality delete, the field IDs of its key columns; empty for position deletes */
       equalityIds: IndexedSeq[Int] = IndexedSeq.empty,
       /** The partition spec and the partition values (see [[partitionKey]]) it was written with */
@@ -75,8 +77,11 @@ private[cloud] object IcebergDeletes:
           .getOrElse(
             throw ParquetException(s"Deletion vector in ${d.path} has no content_size_in_bytes")
           )
+        val cardinality = d
+          .recordCount
+          .getOrElse(throw ParquetException(s"Deletion vector in ${d.path} has no record_count"))
         if applies(target, d) then
-          positionsOf(target) ++= deletionVector(b, offset, size, d.path)
+          positionsOf(target) ++= deletionVector(b, offset, size, d.path, cardinality)
       else if d.format.equalsIgnoreCase("parquet") then
         val f = Parquet.open(b)
         try f
@@ -320,12 +325,19 @@ private[cloud] object IcebergDeletes:
   /**
     * The positions of a `deletion-vector-v1` blob: a big-endian length of the magic and the bitmap,
     * the magic `D1 D3 39 64`, a portable 64-bit roaring bitmap, and a big-endian CRC-32 of the
-    * magic and the bitmap
+    * magic and the bitmap. The positions must be strictly increasing, and at most `cardinality` of
+    * them (the delete file's `record_count`), so a small blob of runs can't expand to billions.
     */
-  def deletionVector(file: Array[Byte], offset: Long, size: Long, path: String): Array[Long] =
+  def deletionVector(
+      file: Array[Byte],
+      offset: Long,
+      size: Long,
+      path: String,
+      cardinality: Long
+  ): Array[Long] =
     def fail(msg: String): Nothing =
       throw ParquetException(s"Invalid deletion vector in ${path} at ${offset}: ${msg}")
-    if offset < 0 || size < 12 || offset + size > file.length then
+    if offset < 0 || size < 12 || offset > file.length - size then
       fail(s"the blob of ${size} bytes is outside the file of ${file.length} bytes")
     val start = offset.toInt
     val len   = beInt(file, start)
@@ -336,15 +348,33 @@ private[cloud] object IcebergDeletes:
     val crc = beInt(file, start + 4 + len)
     if CRC32.compute(file, start + 4, len) != crc then
       fail("checksum mismatch")
-    Roaring64(file, start + 8, start + 4 + len, fail).read()
+    Roaring64(file, start + 8, start + 4 + len, cardinality, fail).read()
 
   private def beInt(b: Array[Byte], i: Int): Int =
     ((b(i) & 0xff) << 24) | ((b(i + 1) & 0xff) << 16) | ((b(i + 2) & 0xff) << 8) | (b(i + 3) & 0xff)
 
   /** Reads the portable serialization of a 64-bit roaring bitmap from `b(pos until end)` */
-  private class Roaring64(b: Array[Byte], start: Int, end: Int, fail: String => Nothing):
-    private var pos = start
-    private val out = scala.collection.mutable.ArrayBuilder.ofLong()
+  private class Roaring64(
+      b: Array[Byte],
+      start: Int,
+      end: Int,
+      maxPositions: Long,
+      fail: String => Nothing
+  ):
+    private var pos   = start
+    private val out   = scala.collection.mutable.ArrayBuilder.ofLong()
+    private var count = 0L
+    private var last  = -1L
+
+    /** Positions arrive in increasing order: keys, runs, and values each must strictly increase */
+    private def emit(v: Long): Unit =
+      if v <= last then
+        fail(s"position ${v} doesn't follow ${last}")
+      if count >= maxPositions then
+        fail(s"it holds more than ${maxPositions} positions")
+      out += v
+      count += 1
+      last = v
 
     private def need(n: Int): Unit =
       if pos + n > end then
@@ -418,15 +448,19 @@ private[cloud] object IcebergDeletes:
           while r < n do
             val s   = u16()
             val len = u16()
-            var v   = 0
+            if s + len > 0xffff then
+              fail(s"a run of ${len + 1} from ${s} leaves its container")
+            if len + 1 > maxPositions - count then
+              fail(s"it holds more than ${maxPositions} positions")
+            var v = 0
             while v <= len do
-              out += hi | (s + v).toLong
+              emit(hi | (s + v).toLong)
               v += 1
             r += 1
         else if cards(i) <= 4096 then
           var c = 0
           while c < cards(i) do
-            out += hi | u16().toLong
+            emit(hi | u16().toLong)
             c += 1
         else
           need(8192)
@@ -436,9 +470,10 @@ private[cloud] object IcebergDeletes:
             var bit  = 0
             while bit < 64 do
               if (word & (1L << bit)) != 0 then
-                out += hi | (w * 64 + bit).toLong
+                emit(hi | (w * 64 + bit).toLong)
               bit += 1
             w += 1
+        end if
         i += 1
       end while
 

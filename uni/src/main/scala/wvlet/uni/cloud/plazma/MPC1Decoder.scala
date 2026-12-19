@@ -77,136 +77,144 @@ object MPC1Decoder:
 
   /** Finds the type of a column block by reading only the format byte of each value */
   def columnType(block: Array[Byte]): MPC1ColumnType =
-    val cursor = newCursor(block)
-    var seen   = 0
-    var other  = false
-    while !other && cursor.position < block.length do
-      val b = cursor.peekByte
-      MessageFormat.of(b).valueType match
-        case ValueType.NIL     =>
-        case ValueType.INTEGER =>
-          seen |= TypeInt
-        case ValueType.FLOAT =>
-          seen |= TypeFloat
-        case ValueType.BOOLEAN =>
-          seen |= TypeBool
-        case ValueType.STRING =>
-          seen |= TypeStr
-        case ValueType.BINARY =>
-          seen |= TypeBin
-        case _ =>
-          other = true
-      if !other then
-        OffsetUnpacker.skipValue(cursor)
-        cursor.proceedCursor
-    if other then
-      MPC1ColumnType.ANY
-    else if seen == 0 then
-      MPC1ColumnType.NIL
-    else if seen == TypeInt then
-      MPC1ColumnType.LONG
-    else if (seen & ~(TypeInt | TypeFloat)) == 0 then
-      MPC1ColumnType.DOUBLE
-    else if seen == TypeBool then
-      MPC1ColumnType.BOOLEAN
-    else if seen == TypeStr then
-      MPC1ColumnType.STRING
-    else if (seen & ~(TypeStr | TypeBin)) == 0 then
-      MPC1ColumnType.BINARY
-    else
-      MPC1ColumnType.ANY
+    corrupt(""):
+      val cursor = newCursor(block)
+      var seen   = 0
+      var other  = false
+      while !other && cursor.position < block.length do
+        val b = cursor.peekByte
+        MessageFormat.of(b).valueType match
+          case ValueType.NIL     =>
+          case ValueType.INTEGER =>
+            seen |= TypeInt
+          case ValueType.FLOAT =>
+            seen |= TypeFloat
+          case ValueType.BOOLEAN =>
+            seen |= TypeBool
+          case ValueType.STRING =>
+            seen |= TypeStr
+          case ValueType.BINARY =>
+            seen |= TypeBin
+          case _ =>
+            other = true
+        if !other then
+          OffsetUnpacker.skipValue(cursor)
+          cursor.proceedCursor
+      if other then
+        MPC1ColumnType.ANY
+      else if seen == 0 then
+        MPC1ColumnType.NIL
+      else if seen == TypeInt then
+        MPC1ColumnType.LONG
+      else if (seen & ~(TypeInt | TypeFloat)) == 0 then
+        MPC1ColumnType.DOUBLE
+      else if seen == TypeBool then
+        MPC1ColumnType.BOOLEAN
+      else if seen == TypeStr then
+        MPC1ColumnType.STRING
+      else if (seen & ~(TypeStr | TypeBin)) == 0 then
+        MPC1ColumnType.BINARY
+      else
+        MPC1ColumnType.ANY
 
   end columnType
 
   /** Decodes integers as longs */
   def decodeLongs(name: String, block: Array[Byte], columnIndex: Int = 0): LongColumn =
-    val cursor = newCursor(block)
-    val nulls  = Nulls()
-    var values = new Array[Long](capacity(block))
-    var n      = 0
-    while cursor.position < block.length do
-      if n == values.length then
-        values = java.util.Arrays.copyOf(values, n * 2)
-      val b = cursor.peekByte
-      if b == Code.NIL then
-        cursor.skipBytes(1)
-        nulls.set(n)
-      else if b == Code.UINT64 then
-        cursor.skipBytes(1)
-        val v = cursor.readLong
-        if v < 0 then
-          // Over Long.MaxValue
+    corrupt(name):
+      val cursor = newCursor(block)
+      val nulls  = Nulls()
+      var values = new Array[Long](capacity(block))
+      var n      = 0
+      while cursor.position < block.length do
+        if n == values.length then
+          values = java.util.Arrays.copyOf(values, n * 2)
+        val b = cursor.peekByte
+        if b == Code.NIL then
+          cursor.skipBytes(1)
           nulls.set(n)
+        else if b == Code.UINT64 then
+          cursor.skipBytes(1)
+          val v = cursor.readLong
+          if v < 0 then
+            // Over Long.MaxValue
+            nulls.set(n)
+          else
+            values(n) = v
+        else if MessageFormat.of(b).valueType == ValueType.INTEGER then
+          values(n) = OffsetUnpacker.unpackLong(cursor)
         else
-          values(n) = v
-      else if MessageFormat.of(b).valueType == ValueType.INTEGER then
-        values(n) = OffsetUnpacker.unpackLong(cursor)
-      else
-        skip(name, cursor)
-        nulls.set(n)
-      cursor.proceedCursor
-      n += 1
-    LongColumn(field(name, PhysicalType.INT64, None, columnIndex), trim(values, n), nulls.result(n))
+          skip(name, cursor)
+          nulls.set(n)
+        cursor.proceedCursor
+        n += 1
+      LongColumn(
+        field(name, PhysicalType.INT64, None, columnIndex),
+        trim(values, n),
+        nulls.result(n)
+      )
 
   end decodeLongs
 
   /** Decodes floats and integers as doubles */
   def decodeDoubles(name: String, block: Array[Byte], columnIndex: Int = 0): DoubleColumn =
-    val cursor = newCursor(block)
-    val nulls  = Nulls()
-    var values = new Array[Double](capacity(block))
-    var n      = 0
-    while cursor.position < block.length do
-      if n == values.length then
-        values = java.util.Arrays.copyOf(values, n * 2)
-      val b = cursor.peekByte
-      if b == Code.NIL then
-        cursor.skipBytes(1)
-        nulls.set(n)
-      else if b == Code.FLOAT64 || b == Code.FLOAT32 then
-        values(n) = OffsetUnpacker.unpackDouble(cursor)
-      else if b == Code.UINT64 then
-        cursor.skipBytes(1)
-        values(n) = unsignedToDouble(cursor.readLong)
-      else if MessageFormat.of(b).valueType == ValueType.INTEGER then
-        values(n) = OffsetUnpacker.unpackLong(cursor).toDouble
-      else
-        skip(name, cursor)
-        nulls.set(n)
-      cursor.proceedCursor
-      n += 1
-    DoubleColumn(
-      field(name, PhysicalType.DOUBLE, None, columnIndex),
-      trim(values, n),
-      nulls.result(n)
-    )
+    corrupt(name):
+      val cursor = newCursor(block)
+      val nulls  = Nulls()
+      var values = new Array[Double](capacity(block))
+      var n      = 0
+      while cursor.position < block.length do
+        if n == values.length then
+          values = java.util.Arrays.copyOf(values, n * 2)
+        val b = cursor.peekByte
+        if b == Code.NIL then
+          cursor.skipBytes(1)
+          nulls.set(n)
+        else if b == Code.FLOAT64 || b == Code.FLOAT32 then
+          values(n) = OffsetUnpacker.unpackDouble(cursor)
+        else if b == Code.UINT64 then
+          cursor.skipBytes(1)
+          values(n) = unsignedToDouble(cursor.readLong)
+        else if MessageFormat.of(b).valueType == ValueType.INTEGER then
+          values(n) = OffsetUnpacker.unpackLong(cursor).toDouble
+        else
+          skip(name, cursor)
+          nulls.set(n)
+        cursor.proceedCursor
+        n += 1
+      DoubleColumn(
+        field(name, PhysicalType.DOUBLE, None, columnIndex),
+        trim(values, n),
+        nulls.result(n)
+      )
 
   end decodeDoubles
 
   def decodeBooleans(name: String, block: Array[Byte], columnIndex: Int = 0): BooleanColumn =
-    val cursor = newCursor(block)
-    val nulls  = Nulls()
-    // Every value takes at least one byte, so the block size bounds the row count
-    val values = new Array[Boolean](block.length)
-    var n      = 0
-    while cursor.position < block.length do
-      val b = cursor.peekByte
-      if b == Code.TRUE then
-        cursor.skipBytes(1)
-        values(n) = true
-      else if b == Code.FALSE then
-        cursor.skipBytes(1)
-      else
-        // nil or a value of another type
-        skip(name, cursor)
-        nulls.set(n)
-      cursor.proceedCursor
-      n += 1
-    BooleanColumn(
-      field(name, PhysicalType.BOOLEAN, None, columnIndex),
-      trim(values, n),
-      nulls.result(n)
-    )
+    corrupt(name):
+      val cursor = newCursor(block)
+      val nulls  = Nulls()
+      // Every value takes at least one byte, so the block size bounds the row count
+      val values = new Array[Boolean](block.length)
+      var n      = 0
+      while cursor.position < block.length do
+        val b = cursor.peekByte
+        if b == Code.TRUE then
+          cursor.skipBytes(1)
+          values(n) = true
+        else if b == Code.FALSE then
+          cursor.skipBytes(1)
+        else
+          // nil or a value of another type
+          skip(name, cursor)
+          nulls.set(n)
+        cursor.proceedCursor
+        n += 1
+      BooleanColumn(
+        field(name, PhysicalType.BOOLEAN, None, columnIndex),
+        trim(values, n),
+        nulls.result(n)
+      )
 
   end decodeBooleans
 
@@ -224,42 +232,43 @@ object MPC1Decoder:
       acceptBinary: Boolean,
       columnIndex: Int
   ): BinaryColumn =
-    val cursor  = newCursor(block)
-    val nulls   = Nulls()
-    var offsets = new Array[Int](capacity(block) + 1)
-    // Payloads are part of the block, so the block size bounds the data size
-    val data = new Array[Byte](block.length)
-    var size = 0
-    var n    = 0
-    while cursor.position < block.length do
-      if n + 1 == offsets.length then
-        offsets = java.util.Arrays.copyOf(offsets, n * 2 + 1)
-      val b  = cursor.peekByte
-      val vt = MessageFormat.of(b).valueType
-      if vt == ValueType.STRING || (acceptBinary && vt == ValueType.BINARY) then
-        val len = OffsetUnpacker.unpackRawStringHeader(cursor)
-        cursor.readBytes(len, data, size)
-        size += len
-      else
-        // nil or a value of another type
-        skip(name, cursor)
-        nulls.set(n)
-      cursor.proceedCursor
-      n += 1
-      offsets(n) = size
+    corrupt(name):
+      val cursor  = newCursor(block)
+      val nulls   = Nulls()
+      var offsets = new Array[Int](capacity(block) + 1)
+      // Payloads are part of the block, so the block size bounds the data size
+      val data = new Array[Byte](block.length)
+      var size = 0
+      var n    = 0
+      while cursor.position < block.length do
+        if n + 1 == offsets.length then
+          offsets = java.util.Arrays.copyOf(offsets, n * 2 + 1)
+        val b  = cursor.peekByte
+        val vt = MessageFormat.of(b).valueType
+        if vt == ValueType.STRING || (acceptBinary && vt == ValueType.BINARY) then
+          val len = OffsetUnpacker.unpackRawStringHeader(cursor)
+          cursor.readBytes(len, data, size)
+          size += len
+        else
+          // nil or a value of another type
+          skip(name, cursor)
+          nulls.set(n)
+        cursor.proceedCursor
+        n += 1
+        offsets(n) = size
 
-    val logicalType =
-      if acceptBinary then
-        None
-      else
-        Some(LogicalType.String)
-    BinaryColumn(
-      field(name, PhysicalType.BYTE_ARRAY, logicalType, columnIndex),
-      trim(offsets, n + 1),
-      trim(data, size),
-      nulls.result(n),
-      binaryAsString = !acceptBinary
-    )
+      val logicalType =
+        if acceptBinary then
+          None
+        else
+          Some(LogicalType.String)
+      BinaryColumn(
+        field(name, PhysicalType.BYTE_ARRAY, logicalType, columnIndex),
+        trim(offsets, n + 1),
+        trim(data, size),
+        nulls.result(n),
+        binaryAsString = !acceptBinary
+      )
 
   end decodeRaw
 
@@ -317,6 +326,19 @@ object MPC1Decoder:
     maxRepetitionLevel = 0,
     columnIndex = columnIndex
   )
+
+  /** Runs `body`, reporting a malformed value of column `name` as MPC1Exception */
+  private def corrupt[A](name: String)(body: => A): A =
+    try
+      body
+    catch
+      case e: MessageException =>
+        val in =
+          if name.isEmpty then
+            ""
+          else
+            s" in column ${name}"
+        throw MPC1Exception(s"Corrupt MPC1 data${in}: ${e.getMessage}", e)
 
   /** Skips a value that is not read, failing on the never-used byte 0xc1 */
   private def skip(name: String, cursor: ReadCursor): Unit =

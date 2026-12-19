@@ -92,7 +92,7 @@ private[uni] final class JsonByteWriter:
         i -= 1
       pos += digits
 
-  private def write(u: Unpacker): Unit =
+  private def write(u: Unpacker, depth: Int = 0): Unit =
     val format = u.getNextFormat
     if format == MessageFormat.NEVER_USED then
       throw MessageException(ErrorCode.NEVER_USED_FORMAT, "Found 0xC1 (NEVER_USED) byte")
@@ -129,16 +129,20 @@ private[uni] final class JsonByteWriter:
       case ValueType.EXTENSION =>
         text(u.unpackExtValue(u.unpackExtTypeHeader).toJson)
       case ValueType.ARRAY =>
+        if depth >= MessageException.MaxNestingDepth then
+          throw MessageException.tooDeep()
         val n = u.unpackArrayHeader
         byte('[')
         var i = 0
         while i < n do
           if i > 0 then
             byte(',')
-          write(u)
+          write(u, depth + 1)
           i += 1
         byte(']')
       case ValueType.MAP =>
+        if depth >= MessageException.MaxNestingDepth then
+          throw MessageException.tooDeep()
         val n = u.unpackMapHeader
         byte('{')
         var i = 0
@@ -151,7 +155,7 @@ private[uni] final class JsonByteWriter:
           else
             jsonString(u.unpackValue.toUnquotedString)
           byte(':')
-          write(u)
+          write(u, depth + 1)
           i += 1
         byte('}')
     end match

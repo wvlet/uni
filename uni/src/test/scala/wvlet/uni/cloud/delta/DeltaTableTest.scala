@@ -284,6 +284,18 @@ class DeltaTableTest extends UniTest:
       ds.close()
   }
 
+  test("refuse data file paths with dot segments") {
+    Seq("../a.parquet", "x/%2e%2e/%2E%2E/a.parquet", "./a.parquet", "x/..").foreach { path =>
+      val dir = tableDir("a.parquet" -> points(1))
+      FileSystem.writeBytes(
+        dir.resolve(commit(0)),
+        utf8(Seq(protocolLine(1), metaLine(pointSchema), addLine(path, 10)).mkString("\n"))
+      )
+      intercept[ParquetException](Parquet.dataset(dir.path)).getMessage shouldContain
+        "'.' or '..' path segment"
+    }
+  }
+
   test("Delta-only options need a Delta root") {
     val plain = tableDir("a.parquet" -> points(1)).path
     intercept[ParquetException] {

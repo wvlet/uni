@@ -48,6 +48,18 @@ case class TooLargeMessageException(size: Long)
     extends MessageException(ErrorCode.TOO_LARGE_MESSAGE, s"Too large message size: ${size}")
 
 object MessageException:
+  /**
+    * Arrays and maps nested deeper than this are rejected while reading, before the stack is at
+    * risk. Real documents stay far below it.
+    */
+  val MaxNestingDepth = 512
+
+  def tooDeep(): MessageException =
+    new MessageException(
+      ErrorCode.TOO_DEEP_NESTING,
+      s"Arrays and maps nest deeper than ${MaxNestingDepth} levels"
+    )
+
   def overflowU8(u8: Byte)    = new IntegerOverflowException(BigInteger.valueOf((u8 & 0xff).toLong))
   def overflowU16(u16: Short) =
     new IntegerOverflowException(BigInteger.valueOf((u16 & 0xffff).toLong))
@@ -65,3 +77,5 @@ object MessageException:
 
   def overflowU32Size(u32: Int) =
     new TooLargeMessageException(((u32 & 0x7fffffff) + 0x80000000L).toLong)
+
+end MessageException
