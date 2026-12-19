@@ -108,8 +108,7 @@ private[netty] class StrictHttpServerCodec(
             case _ =>
           i += 1
 
-    // Netty resets the decoder without a LastHttpContent when the aggregator rejects an Expect
-    // request and keeps the connection open
+    // Netty can reset the decoder without a LastHttpContent, e.g. on an HttpExpectationFailedEvent
     override def reset(): Unit =
       atRequestStart = true
       super.reset()
