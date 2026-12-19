@@ -218,6 +218,34 @@ class DatasetTest extends UniTest:
     }
   }
 
+  test("a column chunk past the listed file size fails before its range is read") {
+    skipInBrowser()
+    import HostileInput.*
+    val page = dataPage(
+      1,
+      wvlet.uni.cloud.parquet.format.Encoding.PLAIN,
+      levels(rleRun(1, 1)) ++ new Array[Byte](8)
+    )
+    val root = datasetDir(
+      "part-0.parquet" -> withChunk(optLongFile, 1, page, length = Some(page.length + 1000L))
+    )
+    withDataset(root) { ds =>
+      intercept[ParquetException](ds.readRows().foreach(_ => ())).getMessage shouldContain
+        "invalid range"
+    }
+    val ds = Parquet.dataset(root.path)
+    ds.readAllRowsAsync()
+      .map(_ => "read")
+      .recover { case e: Throwable =>
+        s"${e.getClass.getSimpleName}: ${e.getMessage}"
+      }
+      .map { r =>
+        ds.close()
+        r shouldContain "ParquetException"
+        r shouldContain "invalid range"
+      }
+  }
+
   test("read columns added in newer files as nulls in older ones") {
     skipInBrowser()
     val root = datasetDir(

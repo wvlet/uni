@@ -228,6 +228,41 @@ class MalformedPageTest extends UniTest:
       .getMessage shouldContain "maxDecodedBytes"
   }
 
+  test("null list elements count what assembling them costs against maxDecodedBytes") {
+    // Each 30-byte page is a row of 2^20 null elements: 2 MiB of levels, but about 27 MiB once
+    // Assembly gives each element a value slot, a null flag, and its indexes
+    val n    = 1 << 20
+    val file = nullElementLists(4, n)
+    (file.length < 1024) shouldBe true
+    rejects(file, ParquetReadOptions.default.withMaxDecodedBytes(8 * 1024 * 1024))
+      .getMessage shouldContain "maxDecodedBytes"
+    val rows =
+      Parquet
+        .open(file)
+        .readRows(ParquetReadOptions.default.withMaxDecodedBytes(256 * 1024 * 1024))
+        .toSeq
+    rows.size shouldBe 4
+    rows.foreach { r =>
+      r("xs") shouldMatch {
+        case xs: Seq[?] if xs.size == n && xs.forall(_ == null) =>
+      }
+    }
+  }
+
+  test("a valid list column under a small budget reads in batches instead of failing") {
+    val rows = (0 until 2000).map(i =>
+      OptLongList(Seq.tabulate(500)(j => Some((i * 500 + j).toLong)))
+    )
+    val file    = Parquet.writeBytes(rows, ParquetWriteOptions.default.noDictionary())
+    val opts    = ParquetReadOptions.default.withMaxDecodedBytes(16 * 1024 * 1024)
+    val batches = Parquet.open(file).readBatches(opts).toSeq
+    (batches.size > 1) shouldBe true
+    batches.map(_.numRows).sum shouldBe 2000
+    Parquet.open(file).readRows(opts).drop(1999).next()("xs") shouldMatch {
+      case xs: Seq[?] if xs.size == 500 && xs.last == 999999L =>
+    }
+  }
+
   test("column chunk ranges past the end of the file fail without reading or planning them") {
     val page = dataPage(1, Encoding.PLAIN, levels(rleRun(1, 1)) ++ new Array[Byte](8))
     for len <- Seq(Long.MaxValue - 2, 1L << 62, page.length + 1000L) do

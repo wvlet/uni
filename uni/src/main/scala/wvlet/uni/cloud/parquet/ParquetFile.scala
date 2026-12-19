@@ -29,7 +29,8 @@ import wvlet.uni.weaver.WeaverContext
 class ParquetFile private[parquet] (
     val source: AsyncByteSource,
     val metadata: FileMetaData,
-    // The file's size when it is known from opening it, else -1
+    // The file's size when it is known, from opening it or from a dataset's listing or table
+    // metadata, else -1. Column chunks past it are corrupt.
     fileSize: Long = -1L
 ) extends AutoCloseable:
 
@@ -540,11 +541,12 @@ class ParquetFile private[parquet] (
       fl: Option[Filtering]
   ): Iterator[ColumnBatch] =
     // A whole row group may use all the space an array has
+    // Half the budget, so the next page still fits when a batch is cut
     val soft =
       if whole then
         batchHardLimit
       else
-        batchSoftLimit
+        math.min(batchSoftLimit, options.maxDecodedBytes / 2)
     // Top-level INT32 decimals that Assembly widens to Long are decoded as Long from the start
     val asLong: Set[Int] =
       if !options.int32DecimalAsLong then
