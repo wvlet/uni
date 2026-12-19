@@ -48,6 +48,35 @@ class YAMLNestingTest extends UniTest:
     YAML.parse(entries).toJSON.length > 0 shouldBe true
   }
 
+  // Anchor k wraps `levels` brackets around an alias to anchor k - 1
+  private def aliasChain(anchors: Int, levels: Int): String = (1 to anchors)
+    .map { k =>
+      val inner =
+        if k == 1 then
+          "1"
+        else
+          s"*a${k - 1}"
+      s"- &a${k} " + "[" * levels + inner + "]" * levels
+    }
+    .mkString("\n")
+
+  test("aliases cannot chain past the depth limit") {
+    // 4 x 100 levels under the root sequence resolve within the limit
+    val ok = YAML.parse(aliasChain(4, 100))
+    ok.toJSON.length > 0 shouldBe true
+    // 6 x 100 levels pass the parser's check but resolve deeper than the limit
+    intercept[TextParseException](YAML.parse(aliasChain(6, 100))).getMessage shouldContain
+      s"Aliases nest values deeper than ${MaxDepth} levels"
+    intercept[TextParseException](YAML.parse(aliasChain(60, 500)))
+  }
+
+  test("a shallow anchor can be reused at any depth within the limit") {
+    val yaml = "base: &b {x: 1}\nuse: " + "[" * (withinLimit - 3) + "*b" + "]" * (withinLimit - 3)
+    YAML.parse(yaml).toJSON.length > 0 shouldBe true
+    val over = "base: &b {x: 1}\nuse: " + "[" * (withinLimit - 1) + "*b" + "]" * (withinLimit - 1)
+    intercept[TextParseException](YAML.parse(over))
+  }
+
   private val opening = Map(true -> "{a: ", false -> "[")
   private val closing = Map(true -> "}", false -> "]")
 
