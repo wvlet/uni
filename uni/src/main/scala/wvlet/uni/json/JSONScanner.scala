@@ -294,7 +294,7 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
   private def push(ctx: JSONContext[J], stack: List[JSONContext[J]]): List[JSONContext[J]] =
     depth += 1
     if depth > JSONScanner.MaxDepth then
-      throw new TooDeepNesting(line, cursor - lineStartPos, cursor, JSONScanner.MaxDepth)
+      throw new TooDeepNesting(line, cursor - 1 - lineStartPos, cursor - 1, JSONScanner.MaxDepth)
     ctx :: stack
 
   private def close(ctx: JSONContext[J]): Unit =
