@@ -359,9 +359,12 @@ end NettyHttpServer
   * Sends `100 Continue` only for a request that has a body, as the built-in socket server does. RFC
   * 9110 lets a server skip it when the framing shows no content, and a client with nothing to send
   * has nothing to wait for.
+  *
+  * A rejected Expect (413 or 417) closes the connection: kept open, a body that arrives after the
+  * rejection would be parsed as a new request (request smuggling).
   */
 private[netty] class BodyContinueAggregator(maxContentLength: Int)
-    extends HttpObjectAggregator(maxContentLength):
+    extends HttpObjectAggregator(maxContentLength, true):
   override protected def newContinueResponse(
       start: HttpMessage,
       maxContentLength: Int,
