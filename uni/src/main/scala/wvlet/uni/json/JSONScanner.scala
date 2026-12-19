@@ -97,6 +97,8 @@ object JSONScanner:
   @inline
   final val SEPARATOR = 7
 
+  final val MaxDepth = 512
+
   private[json] def scan(s: JSONSource): Unit = scan(s, new NullJSONContext(isObject = true))
 
   def scan[J](s: JSONSource, handler: JSONHandler[J]): Unit =
@@ -189,6 +191,7 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
   private def unexpectedEOF(): Exception =
     new UnexpectedEOF(line, cursor - lineStartPos, cursor, "Unexpected EOF")
 
+  private var depth: Int         = 0
   private var lineStartPos: Int  = 0
   private var line: Int          = 0
   private var lastValueLine: Int = -1
@@ -288,6 +291,16 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
         if commentBuf != null then
           commentBuf.clear()
 
+  private def push(ctx: JSONContext[J], stack: List[JSONContext[J]]): List[JSONContext[J]] =
+    depth += 1
+    if depth > JSONScanner.MaxDepth then
+      throw new TooDeepNesting(line, cursor - lineStartPos, cursor, JSONScanner.MaxDepth)
+    ctx :: stack
+
+  private def close(ctx: JSONContext[J]): Unit =
+    depth -= 1
+    ctx.closeContext(s, cursor)
+
   def scan: Unit =
     try
       skipWhiteSpaces
@@ -297,10 +310,10 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
       (byteAt(cursor): @switch) match
         case LBracket =>
           cursor += 1
-          rscan(OBJECT_START, handler.objectContext(s, cursor - 1) :: Nil)
+          rscan(OBJECT_START, push(handler.objectContext(s, cursor - 1), Nil))
         case LSquare =>
           cursor += 1
-          rscan(ARRAY_START, handler.arrayContext(s, cursor - 1) :: Nil)
+          rscan(ARRAY_START, push(handler.arrayContext(s, cursor - 1), Nil))
         case other =>
           throw unexpected("object or array")
       skipWhiteSpaces
@@ -311,11 +324,11 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
 
   private final def scanObject(stack: List[JSONContext[J]]): Unit =
     cursor += 1
-    rscan(OBJECT_START, stack.head.objectContext(s, cursor - 1) :: stack)
+    rscan(OBJECT_START, push(stack.head.objectContext(s, cursor - 1), stack))
 
   private final def scanArray(stack: List[JSONContext[J]]): Unit =
     cursor += 1
-    rscan(ARRAY_START, stack.head.arrayContext(s, cursor - 1) :: stack)
+    rscan(ARRAY_START, push(stack.head.arrayContext(s, cursor - 1), stack))
 
   private final def scanAny(ctx: JSONContext[J]): J =
     skipWhiteSpaces
@@ -329,13 +342,13 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
       case LBracket =>
         val objectCtx = ctx.objectContext(s, cursor)
         cursor += 1
-        rscan(OBJECT_START, objectCtx :: Nil)
+        rscan(OBJECT_START, push(objectCtx, Nil))
         ctx.add(objectCtx.result)
         markValueLine()
       case LSquare =>
         val arrayCtx = ctx.arrayContext(s, cursor)
         cursor += 1
-        rscan(ARRAY_START, arrayCtx :: Nil)
+        rscan(ARRAY_START, push(arrayCtx, Nil))
         ctx.add(arrayCtx.result)
         markValueLine()
       case '-' | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' =>
@@ -368,10 +381,10 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
     if state == DATA then
       if ch == LSquare then
         cursor += 1
-        rscan(ARRAY_START, stack.head.arrayContext(s, cursor - 1) :: stack)
+        rscan(ARRAY_START, push(stack.head.arrayContext(s, cursor - 1), stack))
       else if ch == LBracket then
         cursor += 1
-        rscan(OBJECT_START, stack.head.objectContext(s, cursor - 1) :: stack)
+        rscan(OBJECT_START, push(stack.head.objectContext(s, cursor - 1), stack))
       else
         val ctx = stack.head
         if (ch >= '0' && ch <= '9') || ch == '-' then
@@ -396,7 +409,7 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
         then
           val ctx1 = stack.head
           val tail = stack.tail
-          ctx1.closeContext(s, cursor)
+          close(ctx1)
           cursor += 1
           markValueLine()
           if tail.nonEmpty then
@@ -412,7 +425,7 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
       else
         val ctx1 = stack.head
         val tail = stack.tail
-        ctx1.closeContext(s, cursor)
+        close(ctx1)
         cursor += 1
         markValueLine()
         if tail.isEmpty then {
@@ -428,7 +441,7 @@ class JSONScanner[J](private val s: JSONSource, private val handler: JSONHandler
       else if ch == RBracket then
         val ctx1 = stack.head
         val tail = stack.tail
-        ctx1.closeContext(s, cursor)
+        close(ctx1)
         cursor += 1
         markValueLine()
         if tail.nonEmpty then

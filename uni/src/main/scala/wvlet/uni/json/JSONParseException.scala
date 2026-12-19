@@ -22,6 +22,11 @@ abstract class JSONParseException(m: String) extends Exception(m)
 class UnexpectedToken(line: Int, column: Int, pos: Int, message: String)
     extends JSONParseException(s"line:${line}, column:${column}: ${message}")
 
+class TooDeepNesting(line: Int, column: Int, pos: Int, maxDepth: Int)
+    extends JSONParseException(
+      s"line:${line}, column:${column}: arrays and objects nest deeper than ${maxDepth} levels"
+    )
+
 class UnexpectedEOF(line: Int, column: Int, pos: Int, message: String)
     extends JSONParseException(s"line:${line}, column:${column}: ${message}")
 

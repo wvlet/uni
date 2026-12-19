@@ -108,10 +108,12 @@ class AvroHostileInputTest extends UniTest:
   }
 
   test("deeply nested schemas fail before the stack overflows") {
-    val deep = "{\"type\":\"array\",\"items\":" * 5000 + "\"long\"" + "}" * 5000
-    rejects(container(deep), "nests deeper than 128")
-    val unions = "[" * 5000 + "\"null\"" + "]" * 5000
-    rejects(container(unions), "nests deeper than 128")
+    def deep(n: Int)   = "{\"type\":\"array\",\"items\":" * n + "\"long\"" + "}" * n
+    def unions(n: Int) = "[" * n + "\"null\"" + "]" * n
+    rejects(container(deep(200)), "nests deeper than 128")
+    rejects(container(unions(200)), "nests deeper than 128")
+    rejects(container(deep(5000)), "nest deeper than 512")
+    rejects(container(unions(5000)), "nest deeper than 512")
   }
 
   test("a negative fixed size is rejected") {
