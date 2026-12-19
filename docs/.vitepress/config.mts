@@ -245,6 +245,7 @@ const moduleGroups = [
       { text: 'Object Storage', link: '/cloud/storage' },
       { text: 'Parquet', link: '/cloud/parquet' },
       { text: 'Iceberg Tables', link: '/cloud/iceberg' },
+      { text: 'Iceberg REST Catalogs', link: '/cloud/iceberg-rest' },
       { text: 'Delta Lake Tables', link: '/cloud/delta' },
       { text: 'Arrow IPC', link: '/cloud/arrow' },
       { text: 'MPC1 Files', link: '/cloud/plazma' }

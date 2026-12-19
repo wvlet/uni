@@ -242,7 +242,7 @@ private[auth] object RemoteKeySet:
   def fetchFailed(msg: String): JwtException = JwtException(JwtErrorCode.KeyFetchFailed, msg)
 
 /** HTTP for discovery and key sets: HTTPS only, no redirects, no retries, short timeouts */
-private[auth] object AuthHttp:
+private[uni] object AuthHttp:
   val MaxBodyBytes: Int = 1024 * 1024
 
   lazy val client: HttpClientConfig = Http

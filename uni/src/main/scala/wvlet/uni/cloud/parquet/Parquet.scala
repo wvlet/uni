@@ -238,6 +238,13 @@ object Parquet:
   def dataset(store: ObjectStore, root: String, options: ParquetDatasetOptions): ParquetDataset =
     dataset(store, root, options, ownsStore = false)
 
+  /** A dataset that closes `store` when it closes */
+  private[cloud] def datasetOwningStore(
+      store: ObjectStore,
+      root: String,
+      options: ParquetDatasetOptions
+  ): ParquetDataset = dataset(store, root, options, ownsStore = true)
+
   private def dataset(
       store: ObjectStore,
       root: String,

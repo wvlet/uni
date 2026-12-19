@@ -26,6 +26,9 @@ object CloudErrorCode:
   val InvalidCredentials: String = "InvalidCredentials"
   val InvalidResponse: String    = "InvalidResponse"
 
+  /** The named resource doesn't exist, such as a catalog table */
+  val NotFound: String = "NotFound"
+
   /** The configuration can't work, such as a bearer token over plain HTTP */
   val InvalidConfig: String = "InvalidConfig"
 

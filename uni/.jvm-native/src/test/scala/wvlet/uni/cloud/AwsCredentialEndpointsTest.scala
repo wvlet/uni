@@ -301,6 +301,28 @@ class AwsCredentialEndpointsTest extends UniTest:
     }
   }
 
+  test("assumeRole sends the external id, signed by the source credentials") {
+    withServer { endpoint =>
+      withHome(endpoint, "") { (_, env) =>
+        val provider = AwsCredentialsProvider.assumeRoleOf(
+          AwsCredentialsProvider.static("AKIDBASE", "base-secret"),
+          "arn:aws:iam::123456789012:role/reader",
+          externalId = Some("ext-456"),
+          sessionName = "catalog",
+          durationSeconds = None,
+          region = None,
+          env = env
+        )
+        provider.credentials.get.accessKeyId shouldBe "ASIAREADERFROMAKIDBASE"
+        provider.credentials.get.accessKeyId shouldBe "ASIAREADERFROMAKIDBASE"
+        stsCalls.size shouldBe 1
+        stsCalls.head._2("ExternalId") shouldBe "ext-456"
+        stsCalls.head._2("RoleSessionName") shouldBe "catalog"
+        stsCalls.head._3.exists(_.contains("AKIDBASE/")) shouldBe true
+      }
+    }
+  }
+
   private val ssoConfig =
     """[profile dev]
       |sso_session = corp

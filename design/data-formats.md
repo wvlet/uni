@@ -7,7 +7,7 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - A typed reader of a schema-on-read format (MPC1) returns null for a value of another type, as it does for nil; only corrupt bytes throw. One stray value must not abort a whole query.
 - `ColumnOrder` is the one definition of value order, for statistics and sort keys alike.
 - `LocalDate` and `LocalTime` have shared Weavers on every platform. Other `java.time` types exist only in the JVM-only `JvmWeaver` and otherwise fall back to `{}`. A new shared one follows the `LocalDate` pattern and checks what Scala.js's `java.time` provides ([Platforms](platforms.md#scalajs)).
-- Iceberg and Delta reads and Iceberg appends run in browsers through the `...Async` methods; the other `Iceberg.*` operations are synchronous and run on the JVM, Native, and Node.js. Searching `uni/.js` for "iceberg" finds nothing, because browser support comes through shared async code.
+- Iceberg and Delta reads and Iceberg appends run in browsers through the `...Async` methods; the other `Iceberg.*` operations and `IcebergRestCatalog` are synchronous and run on the JVM, Native, and Node.js. Searching `uni/.js` for "iceberg" finds nothing, because browser support comes through shared async code.
 
 ## Fixtures and cross-checks
 
