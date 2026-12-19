@@ -125,7 +125,7 @@ class IcebergRestCatalog private[uni] (
     }
   }
 
-  private var resolvedOpt: Option[Resolved]               = None
+  private var resolvedOpt: Option[Resolved] = None
 
   /** The OAuth2 token this catalog fetches, unless another client shares its own */
   private val ownToken: Option[OAuth2ClientCredentials] =
@@ -879,18 +879,17 @@ object IcebergRestCatalog:
       case _ =>
         Map.empty
 
-  private def storageCredentials(o: JSONObject): Seq[IcebergStorageCredential] = CloudRest.arr(
-    o,
-    "storage-credentials"
-  ).collect { case c: JSONObject =>
-    IcebergStorageCredential(
-      str(c, "prefix").getOrElse(""),
-      c.get("config") match
-        case Some(m: JSONObject) =>
-          IcebergRestStorage.stringMap(m)
-        case _ =>
-          Map.empty
-    )
-  }
+  private def storageCredentials(o: JSONObject): Seq[IcebergStorageCredential] = CloudRest
+    .arr(o, "storage-credentials")
+    .collect { case c: JSONObject =>
+      IcebergStorageCredential(
+        str(c, "prefix").getOrElse(""),
+        c.get("config") match
+          case Some(m: JSONObject) =>
+            IcebergRestStorage.stringMap(m)
+          case _ =>
+            Map.empty
+      )
+    }
 
 end IcebergRestCatalog

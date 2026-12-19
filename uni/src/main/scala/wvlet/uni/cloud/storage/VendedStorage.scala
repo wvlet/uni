@@ -60,9 +60,10 @@ private[uni] object VendedStorage:
   val RefreshMarginMillis: Long = 5 * 60 * 1000L
 
   /**
-    * A store for `location` (s3://, gs://, or an Azure abfss:// / wasbs:// location, read as `az://`
-    * on the account's Blob endpoint), or None when nothing usable for its scheme was vended. S3
-    * also gets a store with the default credentials when settings such as an endpoint are given.
+    * A store for `location` (s3://, gs://, or an Azure abfss:// / wasbs:// location, read as
+    * `az://` on the account's Blob endpoint), or None when nothing usable for its scheme was
+    * vended. S3 also gets a store with the default credentials when settings such as an endpoint
+    * are given.
     *
     * @param source
     *   who vended the credentials, for the provider name and errors, such as `Unity Catalog`
@@ -78,7 +79,8 @@ private[uni] object VendedStorage:
   ): Option[VendedStore] =
     schemeOf(location) match
       case "s3" | "s3a" | "s3n"
-          if initial.aws.isDefined || settings.s3Endpoint.isDefined || settings.s3Region.isDefined =>
+          if initial.aws.isDefined || settings.s3Endpoint.isDefined ||
+            settings.s3Region.isDefined =>
         var c = S3Config().withHttpClient(http)
         settings.s3Region.foreach(r => c = c.withRegion(r))
         settings.s3Endpoint.foreach(e => c = c.withEndpoint(e))

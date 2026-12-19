@@ -85,9 +85,10 @@ private[uni] class OAuth2ClientCredentials(
         Seq.empty
       else
         Seq("client_id" -> clientId, "client_secret" -> clientSecret)
-    val form = (Seq("grant_type" -> "client_credentials") ++ credentialFields ++ Seq("scope" -> scope))
-      .map((k, v) => s"${URLEncoder.encode(k)}=${URLEncoder.encode(v)}")
-      .mkString("&")
+    val form =
+      (Seq("grant_type" -> "client_credentials") ++ credentialFields ++ Seq("scope" -> scope))
+        .map((k, v) => s"${URLEncoder.encode(k)}=${URLEncoder.encode(v)}")
+        .mkString("&")
     val base = Request
       .post(endpoint)
       .setHeader("Accept", "application/json")
@@ -146,7 +147,8 @@ private[uni] class OAuth2ClientCredentials(
     clientOpt = None
   }
 
-  override def toString: String = s"OAuth2ClientCredentials(clientId=${clientId}, endpoint=${endpoint})"
+  override def toString: String =
+    s"OAuth2ClientCredentials(clientId=${clientId}, endpoint=${endpoint})"
 
 end OAuth2ClientCredentials
 

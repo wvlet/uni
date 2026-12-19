@@ -14,10 +14,12 @@
 package wvlet.uni.cloud.iceberg
 
 import wvlet.uni.cloud.AwsCredentialsProvider
+import wvlet.uni.cloud.AzureCredentials
 import wvlet.uni.cloud.CloudErrorCode
 import wvlet.uni.cloud.CloudException
 import wvlet.uni.cloud.parquet.ParquetDataset
 import wvlet.uni.cloud.parquet.TestFiles
+import wvlet.uni.cloud.storage.AzureObjectStore
 import wvlet.uni.cloud.storage.S3ObjectStore
 import wvlet.uni.http.Http
 import wvlet.uni.http.HttpChannel
@@ -922,6 +924,42 @@ class IcebergRestCatalogTest extends UniTest:
       t.config shouldBe Map.empty
     finally
       catalog.close()
+  }
+
+  test("an ADLS SAS token reads an abfss:// table through an az:// store, and refreshes") {
+    var now                = 1_000_000L
+    val host               = "acct.dfs.core.windows.net"
+    def props(sig: String) = Map(
+      s"adls.sas-token.${host}"               -> s"sv=2024-05-04&sp=rl&sig=${sig}",
+      s"adls.sas-token-expires-at-ms.${host}" -> (now + 3600 * 1000L).toString
+    )
+    val vended =
+      IcebergRestStorage
+        .storeFor(
+          s"abfss://ctr@${host}/wh/t/metadata/v1.metadata.json",
+          props("first"),
+          wvlet.uni.http.Http.client,
+          () => now,
+          () => props("second")
+        )
+        .get
+    try
+      vended.root shouldBe "az://ctr/wh/t/metadata/v1.metadata.json"
+      val provider = vended.store.asInstanceOf[AzureObjectStore].config.credentials
+      provider.credentials.get.toString shouldContain "sig=****"
+      provider.credentials.get shouldBe AzureCredentials.Sas("sv=2024-05-04&sp=rl&sig=first")
+      now += 3600 * 1000L - 60 * 1000L
+      provider.credentials.get shouldBe AzureCredentials.Sas("sv=2024-05-04&sp=rl&sig=second")
+    finally
+      vended.store.close()
+    // Without a token for the account, no store
+    IcebergRestStorage.storeFor(
+      s"abfss://ctr@other.dfs.core.windows.net/t",
+      props("x"),
+      wvlet.uni.http.Http.client,
+      () => now,
+      () => Map.empty
+    ) shouldBe None
   }
 
 end IcebergRestCatalogTest

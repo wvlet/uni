@@ -94,9 +94,12 @@ private[iceberg] object IcebergRestStorage:
     for
       loc <- VendedStorage.azureLocation(location)
       host = location.substring(location.indexOf('@') + 1).takeWhile(c => c != '/' && c != '?')
-      key   <- Seq(host, loc.account).find(k => props.get(s"adls.sas-token.${k}").exists(_.nonEmpty))
+      key <- Seq(host, loc.account).find(k => props.get(s"adls.sas-token.${k}").exists(_.nonEmpty))
       token <- props.get(s"adls.sas-token.${key}")
-    yield VendedSas(token, props.get(s"adls.sas-token-expires-at-ms.${key}").flatMap(_.toLongOption))
+    yield VendedSas(
+      token,
+      props.get(s"adls.sas-token-expires-at-ms.${key}").flatMap(_.toLongOption)
+    )
 
   def toLong(n: JSONNumber): Long = CloudRest.toLong(n)
 
