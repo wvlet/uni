@@ -236,13 +236,13 @@ class DatasetTest extends UniTest:
     val ds = Parquet.dataset(root.path)
     ds.readAllRowsAsync()
       .map(_ => "read")
-      .recover {
-        case e: ParquetException if e.getMessage.contains("invalid range") =>
-          "failed"
+      .recover { case e: Throwable =>
+        s"${e.getClass.getSimpleName}: ${e.getMessage}"
       }
       .map { r =>
         ds.close()
-        r shouldBe "failed"
+        r shouldContain "ParquetException"
+        r shouldContain "invalid range"
       }
   }
 

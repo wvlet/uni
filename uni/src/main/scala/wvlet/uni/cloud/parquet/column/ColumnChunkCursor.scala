@@ -197,15 +197,16 @@ private[parquet] final class ColumnChunkCursor(
         0
     )
 
-  // Bytes Assembly allocates per level entry, null or not: a value slot, a null flag, and its Int
-  // indexes (value index, pick, starts and ends per list level). Keep in step with Assembly.
+  // Bytes Assembly allocates per level entry, null or not: a value slot, a null flag, Int indexes
+  // (value index, pick, dictionary index), and per list level starts, ends, offsets, row ranges,
+  // and null flags. Keep in step with Assembly.
   private val assemblyWidth: Int =
     if rowSlots || (maxDef == 0 && maxRep == 0) then
       0
     else if maxRep == 0 then
       valueWidth + 1 + 4
     else
-      valueWidth + 1 + 8 + 8 * maxRep
+      valueWidth + 13 + 21 * maxRep
 
   /** An upper bound of the bytes decoding the held page adds: its values and scratch arrays */
   private def valueBytes(h: HeldPage): Long =

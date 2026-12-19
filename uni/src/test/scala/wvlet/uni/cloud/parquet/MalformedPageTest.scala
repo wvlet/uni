@@ -249,6 +249,20 @@ class MalformedPageTest extends UniTest:
     }
   }
 
+  test("a valid list column under a small budget reads in batches instead of failing") {
+    val rows = (0 until 2000).map(i =>
+      OptLongList(Seq.tabulate(500)(j => Some((i * 500 + j).toLong)))
+    )
+    val file    = Parquet.writeBytes(rows, ParquetWriteOptions.default.noDictionary())
+    val opts    = ParquetReadOptions.default.withMaxDecodedBytes(16 * 1024 * 1024)
+    val batches = Parquet.open(file).readBatches(opts).toSeq
+    (batches.size > 1) shouldBe true
+    batches.map(_.numRows).sum shouldBe 2000
+    Parquet.open(file).readRows(opts).drop(1999).next()("xs") shouldMatch {
+      case xs: Seq[?] if xs.size == 500 && xs.last == 999999L =>
+    }
+  }
+
   test("column chunk ranges past the end of the file fail without reading or planning them") {
     val page = dataPage(1, Encoding.PLAIN, levels(rleRun(1, 1)) ++ new Array[Byte](8))
     for len <- Seq(Long.MaxValue - 2, 1L << 62, page.length + 1000L) do
