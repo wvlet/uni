@@ -285,8 +285,14 @@ private[io] object BrowserFileSystem:
       val links = symlinks
         .keys
         .filter(isChild)
-        .map(k => FileInfo.listed(IOPath.parse(k), FileType.SymbolicLink, 0L, 0L, None))
+        // The in-memory store keeps no time for a link, as info reports
+        .map(k =>
+          FileInfo
+            .listed(IOPath.parse(k), FileType.SymbolicLink, 0L, 0L, None)
+            .copy(lastModified = None)
+        )
       (children ++ links).toSeq.sortBy(_.fileName)
+    end if
 
   end listInfo
 

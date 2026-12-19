@@ -387,7 +387,8 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def listInfo(path: IOPath): Seq[FileInfo] =
     if isNodeEnv then
-      val dirOptions = js.Dynamic.literal(withFileTypes = true)
+      // Plain names: each entry gets an lstat anyway
+      val dirOptions = js.Dynamic.literal()
       val entries    =
         try
           NodeErrors.wrap(NodeFSModule.readdirSync(path.path, dirOptions.asInstanceOf[js.Object]))
@@ -396,7 +397,7 @@ private[io] object FileSystemJS extends FileSystemBase:
             js.Array[js.Dynamic]()
           case e: IOOperationException if e.code == FileErrorCode.NotDirectory =>
             js.Array[js.Dynamic]()
-      val names = entries.map(_.asInstanceOf[NodeDirent].name).toArray
+      val names = entries.map(_.asInstanceOf[String]).toArray
       scala.util.Sorting.quickSort(names)
       names
         .toSeq

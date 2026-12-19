@@ -295,7 +295,11 @@ private[io] object FileSystemNative extends FileSystemBase:
   override def listInfo(path: IOPath): Seq[FileInfo] =
     val entries =
       if LinktimeInfo.isWindows then
-        listFilesOrEmpty(toJavaFile(path)).toSeq.map(f => windowsListedInfo(path, f))
+        listFilesOrEmpty(toJavaFile(path))
+          .toSeq
+          .map(f => windowsListedInfo(path, f))
+          // java.io.File reads 0 for an entry deleted after the listing; leave it out
+          .filter(e => e.fileType != FileType.Other || toJavaFile(e.path).exists())
       else
         posixListInfo(path)
     entries.sortBy(_.fileName)
@@ -334,8 +338,14 @@ private[io] object FileSystemNative extends FileSystemBase:
     val buf    = stackalloc[statMod.stat]()
     names.foreach { name =>
       val child = path.resolve(name)
-      val ret   = Zone(statMod.lstat(toCString(child.path), buf))
-      if ret == 0 then
+      // errno is read before the Zone frees its memory
+      val err = Zone {
+        if statMod.lstat(toCString(child.path), buf) == 0 then
+          0
+        else
+          scalanative.libc.errno.errno
+      }
+      if err == 0 then
         result +=
           FileInfo.listed(
             child,
@@ -344,11 +354,9 @@ private[io] object FileSystemNative extends FileSystemBase:
             mtimeMillis(buf),
             Some(PermSet(buf.st_mode.toInt & PermSet.PermissionMask))
           )
-      else
-        val err = scalanative.libc.errno.errno
-        // An entry deleted after the directory read is left out
-        if err != ENOENT then
-          throw errnoError(s"Failed to stat: ${child.path}", err)
+      // An entry deleted after the directory read is left out
+      else if err != ENOENT then
+        throw errnoError(s"Failed to stat: ${child.path}", err)
     }
     result.toSeq
 
