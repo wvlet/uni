@@ -68,72 +68,58 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
   override def info(path: IOPath): FileInfo =
     val nioPath = toNioPath(path)
+    // A missing path throws NoSuchFileException from readAttributes, so no separate exists check
     try
-      if !Files.exists(nioPath, LinkOption.NOFOLLOW_LINKS) then
-        FileInfo.notFound(path)
-      else
-        // Try PosixFileAttributes first (extends BasicFileAttributes), fall back to basic
-        val (attrs, perms, fileOwner, fileGroup) =
-          try
-            val posixAttrs = Files.readAttributes(
+      // Try PosixFileAttributes first (extends BasicFileAttributes), fall back to basic
+      val (attrs, perms, fileOwner, fileGroup) =
+        try
+          val posixAttrs = Files.readAttributes(
+            nioPath,
+            classOf[PosixFileAttributes],
+            LinkOption.NOFOLLOW_LINKS
+          )
+          (
+            posixAttrs: BasicFileAttributes,
+            Some(posixPermsToPermSet(posixAttrs.permissions())),
+            Option(posixAttrs.owner()).map(_.getName),
+            Option(posixAttrs.group()).map(_.getName)
+          )
+        catch
+          case _: UnsupportedOperationException =>
+            val basicAttrs = Files.readAttributes(
               nioPath,
-              classOf[PosixFileAttributes],
+              classOf[BasicFileAttributes],
               LinkOption.NOFOLLOW_LINKS
             )
-            (
-              posixAttrs: BasicFileAttributes,
-              Some(posixPermsToPermSet(posixAttrs.permissions())),
-              Option(posixAttrs.owner()).map(_.getName),
-              Option(posixAttrs.group()).map(_.getName)
-            )
-          catch
-            case _: UnsupportedOperationException =>
-              val basicAttrs = Files.readAttributes(
-                nioPath,
-                classOf[BasicFileAttributes],
-                LinkOption.NOFOLLOW_LINKS
-              )
-              // Files.getOwner works on non-POSIX filesystems (e.g., Windows/NTFS)
-              val fallbackOwner =
-                try
-                  Option(Files.getOwner(nioPath)).map(_.getName)
-                catch
-                  case _: UnsupportedOperationException =>
-                    None
-              (basicAttrs, None, fallbackOwner, None)
+            // Files.getOwner works on non-POSIX filesystems (e.g., Windows/NTFS)
+            val fallbackOwner =
+              try
+                Option(Files.getOwner(nioPath)).map(_.getName)
+              catch
+                case _: UnsupportedOperationException =>
+                  None
+            (basicAttrs, None, fallbackOwner, None)
 
-        // Links and other reparse points first: on Windows an NTFS junction reports both
-        // isDirectory and isOther, and must not pass as a plain directory
-        val fileType =
-          if attrs.isSymbolicLink then
-            FileType.SymbolicLink
-          else if attrs.isOther then
-            FileType.Other
-          else if attrs.isRegularFile then
-            FileType.File
-          else if attrs.isDirectory then
-            FileType.Directory
-          else
-            FileType.Other
+      val fileType = nioFileType(attrs)
 
-        FileInfo(
-          path = path,
-          fileType = fileType,
-          size = attrs.size(),
-          lastModified = Some(attrs.lastModifiedTime().toInstant),
-          lastAccessed = Some(attrs.lastAccessTime().toInstant),
-          createdAt = Some(attrs.creationTime().toInstant),
-          isReadable = Files.isReadable(nioPath),
-          isWritable = Files.isWritable(nioPath),
-          isExecutable = Files.isExecutable(nioPath),
-          isHidden = Files.isHidden(nioPath),
-          permissions = perms,
-          owner = fileOwner,
-          group = fileGroup
-        )
+      FileInfo(
+        path = path,
+        fileType = fileType,
+        size = attrs.size(),
+        lastModified = Some(attrs.lastModifiedTime().toInstant),
+        lastAccessed = Some(attrs.lastAccessTime().toInstant),
+        createdAt = Some(attrs.creationTime().toInstant),
+        isReadable = Files.isReadable(nioPath),
+        isWritable = Files.isWritable(nioPath),
+        isExecutable = Files.isExecutable(nioPath),
+        isHidden = Files.isHidden(nioPath),
+        permissions = perms,
+        owner = fileOwner,
+        group = fileGroup
+      )
     catch
       case _: Throwable =>
-        // Handle race condition where file is deleted between exists check and attribute read
+        // A missing path, or one deleted while its attributes are read
         FileInfo.notFound(path)
 
     end try
@@ -245,6 +231,87 @@ private[io] object FileSystemJvm extends FileSystemBase:
     end if
 
   end list
+
+  override def listInfo(path: IOPath): Seq[FileInfo] =
+    val nioPath = toNioPath(path)
+    val names   =
+      try
+        val stream = Files.newDirectoryStream(nioPath)
+        try
+          val b = Array.newBuilder[String]
+          stream.forEach(p => b += p.getFileName.toString)
+          b.result()
+        finally
+          stream.close()
+      catch
+        case _: java.nio.file.NoSuchFileException | _: java.nio.file.NotDirectoryException =>
+          Array.empty[String]
+        case e: java.io.IOException =>
+          throw FileErrors.toUni(e, path, forWrite = false, opensFile = false)
+    scala.util.Sorting.quickSort(names)
+    val result = Seq.newBuilder[FileInfo]
+    names.foreach { name =>
+      listedInfo(path.resolve(name), nioPath.resolve(name)).foreach(result += _)
+    }
+    result.result()
+
+  end listInfo
+
+  // POSIX attributes carry the permission bits in the same lstat as the basic ones
+  private lazy val posixAttributes: Boolean = java
+    .nio
+    .file
+    .FileSystems
+    .getDefault
+    .supportedFileAttributeViews()
+    .contains("posix")
+
+  private def listedInfo(path: IOPath, nioPath: Path): Option[FileInfo] =
+    try
+      val (attrs, perms) =
+        if posixAttributes then
+          val a = Files.readAttributes(
+            nioPath,
+            classOf[PosixFileAttributes],
+            LinkOption.NOFOLLOW_LINKS
+          )
+          (a: BasicFileAttributes, Some(posixPermsToPermSet(a.permissions())))
+        else
+          val a = Files.readAttributes(
+            nioPath,
+            classOf[BasicFileAttributes],
+            LinkOption.NOFOLLOW_LINKS
+          )
+          (a, None)
+      Some(
+        FileInfo.listed(
+          path,
+          nioFileType(attrs),
+          attrs.size(),
+          attrs.lastModifiedTime().toMillis,
+          perms
+        )
+      )
+    catch
+      case _: java.nio.file.NoSuchFileException =>
+        // Deleted after the directory read
+        None
+      case e: java.io.IOException =>
+        throw FileErrors.toUni(e, path, forWrite = false, opensFile = false)
+
+  // Links and other reparse points first: on Windows an NTFS junction reports both isDirectory
+  // and isOther, and must not pass as a plain directory
+  private def nioFileType(attrs: BasicFileAttributes): FileType =
+    if attrs.isSymbolicLink then
+      FileType.SymbolicLink
+    else if attrs.isOther then
+      FileType.Other
+    else if attrs.isRegularFile then
+      FileType.File
+    else if attrs.isDirectory then
+      FileType.Directory
+    else
+      FileType.Other
 
   /**
     * Walks the tree in pre-order like Files.walk, but skips entries deleted concurrently during the

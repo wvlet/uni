@@ -256,6 +256,40 @@ private[io] object BrowserFileSystem:
 
   end list
 
+  def listInfo(path: IOPath): Seq[FileInfo] =
+    val key = normalizePath(path)
+    if !isDirectory(path) then
+      Seq.empty
+    else
+      val prefix =
+        if key == "/" then
+          "/"
+        else
+          key + "/"
+      def isChild(k: String): Boolean = k.startsWith(prefix) && k.indexOf('/', prefix.length) < 0
+      val children                    = storage.collect {
+        case (k, file) if k != key && isChild(k) =>
+          val fileType =
+            if file.isDirectory then
+              FileType.Directory
+            else
+              FileType.File
+          FileInfo.listed(
+            IOPath.parse(k),
+            fileType,
+            file.content.length.toLong,
+            file.modifiedAt.toEpochMilli,
+            None
+          )
+      }
+      val links = symlinks
+        .keys
+        .filter(isChild)
+        .map(k => FileInfo.listed(IOPath.parse(k), FileType.SymbolicLink, 0L, 0L, None))
+      (children ++ links).toSeq.sortBy(_.fileName)
+
+  end listInfo
+
   def createDirectory(path: IOPath): Unit =
     val key = normalizePath(path)
     val now = Instant.now()

@@ -121,4 +121,24 @@ object FileInfo:
     isExecutable = false
   )
 
+  /**
+    * The entry of a directory listing, as [[FileSystemBase.listInfo]] reports it: no access checks,
+    * owner, or group.
+    */
+  private[io] def listed(
+      path: IOPath,
+      fileType: FileType,
+      size: Long,
+      lastModifiedMillis: Long,
+      permissions: Option[PermSet]
+  ): FileInfo = FileInfo(
+    path = path,
+    fileType = fileType,
+    size = size,
+    lastModified = Some(Instant.ofEpochMilli(lastModifiedMillis)),
+    isExecutable = permissions.exists(p => (p.bits & PermSet.AnyExecute) != 0),
+    isHidden = path.fileName.startsWith("."),
+    permissions = permissions
+  )
+
 end FileInfo

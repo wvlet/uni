@@ -125,15 +125,7 @@ private[io] object FileSystemJS extends FileSystemBase:
     if isNodeEnv then
       try
         val stats    = NodeFSModule.lstatSync(path.path)
-        val fileType =
-          if stats.isFile() then
-            FileType.File
-          else if stats.isDirectory() then
-            FileType.Directory
-          else if stats.isSymbolicLink() then
-            FileType.SymbolicLink
-          else
-            FileType.Other
+        val fileType = nodeFileType(stats)
 
         val modeBits = stats.mode & PermSet.PermissionMask
         FileInfo(
@@ -392,6 +384,54 @@ private[io] object FileSystemJS extends FileSystemBase:
       BrowserFileSystem.list(path, options)
     else
       requireNode("list")
+
+  override def listInfo(path: IOPath): Seq[FileInfo] =
+    if isNodeEnv then
+      val dirOptions = js.Dynamic.literal(withFileTypes = true)
+      val entries    =
+        try
+          NodeErrors.wrap(NodeFSModule.readdirSync(path.path, dirOptions.asInstanceOf[js.Object]))
+        catch
+          case _: NoSuchFileException =>
+            js.Array[js.Dynamic]()
+          case e: IOOperationException if e.code == FileErrorCode.NotDirectory =>
+            js.Array[js.Dynamic]()
+      val names = entries.map(_.asInstanceOf[NodeDirent].name).toArray
+      scala.util.Sorting.quickSort(names)
+      names
+        .toSeq
+        .flatMap { name =>
+          val child = path.resolve(name)
+          try
+            val stats = NodeErrors.wrap(NodeFSModule.lstatSync(child.path))
+            Some(
+              FileInfo.listed(
+                child,
+                nodeFileType(stats),
+                stats.size.toLong,
+                stats.mtimeMs.toLong,
+                Some(PermSet(stats.mode & PermSet.PermissionMask))
+              )
+            )
+          catch
+            case _: NoSuchFileException =>
+              // Deleted after the directory read
+              None
+        }
+    else if isBrowserEnv then
+      BrowserFileSystem.listInfo(path)
+    else
+      requireNode("listInfo")
+
+  private def nodeFileType(stats: NodeStats): FileType =
+    if stats.isFile() then
+      FileType.File
+    else if stats.isDirectory() then
+      FileType.Directory
+    else if stats.isSymbolicLink() then
+      FileType.SymbolicLink
+    else
+      FileType.Other
 
   private def listRecursive(
       base: IOPath,
@@ -666,15 +706,7 @@ private[io] object FileSystemJS extends FileSystemBase:
     if isNodeEnv then
       promiseToFuture(NodeFSModule.promises.stat(path.path))
         .map { stats =>
-          val fileType =
-            if stats.isFile() then
-              FileType.File
-            else if stats.isDirectory() then
-              FileType.Directory
-            else if stats.isSymbolicLink() then
-              FileType.SymbolicLink
-            else
-              FileType.Other
+          val fileType = nodeFileType(stats)
 
           val modeBits = stats.mode & PermSet.PermissionMask
           FileInfo(

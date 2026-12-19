@@ -71,66 +71,101 @@ private[io] object FileSystemNative extends FileSystemBase:
 
   override def isDirectory(path: IOPath): Boolean = toJavaFile(path).isDirectory
 
-  // Returns true if the path is a symbolic link (without following it).
-  //
-  // MSVC's CRT doesn't export POSIX `readlink`, so on Windows this returns `false` and
-  // the caller treats the path as a regular file. `LinktimeInfo.isWindows` is resolved at
-  // link time, so the `unistd.readlink` symbol is DCE'd on Windows builds.
-  private def isSymlinkPath(path: IOPath): Boolean =
+  override def info(path: IOPath): FileInfo =
     if LinktimeInfo.isWindows then
-      false
+      windowsInfo(path)
     else
       Zone {
-        val buf = stackalloc[Byte](1)
-        unistd.readlink(toCString(path.path), buf, 1.toUSize) >= 0
+        val buf = stackalloc[statMod.stat]()
+        if statMod.lstat(toCString(path.path), buf) != 0 then
+          FileInfo.notFound(path)
+        else
+          val file                   = toJavaFile(path)
+          val (fileOwner, fileGroup) = ownerAndGroup(buf)
+          val isLink                 = statMod.S_ISLNK(buf.st_mode) != 0
+          FileInfo(
+            path = path,
+            fileType = posixFileType(buf),
+            // The link itself has no size or time here; listInfo reports those of the link
+            size =
+              if isLink then
+                0L
+              else
+                buf.st_size.toLong
+            ,
+            lastModified =
+              if isLink then
+                None
+              else
+                Some(Instant.ofEpochMilli(mtimeMillis(buf)))
+            ,
+            isReadable = file.canRead,
+            isWritable = file.canWrite,
+            isExecutable = file.canExecute,
+            isHidden = path.fileName.startsWith("."),
+            permissions = Some(PermSet(buf.st_mode.toInt & PermSet.PermissionMask)),
+            owner = fileOwner,
+            group = fileGroup
+          )
+        end if
       }
 
-  override def info(path: IOPath): FileInfo =
+  end info
+
+  private def posixFileType(buf: Ptr[statMod.stat]): FileType =
+    val mode = buf.st_mode
+    if statMod.S_ISLNK(mode) != 0 then
+      FileType.SymbolicLink
+    else if statMod.S_ISREG(mode) != 0 then
+      FileType.File
+    else if statMod.S_ISDIR(mode) != 0 then
+      FileType.Directory
+    else
+      FileType.Other
+
+  private def mtimeMillis(buf: Ptr[statMod.stat]): Long =
+    val t = buf.st_mtim
+    t._1.toLong * 1000L + t._2.toLong / 1000000L
+
+  private def ownerAndGroup(buf: Ptr[statMod.stat]): (Option[String], Option[String]) =
+    val ownerName =
+      val pwBuf = stackalloc[pwd.passwd]()
+      if pwd.getpwuid(buf.st_uid, pwBuf) == 0 then
+        Some(fromCString(pwBuf.pw_name))
+      else
+        None
+    val groupName =
+      val grBuf = stackalloc[grp.group]()
+      if grp.getgrgid(buf.st_gid, grBuf) == 0 then
+        Some(fromCString(grBuf._1)) // _1 is gr_name
+      else
+        None
+    (ownerName, groupName)
+
+  // MSVC's CRT has no lstat, getpwuid, or getgrgid, and Scala Native has no symlinks on Windows
+  private def windowsInfo(path: IOPath): FileInfo =
     val file = toJavaFile(path)
-    if isSymlinkPath(path) then
-      val (perms, fileOwner, fileGroup) = lstatFileInfo(path)
-      FileInfo(
-        path = path,
-        fileType = FileType.SymbolicLink,
-        size = 0L,
-        lastModified = None,
-        isReadable = file.canRead,
-        isWritable = file.canWrite,
-        isExecutable = file.canExecute,
-        isHidden = path.fileName.startsWith("."),
-        permissions = perms,
-        owner = fileOwner,
-        group = fileGroup
-      )
-    else if !file.exists() then
+    if !file.exists() then
       FileInfo.notFound(path)
     else
-      val fileType =
-        if file.isFile then
-          FileType.File
-        else if file.isDirectory then
-          FileType.Directory
-        else
-          FileType.Other
-
-      val (perms, fileOwner, fileGroup) = statFileInfo(path)
-
       FileInfo(
         path = path,
-        fileType = fileType,
+        fileType = windowsFileType(file),
         size = file.length(),
         lastModified = Some(Instant.ofEpochMilli(file.lastModified())),
         isReadable = file.canRead,
         isWritable = file.canWrite,
         isExecutable = file.canExecute,
-        isHidden = file.isHidden,
-        permissions = perms,
-        owner = fileOwner,
-        group = fileGroup
+        isHidden = file.isHidden
       )
-    end if
 
-  end info
+  private def windowsFileType(file: File): FileType =
+    if file.isFile then
+      FileType.File
+    else if file.isDirectory then
+      FileType.Directory
+    else
+      FileType.Other
 
   override def readString(path: IOPath): String =
     new String(readBytes(path), StandardCharsets.UTF_8)
@@ -256,6 +291,68 @@ private[io] object FileSystemNative extends FileSystemBase:
     end if
 
   end list
+
+  override def listInfo(path: IOPath): Seq[FileInfo] =
+    val entries =
+      if LinktimeInfo.isWindows then
+        listFilesOrEmpty(toJavaFile(path)).toSeq.map(f => windowsListedInfo(path, f))
+      else
+        posixListInfo(path)
+    entries.sortBy(_.fileName)
+
+  private def windowsListedInfo(dir: IOPath, f: File): FileInfo = FileInfo.listed(
+    dir.resolve(f.getName),
+    windowsFileType(f),
+    f.length(),
+    f.lastModified(),
+    None
+  )
+
+  private def posixListInfo(path: IOPath): Seq[FileInfo] =
+    import scalanative.posix.dirent
+    import scalanative.posix.direntOps.*
+    import scalanative.posix.errno.{ENOENT, ENOTDIR}
+    val names = ArrayBuffer.empty[String]
+    Zone {
+      val dir = dirent.opendir(toCString(path.path))
+      if dir == null then
+        val err = scalanative.libc.errno.errno
+        if err != ENOENT && err != ENOTDIR then
+          throw errnoError(s"Failed to list: ${path.path}", err)
+      else
+        try
+          var entry = dirent.readdir(dir)
+          while entry != null do
+            val name = fromCString(entry.d_name)
+            if name != "." && name != ".." then
+              names += name
+            entry = dirent.readdir(dir)
+        finally
+          dirent.closedir(dir)
+    }
+    val result = ArrayBuffer.empty[FileInfo]
+    val buf    = stackalloc[statMod.stat]()
+    names.foreach { name =>
+      val child = path.resolve(name)
+      val ret   = Zone(statMod.lstat(toCString(child.path), buf))
+      if ret == 0 then
+        result +=
+          FileInfo.listed(
+            child,
+            posixFileType(buf),
+            buf.st_size.toLong,
+            mtimeMillis(buf),
+            Some(PermSet(buf.st_mode.toInt & PermSet.PermissionMask))
+          )
+      else
+        val err = scalanative.libc.errno.errno
+        // An entry deleted after the directory read is left out
+        if err != ENOENT then
+          throw errnoError(s"Failed to stat: ${child.path}", err)
+    }
+    result.toSeq
+
+  end posixListInfo
 
   override def createDirectory(path: IOPath): Unit =
     val file = toJavaFile(path)
@@ -522,16 +619,6 @@ private[io] object FileSystemNative extends FileSystemBase:
   )
 
   private def statFileInfo(path: IOPath): (Option[PermSet], Option[String], Option[String]) =
-    doStatFileInfo(path, followLinks = true)
-
-  /** Like statFileInfo but uses lstat (does not follow symlinks). */
-  private def lstatFileInfo(path: IOPath): (Option[PermSet], Option[String], Option[String]) =
-    doStatFileInfo(path, followLinks = false)
-
-  private def doStatFileInfo(
-      path: IOPath,
-      followLinks: Boolean
-  ): (Option[PermSet], Option[String], Option[String]) =
     // POSIX perms/owner/group don't map to Windows (ACL-based). Return `None`s so the
     // Windows branch doesn't reference the `scalanative_stat`/`_lstat`/`_getpwuid`/`_getgrgid`
     // shims, which are POSIX-only.
@@ -540,27 +627,11 @@ private[io] object FileSystemNative extends FileSystemBase:
     else
       Zone {
         val buf = stackalloc[statMod.stat]()
-        val ret =
-          if followLinks then
-            statMod.stat(toCString(path.path), buf)
-          else
-            statMod.lstat(toCString(path.path), buf)
-        if ret != 0 then
+        if statMod.stat(toCString(path.path), buf) != 0 then
           (None, None, None)
         else
-          val perms     = Some(PermSet(buf.st_mode.toInt & PermSet.PermissionMask))
-          val ownerName =
-            val pwBuf = stackalloc[pwd.passwd]()
-            if pwd.getpwuid(buf.st_uid, pwBuf) == 0 then
-              Some(fromCString(pwBuf.pw_name))
-            else
-              None
-          val groupName =
-            val grBuf = stackalloc[grp.group]()
-            if grp.getgrgid(buf.st_gid, grBuf) == 0 then
-              Some(fromCString(grBuf._1)) // _1 is gr_name
-            else
-              None
+          val perms                  = Some(PermSet(buf.st_mode.toInt & PermSet.PermissionMask))
+          val (ownerName, groupName) = ownerAndGroup(buf)
           (perms, ownerName, groupName)
       }
 
