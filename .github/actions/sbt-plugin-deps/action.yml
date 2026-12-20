@@ -1,0 +1,17 @@
+name: Cache the dependencies of an sbt-plugins job
+description: >-
+  Restore the Coursier cache that this job filled on an earlier run. Every job with setup-java's
+  sbt cache shares one key, which the first job to finish saves, so dependencies that only the
+  sbt-plugins builds use (sbt-salad-days, sbt-pack, released Uni plugins) never enter it, and these
+  jobs downloaded them from Maven Central on every run, where HTTP 429 failed them. The key is per
+  job, and the restore keys let a pull request that edits the build start from the last cache.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      with:
+        # Not ~/.ivy2/local: it holds the snapshots each job publishes for its scripted tests
+        path: ~/.cache/coursier
+        key: sbt-plugin-deps-${{ runner.os }}-${{ github.job }}-${{ hashFiles('project/build.properties', 'sbt-plugins/**/*.sbt', 'sbt-plugins/project/build.properties') }}
+        restore-keys: |
+          sbt-plugin-deps-${{ runner.os }}-${{ github.job }}-

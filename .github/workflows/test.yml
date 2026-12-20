@@ -497,6 +497,7 @@ jobs:
           java-version: '25'
           cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-plugin-deps
       - name: Install sbt
         uses: sbt/setup-sbt@v1
       - name: Publish uni locally and get version
@@ -524,6 +525,7 @@ jobs:
           java-version: '25'
           cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-plugin-deps
       - name: Install sbt
         uses: sbt/setup-sbt@v1
       - uses: pnpm/action-setup@v6
@@ -552,6 +554,7 @@ jobs:
           java-version: '25'
           cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-plugin-deps
       - name: Install sbt
         uses: sbt/setup-sbt@v1
       # The scripted test cross-compiles for JVM, Scala.js, and Scala Native. It only compiles the
@@ -572,6 +575,7 @@ jobs:
           java-version: '25'
           cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-plugin-deps
       - name: Install sbt
         uses: sbt/setup-sbt@v1
       # The scripted tests run Scaladoc for Scala 3 and Scala 2.13 projects and check the jars
