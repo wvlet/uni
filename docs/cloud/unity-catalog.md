@@ -244,7 +244,7 @@ def exportOrders(uc: UnityCatalog, orders: Seq[Order], more: Seq[Order]): Unit =
   your server refuses to, write the table with `Parquet.writeDataset` first, then register it.
 - A table whose Delta protocol needs features that Uni doesn't write fails before any file is
   written, and the error names the features. Tables with deletion vectors, which Databricks
-  enables by default, take appends but not overwrites.
+  enables by default, take appends and overwrites, though Uni can't read them back.
 - Unity Catalog's column list isn't changed by a write, and the table's schema never changes.
 
 ### External Parquet tables

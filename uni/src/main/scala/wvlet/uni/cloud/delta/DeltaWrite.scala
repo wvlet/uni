@@ -295,12 +295,7 @@ private[cloud] object DeltaWrite:
         s"${root} uses Delta features that Uni doesn't write: ${unsupported.mkString(", ")}"
       )
     val overwrite = mode != ParquetWriteMode.Append
-    val all       = features(p, "readerFeatures") ++ features(p, "writerFeatures")
-    if overwrite && all.contains("deletionVectors") then
-      throw ParquetException(
-        s"${root} has deletion vectors enabled, so Uni only appends to it: an overwrite would have to carry the deletion vectors of the files it removes"
-      )
-    val config =
+    val config    =
       s.metaData.get("configuration") match
         case Some(o: JSONObject) =>
           o
@@ -384,6 +379,8 @@ private[cloud] object DeltaWrite:
             case _ =>
               IndexedSeq.empty
 
+    private lazy val removedPaths: Set[String] = removals.map(_.path).toSet
+
     private def partitionsOf(values: Map[String, String]): Map[String, String] =
       plan.tablePartitions.map(k => k -> values.getOrElse(k, null)).toMap
 
@@ -449,9 +446,18 @@ private[cloud] object DeltaWrite:
           fail(
             s"Another writer changed the files of ${root} in version ${v}, which this overwrite would drop"
           )
+        // A remove may leave out partitionValues, so a file this write removes counts by its path
         case ("add" | "remove", a: JSONObject)
-            if plan.mode == ParquetWriteMode.OverwritePartitions &&
-              touched.contains(partitionsOf(DeltaLog.partitionValues(a))) =>
+            if plan.mode == ParquetWriteMode.OverwritePartitions && (
+              touched.contains(partitionsOf(DeltaLog.partitionValues(a))) ||
+                a.get("path")
+                  .exists {
+                    case JSONString(path) =>
+                      removedPaths.contains(path)
+                    case _ =>
+                      false
+                  }
+            ) =>
           fail(
             s"Another writer changed the files of ${root} in version ${v}, in a partition this write replaces"
           )
@@ -570,7 +576,7 @@ private[cloud] object DeltaWrite:
                     "extendedFileMetadata" -> JSONBoolean(true),
                     "partitionValues"      -> values(f.partitionValues.toSeq),
                     "size"                 -> JSONLong(f.size)
-                  )
+                  ) ++ f.deletionVector.map("deletionVector" -> _)
                 )
             )
           )
