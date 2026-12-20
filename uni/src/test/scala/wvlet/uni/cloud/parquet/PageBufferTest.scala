@@ -115,8 +115,9 @@ class PageBufferTest extends UniTest:
   }
 
   test("reuse a released buffer of the same size") {
+    // The pool is per thread, so an earlier test may have left a larger buffer to reuse
     val b = PageBuffers.borrow(777_777)
-    b.length shouldBe 777_777
+    (b.length >= 777_777) shouldBe true
     PageBuffers.release(b)
     (PageBuffers.borrow(777_777) eq b) shouldBe true
   }
