@@ -34,6 +34,10 @@ private[cloud] object DeltaWrite:
 
     def commitPath(version: Long): String = s"${logDir}${commitName(version)}"
 
+    def checkpointPath(version: Long): String = s"${logDir}${DeltaCheckpoint.fileName(version)}"
+
+    val lastCheckpointPath: String = s"${logDir}${DeltaCheckpoint.LastCheckpoint}"
+
     /** The path of a file of this write, relative to the root, as an `add` action records it */
     def actionPath(path: String): String = uriPath(path.substring(root.length).replace('\\', '/'))
 
@@ -91,16 +95,36 @@ private[cloud] object DeltaWrite:
   // ---- Loading ----
 
   /** The table at its latest version, or none when the root has no Delta log yet */
-  def load(layout: Layout): Step[Option[DeltaLog.Snapshot]] = Step.ListDir(
+  def load(layout: Layout): Step[Option[DeltaLog.Snapshot]] = load(
+    layout,
+    None,
+    // The next commit's checkpoint reuses the loaded actions
+    s => DeltaCheckpoint.isDue(s.version + 1, s.metaData)
+  )
+
+  /** The table at `version`, or at its latest version, with its whole actions if `keepState` */
+  def load(
+      layout: Layout,
+      version: Option[Long],
+      keepState: DeltaLog.Snapshot => Boolean
+  ): Step[Option[DeltaLog.Snapshot]] = Step.ListDir(
     layout.logDir,
     names =>
       val listed = names.map(n => Listed(s"${layout.logDir}${n}", -1L, Seq(DeltaLog.LogDir, n)))
       if !names.exists(n => DeltaLog.CommitFile.matches(n) || n.contains(".checkpoint.")) then
         Step.Done(None)
       else
-        val plan = DeltaLog.plan(layout.root, listed, None)
+        val plan = DeltaLog.plan(layout.root, listed, version)
         fetchAll(plan.files.map(_.path).toIndexedSeq, Vector.empty) { bytes =>
-          Step.Done(Some(DeltaLog.replay(layout.root, plan, bytes, forWrite = true)))
+          val s = DeltaLog.replay(layout.root, plan, bytes, forWrite = true)
+          Step.Done(
+            Some(
+              if keepState(s) then
+                s.copy(state = Some(DeltaLog.logState(plan, bytes)))
+              else
+                s
+            )
+          )
         }
   )
 
@@ -336,6 +360,9 @@ private[cloud] object DeltaWrite:
     private val root  = plan.layout.root
     // The version of a create whose outcome isn't known
     private var pending = Option.empty[Long]
+    // The version this commit landed at, and the bytes of the last attempt
+    private var landed     = Option.empty[Long]
+    private var lastCommit = Array.emptyByteArray
 
     def writtenFiles: Seq[String] = Seq.empty
 
@@ -369,11 +396,13 @@ private[cloud] object DeltaWrite:
 
     private def attempt(v: Long, n: Int): Step[Committed] =
       pending = Some(v)
+      lastCommit = commitBytes()
       Step.Create(
         plan.layout.commitPath(v),
-        commitBytes(),
+        lastCommit,
         created =>
           if created then
+            landed = Some(v)
             Step.Done(Committed(v))
           else
             pending = None
@@ -445,11 +474,78 @@ private[cloud] object DeltaWrite:
                   plan.layout.commitPath(v),
                   b =>
                     if String(b, StandardCharsets.UTF_8).contains(txnId) then
+                      landed = Some(v)
                       Step.Done(Some(Committed(v)))
                     else
                       Step.Done(None)
                 )
           )
+
+    /**
+      * Writes a checkpoint when the landed version is due one. The state is the loaded table plus
+      * this commit when no other commit landed in between, and the log read again at that version
+      * otherwise, so later commits never enter it.
+      */
+    override def afterCommit(): Step[Unit] =
+      (landed, plan.base) match
+        case (Some(v), Some(base)) if DeltaCheckpoint.isDue(v, base.metaData) =>
+          val atVersion: Step[Option[(JSONObject, JSONObject, DeltaLog.LogState)]] =
+            base.state match
+              case Some(state) if v == base.version + 1 =>
+                val next = state.copy()
+                DeltaLog.actions(lastCommit, plan.layout.commitPath(v)).foreach(next.apply)
+                Step.Done(Some((base.protocol, base.metaData, next)))
+              case _ =>
+                IcebergWrite.flatMap(load(plan.layout, Some(v), _ => true))(loaded =>
+                  Step.Done(loaded.flatMap(s => s.state.map(st => (s.protocol, s.metaData, st))))
+                )
+          IcebergWrite.flatMap(atVersion) {
+            case None =>
+              Step.Done(())
+            case Some((protocol, metaData, state)) =>
+              val built = DeltaCheckpoint.build(
+                protocol,
+                metaData,
+                state,
+                System.currentTimeMillis()
+              )
+              Step.Create(
+                plan.layout.checkpointPath(v),
+                built.bytes,
+                created =>
+                  if created then
+                    updateLastCheckpoint(v, built)
+                  else
+                    // Another writer checkpointed this version
+                    Step.Done(())
+              )
+          }
+        case _ =>
+          Step.Done(())
+
+    /** Points `_last_checkpoint` at `v`, unless it already names a newer checkpoint */
+    private def updateLastCheckpoint(v: Long, built: DeltaCheckpoint.Built): Step[Unit] =
+      def put(): Step[Unit] = Step.Put(
+        plan.layout.lastCheckpointPath,
+        DeltaCheckpoint.lastCheckpoint(v, built),
+        () => Step.Done(())
+      )
+      Step.ListDir(
+        plan.layout.logDir,
+        names =>
+          if !names.contains(DeltaCheckpoint.LastCheckpoint) then
+            put()
+          else
+            Step.Fetch(
+              plan.layout.lastCheckpointPath,
+              b =>
+                DeltaCheckpoint.lastCheckpointVersion(b) match
+                  case Some(current) if current >= v =>
+                    Step.Done(())
+                  case _ =>
+                    put()
+            )
+      )
 
     private def commitBytes(): Array[Byte] =
       val now     = System.currentTimeMillis()

@@ -94,9 +94,11 @@ Parquet.writeDataset(
   any file is written, and the error names them: CHECK constraints, generated and identity
   columns, change data feed, column mapping, row tracking, clustering, UniForm, and
   catalog-managed commits.
-- **Checkpoints.** Uni writes no checkpoints, which the protocol leaves optional. A table that only
-  Uni writes loads more slowly as its log grows; Spark and Databricks add checkpoints when they
-  write.
+- **Checkpoints.** Every `delta.checkpointInterval` commits (10 unless the table sets it), the write
+  also adds a checkpoint, `_delta_log/{version}.checkpoint.parquet`, and updates
+  `_delta_log/_last_checkpoint`. Later loads by Uni, Spark, delta-rs, and DuckDB start from the
+  checkpoint instead of replaying every commit. If writing the checkpoint fails, the write still
+  succeeds and Uni logs a warning; the next interval tries again. Uni doesn't delete old log files.
 
 ## What is not supported
 

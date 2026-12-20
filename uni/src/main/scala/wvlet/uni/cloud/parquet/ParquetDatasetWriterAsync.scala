@@ -122,6 +122,14 @@ private[parquet] final class AsyncDatasetDriver(
                 Rx.exception[Unit](AsyncDatasetDriver.KeepFiles(core.uncertainCommit(e)))
             }
           }
+          .flatMap(_ =>
+            // afterCommit may build the checkpoint before its first step, so it runs inside the Rx
+            Rx.single(())
+              .flatMap(_ => AsyncDatasetDriver.runSteps(s, c.afterCommit()))
+              .recover { case NonFatal(e) =>
+                core.afterCommitFailed(e)
+              }
+          )
 
   private def objectStore: ObjectStore = store.getOrElse(
     throw IllegalStateException("The async writer has no object store")
