@@ -205,15 +205,10 @@ private[cloud] object DeltaLog:
       forWrite: Boolean
   ): Snapshot =
     val live                         = mutable.LinkedHashMap.empty[String, AddFile]
-    val state                        = Option.when(forWrite)(LogState())
     var metaData: Option[JSONObject] = None
     var protocol: Option[JSONObject] = None
 
-    def apply(action: JSONObject, source: String): Unit =
-      state.foreach(_.apply(action))
-      applyLive(action, source)
-
-    def applyLive(action: JSONObject, source: String): Unit = action
+    def apply(action: JSONObject, source: String): Unit = action
       .v
       .foreach {
         case ("add", a: JSONObject) =>
@@ -230,7 +225,7 @@ private[cloud] object DeltaLog:
         case ("protocol", p: JSONObject) =>
           protocol = Some(p)
         case _ =>
-        // commitInfo, txn (kept in `state`), cdc, domainMetadata, and nulls of absent columns
+        // commitInfo, txn, cdc, domainMetadata, and nulls of absent checkpoint columns
       }
 
     val (cpBytes, commitBytes) = fetched.splitAt(plan.checkpoint.size)
@@ -240,8 +235,9 @@ private[cloud] object DeltaLog:
       .foreach { (l, bytes) =>
         val file = Parquet.open(bytes)
         try
-          val cols = (Seq("protocol", "metaData", "add", "remove") ++ Option.when(forWrite)("txn"))
-            .filter(file.schema.field(_).isDefined)
+          val cols = Seq("protocol", "metaData", "add", "remove").filter(
+            file.schema.field(_).isDefined
+          )
           file.readJson(ParquetReadOptions.default.withColumns(cols*)).foreach(apply(_, l.path))
         finally
           file.close()
@@ -274,9 +270,24 @@ private[cloud] object DeltaLog:
           }
         case _ =>
           IndexedSeq.empty
-    Snapshot(plan.version, live.values.toIndexedSeq, schema, partitionColumns, p, m, state)
+    Snapshot(plan.version, live.values.toIndexedSeq, schema, partitionColumns, p, m)
 
   end replay
+
+  /** The whole file and `txn` actions of `plan.files`, for a checkpoint; `fetched` as in replay */
+  def logState(plan: LogPlan, fetched: Seq[Array[Byte]]): LogState =
+    val state                  = LogState()
+    val (cpBytes, commitBytes) = fetched.splitAt(plan.checkpoint.size)
+    cpBytes.foreach { bytes =>
+      val file = Parquet.open(bytes)
+      try
+        val cols = Seq("add", "remove", "txn").filter(file.schema.field(_).isDefined)
+        file.readJson(ParquetReadOptions.default.withColumns(cols*)).foreach(state.apply)
+      finally
+        file.close()
+    }
+    plan.commits.zip(commitBytes).foreach((l, bytes) => actions(bytes, l.path).foreach(state.apply))
+    state
 
   private def checkProtocol(tableRoot: String, p: JSONObject): Unit =
     long(p, "minReaderVersion") match

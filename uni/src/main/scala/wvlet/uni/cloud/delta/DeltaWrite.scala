@@ -95,10 +95,19 @@ private[cloud] object DeltaWrite:
   // ---- Loading ----
 
   /** The table at its latest version, or none when the root has no Delta log yet */
-  def load(layout: Layout): Step[Option[DeltaLog.Snapshot]] = load(layout, None)
+  def load(layout: Layout): Step[Option[DeltaLog.Snapshot]] = load(
+    layout,
+    None,
+    // The next commit's checkpoint reuses the loaded actions
+    s => DeltaCheckpoint.isDue(s.version + 1, s.metaData)
+  )
 
-  /** The table at `version`, or at its latest version */
-  def load(layout: Layout, version: Option[Long]): Step[Option[DeltaLog.Snapshot]] = Step.ListDir(
+  /** The table at `version`, or at its latest version, with its whole actions if `keepState` */
+  def load(
+      layout: Layout,
+      version: Option[Long],
+      keepState: DeltaLog.Snapshot => Boolean
+  ): Step[Option[DeltaLog.Snapshot]] = Step.ListDir(
     layout.logDir,
     names =>
       val listed = names.map(n => Listed(s"${layout.logDir}${n}", -1L, Seq(DeltaLog.LogDir, n)))
@@ -107,7 +116,15 @@ private[cloud] object DeltaWrite:
       else
         val plan = DeltaLog.plan(layout.root, listed, version)
         fetchAll(plan.files.map(_.path).toIndexedSeq, Vector.empty) { bytes =>
-          Step.Done(Some(DeltaLog.replay(layout.root, plan, bytes, forWrite = true)))
+          val s = DeltaLog.replay(layout.root, plan, bytes, forWrite = true)
+          Step.Done(
+            Some(
+              if keepState(s) then
+                s.copy(state = Some(DeltaLog.logState(plan, bytes)))
+              else
+                s
+            )
+          )
         }
   )
 
@@ -479,7 +496,7 @@ private[cloud] object DeltaWrite:
                 DeltaLog.actions(lastCommit, plan.layout.commitPath(v)).foreach(next.apply)
                 Step.Done(Some((base.protocol, base.metaData, next)))
               case _ =>
-                IcebergWrite.flatMap(load(plan.layout, Some(v)))(loaded =>
+                IcebergWrite.flatMap(load(plan.layout, Some(v), _ => true))(loaded =>
                   Step.Done(loaded.flatMap(s => s.state.map(st => (s.protocol, s.metaData, st))))
                 )
           IcebergWrite.flatMap(atVersion) {

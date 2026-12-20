@@ -359,4 +359,23 @@ class DeltaCheckpointTest extends UniTest:
       .map(_ shouldBe Seq(sale(1)))
   }
 
+  test("a checkpoint that fails to build keeps the async commit") {
+    val store = MemoryObjectStore()
+    // A deletion vector offset that isn't a number can't be written as INT32
+    store.putObject(
+      s"${logPrefix}${DeltaWrite.commitName(0)}",
+      Seq(
+        """{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["deletionVectors"],"writerFeatures":["deletionVectors"]}}""",
+        metaData("delta.checkpointInterval" -> "1"),
+        """{"add":{"path":"country=JP/a.parquet","partitionValues":{"country":"JP"},"size":10,"modificationTime":1,"dataChange":true,"deletionVector":{"storageType":"u","pathOrInlineDv":"x","offset":"not a number","sizeInBytes":1,"cardinality":1}}}"""
+      ).mkString("", "\n", "\n").getBytes(StandardCharsets.UTF_8)
+    )
+    Parquet
+      .writeDatasetAsync(store, bucketRoot, Seq(sale(1)), append)
+      .map { _ =>
+        store.getObject(s"${logPrefix}${DeltaWrite.commitName(1)}").isDefined shouldBe true
+        store.getObject(s"${logPrefix}${DeltaCheckpoint.fileName(1)}") shouldBe None
+      }
+  }
+
 end DeltaCheckpointTest

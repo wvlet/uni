@@ -123,8 +123,9 @@ private[parquet] final class AsyncDatasetDriver(
             }
           }
           .flatMap(_ =>
-            AsyncDatasetDriver
-              .runSteps(s, c.afterCommit())
+            // afterCommit may build the checkpoint before its first step, so it runs inside the Rx
+            Rx.single(())
+              .flatMap(_ => AsyncDatasetDriver.runSteps(s, c.afterCommit()))
               .recover { case NonFatal(e) =>
                 core.afterCommitFailed(e)
               }
