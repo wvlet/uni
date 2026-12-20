@@ -49,6 +49,14 @@ private[yaml] class YAMLParser(input: String):
   private var plainEnd = 0
   // The end offset of the last properties (anchor and tag) read
   private var propsEnd = 0
+  private var depth    = 0
+
+  private inline def nested[A](inline body: A): A =
+    depth += 1
+    if depth > MaxDepth then
+      r.error(s"Nodes nest deeper than ${MaxDepth} levels")
+    try body
+    finally depth -= 1
 
   /**
     * Parse every document of the stream. Each node gets its source text, but not the trivia around
@@ -197,7 +205,7 @@ private[yaml] class YAMLParser(input: String):
       parentIndent: Int,
       allowCollection: Boolean,
       compactSequence: Boolean = false
-  ): PNode =
+  ): PNode = nested {
     val nodeColumn    = r.column
     val start         = r.offset
     val (anchor, tag) = parseProperties()
@@ -212,6 +220,7 @@ private[yaml] class YAMLParser(input: String):
         PScalar("", ScalarStyle.Plain, anchor, tag, start, end)
     else
       parseBlockContent(nodeColumn, parentIndent, anchor, tag, allowCollection, start)
+  }
 
   /**
     * Is the next content a node nested under `parentIndent`?
@@ -509,11 +518,12 @@ private[yaml] class YAMLParser(input: String):
 
   // ---- Flow nodes ----
 
-  private def parseFlowCollection(): PNode =
+  private def parseFlowCollection(): PNode = nested {
     if r.peek == '[' then
       parseFlowSequence()
     else
       parseFlowMapping()
+  }
 
   private def parseFlowSequence(): PNode =
     val start    = r.offset
@@ -1127,6 +1137,9 @@ private[yaml] class YAMLParser(input: String):
 end YAMLParser
 
 private[yaml] object YAMLParser:
+
+  // build, YAMLResolver, and YAMLWriter recurse once per level too
+  final val MaxDepth = 512
 
   /**
     * A node with offsets in the normalized text. `cend` is the end including a comment on the same
