@@ -1,5 +1,5 @@
 ---
-description: List and read Delta, Iceberg, and Parquet tables governed by Unity Catalog (Databricks or open source) in pure Scala on the JVM, Scala Native, and Node.js, with temporary credentials and no Spark or Databricks SDK.
+description: List, read, and write tables governed by Unity Catalog (Databricks or open source) in pure Scala on the JVM, Scala Native, and Node.js. Reads cover Delta, Iceberg, and Parquet; writes cover managed Iceberg and external Parquet. Uses temporary credentials, with no Spark or Databricks SDK.
 ---
 
 # Unity Catalog
@@ -15,12 +15,13 @@ readers:
   [Iceberg REST endpoint](./iceberg-rest) with the [Iceberg reader](./iceberg).
 - **Parquet tables** are read as the Parquet files under the table's location.
 
-The client only reads. To write Iceberg tables that Unity Catalog governs, use its Iceberg REST
-endpoint with [`IcebergRestCatalog`](./iceberg-rest#unity-catalog).
+It also creates and drops schemas and tables, and writes Iceberg tables and external Parquet
+tables with credentials that Unity Catalog vends for writing. See [Writing tables](#writing-tables).
 
 | | JVM | Scala Native | Node.js | Browsers |
 |---|---|---|---|---|
 | List catalogs, schemas, and tables, and read tables | Yes | Yes | Yes | No |
+| Create, write, and drop tables | Yes | Yes | Yes | No |
 
 ## Reading a table
 
@@ -134,6 +135,107 @@ Catalog's Iceberg REST endpoint. The catalog name is the warehouse, and the endp
 credentials. `uc.icebergCatalog("main")` returns that `IcebergRestCatalog` with the same
 authentication, for anything else it offers. The `UnityCatalog` owns it and closes it.
 
+## Writing tables
+
+Which tables Uni writes depends on the table's format and type:
+
+| Table | Write | How |
+|---|---|---|
+| Managed Iceberg (Databricks) | Yes | Through the Iceberg REST endpoint; a write creates the table when it is missing |
+| External Parquet | Yes | Plain Parquet files under the table's location |
+| External Delta | No | Uni doesn't write Delta tables yet |
+| Managed Delta | No | External engines write these through catalog-managed commits, which Uni doesn't support |
+| Delta with UniForm Iceberg | No | The Iceberg endpoint serves these read-only |
+| Views, CSV, JSON, and other formats | No | |
+
+A refused write fails before it writes any file. The error has code `Unsupported` and names the
+table and its type.
+
+### Iceberg tables on Databricks
+
+A write to a missing table with `ParquetTableFormat.Iceberg` creates a managed Iceberg table from
+the rows, in one commit. Writes to an existing `ICEBERG` table add a snapshot (`Append`) or
+replace the rows (`Overwrite`):
+
+```scala
+import wvlet.uni.cloud.parquet.{ParquetDatasetWriteOptions, ParquetTableFormat, ParquetWriteMode}
+import wvlet.uni.weaver.Weaver
+
+case class Order(id: Long, country: String, amount: Double) derives Weaver
+
+def load(uc: UnityCatalog, orders: Seq[Order], more: Seq[Order]): Unit =
+  uc.createSchema("main", "lake")
+  // Creates main.lake.orders as a managed Iceberg table
+  uc.writeDataset(
+    "main.lake.orders",
+    orders,
+    ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)
+  )
+  uc.writeDataset(
+    "main.lake.orders",
+    more,
+    ParquetDatasetWriteOptions.default.withMode(ParquetWriteMode.Append)
+  )
+```
+
+- Each write commits atomically through the catalog, as described in
+  [Iceberg REST catalogs](./iceberg-rest#writing-to-a-table).
+- `newDatasetWriter`, `newDatasetRecordWriter`, and `newDatasetBatchWriter` stream rows, records,
+  or column batches. Closing the writer commits.
+- On Databricks, your principal needs `EXTERNAL USE SCHEMA` on the schema, plus `CREATE TABLE` to
+  create a table and `MODIFY` to write one.
+- Open-source Unity Catalog's Iceberg endpoint is read-only, so it refuses these writes.
+
+### External Parquet tables
+
+Register the table at a location you choose with `createTable`, then write to it:
+
+```scala
+import wvlet.uni.cloud.parquet.ParquetSchema
+import wvlet.uni.surface.Surface
+
+def register(uc: UnityCatalog, orders: Seq[Order]): Unit =
+  uc.createTable(
+    "main.sales.orders_export",
+    ParquetSchema.fromSurface(Surface.of[Order]),
+    format = "PARQUET",
+    location = "s3://my-bucket/exports/orders"
+  )
+  uc.writeDataset("main.sales.orders_export", orders)
+```
+
+- `createTable` sends `POST /tables` with `table_type` `EXTERNAL` and the schema's columns. On
+  open-source Unity Catalog it is the only way to create a table. `partitionBy` names partition
+  columns.
+- Before writing, the client checks that the rows have the table's columns (names, order, and
+  types). If they don't, the write fails before it writes anything, and the error names the first
+  column that differs.
+- Writes partition files by the table's partition columns (`dt=2026-12-19/` folders). A write
+  that asks for other partition columns with `withPartitionBy` fails.
+- `Append` adds files. `Overwrite` deletes the old files and writes new ones. This isn't atomic:
+  a reader can see a partial table until the write finishes. Use an Iceberg table when readers
+  need atomic writes.
+- `createTable` also registers an existing Delta table with `format = "DELTA"`, so other engines
+  and `dataset` can read it. Uni doesn't write it.
+
+### Write credentials
+
+Writes to Parquet tables ask for `READ_WRITE` credentials (`POST /temporary-table-credentials`).
+Writes to Iceberg tables use the credentials that the Iceberg endpoint vends. Credentials are
+refreshed five minutes before they expire, as for reads.
+
+A write uses only vended credentials. When the server vends none, the write fails with
+`NoCredentials` and never falls back to your own cloud credentials. Reads can fall back; writes
+can't. A refused `READ_WRITE` request fails with `AccessDenied` and a hint to check `MODIFY` (and
+`EXTERNAL USE SCHEMA` on Databricks).
+
+### Dropping schemas and tables
+
+- `dropTable(name)` removes an external table from the catalog, and its files stay.
+- Dropping a managed table also deletes its data, so the client refuses unless you pass
+  `dropTable(name, purge = true)`.
+- `dropSchema(catalog, schema)` drops an empty schema. `force = true` drops its tables too.
+
 ## Errors
 
 A failed call throws `CloudException` with the HTTP status, and with the server's `error_code` and
@@ -142,7 +244,11 @@ message, such as `TABLE_DOES_NOT_EXIST: Table 'main.sales.x' does not exist.` Th
 
 - `NotFound` for a missing catalog, schema, or table
 - `AccessDenied` for 401 and 403
-- `Unsupported` for a view, or a table in another format (CSV, JSON, ...)
+- `Unsupported` for a view, or a table in another format (CSV, JSON, ...), and for a write to a
+  table that Uni doesn't write
+- `NoCredentials` for a write when the server vends no credentials
+- `InvalidConfig` for rows that don't match a Parquet table's columns, and for dropping a managed
+  table without `purge`
 
 ## Limitations
 
@@ -150,7 +256,12 @@ message, such as `TABLE_DOES_NOT_EXIST: Table 'main.sales.x' does not exist.` Th
   checkpoints, and the error names the feature. Databricks enables deletion vectors by default for
   new tables. To read such a table, turn on UniForm Iceberg, which Uni then reads through the
   Iceberg endpoint. See [Delta Lake tables](./delta#what-is-not-supported).
-- **Reads only.** The client doesn't create tables or commit to them, and it doesn't read
-  volumes, functions, models, or Delta Sharing shares.
+- **Writes.** Delta tables (external or managed) and UniForm tables aren't written. Managed
+  tables are created only as Iceberg tables through the Iceberg endpoint, never through staging
+  tables. Catalogs aren't created. Volumes, functions, models, and Delta Sharing shares aren't
+  read or written.
+- **Iceberg on Azure.** Uni writes Iceberg tables only in S3 and GCS, so Databricks on Azure
+  can't create or write managed Iceberg tables from Uni. External Parquet tables on Azure can be
+  written.
 - **Azure.** Absolute `abfss://` file paths inside a Delta log aren't mapped to `az://`. Tables
   whose log lists files by relative path (the usual case) read normally.

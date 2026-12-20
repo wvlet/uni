@@ -17,10 +17,26 @@ This page owns the contract of `UnityCatalog` (`uni/src/main/scala/wvlet/uni/clo
 - Anything else, including views (no format), throws `CloudErrorCode.Unsupported`. Open-source Unity Catalog's format enum has no `ICEBERG`.
 - `file:` locations (open-source local tables) are read from the local file system without asking for credentials.
 
+## Writes
+
+What Uni writes:
+
+- ICEBERG tables, through `icebergCatalog` and the shared Iceberg writer ([Iceberg REST](iceberg-rest.md#writes)). A missing name written with `ParquetTableFormat.Iceberg` is created by the staged create-as-select, which Databricks makes a managed Iceberg table. `POST /tables` can't create managed Iceberg tables.
+- External PARQUET tables, as `ParquetTableFormat.Files` under `storage_location`. `UnityColumnTypes.checkColumns` compares the written schema with the UC columns (names case-insensitive, order, `type_name`; DECIMAL and nested types by `type_text`; CHAR/VARCHAR take STRING) before any credential call. The UC partition columns (`partition_index`) become the write's `partitionBy`; a different `withPartitionBy` fails. An overwrite isn't atomic, and the docs say so.
+- Not written, refused with `Unsupported` before any credential call or file:
+  - DELTA: Uni has no Delta writer yet.
+  - Managed DELTA, whatever the server: Databricks lets external engines write it only through catalog-managed commits, and OSS UC managed tables use them too. Writing `_delta_log` directly would bypass the catalog's commit coordinator. Revisit with a Delta writer once catalog-managed commits leave preview.
+  - UniForm: Databricks serves Iceberg REST for it read-only.
+  - Views and other formats.
+- Writes and the routing decision are on `UnityCatalog.writeTarget`; a missing table with no Iceberg format is `NotFound`, never a guessed location.
+- `createTable` sends EXTERNAL only, with `type_json` as the Spark field JSON that Databricks expects. Staging tables, managed OSS tables, and catalogs are out.
+- `dropTable` reads the table first and refuses a MANAGED one without `purge = true`, since `DELETE /tables` deletes its data. `dropSchema` passes `force`.
+- Writes use vended credentials only (always-gate: credentials). `READ_WRITE` that vends nothing for the location's scheme throws `NoCredentials` before `VendedStorage.open`, which would otherwise build an S3 store from `withS3Region` alone and sign with the user's keys. The Iceberg catalogs that `icebergCatalog` creates set `IcebergRestConfig.vendedWritesOnly` for the same reason. Tests assert that no storage request is sent.
+
 ## Credentials
 
-- One temporary-credentials call (`operation: READ`) per opened table. `aws_temp_credentials`, `gcp_oauth_token`, and `azure_user_delegation_sas` map to S3, GCS, and Azure stores through `VendedStorage`, shared with the Iceberg client; `expiration_time` is epoch milliseconds. R2 credentials are not mapped.
-- The dataset owns its store (`Parquet.datasetOwningStore`). Providers refresh 5 minutes before expiry by calling the endpoint again; a refresh with no credentials throws `NoCredentials` and never falls back to ambient credentials. When the first call vends nothing, the default store for the scheme is used, as in the Iceberg client.
+- One temporary-credentials call (`operation: READ`, or `READ_WRITE` for a write) per opened table. `aws_temp_credentials`, `gcp_oauth_token`, and `azure_user_delegation_sas` map to S3, GCS, and Azure stores through `VendedStorage`, shared with the Iceberg client; `expiration_time` is epoch milliseconds. R2 credentials are not mapped.
+- The dataset owns its store (`Parquet.datasetOwningStore`). Providers refresh 5 minutes before expiry by calling the endpoint again; a refresh with no credentials throws `NoCredentials` and never falls back to ambient credentials. When the first call vends nothing, a read uses the default store for the scheme, as in the Iceberg client; a write fails (see Writes).
 - Vended AWS keys carry no region: `withS3Region`, else the `S3Config` chain, whose `WrongRegion` error names the bucket's region.
 - Azure `abfss://container@account.dfs.<suffix>/p` reads as `az://container/p` at `https://account.blob.<suffix>`. Absolute `abfss://` paths inside a Delta log are not rewritten. No live Azure check exists; tests use a fake Blob endpoint.
 
@@ -37,3 +53,4 @@ This page owns the contract of `UnityCatalog` (`uni/src/main/scala/wvlet/uni/clo
 ## Tests
 
 - `UnityCatalogTest` runs `FakeUnityCatalog` on every platform: the catalog API, its token endpoint, a `FakeRestCatalog` under `iceberg-rest`, and S3 (virtual-hosted) and Azure Blob endpoints that serve `parquet/delta` fixtures plus hand-written objects. It reads the `partitioned` Delta fixture from `s3://` and `abfss://` with vended credentials.
+- `UnityCatalogWriteTest` adds schema and table create/delete, `READ_WRITE` vending (`denyWrites`), S3 PUT/DELETE under `written/`, and the Iceberg fake's `https://s3.test/` store, on every platform.
