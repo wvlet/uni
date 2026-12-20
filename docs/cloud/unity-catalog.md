@@ -116,7 +116,7 @@ addressing style with the credentials, and Uni sends the requests there, never t
   it honors it:
 
 ```scala
-val local = UnityCatalog(
+val onMinio = UnityCatalog(
   UnityCatalogConfig()
     .withUri("http://localhost:8080")
     .withS3ConditionalWrites(true)
