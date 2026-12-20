@@ -218,7 +218,7 @@ class DeltaWriteTest extends UniTest:
     Parquet.writeDataset(
       root,
       first,
-      asDelta.withTableProperties(Map("delta.appendOnly" -> "true"))
+      asDelta.withTableProperties(Map("delta.appendOnly" -> "TRUE"))
     )
     Parquet.writeDataset(root, second, append)
     intercept[ParquetException] {

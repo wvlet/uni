@@ -282,7 +282,15 @@ private[cloud] object DeltaWrite:
           o
         case _ =>
           JSONObject(Seq.empty)
-    if overwrite && config.get(AppendOnly).contains(JSONString("true")) then
+    val appendOnly = config
+      .get(AppendOnly)
+      .exists {
+        case JSONString(v) =>
+          v.equalsIgnoreCase("true")
+        case _ =>
+          false
+      }
+    if overwrite && appendOnly then
       throw ParquetException(s"${root} is append-only (${AppendOnly}), so it can't be overwritten")
     if s.schema.toJSON.contains("delta.invariants") then
       throw ParquetException(

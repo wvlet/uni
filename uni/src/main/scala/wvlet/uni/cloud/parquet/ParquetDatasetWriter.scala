@@ -2,10 +2,9 @@ package wvlet.uni.cloud.parquet
 
 import wvlet.uni.cloud.delta.*
 import wvlet.uni.cloud.iceberg.*
-import wvlet.uni.io.FileAlreadyExistsException
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.IOPath
-import wvlet.uni.io.WriteMode
+import wvlet.uni.io.WriteOptions
 import wvlet.uni.msgpack.impl.PureScalaBufferPacker
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.format.LogicalType
@@ -1192,6 +1191,12 @@ private[cloud] final class DatasetWriterCore private (
     else
       Some(c)
 
+  // Stats are keyed by the table's column names, which the rows match case-insensitively
+  private lazy val tableColumns: Seq[String] = delta
+    .flatMap(_.base)
+    .map(s => DeltaLog.fields(s.schema).map(_._1))
+    .getOrElse(Seq.empty)
+
   /** The `stats` of a Delta data file, from its footer statistics */
   private def deltaStats(w: WrittenFile): String =
     val stats   = ColumnStatistics.of(fileSchema, rowGroupsOf.getOrElse(w.path, IndexedSeq.empty))
@@ -1208,7 +1213,7 @@ private[cloud] final class DatasetWriterCore private (
               case _ =>
                 true
           DeltaWrite.ColumnStats(
-            f.name,
+            tableColumns.find(_.equalsIgnoreCase(f.name)).getOrElse(f.name),
             st.flatMap(_.numNulls),
             st.flatMap(_.min).filter(_ => bounded),
             st.flatMap(_.max).filter(_ => bounded)
@@ -1259,7 +1264,8 @@ private[cloud] final class DatasetWriterCore private (
     if iceberg.isDefined || !DatasetWriterCore.isDeltaWrite(listedRoot, options) then
       None
     else
-      DatasetWriterCore.checkConditionalWrites(target)
+      if options.tableFormat != ParquetTableFormat.Delta then
+        DatasetWriterCore.checkConditionalWrites(target)
       val layout = DatasetWriterCore.deltaLayout(target)
       val base   =
         prefetched match
@@ -1861,7 +1867,7 @@ private[cloud] object DatasetWriterCore:
                 val dir = p.parent.getOrElse(IOPath.parse("."))
                 FileSystem.createDirectoryIfNotExists(dir)
                 val tmp = dir.resolve(s".${p.fileName}.${newWriteId()}.tmp")
-                FileSystem.writeBytes(tmp, bytes)
+                FileSystem.writeBytes(tmp, bytes, WriteOptions.default.withSync(true))
                 try FileSystem.moveIfAbsent(tmp, p)
                 finally FileSystem.deleteIfExists(tmp)
               case DatasetTarget.Objects(store, _, _, _) =>

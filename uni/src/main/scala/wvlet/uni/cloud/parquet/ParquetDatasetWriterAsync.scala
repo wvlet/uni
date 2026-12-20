@@ -306,7 +306,11 @@ private[parquet] object AsyncDatasetDriver:
               if !DatasetWriterCore.isIcebergWrite(listing, options, target.rootName) &&
                 DatasetWriterCore.isDeltaWrite(listing, options)
               then
-                runSteps(store, DeltaWrite.load(DatasetWriterCore.deltaLayout(target))).map(Some(_))
+                Rx.single(DatasetWriterCore.checkConditionalWrites(target))
+                  .flatMap(_ =>
+                    runSteps(store, DeltaWrite.load(DatasetWriterCore.deltaLayout(target)))
+                  )
+                  .map(Some(_))
               else
                 Rx.single(None)
             bytes.flatMap(b =>
