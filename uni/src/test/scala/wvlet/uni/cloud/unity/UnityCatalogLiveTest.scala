@@ -131,15 +131,17 @@ class UnityCatalogLiveTest extends UniTest:
       location: String,
       deleteFiles: (UnityCatalog, String, String) => Unit
   ): Unit =
-    val schemaName = fullName.split('.')(1)
-    try
+    // Best effort, so a failed cleanup never hides why the round trip failed
+    def attempt(what: String)(f: => Unit): Unit =
       try
-        deleteFiles(uc, fullName, location)
+        f
       catch
         case e: Exception =>
-          warn(s"Could not delete the files of ${fullName}: ${e.getMessage}")
-      uc.dropTable(fullName)
-      uc.dropSchema(catalog, schemaName, force = true)
+          warn(s"Could not ${what} for ${fullName}: ${e.getMessage}")
+    try
+      attempt("delete the files")(deleteFiles(uc, fullName, location))
+      attempt("drop the table")(uc.dropTable(fullName))
+      attempt("drop the schema")(uc.dropSchema(catalog, fullName.split('.')(1), force = true))
     finally
       uc.close()
 

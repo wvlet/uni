@@ -38,7 +38,7 @@ Code changes (only those the live server proves are needed):
 
 CI:
 
-- An opt-in `workflow_dispatch` job (not on pull requests) starts the `unitycatalog/unitycatalog:v0.8.0` image (tag checked on Docker Hub) with the same `server.properties` and setup script, plus versitygw, then runs `UnityCatalogLiveTest` on the JVM. The local run uses a source build of the same tag, since this Mac has no Docker. Unit tests on JVM, JS, and Native stay network-free.
+- An opt-in job, run on dispatch or on a pull request labeled `uc-live` (never by default), starts the `unitycatalog/unitycatalog:v0.8.0` image (tag checked on Docker Hub) with the same `server.properties` and setup script, plus versitygw, then runs `UnityCatalogLiveTest` on the JVM. The local run uses a source build of the same tag, since this Mac has no Docker. Unit tests on JVM, JS, and Native stay network-free.
 
 Docs:
 
