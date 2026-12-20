@@ -27,6 +27,13 @@ Each suite runs only when its environment variables are set; CI's JVM job starts
 - Azurite runs without Docker: install the pinned `azurite` npm package with `--ignore-scripts` and run `node node_modules/azurite/dist/src/blob/main.js --blobHost 127.0.0.1 --blobPort 10000 --location <dir>`.
 - Uni's HTTP client retries 499 by default, and GCS answers 499 for a cancelled upload: send a request whose expected answer is retryable through `noRetry`.
 
+## Unity Catalog live check
+
+- `UnityCatalogLiveTest` writes external Delta tables (every write mode) through a running open-source Unity Catalog, on a `file:` root and on versitygw through an S3-compatible external location, then drops them. It skips without `UNI_UC_TEST_URI`, so the default run never needs a server.
+- `.github/scripts/uc-live-check.sh` registers the storage credential and external location (a second run reuses them), runs the test, and with `UC_CLI` reads each table back through `bin/uc table read` (Delta Kernel). The server needs `UC_SERVER_CREDENTIAL_ENCRYPTION_KEY` and `UC_SERVER_S3_COMPATIBLE_STORAGE_STATIC_KEY_VENDING=static-key`.
+- CI runs it only on dispatch or a pull request labeled `uc-live` (`.github/workflows/unity-catalog-live.yml`, the v0.8.0 image by digest). OSS UC publishes no server tarball; without Docker, build v0.8.0 with `build/sbt server/package cli/package` and run `bin/start-uc-server`.
+- Databricks is not covered; nobody has run the test against a workspace.
+
 ## Browser tests
 
 - `RxElement.onMount` runs from a MutationObserver after insertion. Wait before interacting with anything that `onMount` sets.

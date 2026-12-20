@@ -66,6 +66,11 @@ class FakeUnityCatalog extends HttpChannel:
   var denyWrites: Boolean        = false
   // Vends a GCP token whatever the location, to test a mismatch with an s3:// table
   var vendGcsOnly: Boolean = false
+  // OSS Unity Catalog's S3-compatible storage: Some(true) vends keys with the location's endpoint
+  // (static-key), Some(false) the endpoint alone (endpoint-only)
+  var s3CompatibleKeys: Option[Boolean] = None
+  // Sends external_location_settings of a kind Uni doesn't read
+  var unknownLocationSettings: Boolean = false
 
   // create and delete requests, as sent
   var createBodies: Vector[String] = Vector.empty
@@ -108,8 +113,11 @@ class FakeUnityCatalog extends HttpChannel:
   def httpClient: HttpClientConfig = Http.client.withChannelFactory(factory).noRetry
 
   def catalogRequests: Vector[Request] = requests.filter(_.uri.startsWith(api))
-  def s3Requests: Vector[Request]      = requests.filter(_.uri.contains(".amazonaws.com/"))
-  def azureRequests: Vector[Request]   = requests.filter(_.uri.contains(".blob.core.windows.net/"))
+  def s3Requests: Vector[Request]      = requests.filter(r =>
+    r.uri.contains(".amazonaws.com/") || r.uri.startsWith(FakeUnityCatalog.S3CompatibleEndpoint)
+  )
+
+  def azureRequests: Vector[Request] = requests.filter(_.uri.contains(".blob.core.windows.net/"))
 
   private def q(s: String) = s"\"${JSON.quoteJSONString(s)}\""
 
@@ -127,7 +135,9 @@ class FakeUnityCatalog extends HttpChannel:
       iceberg.send(req, config)
     else
       synchronized {
-        if req.uri.contains(".amazonaws.com/") then
+        if req.uri.contains(".amazonaws.com/") ||
+          req.uri.startsWith(FakeUnityCatalog.S3CompatibleEndpoint)
+        then
           s3(req)
         else if req.uri.contains(".blob.core.windows.net/") then
           azure(req)
@@ -309,14 +319,29 @@ class FakeUnityCatalog extends HttpChannel:
       vendedCount += 1
       val n        = vendedCount
       val location = tables(table.get)
-      val creds    =
-        if vendGcsOnly || location.contains("\"gs://") then
+      val keys     =
+        s""""aws_temp_credentials": {"access_key_id": "ASIAUC${n}", "secret_access_key": "uc-secret-${n}", "session_token": "uc-token-${n}"}"""
+      val creds =
+        if unknownLocationSettings then
+          s""""external_location_settings": {"r2_compatible": {"endpoint": "https://r2.test"}}, ${keys}"""
+        else if s3CompatibleKeys.isDefined && location.contains("\"s3://") then
+          val settings =
+            s""""external_location_settings": {"s3_compatible": {"endpoint": ${q(
+                FakeUnityCatalog.S3CompatibleEndpoint
+              )}, "region": "us-east-1", "path_style_access": true}}"""
+          if s3CompatibleKeys.contains(true) then
+            // A static key pair has no session token
+            s"""${settings}, "aws_temp_credentials": {"access_key_id": "UCSTATIC${n}", "secret_access_key": "uc-static-${n}", "session_token": null}"""
+          else
+            s""""aws_temp_credentials": null, ${settings}"""
+        else if vendGcsOnly || location.contains("\"gs://") then
           s""""gcp_oauth_token": {"oauth_token": "ya29.vended${n}"}"""
         else if location.contains("\"abfss://") then
           s""""azure_user_delegation_sas": {"sas_token": "sv=2024-05-04&sr=d&sp=rl&sig=vendedsig${n}"}"""
         else
-          s""""aws_temp_credentials": {"access_key_id": "ASIAUC${n}", "secret_access_key": "uc-secret-${n}", "session_token": "uc-token-${n}"}"""
+          keys
       json(s"""{${creds}, "expiration_time": ${vendExpiresAt}, "url": "x"}""")
+    end if
 
   end vend
 
@@ -369,8 +394,17 @@ class FakeUnityCatalog extends HttpChannel:
           Response.ok.withBytesContent(bytes)
 
   private def s3(req: Request): Response =
-    val key = req.path.substring(req.path.indexOf(".amazonaws.com/") + 15)
-    val k   = URLEncoder.decode(key)
+    val key =
+      if req.uri.startsWith(FakeUnityCatalog.S3CompatibleEndpoint) then
+        // Path-style: /{bucket}/{key}
+        req
+          .path
+          .stripPrefix(s"${FakeUnityCatalog.S3CompatibleEndpoint}/")
+          .dropWhile(_ != '/')
+          .drop(1)
+      else
+        req.path.substring(req.path.indexOf(".amazonaws.com/") + 15)
+    val k = URLEncoder.decode(key)
     if req.method.toString == "PUT" && k.startsWith("written/") then
       if req.header("If-None-Match").contains("*") && extraObjects.contains(k) then
         Response(HttpStatus.PreconditionFailed_412)
@@ -398,6 +432,8 @@ class FakeUnityCatalog extends HttpChannel:
     else
       objectResponse(req, key, "Range")
 
+  end s3
+
   private def azure(req: Request): Response =
     val path      = req.path.substring(req.path.indexOf(".blob.core.windows.net/") + 23)
     val container = path.takeWhile(_ != '/')
@@ -423,3 +459,7 @@ class FakeUnityCatalog extends HttpChannel:
       objectResponse(req, key, "x-ms-range")
 
 end FakeUnityCatalog
+
+object FakeUnityCatalog:
+  /** Where the fake's S3-compatible storage answers, path-style */
+  val S3CompatibleEndpoint: String = "http://storage.test:9000"

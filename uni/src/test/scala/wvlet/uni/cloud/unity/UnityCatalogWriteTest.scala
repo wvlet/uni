@@ -317,6 +317,78 @@ class UnityCatalogWriteTest extends UniTest:
       uc.close()
   }
 
+  test("write a Delta table on S3-compatible storage at the endpoint Unity Catalog vends") {
+    val fake = FakeUnityCatalog()
+    fake.s3CompatibleKeys = Some(true)
+    val uc = UnityCatalog(
+      UnityCatalogConfig()
+        .withUri(fake.base)
+        .withHttpClient(fake.httpClient)
+        .withS3ConditionalWrites(true)
+    )
+    try
+      uc.createTable("main.sales.d", eventSchema, "DELTA", "s3://bucket/written/d")
+      uc.writeDataset("main.sales.d", events(1, 2))
+      uc.writeDataset("main.sales.d", events(3), append)
+      ids(uc.dataset("main.sales.d")) shouldBe Seq(1L, 2L, 3L)
+      fake.s3Requests.nonEmpty shouldBe true
+      fake
+        .s3Requests
+        .forall(_.uri.startsWith(s"${FakeUnityCatalog.S3CompatibleEndpoint}/bucket")) shouldBe true
+      fake.extraObjects.keys.filter(_.startsWith("written/d/_delta_log/")).size shouldBe 2
+    finally
+      uc.close()
+  }
+
+  test("refuse a Delta commit to vended S3-compatible storage without withS3ConditionalWrites") {
+    val fake = FakeUnityCatalog()
+    fake.s3CompatibleKeys = Some(true)
+    val uc = catalogOf(fake)
+    try
+      uc.createTable("main.sales.d", eventSchema, "DELTA", "s3://bucket/written/d")
+      val e = intercept[CloudException](uc.writeDataset("main.sales.d", events(1)))
+      e.code shouldBe CloudErrorCode.Unsupported
+      e.getMessage shouldContain "UnityCatalogConfig.withS3ConditionalWrites(true)"
+      writes(fake) shouldBe 0
+      // Plain Parquet files need no conditional create
+      uc.createTable("main.sales.p", eventSchema, "PARQUET", "s3://bucket/written/p")
+      uc.writeDataset("main.sales.p", events(1))
+      ids(uc.dataset("main.sales.p")) shouldBe Seq(1L)
+    finally
+      uc.close()
+  }
+
+  test("refuse an S3-compatible endpoint vended without keys, for reads and writes") {
+    val fake = FakeUnityCatalog()
+    fake.s3CompatibleKeys = Some(false)
+    val uc = catalogOf(fake)
+    try
+      uc.createTable("main.sales.d", eventSchema, "DELTA", "s3://bucket/written/d")
+      val w = intercept[CloudException](uc.writeDataset("main.sales.d", events(1)))
+      w.code shouldBe CloudErrorCode.NoCredentials
+      w.getMessage shouldContain "static-key"
+      intercept[CloudException](uc.dataset("main.sales.d")).code shouldBe
+        CloudErrorCode.NoCredentials
+      fake.s3Requests shouldBe Vector.empty
+    finally
+      uc.close()
+  }
+
+  test("refuse vended credentials with storage settings Uni doesn't read") {
+    val fake = FakeUnityCatalog()
+    fake.unknownLocationSettings = true
+    val uc = catalogOf(fake)
+    try
+      uc.createTable("main.sales.d", eventSchema, "DELTA", "s3://bucket/written/d")
+      val e = intercept[CloudException](uc.writeDataset("main.sales.d", events(1)))
+      e.code shouldBe CloudErrorCode.Unsupported
+      e.getMessage shouldContain "r2_compatible"
+      intercept[CloudException](uc.dataset("main.sales.d")).code shouldBe CloudErrorCode.Unsupported
+      fake.s3Requests shouldBe Vector.empty
+    finally
+      uc.close()
+  }
+
   test("write credentials are fetched again before they expire") {
     val fake = FakeUnityCatalog()
     // Within 5 minutes of expiry, so every use asks again

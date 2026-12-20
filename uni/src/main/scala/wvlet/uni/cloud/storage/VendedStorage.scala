@@ -47,6 +47,7 @@ private[uni] case class VendedStoreSettings(
     s3Region: Option[String] = None,
     s3Endpoint: Option[String] = None,
     s3PathStyle: Option[Boolean] = None,
+    s3ConditionalWrites: Boolean = false,
     gcsEndpoint: Option[String] = None
 )
 
@@ -92,6 +93,7 @@ private[uni] object VendedStorage:
         settings.s3Region.foreach(r => c = c.withRegion(r))
         settings.s3Endpoint.foreach(e => c = c.withEndpoint(e))
         settings.s3PathStyle.foreach(p => c = c.withPathStyle(p))
+        c = c.withConditionalWrites(settings.s3ConditionalWrites)
         if initial.aws.isDefined then
           c = c.withCredentials(VendedAws(initial.aws, vended))
         Some(VendedStore(ObjectStore.s3(c), location))

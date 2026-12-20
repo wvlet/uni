@@ -33,6 +33,7 @@ import wvlet.uni.cloud.parquet.ParquetDatasetOptions
 import wvlet.uni.cloud.parquet.ParquetDatasetRecordWriter
 import wvlet.uni.cloud.parquet.ParquetDatasetWriteOptions
 import wvlet.uni.cloud.parquet.ParquetDatasetWriter
+import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.parquet.ParquetSchema
 import wvlet.uni.cloud.parquet.ParquetTableFormat
 import wvlet.uni.cloud.parquet.WrittenFile
@@ -314,7 +315,19 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
         )
       )
     val location = locationOf(table)
-    val initial  = temporaryCredentials(id, table.fullName, operation)
+    val vend     = temporaryCredentials(id, table.fullName, operation)
+    val initial  = vend.credentials
+    // The catalog chose this endpoint, so only the keys it vended may be signed for it
+    vend
+      .s3Compatible
+      .foreach { c =>
+        if initial.aws.isEmpty then
+          throw CloudException(
+            CloudErrorCode.NoCredentials,
+            s"Unity Catalog vended the S3-compatible endpoint ${c.endpoint} for ${table
+                .fullName} but no keys; Uni doesn't sign other credentials for it. Set server.s3-compatible-storage.static-key-vending=static-key, or a role_arn on the storage credential"
+          )
+      }
     // With withS3Region, open makes a store even without keys, which would sign with the user's own
     val vendedForScheme =
       VendedStorage.schemeOf(location) match
@@ -331,11 +344,22 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
         CloudErrorCode.NoCredentials,
         s"Unity Catalog vended no storage credentials to write ${table.fullName}"
       )
+    val settings =
+      vend
+        .s3Compatible
+        .fold(VendedStoreSettings(s3Region = config.s3Region)) { c =>
+          VendedStoreSettings(
+            s3Region = c.region.orElse(config.s3Region),
+            s3Endpoint = Some(c.endpoint),
+            s3PathStyle = Some(c.pathStyle),
+            s3ConditionalWrites = config.s3ConditionalWrites
+          )
+        }
     VendedStorage.open(
       location,
-      VendedStoreSettings(s3Region = config.s3Region),
+      settings,
       initial,
-      () => temporaryCredentials(id, table.fullName, operation),
+      () => temporaryCredentials(id, table.fullName, operation).credentials,
       config.httpClient,
       clock,
       Source,
@@ -345,11 +369,7 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
   end storeOf
 
   /** `POST /temporary-table-credentials` for `operation` (`READ` or `READ_WRITE`) */
-  private def temporaryCredentials(
-      tableId: String,
-      fullName: String,
-      operation: String
-  ): VendedCredentials =
+  private def temporaryCredentials(tableId: String, fullName: String, operation: String): Vend =
     val body = JSONObject(
       Seq("table_id" -> JSONString(tableId), "operation" -> JSONString(operation))
     )
@@ -361,9 +381,9 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
         s"get write credentials for ${fullName} (check MODIFY on the table, and EXTERNAL USE SCHEMA on Databricks)",
         resp
       )
-    val o       = json(s"get temporary credentials for ${fullName}", resp)
-    val expires = long(o, "expiration_time")
-    VendedCredentials(
+    val o           = json(s"get temporary credentials for ${fullName}", resp)
+    val expires     = long(o, "expiration_time")
+    val credentials = VendedCredentials(
       aws = obj(o, "aws_temp_credentials").flatMap { a =>
         for
           id     <- str(a, "access_key_id").filter(_.nonEmpty)
@@ -379,8 +399,44 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
         .filter(_.nonEmpty)
         .map(VendedSas(_, expires))
     )
+    Vend(credentials, s3CompatibleOf(o, fullName))
 
   end temporaryCredentials
+
+  /**
+    * `external_location_settings.s3_compatible`: where vended keys for S3-compatible storage go.
+    * The spec forbids using the keys without it, so settings Uni can't read refuse the credentials.
+    */
+  private def s3CompatibleOf(o: JSONObject, fullName: String): Option[S3Compatible] = obj(
+    o,
+    "external_location_settings"
+  ).flatMap { settings =>
+    def unreadable: Nothing =
+      throw CloudException(
+        CloudErrorCode.Unsupported,
+        s"Unity Catalog sent storage settings for ${fullName} that Uni doesn't read (${settings
+            .v
+            .collect {
+              case (k, v) if !v.isInstanceOf[JSONNull] =>
+                k.take(64)
+            }
+            .mkString(", ")})"
+      )
+    obj(settings, "s3_compatible") match
+      case Some(c) =>
+        val endpoint  = str(c, "endpoint").filter(_.nonEmpty).getOrElse(unreadable)
+        val pathStyle =
+          c.get("path_style_access") match
+            case Some(JSONBoolean(b)) =>
+              b
+            case _ =>
+              false
+        Some(S3Compatible(endpoint, str(c, "region").filter(_.nonEmpty), pathStyle))
+      case None if settings.v.forall(_._2.isInstanceOf[JSONNull]) =>
+        None
+      case None =>
+        unreadable
+  }
 
   // --- creating and dropping schemas and tables
 
@@ -628,7 +684,22 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
         s"${table.fullName} is partitioned by (${partitions.mkString(", ")}), but the write " +
           s"asks for (${options.partitionBy.mkString(", ")})"
       )
-    (filesTarget(table), options.withTableFormat(format).withPartitionBy(partitions*))
+    val target = filesTarget(table)
+    if format == ParquetTableFormat.Delta then
+      try
+        DatasetWriterCore.checkConditionalWrites(target)
+      catch
+        case e: ParquetException =>
+          target.closeStore()
+          throw CloudException(
+            CloudErrorCode.Unsupported,
+            s"Uni commits to the Delta table ${table
+                .fullName} by creating a log file only if it is absent, which the S3-compatible storage that Unity Catalog vended may not enforce. If it honors If-None-Match, set UnityCatalogConfig.withS3ConditionalWrites(true)",
+            cause = e
+          )
+    (target, options.withTableFormat(format).withPartitionBy(partitions*))
+
+  end filesWrite
 
   private def icebergTarget(
       catalog: String,
@@ -771,6 +842,13 @@ object UnityCatalog:
   val ApiPath: String = "/api/2.1/unity-catalog"
 
   private val Source: String = "Unity Catalog"
+
+  /**
+    * A temporary-credentials response: the credentials and, for S3-compatible storage, where to go
+    */
+  private case class Vend(credentials: VendedCredentials, s3Compatible: Option[S3Compatible])
+
+  private case class S3Compatible(endpoint: String, region: Option[String], pathStyle: Boolean)
 
   private def obj(o: JSONObject, key: String): Option[JSONObject] = o
     .get(key)
