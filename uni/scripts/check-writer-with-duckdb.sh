@@ -110,6 +110,13 @@ check "delta" "$("${DUCKDB}" -csv -noheader -c "
          (SELECT count(*) FROM delta_scan('${DIR}/delta-events') WHERE id >= 140)
   FROM delta_scan('${DIR}/delta-events')")" "110,10770,50,20"
 
+# The checkpoint Uni wrote at version 10 is the only way to read the table: the commits up to it are
+# deleted. 50 `us` rows, the `jp` partition replaced by 5 rows, then 10 `kr` rows.
+check "delta checkpoint" "$("${DUCKDB}" -csv -noheader -c "
+  INSTALL delta; LOAD delta;
+  SELECT count(*), sum(id), count(*) FILTER (WHERE part = 'jp')
+  FROM delta_scan('${DIR}/delta-checkpoint')")" "65,6555,5"
+
 # FLOAT16: the byte order says the max is 1.1, so DuckDB skips the row group if min/max follow it
 check "float16" "$("${DUCKDB}" -csv -noheader -c "
   SELECT count(*) FROM '${DIR}/float16.parquet' WHERE x = 5.0")" "1"

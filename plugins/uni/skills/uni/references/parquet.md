@@ -279,7 +279,9 @@ def typedDataset(root: String) = Parquet.dataset(
   row counts and column min/max/null counts. Tables needing other features (CHECK constraints,
   generated columns, CDF, column mapping, catalog-managed commits, UniForm) fail by name;
   deletion-vector tables take appends only. S3 at a custom endpoint (MinIO, R2) needs
-  `S3Config.withConditionalWrites(true)`. No checkpoints are written.
+  `S3Config.withConditionalWrites(true)`. Every `delta.checkpointInterval` commits (default 10)
+  the write adds `{version}.checkpoint.parquet` and `_last_checkpoint`; a failed checkpoint only
+  logs a warning.
 - A root with a `metadata/` folder holding `.metadata.json` files is read as an Apache Iceberg
   table: only the files of the current snapshot (`withSnapshotId(id)` for time travel), with the
   snapshot schema's columns (dropped columns hidden). Identity partitions on string, int, long, or

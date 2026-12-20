@@ -33,8 +33,74 @@ private[cloud] object DeltaLog:
       schema: JSONObject,
       partitionColumns: IndexedSeq[String],
       protocol: JSONObject,
-      metaData: JSONObject
+      metaData: JSONObject,
+      state: Option[LogState] = None
   )
+
+  /**
+    * The whole actions a checkpoint repeats, kept only when a writer loads the log. Files are keyed
+    * by path and deletion vector, as the protocol reconciles them.
+    */
+  final class LogState private (
+      val adds: mutable.LinkedHashMap[(String, String), JSONObject],
+      val removes: mutable.LinkedHashMap[(String, String), JSONObject],
+      val txns: mutable.LinkedHashMap[String, JSONObject]
+  ):
+    def this() = this(
+      mutable.LinkedHashMap.empty,
+      mutable.LinkedHashMap.empty,
+      mutable.LinkedHashMap.empty
+    )
+
+    def copy(): LogState = LogState(adds.clone(), removes.clone(), txns.clone())
+
+    /** Applies one action of a commit or checkpoint; other actions are ignored */
+    def apply(action: JSONObject): Unit = action
+      .v
+      .foreach {
+        case ("add", a: JSONObject) =>
+          val k = fileKey(a)
+          removes.remove(k)
+          adds(k) = a
+        case ("remove", r: JSONObject) =>
+          val k = fileKey(r)
+          adds.remove(k)
+          removes(k) = r
+        case ("txn", t: JSONObject) =>
+          t.get("appId") match
+            case Some(JSONString(id)) =>
+              txns(id) = t
+            case _ =>
+        case _ =>
+      }
+
+  end LogState
+
+  /** A file's identity in the log: its path, and the unique ID of its deletion vector */
+  private def fileKey(a: JSONObject): (String, String) =
+    val path =
+      a.get("path") match
+        case Some(JSONString(p)) =>
+          p
+        case _ =>
+          ""
+    val dv =
+      a.get("deletionVector") match
+        case Some(d: JSONObject) =>
+          def str(k: String): String = d
+            .get(k)
+            .map {
+              case JSONString(s) =>
+                s
+              case other =>
+                other.toJSON
+            }
+            .getOrElse("")
+          val offset = d.get("offset").filterNot(_.isInstanceOf[JSONNull]).map(v => s"@${v.toJSON}")
+          s"${str("storageType")}${str("pathOrInlineDv")}${offset.getOrElse("")}"
+        case _ =>
+          ""
+    (path, dv)
 
   /** The log files a read of `version` needs: a checkpoint (maybe in parts), then later commits */
   case class LogPlan(version: Long, checkpoint: Seq[Listed], commits: Seq[Listed]):
@@ -139,10 +205,15 @@ private[cloud] object DeltaLog:
       forWrite: Boolean
   ): Snapshot =
     val live                         = mutable.LinkedHashMap.empty[String, AddFile]
+    val state                        = Option.when(forWrite)(LogState())
     var metaData: Option[JSONObject] = None
     var protocol: Option[JSONObject] = None
 
-    def apply(action: JSONObject, source: String): Unit = action
+    def apply(action: JSONObject, source: String): Unit =
+      state.foreach(_.apply(action))
+      applyLive(action, source)
+
+    def applyLive(action: JSONObject, source: String): Unit = action
       .v
       .foreach {
         case ("add", a: JSONObject) =>
@@ -159,7 +230,7 @@ private[cloud] object DeltaLog:
         case ("protocol", p: JSONObject) =>
           protocol = Some(p)
         case _ =>
-        // commitInfo, txn, cdc, domainMetadata, and nulls of absent checkpoint columns
+        // commitInfo, txn (kept in `state`), cdc, domainMetadata, and nulls of absent columns
       }
 
     val (cpBytes, commitBytes) = fetched.splitAt(plan.checkpoint.size)
@@ -169,9 +240,8 @@ private[cloud] object DeltaLog:
       .foreach { (l, bytes) =>
         val file = Parquet.open(bytes)
         try
-          val cols = Seq("protocol", "metaData", "add", "remove").filter(
-            file.schema.field(_).isDefined
-          )
+          val cols = (Seq("protocol", "metaData", "add", "remove") ++ Option.when(forWrite)("txn"))
+            .filter(file.schema.field(_).isDefined)
           file.readJson(ParquetReadOptions.default.withColumns(cols*)).foreach(apply(_, l.path))
         finally
           file.close()
@@ -204,7 +274,7 @@ private[cloud] object DeltaLog:
           }
         case _ =>
           IndexedSeq.empty
-    Snapshot(plan.version, live.values.toIndexedSeq, schema, partitionColumns, p, m)
+    Snapshot(plan.version, live.values.toIndexedSeq, schema, partitionColumns, p, m, state)
 
   end replay
 

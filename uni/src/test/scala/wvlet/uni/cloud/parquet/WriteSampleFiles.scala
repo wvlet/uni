@@ -123,6 +123,46 @@ object WriteSampleFiles:
       events(200 until 210, _ => "jp"),
       asDelta.withMode(ParquetWriteMode.OverwritePartitions)
     )
+
+    // A Delta table of 12 versions, so the writer checkpoints version 10. The commits up to it are
+    // deleted, so readers must start from the checkpoint: 50 `us` rows, `jp` replaced by 5 rows in
+    // version 10, and 10 `kr` rows in version 11.
+    val checkpointed = out("delta-checkpoint")
+    wvlet.uni.io.FileSystem.deleteRecursively(IOPath.parse(checkpointed))
+    def jpOrUs(i: Int): String =
+      if i % 2 == 0 then
+        "jp"
+      else
+        "us"
+    Parquet.writeDataset(checkpointed, events(0 until 10, jpOrUs), asDelta)
+    (1 to 9).foreach(v =>
+      Parquet.writeDataset(
+        checkpointed,
+        events(v * 10 until v * 10 + 10, jpOrUs),
+        asDelta.withMode(ParquetWriteMode.Append)
+      )
+    )
+    Parquet.writeDataset(
+      checkpointed,
+      events(200 until 205, _ => "jp"),
+      asDelta.withMode(ParquetWriteMode.OverwritePartitions)
+    )
+    Parquet.writeDataset(
+      checkpointed,
+      events(300 until 310, _ => "kr"),
+      asDelta.withMode(ParquetWriteMode.Append)
+    )
+    (0 to 10).foreach(v =>
+      wvlet
+        .uni
+        .io
+        .FileSystem
+        .delete(
+          IOPath.parse(
+            s"${checkpointed}/_delta_log/${wvlet.uni.cloud.delta.DeltaWrite.commitName(v)}"
+          )
+        )
+    )
     println(s"Wrote sample files to ${dir}")
 
   end main

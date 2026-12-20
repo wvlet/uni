@@ -28,7 +28,15 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - New tables are `1/2`, or `3/7` with `timestampNtz` when a column is TIMESTAMP_NTZ. Only `delta.appendOnly` and non-`delta.*` properties are accepted at create, so the configuration never claims a feature the protocol lacks.
 - Data files are Hive-style folders without the partition columns. `add.path` is the relative path percent-encoded once more (`DeltaWrite.uriPath`), because readers decode it. Partition columns are string, integer, long, or date (the dataset writer's partition kinds).
 - `add.stats` comes from the footer statistics (`ColumnStatistics`) of top-level primitive columns. Timestamp bounds are milliseconds: min rounds down and max up. TIMESTAMP_NTZ, decimal, boolean, and binary columns get null counts only.
-- No checkpoints and no schema changes. A schema check compares Spark types without nullability (`DeltaSchema.shape`); an optional column can't go into a NOT NULL one.
+- No schema changes. A schema check compares Spark types without nullability (`DeltaSchema.shape`); an optional column can't go into a NOT NULL one.
+
+### Delta checkpoints
+
+- `CommitState.afterCommit` writes a classic single-file checkpoint when the landed version is a multiple of `delta.checkpointInterval` (default 10). It runs after the commit is confirmed, in the sync `close` and the async `commit`, and each recovers its error with a warning (`afterCommitFailed`). Never put it inside `run()`: an error there starts `verify`, and a failed `verify` reports a committed write as failed.
+- The state is the loaded base plus this commit's actions when the commit landed at `base.version + 1`, and the log read again with the version pinned otherwise, so another writer's later commit never enters it. `DeltaLog.replay(forWrite = true)` keeps whole actions in `LogState`, keyed by path and deletion-vector ID, and reads `txn` from checkpoints too. Dropping a field of an `add` (above all `deletionVector`) would change the table for every reader.
+- Rows follow Spark's checkpoint schema (`DeltaCheckpoint.Schema`, INT32 for protocol versions and deletion-vector `offset`/`sizeInBytes`), with `dataChange = false`. Tombstones stay while within `delta.deletedFileRetentionDuration`; a value that doesn't parse, or a `remove` without `deletionTimestamp`, keeps them.
+- The checkpoint is a `Step.Create` (put-if-absent): an existing one for the version is another writer's, and the step stops. `_last_checkpoint` is a plain `Step.Put`, skipped when the listed hint names a newer version; a hint that doesn't parse counts as absent. Readers treat it as a hint, and `DeltaLog.plan` ignores it.
+- No V2 or multi-part checkpoints, and no `stats_parsed`. V2 needs the `v2Checkpoint` feature, which would lock older readers out. CI reads a table whose commits before the checkpoint are deleted (`delta-checkpoint` in `check-writer-with-duckdb.sh`).
 
 ## Untrusted input
 

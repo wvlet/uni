@@ -1146,6 +1146,12 @@ private[cloud] final class DatasetWriterCore private (
                 state = State.Closed
                 target.closeStore()
                 throw uncertainCommit(e)
+        end try
+        try
+          runStepsSync(c.afterCommit())
+        catch
+          case NonFatal(e) =>
+            afterCommitFailed(e)
       }
       state = State.Closed
       try closeActions().foreach(runSync)
@@ -1227,6 +1233,12 @@ private[cloud] final class DatasetWriterCore private (
       case s: IcebergWrite.Committed =>
         snapshot = Some(s)
       case _ =>
+
+  /** The commit landed, so a failure after it (a Delta checkpoint) only slows later loads */
+  def afterCommitFailed(e: Throwable): Unit = logger.warn(
+    s"Committed to ${rootName}, but writing a Delta checkpoint failed; the next one is tried at the next checkpoint interval: ${e
+        .getMessage}"
+  )
 
   /** The snapshot an Iceberg write committed */
   def committedSnapshot: Option[IcebergWrite.Committed] = snapshot

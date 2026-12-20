@@ -70,6 +70,12 @@ private[cloud] object IcebergWrite:
     /** Files the commit wrote besides the data files, which a failed commit deletes */
     def writtenFiles: Seq[String]
 
+    /**
+      * Optional work after the commit landed, such as a Delta checkpoint. Its failure doesn't fail
+      * the write: the writers log it and keep the commit.
+      */
+    def afterCommit(): Step[Unit] = Step.Done(())
+
   /**
     * Where the table's files go: `root` ends with the platform separator or `/`. With `catalog`,
     * the table's metadata is loaded from and committed to the catalog instead of `metadata/vN`
