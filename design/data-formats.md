@@ -15,7 +15,20 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
   - Chunk ranges are checked as `length > size - offset`, never `offset + length > size`, and against the file size whenever it is known: from opening the file, or from `DatasetFile.size` (listing, Iceberg, Delta). A new `DatasetFile` source gives the exact size or -1.
   - Thrift lists and maps count toward the struct depth limit.
   - A new decoder or encoding path adds its scratch bytes to `ValueDecoder.scratchBytesPerValue`, and a crafted test to `MalformedPageTest` ([`HostileInput`](../uni/src/test/scala/wvlet/uni/cloud/parquet/HostileInput.scala) builds such pages).
-- Iceberg and Delta reads and Iceberg appends run in browsers through the `...Async` methods; the other `Iceberg.*` operations and `IcebergRestCatalog` are synchronous and run on the JVM, Native, and Node.js. Searching `uni/.js` for "iceberg" finds nothing, because browser support comes through shared async code.
+- Iceberg and Delta reads, Iceberg appends, and Delta writes run in browsers through the `...Async` methods; the other `Iceberg.*` operations and `IcebergRestCatalog` are synchronous and run on the JVM, Native, and Node.js. Searching `uni/.js` for "iceberg" finds nothing, because browser support comes through shared async code.
+
+## Delta writes
+
+`DeltaWrite` (`cloud/delta`) is a third table mode of `DatasetWriterCore`, beside plain files and Iceberg, and commits through the same `IcebergWrite.Step` machine, so the sync and async writers share it.
+
+- A commit is `_delta_log/{version:020d}.json`, created with `Step.Create`: `ObjectStore.putIfAbsent` on S3, GCS, and Azure, and on local disks a temp file published with `FileSystem.moveIfAbsent` (a hard link). Never write a commit with create-then-write: a crash leaves an empty version that no retry can replace and every reader fails on. Iceberg's metadata creates go through the same local path.
+- S3 at a custom endpoint may ignore `If-None-Match`, so a Delta write there needs `S3Config.conditionalWrites`. `DatasetWriterCore.checkConditionalWrites` runs before any request for `ParquetTableFormat.Delta`, and before the load for `Auto`.
+- Losing a version: an append retries after the commits that landed, up to `IcebergWrite.MaxAttempts`. A commit with `protocol` or `metaData` fails the write; so does any `add`/`remove` for `Overwrite`, and one in a replaced partition for `OverwritePartitions`. A lost create of version 0 fails. `verify` finds an ambiguous create by the commit's `txnId`.
+- The writer loads the log with `DeltaLog.replay(forWrite = true)`: files with deletion vectors are kept and the reader's protocol check is skipped, since `DeltaWrite.checkWritable` decides instead. Its allowlist is reader features `SupportedReaderFeatures` + `deletionVectors`, and writer versions 1-2 or 7 with `appendOnly`, `invariants` (none set), `timestampNtz`, `vacuumProtocolCheck`, `typeWidening`, and `deletionVectors` (Append only, since a `remove` must repeat the file's deletion vector). Add a feature only after reading what the protocol asks writers to do for it.
+- New tables are `1/2`, or `3/7` with `timestampNtz` when a column is TIMESTAMP_NTZ. Only `delta.appendOnly` and non-`delta.*` properties are accepted at create, so the configuration never claims a feature the protocol lacks.
+- Data files are Hive-style folders without the partition columns. `add.path` is the relative path percent-encoded once more (`DeltaWrite.uriPath`), because readers decode it. Partition columns are string, integer, long, or date (the dataset writer's partition kinds).
+- `add.stats` comes from the footer statistics (`ColumnStatistics`) of top-level primitive columns. Timestamp bounds are milliseconds: min rounds down and max up. TIMESTAMP_NTZ, decimal, boolean, and binary columns get null counts only.
+- No checkpoints and no schema changes. A schema check compares Spark types without nullability (`DeltaSchema.shape`); an optional column can't go into a NOT NULL one.
 
 ## Untrusted input
 

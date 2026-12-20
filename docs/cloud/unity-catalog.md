@@ -1,5 +1,5 @@
 ---
-description: List, read, and write tables governed by Unity Catalog (Databricks or open source) in pure Scala on the JVM, Scala Native, and Node.js. Reads cover Delta, Iceberg, and Parquet; writes cover managed Iceberg and external Parquet. Uses temporary credentials, with no Spark or Databricks SDK.
+description: List, read, and write tables governed by Unity Catalog (Databricks or open source) in pure Scala on the JVM, Scala Native, and Node.js. Reads cover Delta, Iceberg, and Parquet; writes cover managed Iceberg, external Delta, and external Parquet. Uses temporary credentials, with no Spark or Databricks SDK.
 ---
 
 # Unity Catalog
@@ -142,8 +142,8 @@ Which tables Uni writes depends on the table's format and type:
 | Table | Write | How |
 |---|---|---|
 | Managed Iceberg (Databricks) | Yes | Through the Iceberg REST endpoint; a write creates the table when it is missing |
+| External Delta | Yes | Data files plus one atomic commit to the table's Delta log |
 | External Parquet | Yes | Plain Parquet files under the table's location |
-| External Delta | No | Uni doesn't write Delta tables yet |
 | Managed Delta | No | External engines write these through catalog-managed commits, which Uni doesn't support |
 | Delta with UniForm Iceberg | No | The Iceberg endpoint serves these read-only |
 | Views, CSV, JSON, and other formats | No | |
@@ -186,6 +186,43 @@ def load(uc: UnityCatalog, orders: Seq[Order], more: Seq[Order]): Unit =
   create a table and `MODIFY` to write one.
 - Open-source Unity Catalog's Iceberg endpoint is read-only, so it refuses these writes.
 
+### External Delta tables
+
+Register a Delta table with `createTable(..., format = "DELTA", ...)`, or use one that Spark or
+Databricks created, then write to it as to any table:
+
+```scala
+import wvlet.uni.cloud.parquet.ParquetSchema
+import wvlet.uni.surface.Surface
+
+def exportOrders(uc: UnityCatalog, orders: Seq[Order], more: Seq[Order]): Unit =
+  uc.createTable(
+    "main.sales.orders_delta",
+    ParquetSchema.fromSurface(Surface.of[Order]),
+    format = "DELTA",
+    location = "s3://my-bucket/delta/orders",
+    partitionBy = Seq("country")
+  )
+  // The first write to the empty location creates the Delta log
+  uc.writeDataset("main.sales.orders_delta", orders)
+  uc.writeDataset(
+    "main.sales.orders_delta",
+    more,
+    ParquetDatasetWriteOptions.default.withMode(ParquetWriteMode.Append)
+  )
+```
+
+- The client checks the rows against the table's columns and uses its partition columns, as for
+  Parquet tables below. Then the [Delta writer](./delta#writing-a-table) commits one version
+  atomically: readers see the whole write or none of it.
+- The first write to an empty location creates version 0 from the rows' schema and the table's
+  partition columns. If your server refuses to register a `DELTA` table on an empty location,
+  write the table with `Parquet.writeDataset` first, then register it.
+- A table whose Delta protocol needs features that Uni doesn't write fails before any file is
+  written, and the error names the features. Tables with deletion vectors, which Databricks
+  enables by default, take appends but not overwrites.
+- Unity Catalog's column list isn't changed by a write, and the table's schema never changes.
+
 ### External Parquet tables
 
 Register the table at a location you choose with `createTable`, then write to it:
@@ -215,12 +252,10 @@ def register(uc: UnityCatalog, orders: Seq[Order]): Unit =
 - `Append` adds files. `Overwrite` deletes the old files and writes new ones. This isn't atomic:
   a reader can see a partial table until the write finishes. Use an Iceberg table when readers
   need atomic writes.
-- `createTable` also registers an existing Delta table with `format = "DELTA"`, so other engines
-  and `dataset` can read it. Uni doesn't write it.
 
 ### Write credentials
 
-Writes to Parquet tables ask for `READ_WRITE` credentials (`POST /temporary-table-credentials`).
+Writes to Delta and Parquet tables ask for `READ_WRITE` credentials (`POST /temporary-table-credentials`).
 Writes to Iceberg tables use the credentials that the Iceberg endpoint vends. Credentials are
 refreshed five minutes before they expire, as for reads.
 
@@ -247,8 +282,11 @@ message, such as `TABLE_DOES_NOT_EXIST: Table 'main.sales.x' does not exist.` Th
 - `Unsupported` for a view, or a table in another format (CSV, JSON, ...), and for a write to a
   table that Uni doesn't write
 - `NoCredentials` for a write when the server vends no credentials
-- `InvalidConfig` for rows that don't match a Parquet table's columns, and for dropping a managed
-  table without `purge`
+- `InvalidConfig` for rows that don't match a Delta or Parquet table's columns, and for dropping a
+  managed table without `purge`
+
+A Delta write that the [Delta writer](./delta#writing-a-table) refuses, such as one to a table with
+features Uni doesn't write, throws `ParquetException` before any file is written.
 
 ## Limitations
 
@@ -256,8 +294,9 @@ message, such as `TABLE_DOES_NOT_EXIST: Table 'main.sales.x' does not exist.` Th
   checkpoints, and the error names the feature. Databricks enables deletion vectors by default for
   new tables. To read such a table, turn on UniForm Iceberg, which Uni then reads through the
   Iceberg endpoint. See [Delta Lake tables](./delta#what-is-not-supported).
-- **Writes.** Delta tables (external or managed) and UniForm tables aren't written. Managed
-  tables are created only as Iceberg tables through the Iceberg endpoint, never through staging
+- **Writes.** Managed Delta and UniForm tables aren't written, nor are external Delta tables whose
+  protocol needs features Uni doesn't support (see [Delta Lake tables](./delta#writing-a-table)).
+  Managed tables are created only as Iceberg tables through the Iceberg endpoint, never through staging
   tables. Catalogs aren't created. Volumes, functions, models, and Delta Sharing shares aren't
   read or written.
 - **Iceberg on Azure.** Uni writes Iceberg tables only in S3 and GCS, so Databricks on Azure

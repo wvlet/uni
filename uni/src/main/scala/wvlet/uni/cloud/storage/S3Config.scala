@@ -29,6 +29,9 @@ import wvlet.uni.http.HttpClientConfig
   *   the service URL, such as `http://localhost:9000` for MinIO. When unset, AWS S3 in `region`
   * @param pathStyle
   *   address buckets as `endpoint/bucket/key` instead of `bucket.endpoint/key`
+  * @param conditionalWrites
+  *   whether a custom endpoint honors `If-None-Match` and `If-Match`, so a create or swap fails
+  *   when the object changed. AWS S3 does; Delta Lake commits to a custom endpoint need this set
   * @param partSizeBytes
   *   the multipart upload part size for [[ObjectStore.newOutputStream]] (at least 5 MiB)
   */
@@ -36,6 +39,7 @@ case class S3Config(
     region: Option[String] = None,
     endpoint: Option[String] = None,
     pathStyle: Boolean = false,
+    conditionalWrites: Boolean = false,
     credentials: AwsCredentialsProvider = AwsCredentialsProvider.default,
     partSizeBytes: Int = S3Config.DefaultPartSize,
     httpClient: HttpClientConfig = Http.client
@@ -45,6 +49,8 @@ case class S3Config(
   def withEndpoint(endpoint: String): S3Config  = copy(endpoint = Some(endpoint.stripSuffix("/")))
   def noEndpoint: S3Config                      = copy(endpoint = None)
   def withPathStyle(enabled: Boolean): S3Config = copy(pathStyle = enabled)
+
+  def withConditionalWrites(enabled: Boolean): S3Config = copy(conditionalWrites = enabled)
 
   def withCredentials(provider: AwsCredentialsProvider): S3Config = copy(credentials = provider)
 

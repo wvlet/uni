@@ -372,8 +372,11 @@ class FakeUnityCatalog extends HttpChannel:
     val key = req.path.substring(req.path.indexOf(".amazonaws.com/") + 15)
     val k   = URLEncoder.decode(key)
     if req.method.toString == "PUT" && k.startsWith("written/") then
-      extraObjects += k -> req.content.toContentBytes
-      Response.ok.setHeader("ETag", "e")
+      if req.header("If-None-Match").contains("*") && extraObjects.contains(k) then
+        Response(HttpStatus.PreconditionFailed_412)
+      else
+        extraObjects += k -> req.content.toContentBytes
+        Response.ok.setHeader("ETag", "e")
     else if req.method.toString == "DELETE" && k.startsWith("written/") then
       extraObjects -= k
       Response(HttpStatus.NoContent_204)

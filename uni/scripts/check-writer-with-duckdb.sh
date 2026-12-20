@@ -101,6 +101,15 @@ check "statistics" "$("${DUCKDB}" -csv -noheader -c "
   SELECT row_group_num_rows FROM parquet_metadata('${DIR}/fallback.parquet')
   WHERE path_in_schema = 'id' AND row_group_id = 0") - 1 )),0"
 
+# Delta Lake: DuckDB's delta extension (delta-kernel-rs) reads the table WriteSampleFiles wrote in
+# three versions: 50 odd ids in a partition with escaped characters, 50 `us` rows, and the `jp`
+# partition replaced by ids 200-209. The filter skips files by the stats in the log.
+check "delta" "$("${DUCKDB}" -csv -noheader -c "
+  INSTALL delta; LOAD delta;
+  SELECT count(*), sum(id), count(*) FILTER (WHERE part = 'a:b %c é'),
+         (SELECT count(*) FROM delta_scan('${DIR}/delta-events') WHERE id >= 140)
+  FROM delta_scan('${DIR}/delta-events')")" "110,10770,50,20"
+
 # FLOAT16: the byte order says the max is 1.1, so DuckDB skips the row group if min/max follow it
 check "float16" "$("${DUCKDB}" -csv -noheader -c "
   SELECT count(*) FROM '${DIR}/float16.parquet' WHERE x = 5.0")" "1"

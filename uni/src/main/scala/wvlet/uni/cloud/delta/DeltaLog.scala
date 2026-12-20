@@ -26,12 +26,14 @@ private[cloud] object DeltaLog:
   /** A live data file: its path as the log records it, partition values (null for null), size */
   case class AddFile(path: String, partitionValues: Map[String, String], size: Long)
 
-  /** The table at one version */
+  /** The table at one version, with its `protocol` and `metaData` actions */
   case class Snapshot(
       version: Long,
       files: IndexedSeq[AddFile],
       schema: JSONObject,
-      partitionColumns: IndexedSeq[String]
+      partitionColumns: IndexedSeq[String],
+      protocol: JSONObject,
+      metaData: JSONObject
   )
 
   /** The log files a read of `version` needs: a checkpoint (maybe in parts), then later commits */
@@ -39,7 +41,7 @@ private[cloud] object DeltaLog:
     def files: Seq[Listed] = checkpoint ++ commits
 
   /** Reader features that don't change which rows or columns a read returns */
-  private val SupportedReaderFeatures = Set(
+  val SupportedReaderFeatures = Set(
     "timestampNtz",
     "vacuumProtocolCheck",
     // Changed column types show in the file footers: numeric widening applies, anything else fails
@@ -47,7 +49,7 @@ private[cloud] object DeltaLog:
     "typeWidening-preview"
   )
 
-  private val CommitFile     = """(\d{20})\.json""".r
+  val CommitFile             = """(\d{20})\.json""".r
   private val CheckpointFile = """(\d{20})\.checkpoint\.parquet""".r
   private val CheckpointPart = """(\d{20})\.checkpoint\.(\d{10})\.(\d{10})\.parquet""".r
 
@@ -119,7 +121,23 @@ private[cloud] object DeltaLog:
     * Replays the log: the checkpoint's actions, then each commit's in order. `fetched` holds the
     * bytes of `plan.files`, in the same order.
     */
-  def replay(tableRoot: String, plan: LogPlan, fetched: Seq[Array[Byte]]): Snapshot =
+  def replay(tableRoot: String, plan: LogPlan, fetched: Seq[Array[Byte]]): Snapshot = replay(
+    tableRoot,
+    plan,
+    fetched,
+    forWrite = false
+  )
+
+  /**
+    * With `forWrite`, the protocol is left for the writer to check, and files with deletion vectors
+    * are kept: a writer that only adds files never reads their rows
+    */
+  def replay(
+      tableRoot: String,
+      plan: LogPlan,
+      fetched: Seq[Array[Byte]],
+      forWrite: Boolean
+  ): Snapshot =
     val live                         = mutable.LinkedHashMap.empty[String, AddFile]
     var metaData: Option[JSONObject] = None
     var protocol: Option[JSONObject] = None
@@ -129,7 +147,7 @@ private[cloud] object DeltaLog:
       .foreach {
         case ("add", a: JSONObject) =>
           a.get("deletionVector") match
-            case Some(_: JSONObject) =>
+            case Some(_: JSONObject) if !forWrite =>
               unsupported(tableRoot, "deletionVectors")
             case _ =>
           val path = string(a, "path", source)
@@ -161,25 +179,13 @@ private[cloud] object DeltaLog:
     plan
       .commits
       .zip(commitBytes)
-      .foreach { (l, bytes) =>
-        String(bytes, StandardCharsets.UTF_8)
-          .split('\n')
-          .iterator
-          .map(_.trim)
-          .filter(_.nonEmpty)
-          .foreach { line =>
-            JSON.parse(line) match
-              case o: JSONObject =>
-                apply(o, l.path)
-              case other =>
-                throw ParquetException(s"${l.path} has a line that isn't a JSON object: ${line}")
-          }
-      }
+      .foreach((l, bytes) => actions(bytes, l.path).foreach(apply(_, l.path)))
 
     val p = protocol.getOrElse(
       throw ParquetException(s"${tableRoot}${LogDir}/ has no protocol action")
     )
-    checkProtocol(tableRoot, p)
+    if !forWrite then
+      checkProtocol(tableRoot, p)
     val m = metaData.getOrElse(
       throw ParquetException(s"${tableRoot}${LogDir}/ has no metaData action")
     )
@@ -198,7 +204,7 @@ private[cloud] object DeltaLog:
           }
         case _ =>
           IndexedSeq.empty
-    Snapshot(plan.version, live.values.toIndexedSeq, schema, partitionColumns)
+    Snapshot(plan.version, live.values.toIndexedSeq, schema, partitionColumns, p, m)
 
   end replay
 
@@ -229,7 +235,23 @@ private[cloud] object DeltaLog:
       s"${tableRoot} uses Delta reader features that Uni doesn't support: ${features}"
     )
 
-  private def partitionValues(a: JSONObject): Map[String, String] =
+  /** The actions of a commit file, one JSON object per line */
+  def actions(bytes: Array[Byte], source: String): Seq[JSONObject] =
+    String(bytes, StandardCharsets.UTF_8)
+      .split('\n')
+      .iterator
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .map { line =>
+        JSON.parse(line) match
+          case o: JSONObject =>
+            o
+          case other =>
+            throw ParquetException(s"${source} has a line that isn't a JSON object: ${line}")
+      }
+      .toSeq
+
+  def partitionValues(a: JSONObject): Map[String, String] =
     a.get("partitionValues") match
       case Some(JSONObject(kvs)) =>
         kvs

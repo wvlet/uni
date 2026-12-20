@@ -262,6 +262,61 @@ class UnityCatalogWriteTest extends UniTest:
     end try
   }
 
+  test("write an external Delta table: the first write creates its log") {
+    val fake = FakeUnityCatalog()
+    fake.vendExpiresAt = System.currentTimeMillis() + 3600 * 1000L
+    val uc = catalogOf(fake)
+    try
+      val schema = ParquetSchema
+        .builder("t")
+        .required("id", ParquetType.INT64)
+        .optional("country", ParquetType.STRING)
+        .build()
+      uc.createTable(
+        "main.sales.d",
+        schema,
+        "DELTA",
+        "s3://bucket/written/d",
+        partitionBy = Seq("country")
+      )
+      def write(rows: Seq[(Long, String)], opts: ParquetDatasetWriteOptions): Unit =
+        val w = uc.newDatasetRecordWriter("main.sales.d", schema, opts)
+        rows.foreach((id, c) => w.write(Map("id" -> id, "country" -> c)))
+        w.close()
+      write(Seq(1L -> "jp", 2L -> "us"), ParquetDatasetWriteOptions.default)
+      write(Seq(3L -> "jp"), append)
+      fake.vendBodies.forall(_.contains("\"operation\":\"READ_WRITE\"")) shouldBe true
+      fake.extraObjects.keys.filter(_.startsWith("written/d/_delta_log/")).toSeq.sorted shouldBe
+        Seq(
+          "written/d/_delta_log/00000000000000000000.json",
+          "written/d/_delta_log/00000000000000000001.json"
+        )
+      fake.extraObjects.keys.exists(_.startsWith("written/d/country=jp/")) shouldBe true
+      ids(uc.dataset("main.sales.d")) shouldBe Seq(1L, 2L, 3L)
+
+      write(
+        Seq(9L -> "us"),
+        ParquetDatasetWriteOptions.default.withMode(ParquetWriteMode.Overwrite)
+      )
+      ids(uc.dataset("main.sales.d")) shouldBe Seq(9L)
+    finally
+      uc.close()
+    end try
+  }
+
+  test("refuse a Delta write when Unity Catalog vends nothing") {
+    val fake = FakeUnityCatalog()
+    fake.vendNothing = true
+    val uc = catalogOf(fake)
+    try
+      uc.createTable("main.sales.d", eventSchema, "DELTA", "s3://bucket/written/d")
+      intercept[CloudException](uc.writeDataset("main.sales.d", events(1))).code shouldBe
+        CloudErrorCode.NoCredentials
+      writes(fake) shouldBe 0
+    finally
+      uc.close()
+  }
+
   test("write credentials are fetched again before they expire") {
     val fake = FakeUnityCatalog()
     // Within 5 minutes of expiry, so every use asks again
@@ -317,7 +372,7 @@ class UnityCatalogWriteTest extends UniTest:
       uc.close()
   }
 
-  test("refuse Delta, UniForm, views, other formats, and missing tables before writing") {
+  test("refuse managed Delta, UniForm, views, other formats, and missing tables before writing") {
     val fake = FakeUnityCatalog()
     fake.addTable("main.sales.ext", Some("DELTA"), Some("s3://bucket/written/ext"))
     fake.addTable(
@@ -341,7 +396,7 @@ class UnityCatalogWriteTest extends UniTest:
           name: String,
           opts: ParquetDatasetWriteOptions = ParquetDatasetWriteOptions.default
       ): CloudException = intercept[CloudException](uc.writeDataset(name, events(1), opts))
-      refused("main.sales.ext").getMessage shouldContain "Uni doesn't write yet"
+      refused("main.sales.ext").getMessage shouldContain "don't match the columns"
       refused("main.sales.managed").getMessage shouldContain "catalog-managed commits"
       refused("main.sales.uniform").getMessage shouldContain "UniForm"
       refused("main.sales.v").getMessage shouldContain "views are not written"

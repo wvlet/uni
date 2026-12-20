@@ -1,14 +1,15 @@
 ---
-description: Read Delta Lake tables in pure Scala on the JVM, Scala.js, and Scala Native, from a local folder, S3, GCS, or Azure Blob, with time travel and typed partitions.
+description: Read and write Delta Lake tables in pure Scala on the JVM, Scala.js, and Scala Native, from a local folder, S3, GCS, or Azure Blob, with time travel, typed partitions, and atomic commits.
 ---
 
 # Delta Lake tables
 
 `Parquet.dataset` in `wvlet.uni.cloud.parquet` reads [Delta Lake](https://delta.io/) tables from a
-local folder or from S3, R2, MinIO, GCS, or Azure Blob, with no Spark, Hadoop, or delta-kernel
-dependency. Uni reads Delta tables but doesn't write them. Write them with Spark, delta-rs, or
-DuckDB, and read them from any Uni platform. On Scala.js, including browsers, use
-`Parquet.datasetAsync` and `readAllAsync`, as for any [dataset](./parquet#reading-a-dataset-of-files).
+local folder or from S3, R2, MinIO, GCS, or Azure Blob, and `Parquet.writeDataset` creates and
+appends to them, with no Spark, Hadoop, or delta-kernel dependency. Spark, delta-rs, and DuckDB
+read the tables Uni writes, and Uni reads theirs. On Scala.js, including browsers, use
+`Parquet.datasetAsync` and `writeDatasetAsync`, as for any
+[dataset](./parquet#reading-a-dataset-of-files).
 
 A Delta table supports everything a dataset does: [filters](./parquet#filtering-rows), column
 selection, and reading into case classes, maps, or column batches.
@@ -43,12 +44,65 @@ val rawFiles = Parquet.dataset(
   root as plain files. `withVersion` and `ParquetTableFormat.Delta` need the table's root, not a
   glob or a list of files.
 
+## Writing a table
+
+`withTableFormat(ParquetTableFormat.Delta)` writes a Delta table. The first write to an empty folder
+creates version 0, and each later write adds one version:
+
+```scala
+import wvlet.uni.cloud.parquet.{Parquet, ParquetDatasetWriteOptions, ParquetTableFormat, ParquetWriteMode}
+import wvlet.uni.weaver.Weaver
+
+case class Event(id: Long, name: String, country: String) derives Weaver
+
+val asDelta = ParquetDatasetWriteOptions
+  .default
+  .withTableFormat(ParquetTableFormat.Delta)
+  .withPartitionBy("country")
+
+Parquet.writeDataset("/tmp/events", Seq(Event(1, "signup", "JP")), asDelta)
+Parquet.writeDataset(
+  "/tmp/events",
+  Seq(Event(2, "login", "US")),
+  asDelta.withMode(ParquetWriteMode.Append)
+)
+```
+
+- **Modes.** `ErrorIfExists` (the default) only creates a table. `Append` adds files.
+  `Overwrite` replaces every row, and `OverwritePartitions` replaces the partitions the write
+  touches. Replaced files stay in storage, so `withVersion` still reads older versions. `Append`
+  and `Overwrite` on an empty folder create the table. The default `Auto` format writes to a
+  Delta table it finds at the root.
+- **Commits.** A write commits by creating the next `_delta_log/` version only if it doesn't exist
+  yet: an atomic create on S3, GCS, and Azure, and a hard link on a local disk. An append that
+  loses the race to another writer commits after it. An overwrite fails if another writer changed
+  the files it replaces; the written files are deleted, and the table is unchanged.
+- **S3-compatible stores** such as MinIO or R2 may ignore the conditional create, and two writers
+  could then overwrite each other's commits. A write to an S3 store with an endpoint fails unless
+  you set `S3Config.withConditionalWrites(true)` for an endpoint that honors `If-None-Match`.
+- **Schema.** The rows must have the table's columns and types (names match case-insensitively),
+  and an optional value can't go into a NOT NULL column. The schema never changes.
+- **Partitions** are `string`, `integer`, `long`, and `date` columns. A write to an existing table
+  uses the table's partition columns.
+- **Statistics.** Each file records its row count and the null counts, minimums, and maximums of
+  its top-level columns, which engines use to skip files.
+- **Table properties.** `withTableProperties` sets the properties of a new table. Of the `delta.*`
+  properties, only `delta.appendOnly` is accepted, which refuses later overwrites.
+- **Features.** Uni writes tables whose protocol needs only `appendOnly`, `invariants` (with none
+  set), `timestampNtz`, `typeWidening`, or `vacuumProtocolCheck`. A table with deletion vectors,
+  which Databricks enables by default, takes appends but not overwrites. Other features fail before
+  any file is written, and the error names them: CHECK constraints, generated and identity
+  columns, change data feed, column mapping, row tracking, clustering, UniForm, and
+  catalog-managed commits.
+- **Checkpoints.** Uni writes no checkpoints, which the protocol leaves optional. A table that only
+  Uni writes loads more slowly as its log grows; Spark and Databricks add checkpoints when they
+  write.
+
 ## What is not supported
 
-- **Writes.** Uni doesn't write Delta tables, and a write to a Delta root fails. To write a table
-  that Uni and other engines share, use [Iceberg](./iceberg).
 - **Deletion vectors, column mapping, and v2 checkpoints** fail when the dataset opens, and the
   error names the feature. Spark, delta-rs, and DuckDB read these tables.
+- **Schema changes, deletes, updates, and vacuum** are not written. Use Spark or delta-rs.
 - **Delta UniForm.** A root with both `_delta_log/` and Iceberg metadata reads as Delta.
 
 To find and read Delta tables that Unity Catalog governs, with the credentials it vends, see

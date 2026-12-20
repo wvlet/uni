@@ -2,10 +2,9 @@ package wvlet.uni.cloud.parquet
 
 import wvlet.uni.cloud.delta.*
 import wvlet.uni.cloud.iceberg.*
-import wvlet.uni.io.FileAlreadyExistsException
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.IOPath
-import wvlet.uni.io.WriteMode
+import wvlet.uni.io.WriteOptions
 import wvlet.uni.msgpack.impl.PureScalaBufferPacker
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.format.LogicalType
@@ -18,6 +17,7 @@ import wvlet.uni.cloud.parquet.writer.ValueConverter
 import wvlet.uni.cloud.parquet.writer.VectorGather
 import wvlet.uni.cloud.storage.ObjectStore
 import wvlet.uni.cloud.storage.ObjectUri
+import wvlet.uni.cloud.storage.S3ObjectStore
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.WeaverConfig
 
@@ -189,14 +189,21 @@ private[cloud] final class DatasetWriterCore private (
     else
       options.maxFileSize
 
+  if options.tableFormat == ParquetTableFormat.Delta then
+    DatasetWriterCore.checkConditionalWrites(target)
+
   /** The root listing before this write, including `_` files */
   private val listedRoot: Seq[ParquetDataset.Listed] = listRoot()
 
   /** For an Iceberg write: the table this write commits to, and the file schema with field IDs */
   private val iceberg: Option[IcebergWrite.Plan] = planIceberg()
 
+  /** For a Delta write: the table this write commits to, or the table it creates */
+  private val delta: Option[DeltaWrite.Plan] = planDelta()
+
   private val keys: IndexedSeq[String] = iceberg
     .map(_.partitionBy)
+    .orElse(delta.map(_.partitionBy))
     .getOrElse(options.partitionBy.toIndexedSeq)
 
   // The bucket count of each key that an Iceberg bucket[N] field partitions by, and the folder name
@@ -293,7 +300,7 @@ private[cloud] final class DatasetWriterCore private (
 
   /** The reader-visible data files under the root before this write; none for an Iceberg table */
   private val existing: Seq[ParquetDataset.Listed] =
-    if iceberg.isDefined then
+    if iceberg.isDefined || delta.isDefined then
       Seq.empty
     else
       checkExisting()
@@ -314,7 +321,7 @@ private[cloud] final class DatasetWriterCore private (
     * writer owns the folders (an empty root, or a matching `_common_metadata` from an earlier
     * write), so it never records types for folders another tool wrote.
     */
-  private val writesMetadata: Boolean = checkMetadata()
+  private val writesMetadata: Boolean = delta.isEmpty && checkMetadata()
 
   /**
     * What runs before any file is written: an overwrite removes the old marker first, so `_SUCCESS`
@@ -322,7 +329,7 @@ private[cloud] final class DatasetWriterCore private (
     * returning the writer.
     */
   val startActions: Seq[RootAction] =
-    if iceberg.isEmpty && (
+    if iceberg.isEmpty && delta.isEmpty && (
         options.mode == ParquetWriteMode.Overwrite ||
           options.mode == ParquetWriteMode.OverwritePartitions
       )
@@ -1039,7 +1046,7 @@ private[cloud] final class DatasetWriterCore private (
       // Only now, so an abort after a failed close still discards the file
       open.remove(f.dir)
       val written = WrittenFile(f.target.location, f.partitions, f.rows, f.writer.bytesWritten)
-      if iceberg.isDefined then
+      if iceberg.isDefined || delta.isDefined then
         rowGroupsOf(written.path) = f.writer.rowGroupMetas
       f.memory match
         case Some(buf) =>
@@ -1149,23 +1156,83 @@ private[cloud] final class DatasetWriterCore private (
 
   // ---- Iceberg ----
 
-  /** The commit of an Iceberg write, or none for plain files and for an append without files */
-  def commitState(): Option[IcebergWrite.CommitState] = iceberg.flatMap { p =>
-    // An overwrite with no rows still commits: it removes the replaced files
-    if committed.isEmpty && p.base.isDefined && p.removal == IcebergWrite.Removal.Keep then
+  /**
+    * The commit of an Iceberg or Delta write, or none for plain files and for a write with nothing
+    * to commit
+    */
+  def commitState(): Option[IcebergWrite.Commit[Any]] = iceberg
+    .flatMap { p =>
+      // An overwrite with no rows still commits: it removes the replaced files
+      if committed.isEmpty && p.base.isDefined && p.removal == IcebergWrite.Removal.Keep then
+        None
+      else
+        Some(IcebergWrite.CommitState(p, dataFiles))
+    }
+    .orElse(delta.flatMap(deltaCommit))
+
+  private def deltaCommit(p: DeltaWrite.Plan): Option[DeltaWrite.CommitState] =
+    val files =
+      committed
+        .map(_._1)
+        .map { w =>
+          val values = p
+            .tablePartitions
+            .indices
+            .map(i =>
+              p.tablePartitions(i) ->
+                DeltaWrite.partitionValue(w.partitions.getOrElse(keys(i), null))
+            )
+          DeltaWrite.DataFile(w.path, values, w.size, deltaStats(w))
+        }
+        .toIndexedSeq
+    val c = DeltaWrite.CommitState(p, files, files.map(_.partitionValues.toMap).toSet)
+    if c.isEmpty then
       None
     else
-      Some(IcebergWrite.CommitState(p, dataFiles))
-  }
+      Some(c)
+
+  // Stats are keyed by the table's column names, which the rows match case-insensitively
+  private lazy val tableColumns: Seq[String] = delta
+    .flatMap(_.base)
+    .map(s => DeltaLog.fields(s.schema).map(_._1))
+    .getOrElse(Seq.empty)
+
+  /** The `stats` of a Delta data file, from its footer statistics */
+  private def deltaStats(w: WrittenFile): String =
+    val stats   = ColumnStatistics.of(fileSchema, rowGroupsOf.getOrElse(w.path, IndexedSeq.empty))
+    val columns = fileSchema
+      .fields
+      .collect {
+        case f: ParquetField.Primitive if !f.isRepeated =>
+          val st = stats.get(f.pathString)
+          // Delta has no agreed text form for TIMESTAMP_NTZ bounds
+          val bounded =
+            f.logicalType match
+              case Some(LogicalType.Timestamp(false, _)) =>
+                false
+              case _ =>
+                true
+          DeltaWrite.ColumnStats(
+            tableColumns.find(_.equalsIgnoreCase(f.name)).getOrElse(f.name),
+            st.flatMap(_.numNulls),
+            st.flatMap(_.min).filter(_ => bounded),
+            st.flatMap(_.max).filter(_ => bounded)
+          )
+      }
+    DeltaWrite.statsJson(w.numRows, columns)
 
   /** Records the committed snapshot, so closing writes the version hint after it */
-  def committedTo(c: IcebergWrite.Committed): Unit = snapshot = Some(c)
+  def committedTo(c: Any): Unit =
+    c match
+      case s: IcebergWrite.Committed =>
+        snapshot = Some(s)
+      case _ =>
 
   /** The snapshot an Iceberg write committed */
   def committedSnapshot: Option[IcebergWrite.Committed] = snapshot
 
   /** Deletes for the manifests of a failed commit; the data files are deleted by the abort */
-  def failedCommit(c: IcebergWrite.CommitState): Seq[RootAction] = c
+  def failedCommit(c: IcebergWrite.Commit[Any]): Seq[RootAction] = c
     .writtenFiles
     .map(p => RootAction.Delete(p, s"Failed to delete ${p}"))
 
@@ -1192,14 +1259,55 @@ private[cloud] final class DatasetWriterCore private (
   /** The Iceberg layout of the root */
   private lazy val layout: IcebergWrite.Layout = DatasetWriterCore.icebergLayout(target)
 
+  /** Decides whether this is a Delta write, and binds it to the table (loaded here when sync) */
+  private def planDelta(): Option[DeltaWrite.Plan] =
+    if iceberg.isDefined || !DatasetWriterCore.isDeltaWrite(listedRoot, options) then
+      None
+    else
+      if options.tableFormat != ParquetTableFormat.Delta then
+        DatasetWriterCore.checkConditionalWrites(target)
+      val layout = DatasetWriterCore.deltaLayout(target)
+      val base   =
+        prefetched match
+          case Some(p) =>
+            p.delta
+              .getOrElse(throw IllegalStateException("The async writer didn't load the Delta log"))
+          case None =>
+            runStepsSync(DeltaWrite.load(layout))
+      if base.isEmpty then
+        // A new log here would hide the plain files from readers
+        listedRoot
+          .find(l =>
+            l.segments.nonEmpty && !l.segments.exists(s => s.startsWith("_") || s.startsWith("."))
+          )
+          .foreach { l =>
+            throw ParquetException(
+              s"${rootName} holds plain Parquet files, such as ${l
+                  .path}, and no Delta table. Write the table to another folder"
+            )
+          }
+      Some(
+        DeltaWrite.plan(
+          layout,
+          base,
+          schema,
+          options.partitionBy,
+          options.mode,
+          options.tableProperties
+        )
+      )
+
   /** Decides whether this is an Iceberg write, and binds it to the table (loaded here when sync) */
   private def planIceberg(): Option[IcebergWrite.Plan] =
     if !DatasetWriterCore.isIcebergWrite(listedRoot, options, rootName) then
-      if options.replacedFiles.nonEmpty || options.tableProperties.nonEmpty ||
-        options.bucketBy.nonEmpty
-      then
+      val deltaWrite = DatasetWriterCore.isDeltaWrite(listedRoot, options)
+      if options.replacedFiles.nonEmpty || options.bucketBy.nonEmpty then
         throw ParquetException(
-          s"withReplacedFiles, withTableProperties, and withBucketBy need an Iceberg table, but ${rootName} is not one"
+          s"withReplacedFiles and withBucketBy need an Iceberg table, but ${rootName} is not one"
+        )
+      if options.tableProperties.nonEmpty && !deltaWrite then
+        throw ParquetException(
+          s"withTableProperties needs an Iceberg or Delta table, but ${rootName} is not one"
         )
       None
     else
@@ -1370,6 +1478,8 @@ private[cloud] final class DatasetWriterCore private (
                 .metadataPath}), but writing ${path} failed"
           )
         }
+    else if delta.isDefined then
+      Seq.empty
     else
       replacedDeletes() ++ rootFileActions()
 
@@ -1666,7 +1776,9 @@ private[cloud] object DatasetWriterCore:
       listing: Seq[ParquetDataset.Listed],
       metadataBytes: Option[Array[Byte]],
       /** For an Iceberg write: the loaded table, or `Some(None)` when there is none yet */
-      table: Option[Option[IcebergWrite.Table]] = None
+      table: Option[Option[IcebergWrite.Table]] = None,
+      /** For a Delta write: the loaded table, or `Some(None)` when there is none yet */
+      delta: Option[Option[DeltaLog.Snapshot]] = None
   )
 
   /** Whether the write goes to an Iceberg table, from the options and the root listing */
@@ -1675,22 +1787,54 @@ private[cloud] object DatasetWriterCore:
       options: ParquetDatasetWriteOptions,
       rootName: String
   ): Boolean =
-    def isDelta = listing.exists(_.segments.headOption.contains(DeltaLog.LogDir))
     options.tableFormat match
-      case ParquetTableFormat.Files =>
+      case ParquetTableFormat.Files | ParquetTableFormat.Delta =>
         false
       case ParquetTableFormat.Iceberg =>
         true
-      case ParquetTableFormat.Delta =>
-        throw ParquetException(
-          s"Uni doesn't write Delta Lake tables yet. Write ${rootName} with ParquetTableFormat.Iceberg or Files"
-        )
       case ParquetTableFormat.Auto =>
-        if isDelta then
-          throw ParquetException(
-            s"${rootName} is a Delta Lake table, which Uni doesn't write yet. Use withTableFormat(ParquetTableFormat.Files) to write plain files next to it anyway"
-          )
-        IcebergTable.isTable(listing)
+        !hasDeltaLog(listing) && IcebergTable.isTable(listing)
+
+  /** Whether the write goes to a Delta table, from the options and the root listing */
+  def isDeltaWrite(
+      listing: Seq[ParquetDataset.Listed],
+      options: ParquetDatasetWriteOptions
+  ): Boolean =
+    options.tableFormat match
+      case ParquetTableFormat.Delta =>
+        true
+      case ParquetTableFormat.Auto =>
+        hasDeltaLog(listing)
+      case _ =>
+        false
+
+  private def hasDeltaLog(listing: Seq[ParquetDataset.Listed]): Boolean = listing.exists(
+    _.segments.headOption.contains(DeltaLog.LogDir)
+  )
+
+  /**
+    * A Delta commit is safe only where creating a log version fails when it exists. S3-compatible
+    * services at a custom endpoint may ignore `If-None-Match`, so they opt in.
+    */
+  def checkConditionalWrites(target: DatasetTarget): Unit =
+    target match
+      case DatasetTarget.Objects(s: S3ObjectStore, _, _, _)
+          if s.config.endpoint.isDefined && !s.config.conditionalWrites =>
+        throw ParquetException(
+          s"Uni commits to the Delta table ${target
+              .rootName} by creating a log file only if it is absent, which the S3 endpoint ${s
+              .config
+              .endpoint
+              .get} may not enforce. If it honors If-None-Match, set S3Config.withConditionalWrites(true)"
+        )
+      case _ =>
+
+  def deltaLayout(target: DatasetTarget): DeltaWrite.Layout =
+    target match
+      case DatasetTarget.Local(_) =>
+        DeltaWrite.Layout(target.rootName, objects = false)
+      case DatasetTarget.Objects(_, _, _, _) =>
+        DeltaWrite.Layout(target.rootName, objects = true)
 
   /** Runs commit steps with sync calls */
   def runStepsSync[A](target: DatasetTarget, start: IcebergWrite.Step[A]): A =
@@ -1718,12 +1862,14 @@ private[cloud] object DatasetWriterCore:
           val created =
             target match
               case DatasetTarget.Local(_) =>
-                try
-                  FileSystem.writeBytes(IOPath.parse(path), bytes, WriteMode.CreateNew)
-                  true
-                catch
-                  case _: FileAlreadyExistsException =>
-                    false
+                // Published whole with a hard link, so a crash never leaves a partly written file
+                val p   = IOPath.parse(path)
+                val dir = p.parent.getOrElse(IOPath.parse("."))
+                FileSystem.createDirectoryIfNotExists(dir)
+                val tmp = dir.resolve(s".${p.fileName}.${newWriteId()}.tmp")
+                FileSystem.writeBytes(tmp, bytes, WriteOptions.default.withSync(true))
+                try FileSystem.moveIfAbsent(tmp, p)
+                finally FileSystem.deleteIfExists(tmp)
               case DatasetTarget.Objects(store, _, _, _) =>
                 store.putIfAbsent(ObjectUri.parse(path), bytes).isDefined
           step = next(created)

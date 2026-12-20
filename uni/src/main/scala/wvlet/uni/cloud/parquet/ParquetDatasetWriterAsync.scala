@@ -93,7 +93,7 @@ private[parquet] final class AsyncDatasetDriver(
           .runSteps(s, c.run())
           .map(core.committedTo)
           .recoverWith { case NonFatal(e) =>
-            val outcome: Rx[Option[Option[IcebergWrite.Committed]]] =
+            val outcome: Rx[Option[Option[Any]]] =
               if !c.mayHaveCommitted then
                 Rx.single(Some(None))
               else
@@ -274,6 +274,11 @@ private[parquet] object AsyncDatasetDriver:
     val keepsMetadata =
       options.mode == ParquetWriteMode.Append ||
         options.mode == ParquetWriteMode.OverwritePartitions
+    val checked =
+      if options.tableFormat == ParquetTableFormat.Delta then
+        Rx.single(DatasetWriterCore.checkConditionalWrites(target))
+      else
+        Rx.single(())
     val created =
       if overwrite && uri.key.stripSuffix("/").isEmpty then
         // Checked before listing, so a bucket root is never listed in full
@@ -297,18 +302,32 @@ private[parquet] object AsyncDatasetDriver:
                 )
               else
                 Rx.single(None)
+            val delta: Rx[Option[Option[DeltaLog.Snapshot]]] =
+              if !DatasetWriterCore.isIcebergWrite(listing, options, target.rootName) &&
+                DatasetWriterCore.isDeltaWrite(listing, options)
+              then
+                Rx.single(DatasetWriterCore.checkConditionalWrites(target))
+                  .flatMap(_ =>
+                    runSteps(store, DeltaWrite.load(DatasetWriterCore.deltaLayout(target)))
+                  )
+                  .map(Some(_))
+              else
+                Rx.single(None)
             bytes.flatMap(b =>
-              table.map(t =>
-                DatasetWriterCore.create(
-                  target,
-                  schema,
-                  options,
-                  Some(DatasetWriterCore.Prefetched(listing, b, t))
+              table.flatMap(t =>
+                delta.map(d =>
+                  DatasetWriterCore.create(
+                    target,
+                    schema,
+                    options,
+                    Some(DatasetWriterCore.Prefetched(listing, b, t, d))
+                  )
                 )
               )
             )
           }
-    created
+    checked
+      .flatMap(_ => created)
       .flatMap { core =>
         val driver = AsyncDatasetDriver(core, Some(store))
         driver.runAll(core.startActions).map(_ => driver)
