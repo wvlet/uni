@@ -23,9 +23,9 @@ What Uni writes:
 
 - ICEBERG tables, through `icebergCatalog` and the shared Iceberg writer ([Iceberg REST](iceberg-rest.md#writes)). A missing name written with `ParquetTableFormat.Iceberg` is created by the staged create-as-select, which Databricks makes a managed Iceberg table. `POST /tables` can't create managed Iceberg tables.
 - External PARQUET tables, as `ParquetTableFormat.Files` under `storage_location`. `UnityColumnTypes.checkColumns` compares the written schema with the UC columns (names case-insensitive, order, `type_name`; DECIMAL and nested types by `type_text`; CHAR/VARCHAR take STRING) before any credential call. The UC partition columns (`partition_index`) become the write's `partitionBy`; a different `withPartitionBy` fails. An overwrite isn't atomic, and the docs say so.
+- External DELTA tables (not UniForm), through the Delta writer ([Data formats](data-formats.md#delta-writes)) on `storage_location` with the same column check, partition rule, and `READ_WRITE` store as PARQUET. The first write to an empty location creates version 0 from the rows' schema and the UC partition columns, so `createTable(..., "DELTA")` needs no log. The protocol allowlist refuses `catalogManaged` even when UC says EXTERNAL. UC's columns aren't updated: the writer never changes the schema.
 - Not written, refused with `Unsupported` before any credential call or file:
-  - DELTA: Uni has no Delta writer yet.
-  - Managed DELTA, whatever the server: Databricks lets external engines write it only through catalog-managed commits, and OSS UC managed tables use them too. Writing `_delta_log` directly would bypass the catalog's commit coordinator. Revisit with a Delta writer once catalog-managed commits leave preview.
+  - Managed DELTA, whatever the server: Databricks lets external engines write it only through catalog-managed commits, and OSS UC managed tables use them too. Writing `_delta_log` directly would bypass the catalog's commit coordinator. Revisit once catalog-managed commits leave preview.
   - UniForm: Databricks serves Iceberg REST for it read-only.
   - Views and other formats.
 - Writes and the routing decision are on `UnityCatalog.writeTarget`; a missing table with no Iceberg format is `NotFound`, never a guessed location.
@@ -53,4 +53,4 @@ What Uni writes:
 ## Tests
 
 - `UnityCatalogTest` runs `FakeUnityCatalog` on every platform: the catalog API, its token endpoint, a `FakeRestCatalog` under `iceberg-rest`, and S3 (virtual-hosted) and Azure Blob endpoints that serve `parquet/delta` fixtures plus hand-written objects. It reads the `partitioned` Delta fixture from `s3://` and `abfss://` with vended credentials.
-- `UnityCatalogWriteTest` adds schema and table create/delete, `READ_WRITE` vending (`denyWrites`), S3 PUT/DELETE under `written/`, and the Iceberg fake's `https://s3.test/` store, on every platform.
+- `UnityCatalogWriteTest` adds schema and table create/delete, `READ_WRITE` vending (`denyWrites`), S3 PUT/DELETE under `written/` (a PUT with `If-None-Match: *` on an existing key gets 412, for Delta commits), and the Iceberg fake's `https://s3.test/` store, on every platform.

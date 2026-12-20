@@ -86,13 +86,16 @@ object ParquetSortKey:
   *   Parquet's `sorting_columns`. [[maxOpenFiles]] has no effect, as a run writes one file at a
   *   time.
   * @param tableFormat
-  *   `Auto` (default) writes plain files, or appends to the Iceberg table the root already holds
-  *   (and fails on a Delta table, which Uni doesn't write yet). `Iceberg` creates an Apache Iceberg
-  *   table (a Hadoop table: `metadata/vN.metadata.json`) with [[ParquetWriteMode.ErrorIfExists]],
-  *   or adds a snapshot to one with [[ParquetWriteMode.Append]]; the data files go under `data/`
-  *   and keep the partition columns. `Files` always writes plain files. On an Iceberg table,
-  *   [[ParquetWriteMode.Overwrite]] commits a snapshot that replaces every row; when the rows don't
-  *   fit the table schema, the snapshot has a new schema.
+  *   `Auto` (default) writes plain files, or writes to the Iceberg or Delta table the root already
+  *   holds. `Delta` creates a Delta Lake table with [[ParquetWriteMode.ErrorIfExists]], or commits
+  *   a version to one: each write adds `_delta_log/{version}.json` only if absent, and data files
+  *   go in Hive-style partition folders without the partition columns. `Iceberg` creates an Apache
+  *   Iceberg table (a Hadoop table: `metadata/vN.metadata.json`) with
+  *   [[ParquetWriteMode.ErrorIfExists]], or adds a snapshot to one with
+  *   [[ParquetWriteMode.Append]]; the data files go under `data/` and keep the partition columns.
+  *   `Files` always writes plain files. On an Iceberg table, [[ParquetWriteMode.Overwrite]] commits
+  *   a snapshot that replaces every row; when the rows don't fit the table schema, the snapshot has
+  *   a new schema.
   * @param replacedFiles
   *   with [[ParquetWriteMode.Overwrite]] on an Iceberg table: remove only these live data files, as
   *   [[ParquetDataset.files]] lists them, and add the written files, in one snapshot. This is a

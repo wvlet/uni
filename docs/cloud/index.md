@@ -14,7 +14,7 @@ Native binary, and a browser page can read a data lake with the same code.
 | [Object storage](./storage) | `wvlet.uni.cloud.storage` | Read, write, list, and presign objects in S3, R2, MinIO, Google Cloud Storage, and Azure Blob, with their credential chains |
 | [Parquet](./parquet) | `wvlet.uni.cloud.parquet` | Read and write Parquet files and partitioned datasets, from and to case classes, maps, JSON, or column batches, with filters that skip files and row groups |
 | [Iceberg tables](./iceberg) | `wvlet.uni.cloud.iceberg` | Read, create, append to, delete and update rows in, compact, and alter Apache Iceberg tables (format versions 1 to 3) |
-| [Delta Lake tables](./delta) | `wvlet.uni.cloud.parquet` | Read Delta Lake tables, with time travel and typed partitions |
+| [Delta Lake tables](./delta) | `wvlet.uni.cloud.parquet` | Read and write Delta Lake tables, with time travel and typed partitions |
 | [Arrow IPC](./arrow) | `wvlet.uni.cloud.arrow` | Exchange column batches with pyarrow, pandas, polars, Arrow JS, ADBC clients, and cuDF as Arrow streams or files |
 | [MPC1 files](./plazma) | `wvlet.uni.cloud.plazma` | Read and write MPC1 files, the column-oriented MessagePack format of PlazmaDB partitions, with column projection over range reads |
 
@@ -65,7 +65,7 @@ same way with Google and Azure credentials. See [Object storage](./storage).
 | Parquet files and datasets | Yes | Yes | Yes | Yes, async reads and writes |
 | Iceberg reads, creates, appends, overwrites | Yes | Yes | Yes | Yes, async |
 | Iceberg deletes, updates, compaction, schema changes | Yes | Yes | Yes | No |
-| Delta Lake reads | Yes | Yes | Yes | Yes, async |
+| Delta Lake reads, creates, appends, overwrites | Yes | Yes | Yes | Yes, async |
 | Arrow IPC writes and reads | Yes | Yes | Yes | Yes |
 
 From TypeScript or JavaScript, the npm package `@wvlet/uni` reads and writes Parquet files and
@@ -86,8 +86,9 @@ Uni has these limits:
   can read such a table from the catalog's metadata file.
 - **Iceberg partitions** that Uni writes are identity and `bucket` partitions. Tables with `day` or
   `truncate` partitions read, take deletes, and compact, but don't take appends.
-- **Delta Lake** is read-only. Tables with deletion vectors or column mapping fail, and the error
-  names the feature.
+- **Delta Lake** tables are read, created, appended to, and overwritten. Reads of tables with
+  deletion vectors or column mapping fail, and writes to tables with features Uni doesn't support
+  fail; both errors name the feature.
 - **Encrypted** Iceberg tables and Parquet files aren't read.
 - **Arrow** reads cover the types that Uni writes. Date64, duration, dictionary-encoded, and view
   columns fail, and the error names the column.

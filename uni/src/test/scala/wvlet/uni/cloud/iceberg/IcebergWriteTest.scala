@@ -331,7 +331,7 @@ class IcebergWriteTest extends UniTest:
     ).getMessage shouldContain "Iceberg stores microseconds"
   }
 
-  test("refuse catalog tables and Delta tables") {
+  test("refuse catalog tables, and send Delta tables to the Delta writer") {
     intercept[ParquetException](
       Parquet.writeDataset(TestFiles.path("iceberg/events").path, second, append)
     ).getMessage shouldContain "a catalog owns"
@@ -341,7 +341,7 @@ class IcebergWriteTest extends UniTest:
         second,
         ParquetDatasetWriteOptions.default.withMode(ParquetWriteMode.Append)
       )
-    ).getMessage shouldContain "Delta Lake table"
+    ).getMessage shouldContain "don't match the schema"
   }
 
   test("append to a table pyiceberg wrote") {

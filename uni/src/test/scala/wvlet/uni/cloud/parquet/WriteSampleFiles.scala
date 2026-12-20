@@ -13,6 +13,9 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
   * ./sbt "uniJVM/Test/runMain wvlet.uni.cloud.parquet.WriteSampleFiles target/parquet-samples"
   * }}}
   */
+case class DeltaSample(id: Long, name: String, at: java.time.Instant, part: String)
+    derives wvlet.uni.weaver.Weaver
+
 object WriteSampleFiles:
   def main(args: Array[String]): Unit =
     FileSystemInit.init()
@@ -82,6 +85,44 @@ object WriteSampleFiles:
     finally
       w.close()
     TypeSamples.write(dir)
+
+    // A Delta table of three versions: create, append, and replace the `jp` partition
+    val delta = out("delta-events")
+    wvlet.uni.io.FileSystem.deleteRecursively(IOPath.parse(delta))
+    val asDelta = ParquetDatasetWriteOptions
+      .default
+      .withTableFormat(ParquetTableFormat.Delta)
+      .withPartitionBy("part")
+    def events(ids: Range, part: Int => String) = ids.map(i =>
+      DeltaSample(
+        i,
+        s"n${i}",
+        java.time.Instant.ofEpochSecond(1_700_000_000L + i, 123_456_000L),
+        part(i)
+      )
+    )
+    Parquet.writeDataset(
+      delta,
+      events(
+        0 until 100,
+        i =>
+          if i % 2 == 0 then
+            "jp"
+          else
+            "a:b %c é"
+      ),
+      asDelta
+    )
+    Parquet.writeDataset(
+      delta,
+      events(100 until 150, _ => "us"),
+      asDelta.withMode(ParquetWriteMode.Append)
+    )
+    Parquet.writeDataset(
+      delta,
+      events(200 until 210, _ => "jp"),
+      asDelta.withMode(ParquetWriteMode.OverwritePartitions)
+    )
     println(s"Wrote sample files to ${dir}")
 
   end main

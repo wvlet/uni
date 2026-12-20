@@ -15,10 +15,10 @@ package wvlet.uni.cloud.unity
 
 import wvlet.uni.cloud.CloudErrorCode
 import wvlet.uni.cloud.CloudException
+import wvlet.uni.cloud.delta.DeltaSchema
+import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.ParquetSchema
-import wvlet.uni.cloud.parquet.format.LogicalType
-import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.json.JSON.*
 
 /**
@@ -27,8 +27,7 @@ import wvlet.uni.json.JSON.*
   */
 private[unity] object UnityColumnTypes:
 
-  /** A column's type in Unity Catalog's three forms */
-  case class ColumnType(typeName: String, typeText: String, sparkType: JSONValue)
+  type ColumnType = DeltaSchema.ColumnType
 
   /** The columns of `schema` for a create-table request, with `partitionBy` in that order */
   def columns(schema: ParquetSchema, partitionBy: Seq[String]): Seq[JSONObject] =
@@ -60,135 +59,19 @@ private[unity] object UnityColumnTypes:
         )
       }
 
-  /** The Spark field JSON that `type_json` holds */
-  private def field(name: String, t: ColumnType, nullable: Boolean): JSONObject = JSONObject(
-    Seq(
-      "name"     -> JSONString(name),
-      "type"     -> t.sparkType,
-      "nullable" -> JSONBoolean(nullable),
-      "metadata" -> JSONObject(Seq.empty)
-    )
+  private def field(name: String, t: ColumnType, nullable: Boolean): JSONObject = DeltaSchema.field(
+    name,
+    t,
+    nullable
   )
 
-  private def simple(typeName: String, sparkName: String, text: String): ColumnType = ColumnType(
-    typeName,
-    text,
-    JSONString(sparkName)
-  )
-
-  /** The column type of a field, or an error naming the field and its type */
+  /** The column type of a field, or an `Unsupported` error naming the field and its type */
   def typeOf(f: ParquetField): ColumnType =
-    f match
-      case p: ParquetField.Primitive if p.isRepeated =>
-        unsupported(f, "a repeated primitive (legacy list)")
-      case p: ParquetField.Primitive =>
-        primitive(p)
-      case g: ParquetField.Group =>
-        g.logicalType match
-          case Some(LogicalType.List) =>
-            val element = g
-              .children
-              .headOption
-              .collect { case r: ParquetField.Group =>
-                r
-              }
-              .flatMap(_.children.headOption)
-              .getOrElse(unsupported(f, "a LIST without an element"))
-            val e = typeOf(element)
-            ColumnType(
-              "ARRAY",
-              s"array<${e.typeText}>",
-              JSONObject(
-                Seq(
-                  "type"         -> JSONString("array"),
-                  "elementType"  -> e.sparkType,
-                  "containsNull" -> JSONBoolean(element.isOptional)
-                )
-              )
-            )
-          case Some(LogicalType.Map) =>
-            val kv = g
-              .children
-              .headOption
-              .collect { case r: ParquetField.Group =>
-                r
-              }
-              .filter(_.children.size == 2)
-              .getOrElse(unsupported(f, "a MAP without a key and a value"))
-            val k = typeOf(kv.children(0))
-            val v = typeOf(kv.children(1))
-            ColumnType(
-              "MAP",
-              s"map<${k.typeText},${v.typeText}>",
-              JSONObject(
-                Seq(
-                  "type"              -> JSONString("map"),
-                  "keyType"           -> k.sparkType,
-                  "valueType"         -> v.sparkType,
-                  "valueContainsNull" -> JSONBoolean(kv.children(1).isOptional)
-                )
-              )
-            )
-          case None =>
-            val fields = g.children.map(c => c -> typeOf(c))
-            ColumnType(
-              "STRUCT",
-              s"struct<${fields.map((c, t) => s"${c.name}:${t.typeText}").mkString(",")}>",
-              JSONObject(
-                Seq(
-                  "type"   -> JSONString("struct"),
-                  "fields" ->
-                    JSONArray(fields.map((c, t) => field(c.name, t, c.isOptional)).toIndexedSeq)
-                )
-              )
-            )
-          case Some(other) =>
-            unsupported(f, s"a ${other} group")
-
-  private def primitive(p: ParquetField.Primitive): ColumnType =
-    (p.physicalType, p.logicalType) match
-      case (_, Some(LogicalType.Decimal(scale, precision))) =>
-        if precision > 38 then
-          unsupported(p, s"DECIMAL(${precision}, ${scale}) (Unity Catalog allows precision 38)")
-        val text = s"decimal(${precision},${scale})"
-        simple("DECIMAL", text, text)
-      case (PhysicalType.BOOLEAN, None) =>
-        simple("BOOLEAN", "boolean", "boolean")
-      case (PhysicalType.INT32, Some(LogicalType.Integer(8, true))) =>
-        simple("BYTE", "byte", "tinyint")
-      case (PhysicalType.INT32, Some(LogicalType.Integer(16, true))) =>
-        simple("SHORT", "short", "smallint")
-      case (PhysicalType.INT32, None | Some(LogicalType.Integer(32, true))) =>
-        simple("INT", "integer", "int")
-      case (PhysicalType.INT32, Some(LogicalType.Date)) =>
-        simple("DATE", "date", "date")
-      case (PhysicalType.INT64, None | Some(LogicalType.Integer(64, true))) =>
-        simple("LONG", "long", "bigint")
-      case (PhysicalType.INT64, Some(LogicalType.Timestamp(true, _))) =>
-        simple("TIMESTAMP", "timestamp", "timestamp")
-      case (PhysicalType.INT64, Some(LogicalType.Timestamp(false, _))) =>
-        simple("TIMESTAMP_NTZ", "timestamp_ntz", "timestamp_ntz")
-      case (PhysicalType.FLOAT, None) =>
-        simple("FLOAT", "float", "float")
-      case (PhysicalType.DOUBLE, None) =>
-        simple("DOUBLE", "double", "double")
-      case (
-            PhysicalType.BYTE_ARRAY,
-            Some(LogicalType.String | LogicalType.Enum | LogicalType.Json)
-          ) =>
-        simple("STRING", "string", "string")
-      case (PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY, None) =>
-        simple("BINARY", "binary", "binary")
-      case (physical, logical) =>
-        unsupported(
-          p,
-          s"${physical}${logical
-              .map(l => s" (${l})")
-              .getOrElse("")}, which Unity Catalog has no type for"
-        )
-
-  private def unsupported(f: ParquetField, what: String): Nothing =
-    throw CloudException(CloudErrorCode.Unsupported, s"Column ${f.pathString} is ${what}")
+    try
+      DeltaSchema.typeOf(f)
+    catch
+      case e: ParquetException =>
+        throw CloudException(CloudErrorCode.Unsupported, e.getMessage, cause = e)
 
   /**
     * Checks that a write's columns match the table's: the same names in the same order, with the

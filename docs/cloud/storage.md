@@ -98,6 +98,8 @@ val local = ObjectStore.s3(S3Config.minio("http://localhost:9000").withCredentia
 
 For any other service, set `withEndpoint(url)` and `withRegion(region)`. If the service doesn't
 support `bucket.endpoint` host names, also set `withPathStyle(true)`.
+`withConditionalWrites(true)` declares that the endpoint honors `If-None-Match` and `If-Match`, which
+[Delta Lake writes](./delta#writing-a-table) to a custom endpoint require.
 
 ## Google Cloud Storage
 

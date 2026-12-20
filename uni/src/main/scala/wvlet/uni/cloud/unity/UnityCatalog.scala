@@ -61,8 +61,8 @@ import wvlet.uni.weaver.Weaver
   *   - Parquet tables as the Parquet files under their location
   *
   * It creates and drops schemas and external tables, and writes Iceberg tables (through
-  * [[icebergCatalog]]) and external Parquet tables, with storage credentials that Unity Catalog
-  * vends for writing. Delta tables are not written.
+  * [[icebergCatalog]]) and external Delta and Parquet tables, with storage credentials that Unity
+  * Catalog vends for writing. Managed and UniForm Delta tables are not written.
   *
   * The calls are blocking (JVM, Scala Native, and Node.js). A failed call throws a
   * [[CloudException]] with the HTTP status and the server's `error_code` and message;
@@ -422,10 +422,11 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
 
   /**
     * Registers an external table at `location` with the columns of `schema`. `format` is the data
-    * source format, such as `PARQUET`, or `DELTA` for a Delta table whose log already exists there.
-    * `partitionBy` names the partition columns in order. Uni writes PARQUET tables (see
-    * [[newDatasetWriter]]); managed Iceberg tables are created by writing to a missing name with
-    * `ParquetTableFormat.Iceberg`, or with `icebergCatalog(catalog).createTable`.
+    * source format, such as `PARQUET` or `DELTA`. `partitionBy` names the partition columns in
+    * order. Uni writes PARQUET and DELTA tables (see [[newDatasetWriter]]): the first write to an
+    * empty DELTA location creates its log from these columns; managed Iceberg tables are created by
+    * writing to a missing name with `ParquetTableFormat.Iceberg`, or with
+    * `icebergCatalog(catalog).createTable`.
     */
   def createTable(
       fullName: String,
@@ -481,13 +482,16 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
     *   - An Iceberg table is written through [[icebergCatalog]], atomically. When the table doesn't
     *     exist and `options` asks for `ParquetTableFormat.Iceberg`, the write creates it with the
     *     schema of `A` (create table as select), as a managed table on Databricks.
+    *   - An external Delta table gets data files and one commit to its Delta log, after a check
+    *     that `A` matches its columns. The first write to an empty location creates the log. Tables
+    *     whose Delta features Uni doesn't support fail before any file is written.
     *   - An external Parquet table gets plain files under its location, after a check that `A`
     *     matches its columns. An overwrite deletes the old files, so readers may see a partial
     *     table until it finishes.
     *
     * Storage is written only with credentials that Unity Catalog vends for writing; a table that
-    * vends none is refused. Delta tables, UniForm tables, and other formats are refused before
-    * anything is written.
+    * vends none is refused. Managed Delta tables, UniForm tables, and other formats are refused
+    * before anything is written.
     */
   inline def newDatasetWriter[A](
       fullName: String,
@@ -582,31 +586,16 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
             "catalog-managed commits; Uni doesn't. Write a managed Iceberg table instead"
         )
       case Some("DELTA") =>
-        refuse(
-          s"${table.fullName} is a Delta table, which Uni doesn't write yet. Write an Iceberg " +
-            "or external Parquet table instead"
-        )
+        requireFormat(ParquetTableFormat.Delta, "DELTA")
+        filesWrite(table, schema, options, ParquetTableFormat.Delta)
       case Some("PARQUET") =>
         requireFormat(ParquetTableFormat.Files, "PARQUET")
-        UnityColumnTypes.checkColumns(table, schema)
-        val partitions = table
-          .columns
-          .filter(_.partitionIndex.isDefined)
-          .sortBy(_.partitionIndex)
-          .map(c => schema.fields.find(_.name.equalsIgnoreCase(c.name)).fold(c.name)(_.name))
-        if options.partitionBy.nonEmpty && options.partitionBy != partitions then
-          throw CloudException(
-            CloudErrorCode.InvalidConfig,
-            s"${table.fullName} is partitioned by (${partitions.mkString(", ")}), but the write " +
-              s"asks for (${options.partitionBy.mkString(", ")})"
-          )
-        (
-          filesTarget(table),
-          options.withTableFormat(ParquetTableFormat.Files).withPartitionBy(partitions*)
-        )
+        filesWrite(table, schema, options, ParquetTableFormat.Files)
       case Some(other) =>
         refuse(
-          s"${table.fullName} is a ${other.take(32)} table; Uni writes ICEBERG and PARQUET tables"
+          s"${table.fullName} is a ${other.take(
+              32
+            )} table; Uni writes ICEBERG, DELTA, and PARQUET tables"
         )
       case None =>
         refuse(
@@ -616,6 +605,30 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
     end match
 
   end writeTargetOf
+
+  /**
+    * An external table written under its location: the rows must match its columns, and its Unity
+    * Catalog partition columns are the write's
+    */
+  private def filesWrite(
+      table: UnityTableInfo,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions,
+      format: ParquetTableFormat
+  ): (DatasetTarget, ParquetDatasetWriteOptions) =
+    UnityColumnTypes.checkColumns(table, schema)
+    val partitions = table
+      .columns
+      .filter(_.partitionIndex.isDefined)
+      .sortBy(_.partitionIndex)
+      .map(c => schema.fields.find(_.name.equalsIgnoreCase(c.name)).fold(c.name)(_.name))
+    if options.partitionBy.nonEmpty && options.partitionBy != partitions then
+      throw CloudException(
+        CloudErrorCode.InvalidConfig,
+        s"${table.fullName} is partitioned by (${partitions.mkString(", ")}), but the write " +
+          s"asks for (${options.partitionBy.mkString(", ")})"
+      )
+    (filesTarget(table), options.withTableFormat(format).withPartitionBy(partitions*))
 
   private def icebergTarget(
       catalog: String,

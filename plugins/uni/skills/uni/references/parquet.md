@@ -2,7 +2,7 @@
 
 `wvlet.uni.cloud.parquet` (in the `uni` artifact) reads and writes Apache Parquet in pure Scala
 on the JVM, Scala.js, and Scala Native. It needs no parquet-java or Hadoop. The same `Parquet.dataset`
-and `Parquet.writeDataset` calls read Delta Lake tables and read and write Apache Iceberg tables.
+and `Parquet.writeDataset` calls read and write Delta Lake and Apache Iceberg tables.
 
 Full reference: https://wvlet.org/uni/cloud/parquet.md, https://wvlet.org/uni/cloud/iceberg.md,
 https://wvlet.org/uni/cloud/delta.md
@@ -268,6 +268,18 @@ def typedDataset(root: String) = Parquet.dataset(
   ParquetType.STRING)`). Deletion vectors, column mapping, and v2 checkpoints fail by name.
   `withTableFormat(ParquetTableFormat.Files)` reads the raw files; `ParquetTableFormat.Delta`
   requires a log.
+- `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Delta).withPartitionBy("dt")`
+  writes a Delta Lake table: `ErrorIfExists` creates version 0 (an `Append` or `Overwrite` on an
+  empty folder creates it too), `Append` adds files, `Overwrite` and `OverwritePartitions` remove
+  the replaced files in the same commit (they stay on disk for `withVersion`), and the default
+  `Auto` format writes to a Delta root it finds. Each write creates `_delta_log/{version}.json`
+  only if absent (`putIfAbsent`, or a hard link locally); an append that lost the race retries, an
+  overwrite whose files another writer changed fails and deletes its files. The rows must match
+  the table schema (no schema changes); partitions are string, int, long, or date. Files record
+  row counts and column min/max/null counts. Tables needing other features (CHECK constraints,
+  generated columns, CDF, column mapping, catalog-managed commits, UniForm) fail by name;
+  deletion-vector tables take appends only. S3 at a custom endpoint (MinIO, R2) needs
+  `S3Config.withConditionalWrites(true)`. No checkpoints are written.
 - A root with a `metadata/` folder holding `.metadata.json` files is read as an Apache Iceberg
   table: only the files of the current snapshot (`withSnapshotId(id)` for time travel), with the
   snapshot schema's columns (dropped columns hidden). Identity partitions on string, int, long, or
@@ -303,9 +315,10 @@ def typedDataset(root: String) = Parquet.dataset(
   Writes: `createSchema(c, s)`, `createTable("c.s.t", parquetSchema, "PARQUET", location)`
   (EXTERNAL), and `writeDataset("c.s.t", rows, options)` / `newDatasetWriter[A]("c.s.t", options)`
   write ICEBERG tables through `icebergCatalog(c)` (a missing name with
-  `withTableFormat(ParquetTableFormat.Iceberg)` creates a managed Iceberg table) and external
-  PARQUET tables as files after a column check. Writes use only vended credentials (`READ_WRITE`),
-  never your own. Delta, managed Delta, and UniForm tables are not written. `dropTable("c.s.t",
+  `withTableFormat(ParquetTableFormat.Iceberg)` creates a managed Iceberg table), external DELTA
+  tables through the Delta writer (the first write to an empty location creates the log), and
+  external PARQUET tables as files, after a column check. Writes use only vended credentials
+  (`READ_WRITE`), never your own. Managed Delta and UniForm tables are not written. `dropTable("c.s.t",
   purge)` needs `purge = true` for a managed table.
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)` writes an
   Iceberg table (Hadoop table, format v2; `withTableProperties(Map("format-version" -> "3"))`

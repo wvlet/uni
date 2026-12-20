@@ -57,6 +57,19 @@ private[cloud] object IcebergWrite:
         next: IcebergCatalogTable.Outcome => Step[A]
     ) extends Step[A]
 
+  /** A table commit the dataset writers run: Iceberg snapshots and Delta log versions */
+  trait Commit[+A]:
+    def run(): Step[A]
+
+    /** After a failure: the commit, if it landed anyway */
+    def verify(): Step[Option[A]]
+
+    /** Whether a failure may still have committed */
+    def mayHaveCommitted: Boolean
+
+    /** Files the commit wrote besides the data files, which a failed commit deletes */
+    def writtenFiles: Seq[String]
+
   /**
     * Where the table's files go: `root` ends with the platform separator or `/`. With `catalog`,
     * the table's metadata is loaded from and committed to the catalog instead of `metadata/vN`
@@ -1660,7 +1673,7 @@ private[cloud] object IcebergWrite:
       files: IndexedSeq[DataFile],
       deletes: DeleteChange = DeleteChange.empty,
       rewrite: Option[Rewrite] = None
-  ):
+  ) extends Commit[Committed]:
     val snapshotId: Long = newId()
     private val commitId = newUuid()
     private var written  = List.empty[String]
