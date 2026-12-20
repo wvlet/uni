@@ -87,8 +87,8 @@ Uni has these limits:
 - **Iceberg partitions** that Uni writes are identity and `bucket` partitions. Tables with `day` or
   `truncate` partitions read, take deletes, and compact, but don't take appends.
 - **Delta Lake** tables are read, created, appended to, and overwritten. Reads of tables with
-  deletion vectors or column mapping fail, and writes to tables with features Uni doesn't support
-  fail; both errors name the feature.
+  deletion vectors or column mapping fail, though writes to tables with deletion vectors work.
+  Writes to tables with features Uni doesn't support fail. Both errors name the feature.
 - **Encrypted** Iceberg tables and Parquet files aren't read.
 - **Arrow** reads cover the types that Uni writes. Date64, duration, dictionary-encoded, and view
   columns fail, and the error names the column.

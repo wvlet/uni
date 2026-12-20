@@ -278,7 +278,8 @@ def typedDataset(root: String) = Parquet.dataset(
   the table schema (no schema changes); partitions are string, int, long, or date. Files record
   row counts and column min/max/null counts. Tables needing other features (CHECK constraints,
   generated columns, CDF, column mapping, catalog-managed commits, UniForm) fail by name;
-  deletion-vector tables take appends only. S3 at a custom endpoint (MinIO, R2) needs
+  deletion-vector tables take appends and overwrites (each `remove` repeats the file's
+  deletion vector) but still fail to read. S3 at a custom endpoint (MinIO, R2) needs
   `S3Config.withConditionalWrites(true)`. Every `delta.checkpointInterval` commits (default 10)
   the write adds `{version}.checkpoint.parquet` and `_last_checkpoint`; a failed checkpoint only
   logs a warning.

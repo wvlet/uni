@@ -280,15 +280,14 @@ class DeltaWriteTest extends UniTest:
     }
   }
 
-  test("append to a table with deletion vectors, but don't overwrite it") {
+  test("append to and overwrite a table with deletion vectors") {
     val protocol =
       """{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["deletionVectors"],"writerFeatures":["deletionVectors","appendOnly","invariants"]}"""
     val root = tableWith(protocol)
     Parquet.writeDataset(root, first, append)
     kinds(logActions(root, 1)) shouldBe Seq("commitInfo", "add", "add", "add")
-    intercept[ParquetException] {
-      Parquet.writeDataset(root, first, append.withMode(ParquetWriteMode.Overwrite))
-    }.getMessage shouldContain "has deletion vectors enabled"
+    Parquet.writeDataset(root, second, append.withMode(ParquetWriteMode.Overwrite))
+    kinds(logActions(root, 2)) shouldBe Seq("commitInfo", "remove", "remove", "remove", "add")
   }
 
   // ---- Object stores ----

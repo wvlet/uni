@@ -23,8 +23,16 @@ import scala.collection.mutable
 private[cloud] object DeltaLog:
   val LogDir = "_delta_log"
 
-  /** A live data file: its path as the log records it, partition values (null for null), size */
-  case class AddFile(path: String, partitionValues: Map[String, String], size: Long)
+  /**
+    * A live data file: its path as the log records it, partition values (null for null), size, and
+    * its deletion vector descriptor, which a `remove` of the file must repeat
+    */
+  case class AddFile(
+      path: String,
+      partitionValues: Map[String, String],
+      size: Long,
+      deletionVector: Option[JSONObject] = None
+  )
 
   /** The table at one version, with its `protocol` and `metaData` actions */
   case class Snapshot(
@@ -84,23 +92,7 @@ private[cloud] object DeltaLog:
           p
         case _ =>
           ""
-    val dv =
-      a.get("deletionVector") match
-        case Some(d: JSONObject) =>
-          def str(k: String): String = d
-            .get(k)
-            .map {
-              case JSONString(s) =>
-                s
-              case other =>
-                other.toJSON
-            }
-            .getOrElse("")
-          val offset = d.get("offset").filterNot(_.isInstanceOf[JSONNull]).map(v => s"@${v.toJSON}")
-          s"${str("storageType")}${str("pathOrInlineDv")}${offset.getOrElse("")}"
-        case _ =>
-          ""
-    (path, dv)
+    (path, deletionVector(a).map(uniqueId).getOrElse(""))
 
   /** The log files a read of `version` needs: a checkpoint (maybe in parts), then later commits */
   case class LogPlan(version: Long, checkpoint: Seq[Listed], commits: Seq[Listed]):
@@ -204,22 +196,22 @@ private[cloud] object DeltaLog:
       fetched: Seq[Array[Byte]],
       forWrite: Boolean
   ): Snapshot =
-    val live                         = mutable.LinkedHashMap.empty[String, AddFile]
+    val live                         = mutable.LinkedHashMap.empty[(String, String), AddFile]
     var metaData: Option[JSONObject] = None
     var protocol: Option[JSONObject] = None
 
-    def apply(action: JSONObject, source: String): Unit = action
+    def apply(action: JSONObject, source: String, checkpoint: Boolean): Unit = action
       .v
       .foreach {
         case ("add", a: JSONObject) =>
-          a.get("deletionVector") match
-            case Some(_: JSONObject) if !forWrite =>
-              unsupported(tableRoot, "deletionVectors")
-            case _ =>
+          val dv = deletionVector(a)
+          if dv.isDefined && !forWrite then
+            unsupported(tableRoot, "deletionVectors")
           val path = string(a, "path", source)
-          live(path) = AddFile(path, partitionValues(a), long(a, "size"))
-        case ("remove", r: JSONObject) =>
-          live.remove(string(r, "path", source))
+          live(fileKey(a)) = AddFile(path, partitionValues(a), long(a, "size"), dv)
+        // A checkpoint's removes are tombstones for VACUUM; its adds alone are the live files
+        case ("remove", r: JSONObject) if !checkpoint =>
+          live.remove(fileKey(r))
         case ("metaData", m: JSONObject) =>
           metaData = Some(m)
         case ("protocol", p: JSONObject) =>
@@ -238,14 +230,16 @@ private[cloud] object DeltaLog:
           val cols = Seq("protocol", "metaData", "add", "remove").filter(
             file.schema.field(_).isDefined
           )
-          file.readJson(ParquetReadOptions.default.withColumns(cols*)).foreach(apply(_, l.path))
+          file
+            .readJson(ParquetReadOptions.default.withColumns(cols*))
+            .foreach(apply(_, l.path, checkpoint = true))
         finally
           file.close()
       }
     plan
       .commits
       .zip(commitBytes)
-      .foreach((l, bytes) => actions(bytes, l.path).foreach(apply(_, l.path)))
+      .foreach((l, bytes) => actions(bytes, l.path).foreach(apply(_, l.path, checkpoint = false)))
 
     val p = protocol.getOrElse(
       throw ParquetException(s"${tableRoot}${LogDir}/ has no protocol action")
@@ -288,6 +282,36 @@ private[cloud] object DeltaLog:
     }
     plan.commits.zip(commitBytes).foreach((l, bytes) => actions(bytes, l.path).foreach(state.apply))
     state
+
+  /**
+    * The deletion vector descriptor of an `add` or `remove`, without the nulls a checkpoint fills
+    * absent fields with
+    */
+  def deletionVector(action: JSONObject): Option[JSONObject] =
+    action.get("deletionVector") match
+      case Some(JSONObject(kvs)) =>
+        Some(JSONObject(kvs.filter((_, v) => !v.isInstanceOf[JSONNull])))
+      case _ =>
+        None
+
+  /** `storageType` + `pathOrInlineDv`, then `@offset` when the descriptor has one */
+  def uniqueId(dv: JSONObject): String =
+    def field(key: String): String =
+      dv.get(key) match
+        case Some(JSONString(s)) =>
+          s
+        case Some(JSONLong(v)) =>
+          v.toString
+        case Some(JSONDouble(v)) =>
+          v.toLong.toString
+        case _ =>
+          ""
+    val offset = field("offset")
+    val id     = s"${field("storageType")}${field("pathOrInlineDv")}"
+    if offset.isEmpty then
+      id
+    else
+      s"${id}@${offset}"
 
   private def checkProtocol(tableRoot: String, p: JSONObject): Unit =
     long(p, "minReaderVersion") match

@@ -89,8 +89,10 @@ Parquet.writeDataset(
 - **Table properties.** `withTableProperties` sets the properties of a new table. Of the `delta.*`
   properties, only `delta.appendOnly` is accepted, which refuses later overwrites.
 - **Features.** Uni writes tables whose protocol needs only `appendOnly`, `invariants` (with none
-  set), `timestampNtz`, `typeWidening`, or `vacuumProtocolCheck`. A table with deletion vectors,
-  which Databricks enables by default, takes appends but not overwrites. Other features fail before
+  set), `timestampNtz`, `typeWidening`, `vacuumProtocolCheck`, or `deletionVectors`. Databricks
+  enables deletion vectors by default. Uni writes none, and an overwrite removes files together
+  with their deletion vectors. Uni can't read such a
+  table back, but Spark, delta-rs, and DuckDB can. Other features fail before
   any file is written, and the error names them: CHECK constraints, generated and identity
   columns, change data feed, column mapping, row tracking, clustering, UniForm, and
   catalog-managed commits.
