@@ -98,7 +98,30 @@ val local = UnityCatalog(
 )
 ```
 
-Tables at `file:` locations are read from the local file system.
+Tables at `file:` locations are read and written on the local file system, with no credential
+request.
+
+#### S3-compatible storage
+
+Open-source Unity Catalog can govern tables on S3-compatible storage, such as MinIO or Ceph,
+through an external location with an `endpoint`. It vends the location's endpoint, region, and
+addressing style with the credentials, and Uni sends the requests there, never to AWS S3.
+
+- The server vends keys only with `server.s3-compatible-storage.static-key-vending=static-key`,
+  or with a `role_arn` on the storage credential. Under the default `endpoint-only`, it vends the
+  endpoint alone, and reads and writes fail with `NoCredentials`: Uni doesn't sign your own keys
+  for an endpoint that the server chose.
+- A Delta write creates each log version only if it is absent. Some S3-compatible services ignore
+  `If-None-Match`, so a Delta write to this storage fails with `Unsupported` unless you state that
+  it honors it:
+
+```scala
+val onMinio = UnityCatalog(
+  UnityCatalogConfig()
+    .withUri("http://localhost:8080")
+    .withS3ConditionalWrites(true)
+)
+```
 
 ## Temporary credentials
 
@@ -119,7 +142,8 @@ the table's files with them:
   `AWS_REGION` or your AWS profile is used, and a read in the wrong region fails with an error
   that names the bucket's region.
 - When the server vends nothing at all, the table is read with the default store for its scheme,
-  which uses your own cloud credentials.
+  which uses your own cloud credentials. This never applies to
+  [S3-compatible storage](#s3-compatible-storage), whose endpoint the server chooses.
 
 On Databricks, credential vending must be turned on: the metastore needs **External data access**
 enabled, and your principal needs the `EXTERNAL USE SCHEMA` privilege on the table's schema.
@@ -216,8 +240,8 @@ def exportOrders(uc: UnityCatalog, orders: Seq[Order], more: Seq[Order]): Unit =
   Parquet tables below. Then the [Delta writer](./delta#writing-a-table) commits one version
   atomically: readers see the whole write or none of it.
 - The first write to an empty location creates version 0 from the rows' schema and the table's
-  partition columns. If your server refuses to register a `DELTA` table on an empty location,
-  write the table with `Parquet.writeDataset` first, then register it.
+  partition columns. Open-source Unity Catalog registers a `DELTA` table on an empty location. If
+  your server refuses to, write the table with `Parquet.writeDataset` first, then register it.
 - A table whose Delta protocol needs features that Uni doesn't write fails before any file is
   written, and the error names the features. Tables with deletion vectors, which Databricks
   enables by default, take appends but not overwrites.

@@ -55,6 +55,10 @@ end UnityCatalogAuth
   * @param s3Region
   *   the region of the S3 buckets that tables are in. Vended AWS credentials carry no region, so
   *   without this the default chain (`AWS_REGION`, profiles) applies.
+  * @param s3ConditionalWrites
+  *   whether the S3-compatible storage that the catalog vends (MinIO, Ceph, and other gateways)
+  *   refuses a put with `If-None-Match: *` when the object exists. Delta commits to such storage
+  *   need it; AWS S3, GCS, and Azure need nothing.
   * @param icebergPath
   *   the path of the Iceberg REST endpoint under `/api/2.1/unity-catalog`: `iceberg-rest` on
   *   Databricks, `iceberg` on open-source Unity Catalog
@@ -67,6 +71,7 @@ case class UnityCatalogConfig(
     headers: Map[String, String] = Map.empty,
     pageSize: Option[Int] = None,
     s3Region: Option[String] = None,
+    s3ConditionalWrites: Boolean = false,
     icebergPath: String = "iceberg-rest",
     httpClient: HttpClientConfig = Http.client
 ):
@@ -104,6 +109,11 @@ case class UnityCatalogConfig(
 
   def withS3Region(region: String): UnityCatalogConfig = copy(s3Region = Some(region))
   def noS3Region: UnityCatalogConfig                   = copy(s3Region = None)
+
+  /** Declares that the vended S3-compatible storage honors `If-None-Match`, for Delta commits */
+  def withS3ConditionalWrites(enabled: Boolean): UnityCatalogConfig = copy(s3ConditionalWrites =
+    enabled
+  )
 
   /** `iceberg` for open-source Unity Catalog; the default `iceberg-rest` is Databricks' path */
   def withIcebergPath(path: String): UnityCatalogConfig = copy(icebergPath =

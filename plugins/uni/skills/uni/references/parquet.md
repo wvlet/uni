@@ -318,7 +318,10 @@ def typedDataset(root: String) = Parquet.dataset(
   `withTableFormat(ParquetTableFormat.Iceberg)` creates a managed Iceberg table), external DELTA
   tables through the Delta writer (the first write to an empty location creates the log), and
   external PARQUET tables as files, after a column check. Writes use only vended credentials
-  (`READ_WRITE`), never your own. Managed Delta and UniForm tables are not written. `dropTable("c.s.t",
+  (`READ_WRITE`), never your own. On open-source Unity Catalog's S3-compatible storage (MinIO, Ceph)
+  requests go to the endpoint it vends; an endpoint vended without keys fails with `NoCredentials`,
+  and Delta writes there need `withS3ConditionalWrites(true)` (the storage honors `If-None-Match`).
+  Managed Delta and UniForm tables are not written. `dropTable("c.s.t",
   purge)` needs `purge = true` for a managed table.
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)` writes an
   Iceberg table (Hadoop table, format v2; `withTableProperties(Map("format-version" -> "3"))`
