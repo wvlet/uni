@@ -27,18 +27,18 @@ elab "#check_uni_spec_axioms" : command => do
   let env ← getEnv
   let mut checked := 0
   let mut failures : Array String := #[]
-  for (name, info) in env.constants.map₁.toList do
-    let some idx := env.getModuleIdxFor? name | continue
-    let some m := env.header.moduleNames[idx.toNat]? | continue
+  for (m, data) in env.header.moduleNames.zip env.header.moduleData do
     if !covered m then continue
-    if info matches .axiomInfo _ then
-      failures := failures.push s!"{name} (in {m}) is an axiom declaration"
-      continue
-    let axs ← liftCoreM (collectAxioms name)
-    checked := checked + 1
-    let extra := axs.filter (!standardAxioms.contains ·)
-    if !extra.isEmpty then
-      failures := failures.push s!"{name} (in {m}) depends on {extra.toList}"
+    for info in data.constants do
+      let name := info.name
+      if info matches .axiomInfo _ then
+        failures := failures.push s!"{name} (in {m}) is an axiom declaration"
+        continue
+      let axs ← liftCoreM (collectAxioms name)
+      checked := checked + 1
+      let extra := axs.filter (!standardAxioms.contains ·)
+      if !extra.isEmpty then
+        failures := failures.push s!"{name} (in {m}) depends on {extra.toList}"
   if checked == 0 then
     throwError "the proof gate found no declarations in UniSpec modules"
   if !failures.isEmpty then
