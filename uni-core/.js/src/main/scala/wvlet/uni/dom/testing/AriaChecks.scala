@@ -53,6 +53,8 @@ private[testing] object AriaChecks:
           radioGroup(c, root)
         case AriaPattern.Slider =>
           slider(c, root)
+        case AriaPattern.SpinButton =>
+          spinButton(c, root)
     if keyboard then
       run(c, steps).map(_ => c.violations)
     else
@@ -164,6 +166,8 @@ private[testing] object AriaChecks:
               "radio"
             case "range" =>
               "slider"
+            case "number" =>
+              "spinbutton"
             case _ =>
               "textbox"
         case _ =>
@@ -934,6 +938,65 @@ private[testing] object AriaChecks:
         end if
 
   end slider
+
+  private def spinButton(c: Checker, root: dom.Element): List[Step] =
+    locate(root, Set("spinbutton")) match
+      case None =>
+        missing(c, root, "a spinbutton")
+      case Some(s) =>
+        def number(name: String): Option[Double] = attr(s, name).flatMap(_.toDoubleOption)
+        requireName(c, s)
+        requireIdRefs(c, Seq(s))
+        val field = s.asInstanceOf[scala.scalajs.js.Dynamic]
+        if s.tagName.toLowerCase == "input" && attr(s, "type").contains("number") then
+          // The browser provides the value, the range, and the keys
+          Nil
+        else
+          val min   = number("aria-valuemin").getOrElse(Double.NegativeInfinity)
+          val max   = number("aria-valuemax").getOrElse(Double.PositiveInfinity)
+          def now() = number("aria-valuenow")
+          now() match
+            case Some(v) if v < min || v > max =>
+              c.fail("value", s, s"has aria-valuenow=${v} outside ${min} to ${max}")
+            case None if s.textContent.trim.nonEmpty || s"${field.value}".exists(_.isDigit) =>
+              c.fail("value", s, "shows a value, so it needs a number in aria-valuenow")
+            case _ =>
+          if !isTabbable(s) then
+            c.fail("focus", s, "needs to be focusable")
+          if c.count > 0 || attr(s, "aria-disabled").contains("true") ||
+            attr(s, "disabled").isDefined
+          then
+            Nil
+          else
+            var from                                                 = Option.empty[Double]
+            def go(key: String, what: String, sign: Int): List[Step] = List(
+              () =>
+                from = now()
+                press(key)
+              ,
+              () =>
+                val moved   = now().exists(v => from.forall(f => (v - f) * sign > 0))
+                val atLimit = now().exists(v =>
+                  v == (
+                    if sign > 0 then
+                      max
+                    else
+                      min
+                  )
+                )
+                if !moved && !atLimit then
+                  c.fail(
+                    "keys",
+                    s,
+                    s"${key} should ${what}, but the value is ${now().getOrElse("")}"
+                  )
+            )
+            List[Step](() => focus(s)) ++ go("ArrowUp", "increase the value", 1) ++
+              go("ArrowDown", "decrease the value", -1)
+          end if
+        end if
+
+  end spinButton
 
   private def tooltip(c: Checker, root: dom.Element): List[Step] =
     locate(root, Set("tooltip")) match

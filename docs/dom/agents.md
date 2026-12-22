@@ -34,11 +34,14 @@ agent.changes(since = 0)                              // what people changed, an
 
 - **Actions.** `press` for a button or menu item, `setText` for a text field, and `select` for a
   select, tabs, list, tree, or radio group. A checkbox has `check` and `uncheck`, a switch has
-  `turnOn` and `turnOff`, and a slider has `setValue`. The other actions are `selectCell`, `sort`,
-  `move`, `open`, `close`, `dismiss` for a toast, and `run` for an open `CommandPalette`. The
-  agent's change goes through
+  `turnOn` and `turnOff`, and a slider or a `NumberInput` has `setValue`. A `Combobox` has `search`,
+  `select`, and `clear`. The other actions are `selectCell`, `sort`, `move`, `open`, `close`,
+  `dismiss` for a toast, and `run` for an open `CommandPalette`. The agent's change goes through
   the component's `onChange` with `ChangeSource.Agent`. If a handler cancels it, `act` reports
   `canceled`.
+- **Long lists.** A snapshot lists the first 100 items of a component. To find another option of a
+  `Combobox`, an agent runs `search` with a text. The result comes once the search is done, and its
+  `node` lists the matches to `select` from.
 - **Policy.** Use `AgentPolicy.allowAll`, the default, `AgentPolicy.readOnly`, or
   `AgentPolicy.allow(t => t.kind != "button")`. Snapshots list only allowed actions. A disabled
   component, or a field with `.withReadOnly(true)`, lists none.

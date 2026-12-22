@@ -16,7 +16,7 @@ package wvlet.uni.ui.agent
 import org.scalajs.dom
 import wvlet.uni.dom.{AnyRealm, DomNode, DomRef, RefBinding}
 import wvlet.uni.json.JSON.JSONObject
-import wvlet.uni.rx.{Cancelable, RxVar}
+import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.ui.{ChangeCause, ChangeDetails, ChangeHandler, ChangeReason, ChangeSource}
 
 import scala.collection.mutable
@@ -34,15 +34,20 @@ private[ui] class AgentInputError(message: String) extends Exception(message)
   * @param confirm
   *   the question to ask the human before running with the agent's value, if any, such as for a row
   *   marked by a list's `withAgentConfirm`
+  * @param result
+  *   for a change that takes time, such as a search: emits once it is done, with the reason if it
+  *   failed
   */
 private[ui] case class AgentAction(
     name: String,
     description: String,
     input: Option[JSONObject],
     run: Option[String] => Unit,
-    confirm: Option[String] => Option[String] = _ => None
+    confirm: Option[String] => Option[String] = _ => None,
+    result: Option[() => Rx[Option[String]]] = None
 ):
   def withConfirm(f: Option[String] => Option[String]): AgentAction = copy(confirm = f)
+  def withResult(f: () => Rx[Option[String]]): AgentAction          = copy(result = Some(f))
 
 private[ui] object AgentAction:
   def apply(name: String, description: String)(run: () => Unit): AgentAction = AgentAction(

@@ -793,6 +793,92 @@
     margin-top: 4px;
   }
 
+  /* NumberInput: a borderless input, its unit, and two step buttons in one frame */
+  .uni-number {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: stretch;
+    width: 160px;
+    max-width: 100%;
+    height: 32px;
+    overflow: hidden;
+    border: 1px solid var(--uni-line);
+    border-radius: var(--uni-radius);
+    background: var(--uni-raised);
+    color: var(--uni-fg);
+    font-size: var(--uni-font-size);
+    transition:
+      border-color 0.15s,
+      box-shadow 0.15s;
+  }
+
+  .uni-number:focus-within {
+    border-color: var(--uni-accent);
+    box-shadow: 0 0 0 3px var(--uni-accent-soft);
+  }
+
+  .uni-number:has(:focus-visible) {
+    outline: 2px solid var(--uni-focus);
+    outline-offset: 1px;
+  }
+
+  .uni-number:has([aria-invalid='true']) {
+    border-color: var(--uni-danger);
+    box-shadow: 0 0 0 3px var(--uni-danger-soft);
+  }
+
+  .uni-number:has(.uni-number__input:disabled) {
+    opacity: 0.5;
+  }
+
+  .uni-number__input {
+    flex: 1;
+    min-width: 0;
+    padding: 0 0 0 10px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+  }
+
+  .uni-number__input::placeholder {
+    color: var(--uni-faint);
+  }
+
+  .uni-number__unit {
+    align-self: center;
+    padding: 0 8px 0 4px;
+    color: var(--uni-muted);
+  }
+
+  .uni-number__step {
+    flex: none;
+    width: 28px;
+    padding: 0;
+    border: 0;
+    border-inline-start: 1px solid var(--uni-line);
+    background: transparent;
+    color: var(--uni-muted);
+    font: inherit;
+    font-size: 15px;
+    cursor: pointer;
+    /* A held button must not select its sign or zoom the page */
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  .uni-number__step:hover:not(:disabled) {
+    background: var(--uni-hover);
+    color: var(--uni-fg);
+  }
+
+  .uni-number__step:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
   /* Tabs: a segmented row; the selected tab is raised */
   .uni-tabs {
     display: flex;
@@ -1745,6 +1831,80 @@
   .uni-listbox__option[aria-selected='true'] {
     color: var(--uni-accent);
     font-weight: 500;
+  }
+
+  /* High-contrast mode drops the background that marks the highlighted option */
+  @media (forced-colors: active) {
+    .uni-listbox__option[data-active='true'] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+
+  /* Combobox: an Input with a chevron, over a listbox with a status line */
+  .uni-combobox {
+    position: relative;
+    min-width: 0;
+  }
+
+  .uni-combobox__input {
+    padding-inline-end: 28px;
+    text-overflow: ellipsis;
+  }
+
+  .uni-combobox__chevron {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 11px;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+  }
+
+  .uni-combobox__chevron::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    margin-top: -3px;
+    border-right: 1.5px solid var(--uni-muted);
+    border-bottom: 1.5px solid var(--uni-muted);
+    transform: rotate(45deg);
+  }
+
+  .uni-combobox:has(:disabled) .uni-combobox__chevron {
+    opacity: 0.5;
+  }
+
+  .uni-combobox__popup {
+    max-height: min(360px, var(--uni-overlay-room, 100vh));
+    /* Keeps the highlighted option above the status line */
+    scroll-padding-bottom: 36px;
+  }
+
+  /* Rows of an older search: in view, but not to choose */
+  .uni-combobox__popup [aria-busy='true'] .uni-listbox__option {
+    opacity: 0.5;
+  }
+
+  .uni-combobox__match {
+    background: none;
+    color: var(--uni-accent);
+    font-weight: 600;
+  }
+
+  /* Stays in view under a long list; the popup has 4px of padding */
+  .uni-combobox__status {
+    position: sticky;
+    bottom: -4px;
+    margin: 0 -4px -4px;
+    padding: 6px 12px 10px;
+    background: var(--uni-raised);
+    color: var(--uni-muted);
+    font-size: var(--uni-font-size-sm);
+  }
+
+  .uni-combobox__status:empty {
+    display: none;
   }
 
   /* Dialog and AlertDialog */
