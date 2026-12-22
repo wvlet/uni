@@ -74,7 +74,8 @@ All overlays behave the same way:
 - **Keyboard.** In menus and selects, the arrow keys, Home, End, and typed letters move between
   items. Enter or Space chooses one.
 - **Placement.** An anchored overlay flips to the other side of its trigger when there is no room,
-  and shifts to stay inside the window. `data-side` holds its final side.
+  and shifts to stay inside the window. `data-side` holds its final side. A long menu or select
+  list that fits on neither side shrinks to the roomier one and scrolls.
 - **Animation.** Overlays fade in on open and out on close. A closing overlay has
   `data-state="closed"`. To change the exit, style `.uni-popover[data-state='closed']` and the
   other overlay classes. With `animation: none` or `prefers-reduced-motion`, overlays unmount at

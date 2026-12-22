@@ -1677,7 +1677,7 @@
   .uni-menu,
   .uni-listbox {
     min-width: 160px;
-    max-height: min(360px, calc(100vh - 16px));
+    max-height: min(360px, var(--uni-overlay-room, calc(100vh - 16px)));
     overflow-y: auto;
     padding: 4px;
   }
@@ -1876,7 +1876,6 @@
   }
 
   .uni-combobox__popup {
-    max-height: min(360px, var(--uni-overlay-room, 100vh));
     /* Keeps the highlighted option above the status line */
     scroll-padding-bottom: 36px;
   }

@@ -104,7 +104,23 @@ private[ui] class OverlaySurface(
       el <- root
       a  <- anchor()
     do
+      // Layout offsets, not bounding boxes: an enter animation may be scaling the overlay
+      def below(row: dom.HTMLElement): Double =
+        row.offsetTop + row.offsetHeight - el.scrollTop - el.clientHeight
+      val inView = highlighted(el).filter(below(_) <= 0)
       Anchored.applyTo(el, a, side, align, offset)
+      // A list that got shorter keeps its top, so only its bottom rows can go out of view
+      inView.map(below).filter(_ > 0).foreach(el.scrollTop += _)
+
+  /** The row the keyboard is on: the active option of a listbox, or the focused menu item. */
+  private def highlighted(el: dom.HTMLElement): Option[dom.HTMLElement] = Option(
+    el.getAttribute("aria-activedescendant")
+  ).flatMap(id => Option(AnyRealm.documentOf(el).getElementById(id)))
+    .orElse(Option(AnyRealm.activeElementOf(el)))
+    .collect {
+      case AnyRealm.HTMLElement(row) if !(row eq el) && el.contains(row) =>
+        row
+    }
 
   // Places the overlay again whenever the anchor or the viewport moves: on scroll, on resize, or
   // during a CSS transition or layout shift that fires no event. Checked once per frame while open
