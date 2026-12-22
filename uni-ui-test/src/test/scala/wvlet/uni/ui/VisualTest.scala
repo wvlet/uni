@@ -110,6 +110,35 @@ class VisualTest extends UniTest:
     )
   }
 
+  visual("form-controls") {
+    def on    = Rx.variable(true)
+    def off   = Rx.variable(false)
+    val plans = Seq("Free", "Team")
+    gallery(
+      row(
+        Checkbox(on, label = "On"),
+        Checkbox(off, label = "Off"),
+        Checkbox(off, label = "Mixed").withMixed(Rx.const(true)),
+        Checkbox(off, label = "Invalid").withInvalid(Rx.const(true))
+      ),
+      row(
+        Switch(on, label = "On"),
+        Switch(off, label = "Off"),
+        Switch(on, label = "Disabled").withDisabled(true)
+      ),
+      Field("Plan", RadioGroup(Rx.variable("Free"), options = plans, optionLabel = p => p)),
+      Field(
+        "Size",
+        RadioGroup(Rx.variable("Team"), options = plans, optionLabel = p => p).horizontal
+      ),
+      Field("Volume", Slider(Rx.variable(40.0))).withDescription("From 0 to 100"),
+      Slider(Rx.variable(70.0)).withLabel("Disabled").withDisabled(true),
+      Field("Email", Input(Rx.variable("ada")))
+        .withDescription("For sign-in")
+        .withError(Rx.const(Some("Enter an email address")))
+    )
+  }
+
   private enum Pick:
     case Output,
       Calls,

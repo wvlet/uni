@@ -871,55 +871,8 @@ body {
 }
 
 .prop-toggle {
-  display: inline-flex;
   align-items: center;
-  gap: 8px;
   height: 34px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.prop-toggle input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.prop-toggle__track {
-  position: relative;
-  width: 34px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--uni-line);
-  transition: background-color 0.15s;
-}
-
-.prop-toggle__track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--uni-raised);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
-  transition: transform 0.15s;
-}
-
-.prop-toggle input:checked + .prop-toggle__track {
-  background: linear-gradient(135deg, var(--g-primary-1), var(--g-primary-2));
-}
-
-.prop-toggle input:checked + .prop-toggle__track::after {
-  transform: translateX(14px);
-}
-
-.prop-toggle input:focus-visible + .prop-toggle__track {
-  box-shadow: 0 0 0 3px var(--uni-accent-soft);
-}
-
-.prop-toggle__label {
   font-family: var(--uni-font-mono);
   font-size: 12px;
 }

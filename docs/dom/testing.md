@@ -144,3 +144,8 @@ A failing check lists each violation on one line, with a rule id you can filter 
 | `Tree` | the `tree` | `Tree` |
 | `Grid` | the `grid` | `DataTable` |
 | `Tooltip` | the shown `tooltip` | `Tooltip` |
+| `RadioGroup` | the `radiogroup` | `RadioGroup` |
+| `Slider` | the `slider` or `<input type="range">` | `Slider` |
+
+The browser handles the keys of native radio buttons and range inputs, and it ignores simulated key
+presses. For those, `checkPattern` checks the structure only.

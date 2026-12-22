@@ -49,10 +49,16 @@ private[testing] object AriaChecks:
           grid(c, root)
         case AriaPattern.Tooltip =>
           tooltip(c, root)
+        case AriaPattern.RadioGroup =>
+          radioGroup(c, root)
+        case AriaPattern.Slider =>
+          slider(c, root)
     if keyboard then
       run(c, steps).map(_ => c.violations)
     else
       Rx.single(c.violations)
+
+  end check
 
   private def run(c: Checker, steps: List[Step]): Rx[Unit] =
     steps match
@@ -88,7 +94,8 @@ private[testing] object AriaChecks:
     "grid",
     "dialog",
     "alertdialog",
-    "combobox"
+    "combobox",
+    "radiogroup"
   )
 
   // Roles whose accessible name can come from their text
@@ -155,6 +162,8 @@ private[testing] object AriaChecks:
               "checkbox"
             case "radio" =>
               "radio"
+            case "range" =>
+              "slider"
             case _ =>
               "textbox"
         case _ =>
@@ -182,7 +191,17 @@ private[testing] object AriaChecks:
             .map(_.textContent.trim)
             .filter(_.nonEmpty)
         )
+        // A native input inside its <label>
+        .orElse(
+          Option
+            .when(el.tagName.toLowerCase == "input")(el.closest("label"))
+            .filter(_ != null)
+            .map(_.textContent.trim)
+            .filter(_.nonEmpty)
+        )
         .getOrElse("")
+
+  end accessibleName
 
   def describe(el: dom.Element): String =
     val tag  = el.tagName.toLowerCase
@@ -803,6 +822,112 @@ private[testing] object AriaChecks:
           )
 
   end grid
+
+  private def radioGroup(c: Checker, root: dom.Element): List[Step] =
+    locate(root, Set("radiogroup")) match
+      case None =>
+        missing(c, root, "a radiogroup")
+      case Some(g) =>
+        def radios                    = all(g.querySelectorAll("input[type=radio], [role=radio]"))
+        def isNative(r: dom.Element)  = r.tagName.toLowerCase == "input"
+        def isChecked(r: dom.Element) =
+          if isNative(r) then
+            r.asInstanceOf[dom.html.Input].checked
+          else
+            attr(r, "aria-checked").contains("true")
+        val rs = radios
+        requireName(c, g)
+        requireIdRefs(c, g +: rs)
+        if rs.isEmpty then
+          c.fail("items", g, "needs radio buttons")
+        rs.foreach(requireName(c, _, "radio-name"))
+        val (natives, customs) = rs.partition(isNative)
+        customs
+          .filter(attr(_, "aria-checked").isEmpty)
+          .foreach(c.fail("checked", _, "is a radio, so it needs aria-checked"))
+        val n = rs.count(isChecked)
+        if n > 1 then
+          c.fail("one-checked", g, s"allows one checked radio, but ${n} are checked")
+        if natives.map(attr(_, "name")).distinct.size > 1 || natives.exists(attr(_, "name").isEmpty)
+        then
+          c.fail("name-attr", g, "needs one shared name attribute on its native radio buttons")
+        if natives.nonEmpty || rs.isEmpty then
+          Nil
+        else
+          requireOneTabStop(c, g, rs)
+          val before                   = c.count
+          def index()                  = radios.indexWhere(isChecked)
+          def go(key: String, by: Int) =
+            nav(c, "keys", () => g, key, () => index()) { i =>
+              Set(
+                if i < 0 then
+                  -1
+                else
+                  (i + by + rs.size) % rs.size
+              )
+            }
+          if before > 0 || attr(g, "aria-disabled").contains("true") then
+            Nil
+          else
+            List[Step](
+              () => focus(host(g, radios)),
+              // Space checks the focused radio when none is checked yet
+              () =>
+                if index() < 0 then
+                  press(" ")
+            ) ++ go("ArrowDown", 1) ++ go("ArrowUp", -1) ++ go("ArrowUp", -1) ++ go("ArrowDown", 1)
+
+  end radioGroup
+
+  private def slider(c: Checker, root: dom.Element): List[Step] =
+    locate(root, Set("slider")) match
+      case None =>
+        missing(c, root, "a slider")
+      case Some(s) =>
+        def number(name: String): Option[Double] = attr(s, name).flatMap(_.toDoubleOption)
+        requireName(c, s)
+        requireIdRefs(c, Seq(s))
+        if s.tagName.toLowerCase == "input" then
+          // The browser provides the value, the range, and the keys
+          Nil
+        else
+          // ARIA's defaults for a slider that names no range
+          val min   = number("aria-valuemin").getOrElse(0.0)
+          val max   = number("aria-valuemax").getOrElse(100.0)
+          def now() = number("aria-valuenow")
+          now() match
+            case None =>
+              c.fail("value", s, "needs a number in aria-valuenow")
+            case Some(v) if v < min || v > max =>
+              c.fail("value", s, s"has aria-valuenow=${v} outside ${min} to ${max}")
+            case _ =>
+          if !isTabbable(s) then
+            c.fail("focus", s, "needs to be focusable")
+          if c.count > 0 || attr(s, "aria-disabled").contains("true") then
+            Nil
+          else
+            val (more, less) = endward(s)
+            var from         = min
+            def go(key: String, what: String)(ok: (Double, Double) => Boolean): List[Step] = List(
+              () =>
+                from = now().getOrElse(min)
+                press(key)
+              ,
+              () =>
+                if !now().exists(ok(from, _)) then
+                  c.fail(
+                    "keys",
+                    s,
+                    s"${key} should ${what}, but the value is ${now().getOrElse("")}"
+                  )
+            )
+            List[Step](() => focus(s)) ++ go("Home", "move to the minimum")((_, v) => v == min) ++
+              go(more, "increase the value")((was, v) => v > was || min == max) ++
+              go("End", "move to the maximum")((_, v) => v == max) ++
+              go(less, "decrease the value")((was, v) => v < was || min == max)
+        end if
+
+  end slider
 
   private def tooltip(c: Checker, root: dom.Element): List[Step] =
     locate(root, Set("tooltip")) match

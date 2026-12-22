@@ -51,6 +51,18 @@ enum AriaPattern(val rulePrefix: String):
   /** A shown `tooltip` and the element it describes. */
   case Tooltip extends AriaPattern("tooltip")
 
+  /**
+    * A `radiogroup` of `radio`s. The keys of native `<input type="radio">`s come from the browser,
+    * which ignores simulated key presses, so only custom radios get the keyboard checks.
+    */
+  case RadioGroup extends AriaPattern("radiogroup")
+
+  /**
+    * A `slider` with one value. Like the radios of [[RadioGroup]], a native `<input type="range">`
+    * gets no keyboard checks.
+    */
+  case Slider extends AriaPattern("slider")
+
 end AriaPattern
 
 /**

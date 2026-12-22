@@ -160,7 +160,10 @@ object ColorsPage:
       |    .map((r, os) => Total(r, os.map(_.amount).sum * 1.08, Some(s"${os.size} orders")))
       |    .toSeq""".stripMargin
 
-  /** `--uni-*` variables that are not colors: stacking, radii, fonts, and motion. */
+  /**
+    * `--uni-*` variables that are not colors: stacking, radii, fonts, motion, and what a slider
+    * computes.
+    */
   def isColor(name: String): Boolean =
     !Seq(
       "z-",
@@ -170,7 +173,8 @@ object ColorsPage:
       "overlay-shift",
       "code-font",
       "code-line-height",
-      "code-padding"
+      "code-padding",
+      "slider-"
     ).exists(name.startsWith)
 
   val page: GuidePage = GuidePage(

@@ -153,6 +153,9 @@ private[ui] trait AgentBinding extends StateOwner:
   /** True while people can't edit it, as a `readonly` field; [[UiAgent]] then drops its actions. */
   def readOnly: Boolean = false
 
+  /** True while people can't use it; [[UiAgent]] then drops its actions. */
+  def disabled: Boolean = element.exists(AgentDom.isDisabled)
+
   /** The name agents read, when the element's accessible name doesn't fit, as for a toast. */
   def name: Option[String] = None
 

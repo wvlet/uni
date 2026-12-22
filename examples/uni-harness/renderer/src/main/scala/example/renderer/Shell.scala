@@ -5,7 +5,17 @@ import org.scalajs.dom
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
-import wvlet.uni.ui.{ColorScheme, Edge, FoldablePane, Menu, MenuItem, Splitter, Tooltip, Tree}
+import wvlet.uni.ui.{
+  ColorScheme,
+  Edge,
+  FoldablePane,
+  Menu,
+  MenuItem,
+  Splitter,
+  Switch,
+  Tooltip,
+  Tree
+}
 import wvlet.uni.ui.base.{Align, Side}
 
 import scala.language.implicitConversions
@@ -408,19 +418,18 @@ class SettingsView(layout: Layout, transport: Transport) extends RxElement:
     body
   )
 
-  private def switchRow(text: String, hint: String, v: RxVar[Boolean]): RxElement = label(
-    cls -> "flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 transition hover:bg-hover",
-    div(
-      cls -> "flex-1",
-      div(cls -> "text-[13px] font-medium", text),
-      div(cls -> "text-[11px] text-faint", hint)
-    ),
-    input(tpe -> "checkbox", cls -> "peer sr-only", checked.bind(v)),
-    span(
-      cls ->
-        "relative h-5 w-9 shrink-0 rounded-full bg-line transition peer-checked:bg-brand after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition peer-checked:after:translate-x-4"
+  // The switch comes first in the markup, so the row is reversed to put it at the far end
+  private def switchRow(text: String, hint: String, v: RxVar[Boolean]): RxElement =
+    Switch(
+      v,
+      label = div(
+        div(cls -> "text-[13px] font-medium", text),
+        div(cls -> "text-[11px] text-faint", hint)
+      )
+    )(
+      cls +=
+        "flex w-full flex-row-reverse items-center justify-between rounded-lg px-2 py-2 transition hover:bg-hover"
     )
-  )
 
   private def themePicker: RxElement = div(
     cls -> "grid grid-cols-3 gap-1 rounded-xl bg-hover p-1",

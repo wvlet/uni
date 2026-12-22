@@ -422,19 +422,7 @@ class A11yPanel(page: ComponentPage, root: () => Option[dom.Element]) extends Rx
                 "Check again"
             )
           ).small.withDisabled(running).onClick(() => run()),
-          label(
-            cls -> "prop-toggle",
-            input(
-              tpe      -> "checkbox",
-              role     -> "switch",
-              checked  -> keyboard,
-              onchange -> { (e: dom.Event) =>
-                keyboard := e.target.asInstanceOf[dom.html.Input].checked
-              }
-            ),
-            span(cls -> "prop-toggle__track"),
-            span(cls -> "prop-toggle__label", "keys too")
-          )
+          Switch(keyboard, label = "keys too")(cls += "prop-toggle")
         ),
         results.map(rs => div(cls -> "a11y-results", rs.map(resultRow)))
       )

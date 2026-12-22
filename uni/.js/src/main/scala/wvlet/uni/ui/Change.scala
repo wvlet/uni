@@ -129,7 +129,8 @@ end ChangeReason
   * }}}
   *
   * @param key
-  *   the state that changes: `open`, `selected`, `value`, `expanded`, `sort`, `size`, or `layout`
+  *   the state that changes: `open`, `selected`, `checked`, `value`, `expanded`, `sort`, `size`, or
+  *   `layout`
   */
 class ChangeDetails[+A](
     val key: String,

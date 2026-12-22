@@ -168,4 +168,93 @@ class AriaPatternTest extends UniTest:
     rules(root, AriaPattern.Listbox).map(_ shouldBe empty)
   }
 
+  test("custom radios need aria-checked, one checked radio, and one tab stop") {
+    val root = html("""<div role="radiogroup" aria-label="Plan">
+        |  <span role="radio" aria-checked="true" tabindex="0">Free</span>
+        |  <span role="radio" aria-checked="true" tabindex="0">Team</span>
+        |  <span role="radio" tabindex="0">Pro</span>
+        |</div>""".stripMargin)
+    rules(root, AriaPattern.RadioGroup).map { rs =>
+      rs shouldBe Seq("radiogroup/checked", "radiogroup/one-checked", "radiogroup/focus")
+    }
+  }
+
+  test("native radios need a group name, their own names, and one name attribute") {
+    val root = html("""<div role="radiogroup">
+        |  <label><input type="radio" name="a">Free</label>
+        |  <input type="radio" name="b">
+        |</div>""".stripMargin)
+    rules(root, AriaPattern.RadioGroup).map { rs =>
+      rs shouldBe Seq("radiogroup/name", "radiogroup/radio-name", "radiogroup/name-attr")
+    }
+  }
+
+  test("custom radios must follow the arrow keys") {
+    val markup =
+      """<div role="radiogroup" aria-label="Plan">
+        |  <span role="radio" aria-checked="true" tabindex="0">Free</span>
+        |  <span role="radio" aria-checked="false" tabindex="-1">Team</span>
+        |</div>""".stripMargin
+    rules(html(markup), AriaPattern.RadioGroup, keyboard = true).flatMap { rs =>
+      rs shouldBe Seq("radiogroup/keys")
+      val root = html(markup)
+      root.addEventListener(
+        "keydown",
+        (e: dom.KeyboardEvent) =>
+          val rs   = root.querySelectorAll("[role=radio]")
+          val now  = (0 until rs.length).indexWhere(rs(_).getAttribute("aria-checked") == "true")
+          val next = (now + 1) % rs.length
+          (0 until rs.length).foreach { i =>
+            rs(i).setAttribute("aria-checked", (i == next).toString)
+            rs(i).setAttribute(
+              "tabindex",
+              if i == next then
+                "0"
+              else
+                "-1"
+            )
+          }
+          rs(next).asInstanceOf[dom.HTMLElement].focus()
+      )
+      rules(root, AriaPattern.RadioGroup, keyboard = true).map(_ shouldBe empty)
+    }
+  }
+
+  test("a custom slider needs a name, a value in range, and a tab stop, and must follow the keys") {
+    rules(
+      html("""<div role="slider" aria-valuenow="7" aria-valuemax="5"></div>"""),
+      AriaPattern.Slider
+    ).flatMap { rs =>
+      rs shouldBe Seq("slider/name", "slider/value", "slider/focus")
+      val markup =
+        """<div role="slider" aria-label="Volume" aria-valuenow="5" aria-valuemax="10" tabindex="0"></div>"""
+      rules(html(markup), AriaPattern.Slider, keyboard = true).flatMap { rs =>
+        rs shouldBe Seq("slider/keys")
+        val s = html(markup).firstElementChild
+        s.addEventListener(
+          "keydown",
+          (e: dom.KeyboardEvent) =>
+            val v = s.getAttribute("aria-valuenow").toInt
+            e.key match
+              case "Home" =>
+                s.setAttribute("aria-valuenow", "0")
+              case "End" =>
+                s.setAttribute("aria-valuenow", "10")
+              case "ArrowRight" =>
+                s.setAttribute("aria-valuenow", (v + 1).toString)
+              case "ArrowLeft" =>
+                s.setAttribute("aria-valuenow", (v - 1).toString)
+              case _ =>
+        )
+        rules(s, AriaPattern.Slider, keyboard = true).map(_ shouldBe empty)
+      }
+    }
+  }
+
+  test("a native range input needs only a name") {
+    rules(html("""<label>Volume <input type="range"></label>"""), AriaPattern.Slider).map(
+      _ shouldBe empty
+    )
+  }
+
 end AriaPatternTest
