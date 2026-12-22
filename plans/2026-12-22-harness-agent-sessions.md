@@ -34,7 +34,7 @@ User flow:
 Decisions:
 
 - **Electron only.** The browser app shows a short note in the Agents view. Running programs through its HTTP server, which has no authentication, would be unsafe.
-- **A window can own many sessions.** Messages carry a session id, and only the owning window can read or write that session. Closing a window stops its sessions, and asks first if any are running. A page reload stops them too, as it does for the shell today. Any window can start a stopped session. The dock's Terminal tab becomes one such session and keeps its behavior.
+- **A window can own many sessions.** Messages carry a session id, and only the owning window can read or write that session. Closing a window stops its sessions, and asks first if any are running. A page reload stops them too, as it does for the shell today. Any window can start a stopped session. The dock's Terminal tab keeps its own shell and its behavior.
 - **The renderer can't name a program to run.** It sends a kind (Claude Code, Codex, Shell), and the main process builds the command. The folder must be one the user picked in the dialog or one already saved.
 - **CLIs start through a login and interactive shell with the user's own startup files**, so they are found as in a normal terminal. The "is it installed" check uses the same lookup. Windows has no such shell, so it searches `PATH`.
 - **Keys go to the terminal first.** While a terminal has focus, Ctrl shortcuts such as Ctrl+B and Ctrl+K reach only the program. On macOS, ⌘ shortcuts still work for the app. This also fixes the dock's terminal, where Ctrl+B folds the sidebar today.
@@ -43,7 +43,8 @@ Decisions:
 - **Agents can't control sessions through the bridge.** The session list, its buttons and dialogs, and terminal content are hidden from `UiAgent`. Otherwise one agent could start, stop, or remove another.
 - **The CLIs' own approval settings are untouched.** The harness never passes a flag that skips permission prompts.
 - **The harness assigns the Claude Code session id at launch**, so Resume knows it. Restart assigns a new one. If the user switches conversations inside the CLI, Resume returns to the assigned one.
-- **Saved state** is the kind, folder, title, and that session id, in a file next to `conversations.json`. Terminal output is not saved.
+- **Saved state** is the kind, folder, and that session id, in a file next to `conversations.json`. Terminal output is not saved.
+- **The Agents view remembers its own dock state**, closed at first, so the CLI gets the full width.
 - **Emulator bugs** found with the two CLIs are fixed in this PR when small, and otherwise listed as follow-ups.
 - Tests cover command building, session routing, folder checks, and saved state. A run over CDP covers both real CLIs, two sessions at once, and the bridge.
 

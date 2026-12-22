@@ -1,7 +1,15 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } from 'electron'
 import { join } from 'node:path'
 // The Scala.js `server` module, imported via vite-plugin-scalajs.
-import { wireMainProcess, wireTerminal, wireLinks, startAgentBridge, attachAgentBridge } from 'scalajs:main.js'
+import {
+  wireMainProcess,
+  wireTerminal,
+  wireSessions,
+  runningSessions,
+  wireLinks,
+  startAgentBridge,
+  attachAgentBridge
+} from 'scalajs:main.js'
 // node-pty runs the shell for the Terminal tab. It is a native addon, so the app (not Uni) installs it.
 import * as pty from 'node-pty'
 
@@ -39,6 +47,21 @@ function createWindow() {
   // The bridge lists this window and can target it by `win.id` until it closes
   if (agentBridge)
     attachAgentBridge(win, () => win.isFocused() || [...docks].some((d) => d.isFocused()))
+
+  // Closing a window stops its agent sessions, so ask first. Canceling also cancels a quit.
+  win.on('close', (event) => {
+    const running = runningSessions(win.webContents.id)
+    if (running === 0) return
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      message: running === 1 ? 'Stop the running session?' : `Stop ${running} running sessions?`,
+      detail: 'Closing this window stops the sessions it runs. You can resume agent conversations later.',
+      buttons: ['Stop and Close', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1
+    })
+    if (choice !== 0) event.preventDefault()
+  })
 
   // Links go to the system browser through uniShell, so the page opens no other window, except a
   // blank same-origin one that the Dock moves a detached panel into (`Dock.withDetach`). Its frame
@@ -106,6 +129,8 @@ app.whenReady().then(async () => {
   wireMainProcess(ipcMain, app.getPath('userData'))
   // Run a shell for the renderer's Terminal tab
   wireTerminal(ipcMain, pty)
+  // Run Claude Code, Codex, and shells for the Agents view. The list is saved in userData/sessions.json
+  wireSessions({ ipcMain, dialog, BrowserWindow }, pty, app.getPath('userData'))
   // Open the Terminal tab's links in the system browser
   wireLinks(ipcMain, shell)
 

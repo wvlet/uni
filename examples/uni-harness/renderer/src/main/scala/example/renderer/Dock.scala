@@ -44,7 +44,11 @@ class Dock(layout: Layout, store: ChatStore, log: RpcLog, transport: Transport) 
       () =>
         if !terminalVisible then
           terminalAttention := true,
-    onAsk = text => store.sendOrStart(text)
+    onAsk =
+      text =>
+        // The answer appears in the chat
+        layout.showMain(View.Chats)
+        store.sendOrStart(text)
   )
 
   private val handle = Splitter(layout.dockWidth, Layout.dockWidth, Edge.Left, "Resize dock")

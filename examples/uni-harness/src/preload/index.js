@@ -65,6 +65,23 @@ contextBridge.exposeInMainWorld('uniPty', {
   onExit: (callback) => ipcRenderer.on('pty-exit', (_event, code) => callback(code))
 })
 
+// The Agents view: sessions that run Claude Code, Codex, or a shell in the main process. Lists and
+// programs arrive as JSON. Folders and confirmations are native dialogs, so no path passes here.
+contextBridge.exposeInMainWorld('uniSessions', {
+  programs: () => ipcRenderer.invoke('session-programs'),
+  list: () => ipcRenderer.invoke('session-list'),
+  create: (kind) => ipcRenderer.invoke('session-create', kind),
+  move: (id) => ipcRenderer.invoke('session-move', id),
+  remove: (id) => ipcRenderer.invoke('session-remove', id),
+  start: (id, cols, rows, resume) => ipcRenderer.send('session-start', id, cols, rows, resume),
+  stop: (id) => ipcRenderer.send('session-stop', id),
+  write: (id, data) => ipcRenderer.send('session-input', id, data),
+  resize: (id, cols, rows) => ipcRenderer.send('session-resize', id, cols, rows),
+  onData: (callback) => ipcRenderer.on('session-data', (_event, id, data) => callback(id, data)),
+  onExit: (callback) => ipcRenderer.on('session-exit', (_event, id, code) => callback(id, code)),
+  onChanged: (callback) => ipcRenderer.on('session-changed', () => callback())
+})
+
 // Opens a terminal link in the system browser. The main process checks the sender and the URI scheme.
 contextBridge.exposeInMainWorld('uniShell', {
   openExternal: (uri) => ipcRenderer.send('open-external', uri)

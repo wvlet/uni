@@ -123,6 +123,8 @@ It uses `TerminalTheme.uniDark` by default (presets: `uniLight`, `solarizedDark`
 `setTheme`, and opens http/https/mailto OSC 8 links and plain http/https URLs
 in the output on Cmd+click (Ctrl elsewhere; `noUrlDetection()` keeps plain URLs as text).
 A selection stays on its text while rows redraw or scroll.
+Programs that ask for the background color (OSC 11) get its theme's, so they can pick a light or dark look.
+Without a view, set the answer with `term.setDefaultColors("#10272c", "#fbfdfd")`.
 OSC 133 prompts get a green or red marker, and Cmd+Up/Down (Ctrl+Shift+Up/Down
 elsewhere) or `view.scrollToPreviousPrompt()` / `scrollToNextPrompt()` jump between them:
 

@@ -114,24 +114,7 @@ class TerminalPane(
   }
 
   override def onMount(node: Any): Unit =
-    themeWatch = appTheme
-      .join(MediaQuery.prefersDarkMode)
-      .run { (theme, systemDark) =>
-        val dark =
-          theme match
-            case ColorScheme.System =>
-              systemDark
-            case ColorScheme.Light =>
-              false
-            case ColorScheme.Dark =>
-              true
-        view.setTheme(
-          if dark then
-            TerminalTheme.uniDark
-          else
-            TerminalTheme.uniLight
-        )
-      }
+    themeWatch = TerminalPane.followTheme(view, appTheme)
     // Start after the view measured the pane, so the shell starts at the right size
     dom.window.setTimeout(() => start(), 0)
     dom.window.setTimeout(() => view.focus(), 0)
@@ -199,6 +182,31 @@ end TerminalPane
 
 object TerminalPane:
   val fallbackTitle = "Terminal"
+
+  /** Keep a terminal in the app's light or dark mode. */
+  def followTheme(view: TerminalView, appTheme: Rx[ColorScheme]): Cancelable = appTheme
+    .join(MediaQuery.prefersDarkMode)
+    .run { (theme, systemDark) =>
+      val dark =
+        theme match
+          case ColorScheme.System =>
+            systemDark
+          case ColorScheme.Light =>
+            false
+          case ColorScheme.Dark =>
+            true
+      view.setTheme(
+        if dark then
+          TerminalTheme.uniDark
+        else
+          TerminalTheme.uniLight
+      )
+    }
+
+  /** Whether the keyboard goes to a terminal now. */
+  def hasFocus: Boolean =
+    val e = dom.document.activeElement
+    e != null && e.closest(".uni-terminal") != null
 
   // Output beyond this is cut from the top, keeping the end, where errors usually are
   private val maxOutputLines = 80

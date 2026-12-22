@@ -6,6 +6,7 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.ui.{
+  Badge,
   ColorScheme,
   Edge,
   FoldablePane,
@@ -25,41 +26,90 @@ import scala.scalajs.js
   * The application shell: title bar, icon rail | sidebar | chat | dock. It wires the panes to the
   * state and owns the app-wide effects (shortcuts, theme); each pane takes only what it uses.
   */
-class Shell(layout: Layout, store: ChatStore, log: RpcLog, transport: Transport) extends RxElement:
+class Shell(
+    layout: Layout,
+    store: ChatStore,
+    log: RpcLog,
+    transport: Transport,
+    sessionClient: Option[SessionClient] = None
+) extends RxElement:
+  private val sessions = sessionClient.map(
+    SessionStore(_, isShown = () => layout.mainView.get == View.Agents)
+  )
+
   private val paletteOpen               = Rx.variable(false)
   private var subscriptions: Cancelable = Cancelable.empty
 
   private def openPalette(): Unit = paletteOpen := true
 
   private def newChat(): Unit =
-    layout.view        := View.Chats
-    layout.sidebarOpen := true
+    layout.showView(View.Chats)
     store.newChat()
+
+  // Ctrl+B and Ctrl+K also mean something to shells and agent CLIs, so a focused terminal keeps them
+  private def unlessTerminal(f: () => Unit): () => Unit =
+    () =>
+      if !TerminalPane.hasFocus then
+        f()
 
   override def onMount(node: Any): Unit =
     // ⌘ on macOS, Ctrl elsewhere
     val shortcuts = Keyboard.bindAll(
       "meta+b"       -> (() => layout.toggleSidebar()),
-      "ctrl+b"       -> (() => layout.toggleSidebar()),
+      "ctrl+b"       -> unlessTerminal(() => layout.toggleSidebar()),
       "meta+shift+b" -> (() => layout.toggleDock()),
-      "ctrl+shift+b" -> (() => layout.toggleDock()),
+      "ctrl+shift+b" -> unlessTerminal(() => layout.toggleDock()),
       "meta+k"       -> (() => openPalette()),
-      "ctrl+k"       -> (() => openPalette())
+      "ctrl+k"       -> unlessTerminal(() => openPalette())
     )
     val themes = ColorScheme.bind(layout.theme)
-    subscriptions = Cancelable.merge(shortcuts, themes)
+    // A session's bell mark goes away once the user opens the Agents view on it
+    val shown = layout
+      .mainView
+      .run { v =>
+        if v == View.Agents then
+          sessions.foreach(_.seen())
+      }
+    subscriptions = Cancelable.merge(Seq(shortcuts, themes, shown))
     store.load()
+    sessions.foreach(_.load())
 
   override def beforeUnmount: Unit = subscriptions.cancel
 
+  private val showsAgents = Rx.computed(layout.mainView)(_ == View.Agents)
+
+  private def title: Rx[String] =
+    val chat    = store.selectedConversation.map(_.map(_.title).getOrElse("New chat"))
+    val session = sessions
+      .map(_.current.map(_.map(_.session.folderName).getOrElse("Agents")))
+      .getOrElse(Rx.const("Agents"))
+    Rx.join(showsAgents, chat, session)
+      .map((agents, c, s) =>
+        if agents then
+          s
+        else
+          c
+      )
+
   override def render: RxElement = div(
     cls -> "flex h-screen w-screen flex-col overflow-hidden bg-canvas font-sans text-fg",
-    TitleBar(store.selectedConversation.map(_.map(_.title).getOrElse("New chat"))),
+    TitleBar(title),
     div(
       cls -> "flex min-h-0 flex-1",
-      IconRail(layout),
-      Sidebar(layout, store, transport, () => openPalette(), () => newChat()),
-      ChatView(store, layout, transport),
+      IconRail(layout, sessions.map(_.attention.map(_.nonEmpty)).getOrElse(Rx.const(false))),
+      Sidebar(layout, store, sessions, transport, () => openPalette(), () => newChat()),
+      // The chat stays mounted behind the Agents view, so a half-written prompt is kept
+      div(
+        cls ->
+          showsAgents.map(on =>
+            if on then
+              "hidden"
+            else
+              "contents"
+          ),
+        ChatView(store, layout, transport)
+      ),
+      showsAgents.map(on => when(on, AgentsView(sessions, layout))),
       Dock(layout, store, log, transport)
     ),
     Palette(paletteOpen, layout, store, () => newChat())
@@ -87,9 +137,13 @@ class TitleBar(title: Rx[String]) extends RxElement:
   )
 
 /** The strip on the far left: logo, views, theme, and account. It follows the theme. */
-class IconRail(layout: Layout) extends RxElement:
+class IconRail(layout: Layout, agentsWaiting: Rx[Boolean] = Rx.const(false)) extends RxElement:
 
-  private def railButton(v: View, icon: RxElement): RxElement =
+  private def railButton(
+      v: View,
+      icon: RxElement,
+      attention: Rx[Boolean] = Rx.const(false)
+  ): RxElement =
     val active = Rx.join(layout.view, layout.sidebarOpen).map((cur, open) => cur == v && open)
     Tooltip(
       v.label,
@@ -116,7 +170,10 @@ class IconRail(layout: Layout) extends RxElement:
             )
           )
         ),
-        icon
+        icon,
+        attention.map(on =>
+          when(on, span(cls -> "absolute top-1 right-1", Badge.dot("An agent needs attention")))
+        )
       )
     ).withSide(Side.Right)
 
@@ -179,6 +236,7 @@ class IconRail(layout: Layout) extends RxElement:
       "app-drag flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-rail pt-3 pb-2.5",
     div(cls -> "mb-3 grid size-9 place-items-center", Icons.logo("size-7")),
     railButton(View.Chats, Icons.chat),
+    railButton(View.Agents, Icons.robot, agentsWaiting),
     railButton(View.Files, Icons.folder),
     railButton(View.Settings, Icons.sliders),
     div(cls -> "flex-1"),
@@ -192,6 +250,7 @@ end IconRail
 class Sidebar(
     layout: Layout,
     store: ChatStore,
+    sessions: Option[SessionStore],
     transport: Transport,
     onSearch: () => Unit,
     onNewChat: () => Unit
@@ -207,6 +266,12 @@ class Sidebar(
     v match
       case View.Chats =>
         span(store.conversations.map(cs => Ui.plural(cs.size, "conversation")))
+      case View.Agents =>
+        span(
+          sessions
+            .map(_.sessions.map(all => s"${all.count(_.isRunning)} running"))
+            .getOrElse(Rx.const("Desktop app only"))
+        )
       case View.Files =>
         span("examples/uni-harness")
       case View.Settings =>
@@ -234,6 +299,8 @@ class Sidebar(
             v match
               case View.Chats =>
                 ChatList(store, onSearch, onNewChat)
+              case View.Agents =>
+                SessionListView(sessions)
               case View.Files =>
                 FileTree()
               case View.Settings =>

@@ -9,9 +9,11 @@ import scala.util.Try
 
 /**
   * Layout state: which panes are open, the active rail view, the theme, the pane widths, and the
-  * arrangement of the dock's panels. Components read and write these variables directly. The app
-  * persists them in localStorage ([[Layout.persistent]]); tests use plain in-memory variables
-  * ([[Layout.inMemory]]).
+  * arrangement of the dock's panels. `mainView` is what fills the main area, Chats or Agents; it
+  * stays while the sidebar shows files or settings. Chats and Agents each remember whether their
+  * dock is open; it starts closed in Agents, because full-screen CLIs need the width. Components
+  * read and write these variables directly. The app persists them in localStorage
+  * ([[Layout.persistent]]); tests use plain in-memory variables ([[Layout.inMemory]]).
   */
 class Layout(
     val sidebarOpen: RxVar[Boolean],
@@ -20,7 +22,9 @@ class Layout(
     val theme: RxVar[ColorScheme],
     val dockLayout: RxVar[DockLayout],
     val sidebarWidth: RxVar[Int],
-    val dockWidth: RxVar[Int]
+    val dockWidth: RxVar[Int],
+    val mainView: RxVar[View] = Rx.variable(View.Chats),
+    val otherDockOpen: RxVar[Boolean] = Rx.variable(false)
 ):
   def toggleSidebar(): Unit = sidebarOpen.update(!_)
   def toggleDock(): Unit    = dockOpen.update(!_)
@@ -35,8 +39,22 @@ class Layout(
     if view.get == v && sidebarOpen.get then
       sidebarOpen := false
     else
-      view        := v
-      sidebarOpen := true
+      showView(v)
+
+  /** Show `v` in the sidebar, and in the main area when it has a page there. */
+  def showView(v: View): Unit =
+    view := v
+    if v == View.Chats || v == View.Agents then
+      showMain(v)
+    sidebarOpen := true
+
+  /** Fill the main area with Chats or Agents, with the dock as it was there. */
+  def showMain(v: View): Unit =
+    if mainView.get != v then
+      val open = otherDockOpen.get
+      otherDockOpen := dockOpen.get
+      dockOpen      := open
+      mainView      := v
 
 end Layout
 
@@ -76,7 +94,9 @@ object Layout:
       Storage.local(s"${prefix}theme", ColorScheme.System),
       Storage.local(s"${prefix}dockLayout", defaultDock(oldTab)),
       Storage.local(s"${prefix}sidebarWidth", sidebarWidth.default),
-      Storage.local(s"${prefix}dockWidth", dockWidth.default)
+      Storage.local(s"${prefix}dockWidth", dockWidth.default),
+      Storage.local(s"${prefix}mainView", View.Chats),
+      Storage.local(s"${prefix}otherDockOpen", false)
     )
 
 end Layout

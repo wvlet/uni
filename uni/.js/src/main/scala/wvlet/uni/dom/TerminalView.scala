@@ -113,6 +113,10 @@ class TerminalView(
   private var linkHandler: Option[String => Unit] = None
   private var theme: TerminalTheme                = config.theme
 
+  // Programs ask for the colors to pick a light or dark theme
+  private def reportTheme(): Unit = terminal.setDefaultColors(theme.foreground, theme.background)
+  reportTheme()
+
   private var container: dom.HTMLElement = null
   // Scrollback rows, hidden while the alternate screen shows, then the screen rows
   private var scrollbackEl: dom.HTMLElement = null
@@ -164,6 +168,7 @@ class TerminalView(
     */
   def setTheme(newTheme: TerminalTheme): Unit =
     theme = newTheme
+    reportTheme()
     if container != null then
       newTheme.cssVariables.foreach((name, value) => container.style.setProperty(name, value))
 

@@ -27,7 +27,8 @@ trait HarnessAgentApi:
 
   @description(
     "List the open app windows: id, title, focused, and default (the window a call without a " +
-      "window id goes to: the focused window, or else the newest)."
+      "window id goes to: your own window when the app started you, otherwise the " +
+      "focused window, or else the newest)."
   )
   def windows(): Rx[String]
 
