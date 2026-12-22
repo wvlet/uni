@@ -22,6 +22,9 @@ trait SessionHost:
       options: PtyOptions
   ): PtyProcess
 
+  /** End a program and everything it started. */
+  def kill(pty: PtyProcess): Unit
+
   def isFolder(path: String): Boolean
   def newConversationId(): String
   def now(): Long
@@ -30,8 +33,9 @@ trait SessionHost:
   def grantBridge(window: Int): Option[BridgeAccess]
   def revokeBridge(access: BridgeAccess): Unit
 
-  def onData(window: Int, id: String, data: String): Unit
-  def onExit(window: Int, id: String, code: Int): Unit
+  /** `run` is the number the window gave to [[AgentSessions.start]], so it can tell runs apart. */
+  def onData(window: Int, id: String, run: Int, data: String): Unit
+  def onExit(window: Int, id: String, run: Int, code: Int): Unit
 
   /** The session list changed, for every window. */
   def onChanged(): Unit
@@ -98,18 +102,32 @@ class AgentSessions(backend: StoreBackend, host: SessionHost) extends LogSupport
       host.onChanged()
 
   /** Start a session's program, replacing one that this window still runs. */
-  def start(window: Int, id: String, cols: Int, rows: Int, resume: Boolean): Unit = find(id)
+  def start(
+      window: Int,
+      id: String,
+      cols: Int,
+      rows: Int,
+      resume: Boolean,
+      runNumber: Int = 0
+  ): Unit = find(id)
     .filter(_ => canChange(window, id))
     .foreach { s =>
       halt(id)
       if host.isFolder(s.folder) then
-        launch(window, s, cols, rows, resume)
+        launch(window, s, cols, rows, resume, runNumber)
       else
         ended(id) = Ended.WithError(s"The folder ${s.folder} no longer exists")
       host.onChanged()
     }
 
-  private def launch(window: Int, s: AgentSession, cols: Int, rows: Int, resume: Boolean): Unit =
+  private def launch(
+      window: Int,
+      s: AgentSession,
+      cols: Int,
+      rows: Int,
+      resume: Boolean,
+      runNumber: Int
+  ): Unit =
     val how =
       if resume && s.canResume then
         Launch.Resume(s.conversationId)
@@ -144,13 +162,13 @@ class AgentSessions(backend: StoreBackend, host: SessionHost) extends LogSupport
       def isCurrent: Boolean = running.get(s.id).exists(_ eq run)
       pty.onData { data =>
         if isCurrent then
-          host.onData(window, s.id, data)
+          host.onData(window, s.id, runNumber, data)
       }
       pty.onExit { code =>
         if isCurrent then
           release(s.id)
           ended(s.id) = Ended.WithCode(code)
-          host.onExit(window, s.id, code)
+          host.onExit(window, s.id, runNumber, code)
           host.onChanged()
       }
     catch
@@ -215,7 +233,7 @@ class AgentSessions(backend: StoreBackend, host: SessionHost) extends LogSupport
     r.flatMap(_.bridge).foreach(host.revokeBridge)
     r
 
-  private def halt(id: String): Unit = release(id).foreach(_.pty.kill())
+  private def halt(id: String): Unit = release(id).foreach(r => host.kill(r.pty))
 
   private def update(id: String)(f: AgentSession => AgentSession): Unit = store.set(
     saved.copy(sessions =

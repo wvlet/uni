@@ -50,22 +50,25 @@ object SessionBridge extends LogSupport:
           (c.args, options.withEnv(c.env))
       NodePty.spawn(nodePty, c.file, args, opts)
 
+    override def kill(pty: PtyProcess): Unit     = HostShell.killTree(pty)
     override def isFolder(path: String): Boolean = HostShell.isFolder(path)
     override def newConversationId(): String     = js.Dynamic.global.crypto.randomUUID().toString
     override def now(): Long                     = js.Date.now().toLong
-    override def grantBridge(window: Int): Option[BridgeAccess]      = AgentBridge.grant(window)
-    override def revokeBridge(access: BridgeAccess): Unit            = AgentBridge.revoke(access)
-    override def onData(window: Int, id: String, data: String): Unit = send(
+    override def grantBridge(window: Int): Option[BridgeAccess] = AgentBridge.grant(window)
+    override def revokeBridge(access: BridgeAccess): Unit       = AgentBridge.revoke(access)
+    override def onData(window: Int, id: String, run: Int, data: String): Unit = send(
       window,
       "session-data",
       id,
+      run,
       data
     )
 
-    override def onExit(window: Int, id: String, code: Int): Unit = send(
+    override def onExit(window: Int, id: String, run: Int, code: Int): Unit = send(
       window,
       "session-exit",
       id,
+      run,
       code
     )
 
@@ -148,7 +151,8 @@ object SessionBridge extends LogSupport:
           id,
           size(args(1), 80),
           size(args(2), 24),
-          resume = (args(3): Any) == true
+          resume = (args(3): Any) == true,
+          runNumber = runNumber(args(4))
         )
       }
     }
@@ -195,6 +199,13 @@ object SessionBridge extends LogSupport:
       case _ =>
         default
 
+  private def runNumber(v: js.Any): Int =
+    (v: Any) match
+      case d: Double =>
+        d.toInt
+      case _ =>
+        0
+
   private def withId(args: js.Array[js.Any])(f: String => js.Any): js.Any =
     if js.typeOf(args(0)) == "string" then
       f(args(0).toString)
@@ -207,10 +218,10 @@ object SessionBridge extends LogSupport:
   private def listener(
       channel: String,
       f: Handler
-  ): js.Function5[js.Dynamic, js.Any, js.Any, js.Any, js.Any, js.Any] =
-    (event, a, b, c, d) =>
+  ): js.Function6[js.Dynamic, js.Any, js.Any, js.Any, js.Any, js.Any, js.Any] =
+    (event, a, b, c, d, e) =>
       if senderCheck.isAllowedSender(event) then
-        f(event.sender, js.Array(a, b, c, d))
+        f(event.sender, js.Array(a, b, c, d, e))
       else
         warn(s"Rejected ${channel} from a frame that may not use sessions")
         null

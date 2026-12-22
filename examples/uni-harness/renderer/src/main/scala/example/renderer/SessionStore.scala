@@ -22,12 +22,13 @@ trait SessionClient:
   /** Remove a session, asking first while it runs. False when the user cancels. */
   def remove(id: String): Future[Boolean]
 
-  def start(id: String, cols: Int, rows: Int, resume: Boolean): Unit
+  /** Start the program. Its output and exit come back with the same `run` number. */
+  def start(id: String, cols: Int, rows: Int, resume: Boolean, run: Int): Unit
   def stop(id: String): Unit
   def write(id: String, data: String): Unit
   def resize(id: String, cols: Int, rows: Int): Unit
-  def onData(f: (String, String) => Unit): Unit
-  def onExit(f: (String, Int) => Unit): Unit
+  def onData(f: (String, Int, String) => Unit): Unit
+  def onExit(f: (String, Int, Int) => Unit): Unit
   def onChanged(f: () => Unit): Unit
 
 end SessionClient
@@ -52,22 +53,18 @@ object SessionClient:
 
     override def move(id: String): Future[Boolean]   = ask(bridge.move(id)).map(_ == true)
     override def remove(id: String): Future[Boolean] = ask(bridge.remove(id)).map(_ == true)
-    override def start(id: String, cols: Int, rows: Int, resume: Boolean): Unit = bridge.start(
-      id,
-      cols,
-      rows,
-      resume
-    )
+    override def start(id: String, cols: Int, rows: Int, resume: Boolean, run: Int): Unit = bridge
+      .start(id, cols, rows, resume, run)
 
     override def stop(id: String): Unit                         = bridge.stop(id)
     override def write(id: String, data: String): Unit          = bridge.write(id, data)
     override def resize(id: String, cols: Int, rows: Int): Unit = bridge.resize(id, cols, rows)
-    override def onData(f: (String, String) => Unit): Unit      = bridge.onData(
-      f: js.Function2[String, String, Unit]
+    override def onData(f: (String, Int, String) => Unit): Unit = bridge.onData(
+      f: js.Function3[String, Int, String, Unit]
     )
 
-    override def onExit(f: (String, Int) => Unit): Unit = bridge.onExit(
-      f: js.Function2[String, Int, Unit]
+    override def onExit(f: (String, Int, Int) => Unit): Unit = bridge.onExit(
+      f: js.Function3[String, Int, Int, Unit]
     )
 
     override def onChanged(f: () => Unit): Unit = bridge.onChanged(f: js.Function0[Unit])
@@ -103,8 +100,12 @@ class SessionStore(client: SessionClient, isShown: () => Boolean = () => true):
   // A session's terminal lives as long as the session is listed, so its output survives switching
   private var terminals = Map.empty[String, SessionTerminal]
 
-  client.onData((id, data) => terminal(id).receive(data))
-  client.onExit((id, code) => terminal(id).exited(code))
+  client.onData((id, run, data) => terminal(id).receive(run, data))
+  client.onExit { (id, run, code) =>
+    if terminal(id).exited(run, code) then
+      titles.update(_ - id)
+  }
+
   client.onChanged(() => refresh())
 
   def load(): Future[Unit] =
@@ -122,6 +123,8 @@ class SessionStore(client: SessionClient, isShown: () => Boolean = () => true):
         sessions := all
         if !selected.get.exists(ids) then
           selected := all.headOption.map(_.id)
+          if isShown() then
+            seen()
       }
   }
 

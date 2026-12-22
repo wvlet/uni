@@ -65,4 +65,10 @@ class AgentCommandTest extends UniTest:
     HostShell.pathIn("nothing") shouldBe None
   }
 
+  test("find every process below a program, and none beside it") {
+    val ps = "  10 1\n  11 10\n  12 11\n  13 10\n  20 1\n  21 20\n"
+    HostShell.descendantsIn(ps, 10).sorted shouldBe Seq(11, 12, 13)
+    HostShell.descendantsIn(ps, 12) shouldBe Seq.empty
+  }
+
 end AgentCommandTest

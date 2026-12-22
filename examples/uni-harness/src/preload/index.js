@@ -73,12 +73,16 @@ contextBridge.exposeInMainWorld('uniSessions', {
   create: (kind) => ipcRenderer.invoke('session-create', kind),
   move: (id) => ipcRenderer.invoke('session-move', id),
   remove: (id) => ipcRenderer.invoke('session-remove', id),
-  start: (id, cols, rows, resume) => ipcRenderer.send('session-start', id, cols, rows, resume),
+  start: (id, cols, rows, resume, run) =>
+    ipcRenderer.send('session-start', id, cols, rows, resume, run),
   stop: (id) => ipcRenderer.send('session-stop', id),
   write: (id, data) => ipcRenderer.send('session-input', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('session-resize', id, cols, rows),
-  onData: (callback) => ipcRenderer.on('session-data', (_event, id, data) => callback(id, data)),
-  onExit: (callback) => ipcRenderer.on('session-exit', (_event, id, code) => callback(id, code)),
+  // `run` is the number given to `start`, so output of a run that was replaced can be told apart
+  onData: (callback) =>
+    ipcRenderer.on('session-data', (_event, id, run, data) => callback(id, run, data)),
+  onExit: (callback) =>
+    ipcRenderer.on('session-exit', (_event, id, run, code) => callback(id, run, code)),
   onChanged: (callback) => ipcRenderer.on('session-changed', () => callback())
 })
 

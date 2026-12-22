@@ -81,7 +81,12 @@ object AgentCommand:
   ): LaunchCommand =
     if isWindows then
       // npm installs CLIs as .cmd files, which only cmd.exe runs
-      LaunchCommand("cmd.exe", Seq("/d", "/c", program) ++ args, env)
+      // Without the variable, cmd.exe would first run a file of that name in the project folder
+      LaunchCommand(
+        "cmd.exe",
+        Seq("/d", "/c", program) ++ args,
+        env + ("NoDefaultCurrentDirectoryInExePath" -> "1")
+      )
     else
       ShellIntegration.shellName(shell) match
         case "zsh" | "bash" =>

@@ -79,6 +79,14 @@ object Layout:
     Rx.variable(dockWidth.default)
   )
 
+  // Storage.local keeps open windows in step, but one window's view must not replace what another
+  // one shows. So a window only starts from the saved value, and saves its own changes.
+  private def perWindow[A](key: String, default: A)(using codec: StorageCodec[A]): RxVar[A] =
+    val saved = Try(Option(dom.window.localStorage.getItem(key))).toOption.flatten
+    val v     = Rx.variable(saved.flatMap(codec.decode).getOrElse(default))
+    v.run(a => Try(dom.window.localStorage.setItem(key, codec.encode(a))))
+    v
+
   def persistent(prefix: String = "uni-harness."): Layout =
     // Before the dock had a layout, it saved only its tab. Start from that tab until a layout is
     // saved; the old key is left as it is.
@@ -89,14 +97,14 @@ object Layout:
       .getOrElse(DockTab.Details)
     Layout(
       Storage.local(s"${prefix}sidebarOpen", true),
-      Storage.local(s"${prefix}dockOpen", true),
-      Storage.local(s"${prefix}view", View.Chats),
+      perWindow(s"${prefix}dockOpen", true),
+      perWindow(s"${prefix}view", View.Chats),
       Storage.local(s"${prefix}theme", ColorScheme.System),
       Storage.local(s"${prefix}dockLayout", defaultDock(oldTab)),
       Storage.local(s"${prefix}sidebarWidth", sidebarWidth.default),
       Storage.local(s"${prefix}dockWidth", dockWidth.default),
-      Storage.local(s"${prefix}mainView", View.Chats),
-      Storage.local(s"${prefix}otherDockOpen", false)
+      perWindow(s"${prefix}mainView", View.Chats),
+      perWindow(s"${prefix}otherDockOpen", false)
     )
 
 end Layout

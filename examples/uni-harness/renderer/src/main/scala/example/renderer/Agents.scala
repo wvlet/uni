@@ -27,6 +27,7 @@ class SessionTerminal(
   val opened = Rx.variable(false)
 
   private var running      = false
+  private var currentRun   = 0
   private var mounted      = false
   private var startOnMount = Option.empty[Boolean]
 
@@ -43,7 +44,10 @@ class SessionTerminal(
       client.resize(id, cols, rows)
   }
 
-  def receive(data: String): Unit = term.write(data)
+  // Output still on its way from a run that ended or was replaced is dropped
+  def receive(run: Int, data: String): Unit =
+    if running && run == currentRun then
+      term.write(data)
 
   /** Start the program at the size of the view, once the view is on the page and measured. */
   def start(resume: Boolean): Unit =
@@ -65,15 +69,20 @@ class SessionTerminal(
       // A run that this one replaces leaves the alternate screen and its modes behind
       leaveFullScreen()
       running = true
-      client.start(id, term.cols, term.rows, resume)
+      currentRun += 1
+      client.start(id, term.cols, term.rows, resume, currentRun)
     }
     if mounted then
       view.focus()
 
-  def exited(code: Int): Unit =
-    running = false
-    leaveFullScreen()
-    note(s"process exited with code ${code}")
+  /** True when it was the current run that ended. */
+  def exited(run: Int, code: Int): Boolean =
+    val current = running && run == currentRun
+    if current then
+      running = false
+      leaveFullScreen()
+      note(s"process exited with code ${code}")
+    current
 
   def stopped(): Unit =
     if running then
@@ -81,7 +90,7 @@ class SessionTerminal(
       leaveFullScreen()
       note("stopped")
 
-  private def leaveFullScreen(): Unit  = term.write("\u001b[?1049l\u001b[!p")
+  private def leaveFullScreen(): Unit  = TerminalPane.leaveFullScreen(term)
   private def note(text: String): Unit = term.write(s"\r\n\u001b[2m[${text}]\u001b[0m\r\n")
 
 end SessionTerminal
@@ -371,7 +380,7 @@ class AgentsView(store: Option[SessionStore], layout: Layout) extends RxElement:
                 else
                   AgentsView.message(
                     "This session is stopped",
-                    "Resume continues its conversation. Restart begins a new one in the same folder."
+                    AgentsView.stoppedHint(store.sessions.get.find(_.id == id).map(_.session.kind))
                   )
               }
           )
@@ -384,6 +393,15 @@ object AgentsView:
   val desktopOnly =
     "The browser app can't run programs on your computer. " +
       "Run pnpm dev to open the desktop app."
+
+  def stoppedHint(kind: Option[AgentKind]): String =
+    kind match
+      case Some(AgentKind.ClaudeCode) =>
+        "Resume continues its conversation. Restart begins a new one in the same folder."
+      case Some(AgentKind.Codex) =>
+        "Resume lists your earlier conversations. Restart begins a new one in the same folder."
+      case _ =>
+        "Restart opens a new shell in the same folder."
 
   def icon(kind: AgentKind): RxElement =
     kind match

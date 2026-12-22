@@ -4,6 +4,7 @@ import example.api.*
 import org.scalajs.dom
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.Rx
+import wvlet.uni.ui.ColorScheme
 import wvlet.uni.ui.agent.UiAgent
 
 import scala.collection.mutable
@@ -11,16 +12,22 @@ import scala.concurrent.Future
 
 /** Sessions held in the page, standing in for the main process. */
 class PageSessions(installed: Set[AgentKind]) extends SessionClient:
-  var sessions                               = Seq.empty[SessionInfo]
-  val calls                                  = mutable.Buffer.empty[String]
-  private var data: (String, String) => Unit = (_, _) => ()
-  private var exit: (String, Int) => Unit    = (_, _) => ()
-  private var changed: () => Unit            = () => ()
+  var sessions                                    = Seq.empty[SessionInfo]
+  val calls                                       = mutable.Buffer.empty[String]
+  private var data: (String, Int, String) => Unit = (_, _, _) => ()
+  private var exit: (String, Int, Int) => Unit    = (_, _, _) => ()
+  private var changed: () => Unit                 = () => ()
 
-  def print(id: String, text: String): Unit = data(id, text)
-  def end(id: String, code: Int): Unit      =
+  private var runs = Map.empty[String, Int]
+
+  def print(id: String, text: String): Unit = printFrom(runs(id), id, text)
+
+  /** Output or an exit that arrives late, from an earlier run. */
+  def printFrom(run: Int, id: String, text: String): Unit = data(id, run, text)
+  def endRun(run: Int, id: String, code: Int): Unit       = exit(id, run, code)
+  def end(id: String, code: Int): Unit                    =
     set(id)(_.copy(status = SessionStatus.Exited, exitCode = Some(code)))
-    exit(id, code)
+    exit(id, runs(id), code)
 
   def set(id: String)(f: SessionInfo => SessionInfo): Unit =
     sessions = sessions.map(s =>
@@ -48,7 +55,8 @@ class PageSessions(installed: Set[AgentKind]) extends SessionClient:
     changed()
     Future.successful(true)
 
-  override def start(id: String, cols: Int, rows: Int, resume: Boolean): Unit =
+  override def start(id: String, cols: Int, rows: Int, resume: Boolean, run: Int): Unit =
+    runs += id -> run
     calls += s"start ${id} resume=${resume}"
     set(id)(s =>
       s.copy(
@@ -61,8 +69,8 @@ class PageSessions(installed: Set[AgentKind]) extends SessionClient:
   override def stop(id: String): Unit                         = calls += s"stop ${id}"
   override def write(id: String, data: String): Unit          = calls += s"write ${id} ${data}"
   override def resize(id: String, cols: Int, rows: Int): Unit = ()
-  override def onData(f: (String, String) => Unit): Unit      = data = f
-  override def onExit(f: (String, Int) => Unit): Unit         = exit = f
+  override def onData(f: (String, Int, String) => Unit): Unit = data = f
+  override def onExit(f: (String, Int, Int) => Unit): Unit    = exit = f
   override def onChanged(f: () => Unit): Unit                 = changed = f
 
 end PageSessions
@@ -128,17 +136,57 @@ class AgentsTest extends DomTestSupport:
     }
   }
 
-  test("a bell marks a session that is out of view, until it is opened") {
+  test("what is left of a replaced run doesn't touch the new one, and an exit clears the title") {
     val client = PageSessions(AgentKind.values.toSet)
     val store  = SessionStore(client)
     Rx.future(store.load().flatMap(_ => store.create(AgentKind.Codex)))
-      .flatMap(_ => Rx.future(store.create(AgentKind.ClaudeCode)))
+      .flatMap { _ =>
+        mount(SessionTerminalPane(store.terminal("s-1"), Rx.variable(ColorScheme.Light)))
+        steps()
+      }
+      .flatMap { _ =>
+        // Replaced in the middle of a synchronized full-screen frame
+        client.print("s-1", "\u001b[?1049h\u001b[?2026hold")
+        store.start("s-1", resume = false)
+        steps()
+      }
       .map { _ =>
+        val term = store.terminal("s-1").term
+        term.isSynchronizedOutput shouldBe false
+        client.printFrom(1, "s-1", "late")
+        client.endRun(1, "s-1", 0)
+        client.print("s-1", "\u001b]2;Topic\u0007new")
+        term.screen.text shouldContain "new"
+        term.screen.text shouldNotContain "late"
+        term.screen.text shouldNotContain "exited"
+        store.titles.get shouldBe Map("s-1" -> "Topic")
+        client.end("s-1", 1)
+        store.titles.get shouldBe Map.empty
+      }
+  }
+
+  test("a bell marks a session that is out of view, until it is shown") {
+    val client                                      = PageSessions(AgentKind.values.toSet)
+    val store                                       = SessionStore(client)
+    def open(kind: AgentKind, id: String): Rx[Unit] = Rx
+      .future(store.create(kind))
+      .flatMap { _ =>
+        mount(SessionTerminalPane(store.terminal(id), Rx.variable(ColorScheme.Light)))
+        steps()
+      }
+    open(AgentKind.Codex, "s-1")
+      .flatMap(_ => open(AgentKind.ClaudeCode, "s-2"))
+      .flatMap { _ =>
         client.print("s-2", "\u0007")
         store.attention.get shouldBe Set.empty
         client.print("s-1", "\u0007")
         store.attention.get shouldBe Set("s-1")
-        store.select("s-1")
+        // Removing the selected session brings the marked one into view
+        Rx.future(store.remove("s-2"))
+      }
+      .flatMap(_ => steps())
+      .map { _ =>
+        store.selected.get shouldBe Some("s-1")
         store.attention.get shouldBe Set.empty
       }
   }
@@ -215,6 +263,43 @@ class AgentsTest extends DomTestSupport:
     layout.dockOpen.get shouldBe true
     layout.showView(View.Chats)
     layout.dockOpen.get shouldBe false
+  }
+
+  test("a program that ends on the normal screen leaves its output and cursor in place") {
+    val term = wvlet.uni.cli.term.TerminalEmulator()
+    term.write("one\r\ntwo\r\nthree")
+    TerminalPane.leaveFullScreen(term)
+    term.write("\r\nend")
+    term.screen.text shouldBe "one\ntwo\nthree\nend"
+  }
+
+  test("each window keeps its own view, and a new window starts from the last one") {
+    val prefix = "uni-harness-test-windows."
+    val first  = Layout.persistent(prefix)
+    val second = Layout.persistent(prefix)
+    first.showView(View.Agents)
+    // What the browser sends to the other windows of the app
+    val key   = s"${prefix}mainView"
+    val event =
+      scala
+        .scalajs
+        .js
+        .Dynamic
+        .newInstance(scala.scalajs.js.Dynamic.global.StorageEvent)(
+          "storage",
+          scala
+            .scalajs
+            .js
+            .Dynamic
+            .literal(
+              key = key,
+              newValue = dom.window.localStorage.getItem(key),
+              storageArea = dom.window.localStorage
+            )
+        )
+    dom.window.dispatchEvent(event.asInstanceOf[dom.Event])
+    second.mainView.get shouldBe View.Chats
+    Layout.persistent(prefix).mainView.get shouldBe View.Agents
   }
 
   test("the browser app explains that agents need the desktop app") {

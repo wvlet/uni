@@ -40,6 +40,7 @@ class FakeHost extends SessionHost:
     ptys += p
     p
 
+  override def kill(pty: PtyProcess): Unit     = pty.kill()
   override def isFolder(path: String): Boolean = folders(path)
   override def newConversationId(): String     =
     n += 1
@@ -50,10 +51,12 @@ class FakeHost extends SessionHost:
     BridgeAccess("http://bridge", s"token-${ptys.size + 1}")
   )
 
-  override def revokeBridge(access: BridgeAccess): Unit            = revoked += access.token
-  override def onData(window: Int, id: String, data: String): Unit = output += ((window, id, data))
-  override def onExit(window: Int, id: String, code: Int): Unit    = exits += (id -> code)
-  override def onChanged(): Unit                                   = ()
+  override def revokeBridge(access: BridgeAccess): Unit = revoked += access.token
+  override def onData(window: Int, id: String, run: Int, data: String): Unit =
+    output += ((window, id, data))
+
+  override def onExit(window: Int, id: String, run: Int, code: Int): Unit = exits += (id -> code)
+  override def onChanged(): Unit                                          = ()
 
 end FakeHost
 

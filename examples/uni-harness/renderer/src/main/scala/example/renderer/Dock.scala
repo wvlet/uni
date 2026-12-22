@@ -47,7 +47,7 @@ class Dock(layout: Layout, store: ChatStore, log: RpcLog, transport: Transport) 
     onAsk =
       text =>
         // The answer appears in the chat
-        layout.showMain(View.Chats)
+        layout.showView(View.Chats)
         store.sendOrStart(text)
   )
 

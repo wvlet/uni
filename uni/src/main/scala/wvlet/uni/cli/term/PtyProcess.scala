@@ -24,6 +24,11 @@ import wvlet.uni.rx.Cancelable
   */
 trait PtyProcess:
   /**
+    * The process id of the program, when the backend knows it
+    */
+  def pid: Option[Int] = None
+
+  /**
     * Send input (keys, paste, terminal replies) to the program
     */
   def write(data: String): Unit

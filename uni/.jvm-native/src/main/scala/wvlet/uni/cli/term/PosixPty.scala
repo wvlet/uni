@@ -145,7 +145,7 @@ private[term] object PosixPtyOps:
   * thread, and `PtyProcess.connect` writes the terminal's replies from there: a blocking write
   * would stop the reader while the program waits for its output to be read.
   */
-private[term] class PosixPtyProcess(ops: PosixPtyOps, pid: Int, fd: Int, name: String)
+private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, name: String)
     extends PtyProcess
     with LogSupport:
   import PosixPtyProcess.*
@@ -154,6 +154,8 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pid: Int, fd: Int, name: S
   // Set under ioLock once the master fd is closed, so its number is never reused by mistake
   @volatile
   private var closed = false
+
+  override def pid: Option[Int] = Some(processId)
 
   // Set once the program has been reaped, so kill() never signals a recycled pid
   @volatile
@@ -175,15 +177,15 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pid: Int, fd: Int, name: S
   @volatile
   private var stopWriting = false
 
-  private val reader = Thread(() => readLoop(), s"uni-pty-reader-${pid}")
+  private val reader = Thread(() => readLoop(), s"uni-pty-reader-${processId}")
   reader.setDaemon(true)
   reader.start()
 
-  private val writer = Thread(() => writeLoop(), s"uni-pty-writer-${pid}")
+  private val writer = Thread(() => writeLoop(), s"uni-pty-writer-${processId}")
   writer.setDaemon(true)
   writer.start()
 
-  private val waiter = Thread(() => waitLoop(), s"uni-pty-waiter-${pid}")
+  private val waiter = Thread(() => waitLoop(), s"uni-pty-waiter-${processId}")
   waiter.setDaemon(true)
   waiter.start()
 
@@ -201,7 +203,7 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pid: Int, fd: Int, name: S
       emit(decoder.flush())
     catch
       case e: Throwable =>
-        warn(s"Reading from the PTY of ${name} (pid ${pid}) failed", e)
+        warn(s"Reading from the PTY of ${name} (pid ${processId}) failed", e)
     finally
       readerDone.countDown()
 
@@ -220,15 +222,15 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pid: Int, fd: Int, name: S
               offset += n
     catch
       case e: Throwable =>
-        warn(s"Writing to the PTY of ${name} (pid ${pid}) failed", e)
+        warn(s"Writing to the PTY of ${name} (pid ${processId}) failed", e)
 
   private def waitLoop(): Unit =
     val code =
       try
-        ops.waitFor(pid)
+        ops.waitFor(processId)
       catch
         case e: Throwable =>
-          warn(s"Waiting for ${name} (pid ${pid}) failed", e)
+          warn(s"Waiting for ${name} (pid ${processId}) failed", e)
           -1
     reaped = true
     // Output written just before the exit may still be in the PTY. A background job that keeps the
@@ -291,9 +293,9 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pid: Int, fd: Int, name: S
 
   override def kill(): Unit =
     if !reaped then
-      ops.signal(pid, PosixPtyOps.SIGHUP)
+      ops.signal(processId, PosixPtyOps.SIGHUP)
 
-  override def toString: String = s"PosixPtyProcess(${name}, pid=${pid})"
+  override def toString: String = s"PosixPtyProcess(${name}, pid=${processId})"
 
 end PosixPtyProcess
 

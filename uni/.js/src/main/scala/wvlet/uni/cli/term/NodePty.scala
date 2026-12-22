@@ -60,6 +60,8 @@ object NodePty:
     NodePtyProcess(handle)
 
   private class NodePtyProcess(handle: js.Dynamic) extends PtyProcess:
+    override def pid: Option[Int] = Some(handle.pid.asInstanceOf[Int])
+
     override def write(data: String): Unit = handle.write(data)
 
     override def resize(cols: Int, rows: Int): Unit = handle.resize(
