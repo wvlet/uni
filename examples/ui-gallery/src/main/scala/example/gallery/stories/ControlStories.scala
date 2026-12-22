@@ -4,6 +4,7 @@ import example.gallery.{A11yCheck, ApiDoc, ComponentPage, Control, Story}
 import org.scalajs.dom
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
+import wvlet.uni.dom.testing.AriaPattern
 import wvlet.uni.rx.Rx
 import wvlet.uni.ui.*
 
@@ -272,6 +273,293 @@ object ControlStories:
       .withLabel("Generated notes")
       .withRows(3)
       .withReadOnly(true)
+  )
+  // #endregion
+
+  // #region field/basic
+  inline def fieldBasic: RxElement =
+    val email = Rx.variable("ada")
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Field("Email", Input(email))
+        .withDescription("We only use it to sign you in")
+        .withError(
+          email.map(e => Option.when(e.nonEmpty && !e.contains("@"))("Enter an email address"))
+        )
+    )
+  end fieldBasic
+  // #endregion
+
+  // #region field/form
+  inline def fieldForm: RxElement =
+    val name   = Rx.variable("")
+    val region = Rx.variable("Tokyo")
+    val plan   = Rx.variable("Free")
+    val quota  = Rx.variable(20.0)
+    val digest = Rx.variable(true)
+    val agreed = Rx.variable(false)
+    val saved  = Rx.variable("")
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Field("Project name", Input(name)).withDescription("Shown to everyone on the team"),
+      Field(
+        "Region",
+        Select(region, options = Seq("Tokyo", "Oregon", "Frankfurt"), optionLabel = s => s)
+      ),
+      Field(
+        "Plan",
+        RadioGroup(plan, options = Seq("Free", "Team", "Enterprise"), optionLabel = s => s)
+      ),
+      Field("Storage", Slider(quota).withStep(10).withValueText(v => s"${v} GB")).withDescription(
+        quota.map(v => s"${v} GB")
+      ),
+      Switch(digest, label = "Weekly digest"),
+      Checkbox(agreed, label = "I agree to the terms"),
+      Button("Create project")
+        .primary
+        .withDisabled(name.join(agreed).map((n, a) => n.isEmpty || !a))
+        .onClick(() => saved := s"Created ${name.get} on the ${plan.get} plan"),
+      p(cls -> "demo-note", saved)
+    )
+  end fieldForm
+  // #endregion
+
+  // #region checkbox/basic
+  inline def checkboxBasic: RxElement =
+    val agreed = Rx.variable(false)
+
+    div(
+      cls -> "demo-stack",
+      Checkbox(agreed, label = "I agree to the terms"),
+      Button("Continue").primary.withDisabled(agreed.map(!_))
+    )
+  end checkboxBasic
+  // #endregion
+
+  // #region checkbox/select-all
+  inline def checkboxSelectAll: RxElement =
+    val files  = Seq("build.sbt", "README.md", "LICENSE")
+    val boxes  = files.map(f => f -> Rx.variable(f == "README.md"))
+    val picked = Rx.variable(boxes.count(_._2.get))
+    val all    = Rx.variable(false)
+
+    // Runs before a box changes, so count the new value instead of the old one
+    def onPick(d: ChangeDetails[Any]): Unit =
+      picked.update(n =>
+        if d.value == true then
+          n + 1
+        else
+          n - 1
+      )
+      all := picked.get == files.size
+
+    div(
+      cls -> "demo-stack",
+      Checkbox(all, label = "All files")
+        .withMixed(picked.map(n => n > 0 && n < files.size))
+        .onChange { d =>
+          val on = d.value == true
+          boxes.foreach((_, box) => box := on)
+          picked := (
+            if on then
+              files.size
+            else
+              0
+          )
+        },
+      Separator(),
+      boxes.map((file, box) => Checkbox(box, label = file).onChange(onPick)),
+      p(cls -> "demo-note", picked.map(n => s"${n} of ${files.size} selected"))
+    )
+  end checkboxSelectAll
+  // #endregion
+
+  // #region checkbox/states
+  inline def checkboxStates: RxElement = div(
+    cls -> "demo-stack",
+    Checkbox(Rx.variable(true), label = "Checked"),
+    Checkbox(Rx.variable(false), label = "Mixed").withMixed(Rx.const(true)),
+    Checkbox(Rx.variable(false), label = "Invalid").withInvalid(Rx.const(true)),
+    Checkbox(Rx.variable(true), label = "Disabled").withDisabled(true)
+  )
+  // #endregion
+
+  // #region switch/basic
+  inline def switchBasic: RxElement =
+    val wifi      = Rx.variable(true)
+    val bluetooth = Rx.variable(false)
+
+    div(
+      cls -> "demo-stack",
+      Switch(wifi, label = "Wi-Fi"),
+      Switch(bluetooth, label = "Bluetooth"),
+      Switch(Rx.variable(false), label = "Not available here").withDisabled(true),
+      p(
+        cls -> "demo-note",
+        wifi.map(on =>
+          if on then
+            "Wi-Fi is on"
+          else
+            "Wi-Fi is off"
+        )
+      )
+    )
+  end switchBasic
+  // #endregion
+
+  // #region switch/guard
+  inline def switchGuard: RxElement =
+    val beta    = Rx.variable(false)
+    val live    = Rx.variable(false)
+    val message = Rx.variable("Turn on Beta features first")
+
+    div(
+      cls -> "demo-stack",
+      Switch(beta, label = "Beta features"),
+      Switch(live, label = "Live updates").onChange { d =>
+        if !beta.get then
+          d.cancel()
+          message := "Refused: Beta features is off"
+        else
+          message := "Accepted"
+      },
+      p(cls -> "demo-note", message)
+    )
+  end switchGuard
+  // #endregion
+
+  // #region radio-group/basic
+  inline def radioGroupBasic: RxElement =
+    val plan = Rx.variable("Free")
+
+    div(
+      cls -> "demo-stack",
+      Field(
+        "Plan",
+        RadioGroup(plan, options = Seq("Free", "Team", "Enterprise"), optionLabel = s => s)
+      ),
+      p(cls -> "demo-note", plan.map(p => s"You chose ${p}"))
+    )
+  end radioGroupBasic
+  // #endregion
+
+  // #region radio-group/horizontal
+  inline def radioGroupHorizontal: RxElement =
+    val size = Rx.variable(Option.empty[String])
+
+    Field(
+      "T-shirt size",
+      RadioGroup(
+        size,
+        options = Seq("S", "M", "L", "XL").map(Option(_)),
+        optionLabel = _.getOrElse("")
+      ).horizontal
+    ).withError(size.map(s => Option.when(s.isEmpty)("Choose a size")))
+  end radioGroupHorizontal
+  // #endregion
+
+  // #region radio-group/guard
+  inline def radioGroupGuard: RxElement =
+    val seat    = Rx.variable("Aisle")
+    val message = Rx.variable("Middle is sold out")
+
+    div(
+      cls -> "demo-stack",
+      Field(
+        "Seat",
+        RadioGroup(seat, options = Seq("Aisle", "Middle", "Window"), optionLabel = s => s)
+          .onChange { d =>
+            if d.value == "Middle" then
+              d.cancel()
+              message := "Refused: Middle is sold out"
+            else
+              message := s"You chose ${d.value}"
+          }
+      ),
+      p(cls -> "demo-note", message)
+    )
+  end radioGroupGuard
+  // #endregion
+
+  // #region radio-group/states
+  inline def radioGroupStates: RxElement =
+    val sizes = Seq("S", "M", "L")
+
+    div(
+      cls -> "demo-stack",
+      RadioGroup(Rx.variable("M"), options = sizes, optionLabel = s => s)
+        .withLabel("Invalid sizes")
+        .horizontal
+        .withInvalid(Rx.const(true)),
+      RadioGroup(Rx.variable("M"), options = sizes, optionLabel = s => s)
+        .withLabel("Disabled sizes")
+        .horizontal
+        .withDisabled(true)
+    )
+  end radioGroupStates
+  // #endregion
+
+  // #region slider/basic
+  inline def sliderBasic: RxElement =
+    val volume = Rx.variable(40.0)
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Field("Volume", Slider(volume).withValueText(v => s"${v}%")),
+      p(cls -> "demo-note", volume.map(v => s"${v}%"))
+    )
+  end sliderBasic
+  // #endregion
+
+  // #region slider/steps
+  inline def sliderSteps: RxElement =
+    val zoom = Rx.variable(1.0)
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Slider(zoom)
+        .withRange(0.5, 2)
+        .withStep(0.25)
+        .withLabel("Zoom")
+        .withValueText(z => s"${(z * 100).round}%"),
+      div(
+        style := "height: 90px;",
+        span(styleAttr -> zoom.map(z => s"font-size: ${z * 24}px;"), "Aa")
+      ),
+      Button("Reset").ghost.small.onClick(() => zoom := 1.0)
+    )
+  end sliderSteps
+  // #endregion
+
+  // #region slider/guard
+  inline def sliderGuard: RxElement =
+    val budget = Rx.variable(40.0)
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Field(
+        "Budget",
+        Slider(budget)
+          .withValueText(v => s"${v} dollars")
+          .onChange { d =>
+            d.value match
+              case v: Double if v > 80 =>
+                d.cancel()
+              case _ =>
+          }
+      ),
+      p(cls -> "demo-note", budget.map(v => s"${v} dollars of at most 80"))
+    )
+  end sliderGuard
+  // #endregion
+
+  // #region slider/states
+  inline def sliderStates: RxElement = div(
+    cls -> "demo-stack demo-narrow",
+    Slider(Rx.variable(60.0)).withLabel("Invalid").withInvalid(Rx.const(true)),
+    Slider(Rx.variable(60.0)).withLabel("Disabled").withDisabled(true)
   )
   // #endregion
 
@@ -780,6 +1068,97 @@ object ControlStories:
         )
       ),
       ApiDoc.of[Textarea]
+    ),
+    ComponentPage(
+      "field",
+      "Field",
+      "A visible label, a description, and an error message, connected to the one control they are for.",
+      Seq(
+        Story(
+          "field/basic",
+          "Label, hint, and error",
+          "Add an @ to clear the error; clear the field to see it without one."
+        )(fieldBasic),
+        Story("field/form", "A whole form", "Fill in a name and agree to enable the button.")(
+          fieldForm
+        )
+      ),
+      ApiDoc.of[Field],
+      a11yNote =
+        "The label names the control (<label for>, or aria-labelledby for a group), aria-describedby points to the description and the error, and an error sets aria-invalid."
+    ),
+    ComponentPage(
+      "checkbox",
+      "Checkbox",
+      "A box people tick, bound to an RxVar[Boolean], with a mixed state for a box that stands for several others.",
+      Seq(
+        Story("checkbox/basic", "Basic", "Tick the box, or click its label.")(checkboxBasic),
+        Story(
+          "checkbox/select-all",
+          "Select all",
+          "The first box shows a dash while only some files are selected."
+        )(checkboxSelectAll),
+        Story("checkbox/states", "States", "Checked, mixed, invalid, and disabled.")(checkboxStates)
+      ),
+      ApiDoc.of[Checkbox],
+      a11yNote = "A native checkbox inside its <label>. Space changes it."
+    ),
+    ComponentPage(
+      "switch",
+      "Switch",
+      "An on/off setting that applies at once, bound to an RxVar[Boolean].",
+      Seq(
+        Story("switch/basic", "Basic", "Click a switch, or focus it and press Space.")(switchBasic),
+        Story(
+          "switch/guard",
+          "Refuse a change",
+          "Turn on Live updates before and after Beta features."
+        )(switchGuard)
+      ),
+      ApiDoc.of[Switch],
+      a11yNote = "A native checkbox with role=switch inside its <label>. Space changes it."
+    ),
+    ComponentPage(
+      "radio-group",
+      "RadioGroup",
+      "One choice among a few options that are all in view.",
+      Seq(
+        Story("radio-group/basic", "Basic", "Click an option, or use the arrow keys.")(
+          radioGroupBasic
+        ),
+        Story(
+          "radio-group/horizontal",
+          "Side by side, nothing chosen",
+          "An RxVar[Option[A]] starts with no option checked."
+        )(radioGroupHorizontal),
+        Story("radio-group/guard", "Refuse a choice", "Choose Middle: the group keeps your seat.")(
+          radioGroupGuard
+        ),
+        Story("radio-group/states", "Invalid and disabled", "Red borders, and a faded group.")(
+          radioGroupStates
+        )
+      ),
+      ApiDoc.of[RadioGroup[?]],
+      Seq(A11yCheck(AriaPattern.RadioGroup, "[role=radiogroup]"))
+    ),
+    ComponentPage(
+      "slider",
+      "Slider",
+      "A number between a minimum and a maximum, set by dragging or with the arrow keys.",
+      Seq(
+        Story("slider/basic", "Basic", "Drag the handle, or focus it and use the arrow keys.")(
+          sliderBasic
+        ),
+        Story("slider/steps", "Range and steps", "From 50% to 200% in steps of 25%.")(sliderSteps),
+        Story("slider/guard", "Refuse a change", "Drag past 80: the handle stops there.")(
+          sliderGuard
+        ),
+        Story("slider/states", "Invalid and disabled", "A red slider, and a faded one.")(
+          sliderStates
+        )
+      ),
+      ApiDoc.of[Slider],
+      Seq(A11yCheck(AriaPattern.Slider, ".uni-slider"))
     ),
     ComponentPage(
       "code-editor",

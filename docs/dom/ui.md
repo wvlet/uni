@@ -37,7 +37,7 @@ own classes.
 
 | Page | Components |
 |------|------------|
-| [Controls](./controls) | `Button`, `IconButton`, `Input`, `Textarea`, `TabList`/`TabPanel`, `Badge`, `Kbd` |
+| [Controls](./controls) | `Button`, `IconButton`, `Input`, `Textarea`, `Field`, `Checkbox`, `Switch`, `RadioGroup`, `Slider`, `TabList`/`TabPanel`, `Badge`, `Kbd` |
 | [Code Editor](./code-editor) | `CodeEditor`, `LineMarker`, and syntax rules in `wvlet.uni.text.syntax` |
 | [Overlays](./overlays) | `Popover`, `Tooltip`, `Menu`, `ContextMenu`, `Dialog`, `AlertDialog`, `Select`, `Toaster` |
 | [Collections](./collections) | `VirtualList`, `Tree`, `DataTable`, `CommandPalette`, multi-select, and reordering |

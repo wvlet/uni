@@ -391,6 +391,9 @@
   .uni-splitter:focus-visible,
   .uni-dock__tab:focus-visible,
   .uni-dock__separator:focus-visible,
+  .uni-checkbox__box:focus-visible,
+  .uni-switch__track:focus-visible,
+  .uni-radio__dot:focus-visible,
   .uni-select:focus-visible {
     outline: 2px solid var(--uni-focus);
     outline-offset: 1px;
@@ -511,6 +514,283 @@
   .uni-input:disabled,
   .uni-textarea:disabled {
     opacity: 0.5;
+  }
+
+  /* Checkbox, Switch, and RadioGroup: a native input drawn here, with its label beside it */
+  .uni-checkbox,
+  .uni-switch,
+  .uni-radio {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 8px;
+    /* A column would stretch it, and clicks far from the text would count */
+    width: fit-content;
+    color: var(--uni-fg);
+    font-size: var(--uni-font-size);
+    line-height: 20px;
+    cursor: pointer;
+  }
+
+  .uni-checkbox:has(:disabled),
+  .uni-switch:has(:disabled),
+  .uni-radio:has(:disabled) {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .uni-checkbox__box,
+  .uni-switch__track,
+  .uni-radio__dot {
+    appearance: none;
+    box-sizing: border-box;
+    display: grid;
+    flex: none;
+    place-content: center;
+    margin: 0;
+    border: 1px solid var(--uni-muted);
+    background: var(--uni-raised);
+    cursor: inherit;
+    transition:
+      background-color 0.15s,
+      border-color 0.15s;
+  }
+
+  .uni-checkbox__box,
+  .uni-radio__dot {
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+  }
+
+  .uni-checkbox__box {
+    border-radius: 4px;
+  }
+
+  .uni-checkbox__box:checked,
+  .uni-checkbox__box:indeterminate,
+  .uni-switch__track:checked,
+  .uni-radio__dot:checked {
+    border-color: var(--uni-accent);
+    background: var(--uni-accent);
+  }
+
+  .uni-checkbox__box:checked::before {
+    content: '';
+    width: 4px;
+    height: 8px;
+    margin-top: -2px;
+    border: solid var(--uni-accent-fg);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+
+  .uni-checkbox__box:indeterminate::before {
+    content: '';
+    width: 8px;
+    height: 2px;
+    margin-top: 0;
+    border: 0;
+    background: var(--uni-accent-fg);
+    transform: none;
+  }
+
+  .uni-switch__track {
+    place-content: center start;
+    width: 34px;
+    height: 20px;
+    padding: 0 1px;
+    border-radius: 999px;
+    background: var(--uni-line);
+  }
+
+  .uni-switch__track::before {
+    content: '';
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--uni-muted);
+    transition:
+      background-color 0.15s,
+      transform 0.15s;
+  }
+
+  .uni-switch__track:checked::before {
+    background: var(--uni-accent-fg);
+    transform: translateX(15px);
+  }
+
+  .uni-switch__track:checked:dir(rtl)::before {
+    transform: translateX(-15px);
+  }
+
+  .uni-radiogroup {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .uni-radiogroup[data-orientation='horizontal'] {
+    flex-flow: row wrap;
+    gap: 8px 16px;
+  }
+
+  .uni-radio__dot {
+    border-radius: 50%;
+  }
+
+  .uni-radio__dot:checked::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--uni-accent-fg);
+  }
+
+  .uni-checkbox__box[aria-invalid='true'],
+  .uni-switch__track[aria-invalid='true'],
+  .uni-radiogroup[aria-invalid='true'] .uni-radio__dot {
+    border-color: var(--uni-danger);
+  }
+
+  /* Slider: the part up to the handle, --uni-slider-fill, has the accent color */
+  .uni-slider {
+    --uni-slider-color: var(--uni-accent);
+    --uni-slider-direction: to right;
+    appearance: none;
+    box-sizing: border-box;
+    width: 100%;
+    height: 20px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .uni-slider:dir(rtl) {
+    --uni-slider-direction: to left;
+  }
+
+  .uni-slider[aria-invalid='true'] {
+    --uni-slider-color: var(--uni-danger);
+  }
+
+  .uni-slider:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .uni-slider:focus-visible {
+    outline: none;
+  }
+
+  /* Browsers drop a rule with a pseudo-element they don't know, so each has its own */
+  .uni-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(
+      var(--uni-slider-direction),
+      var(--uni-slider-color) var(--uni-slider-fill, 0%),
+      var(--uni-line) var(--uni-slider-fill, 0%)
+    );
+  }
+
+  .uni-slider::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--uni-line);
+  }
+
+  .uni-slider::-moz-range-progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--uni-slider-color);
+  }
+
+  .uni-slider::-webkit-slider-thumb {
+    appearance: none;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border: 2px solid var(--uni-slider-color);
+    border-radius: 50%;
+    background: var(--uni-surface);
+  }
+
+  .uni-slider::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--uni-slider-color);
+    border-radius: 50%;
+    background: var(--uni-surface);
+  }
+
+  .uni-slider:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--uni-focus);
+    outline-offset: 1px;
+  }
+
+  .uni-slider:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--uni-focus);
+    outline-offset: 1px;
+  }
+
+  /* High-contrast modes drop backgrounds, which show the state of these controls */
+  @media (forced-colors: active) {
+    .uni-checkbox__box,
+    .uni-switch__track,
+    .uni-radio__dot,
+    .uni-slider {
+      --uni-accent: Highlight;
+      --uni-accent-fg: HighlightText;
+      --uni-danger: CanvasText;
+      --uni-focus: Highlight;
+      --uni-line: Canvas;
+      --uni-muted: CanvasText;
+      --uni-raised: Canvas;
+      --uni-surface: Canvas;
+      forced-color-adjust: none;
+    }
+
+    .uni-slider {
+      --uni-line: CanvasText;
+    }
+  }
+
+  /* Field: a label, a hint, the control, and its error */
+  .uni-field {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    color: var(--uni-fg);
+    font-size: var(--uni-font-size);
+  }
+
+  .uni-field__label {
+    font-weight: 500;
+    line-height: 20px;
+  }
+
+  .uni-field__description {
+    color: var(--uni-muted);
+    font-size: var(--uni-font-size-sm);
+    line-height: 18px;
+  }
+
+  .uni-field__control {
+    min-width: 0;
+    margin-top: 6px;
+  }
+
+  .uni-field__error {
+    color: var(--uni-danger);
+    font-size: var(--uni-font-size-sm);
+    line-height: 18px;
+  }
+
+  .uni-field[data-invalid] .uni-field__error {
+    margin-top: 4px;
   }
 
   /* Tabs: a segmented row; the selected tab is raised */

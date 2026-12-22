@@ -123,20 +123,17 @@ object Control:
     new Control[P]:
       def name: String                       = n
       def literal(p: P): String              = get(p).toString
-      def editor(props: RxVar[P]): RxElement = label(
-        cls -> "prop-toggle",
-        input(
-          tpe      -> "checkbox",
-          role     -> "switch",
-          checked  -> props.map(get),
-          onchange -> { (e: org.scalajs.dom.Event) =>
-            val on = e.target.asInstanceOf[org.scalajs.dom.html.Input].checked
-            props.update(p => set(p, on))
-          }
-        ),
-        span(cls -> "prop-toggle__track"),
-        span(cls -> "prop-toggle__label", name)
-      )
+      def editor(props: RxVar[P]): RxElement =
+        val on = Rx.variable(get(props.get))
+        on.run(b =>
+          if get(props.get) != b then
+            props.update(p => set(p, b))
+        )
+        props.run(p =>
+          if on.get != get(p) then
+            on := get(p)
+        )
+        wvlet.uni.ui.Switch(on, label = name)(cls += "prop-toggle")
 
   def choice[P, A](
       name: String,
