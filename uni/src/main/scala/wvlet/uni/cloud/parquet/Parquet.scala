@@ -472,13 +472,13 @@ object Parquet:
           val plan = ParquetDataset.deltaPlan(uri.toString, listed, options)
           ParquetDataset
             .fetchLogAsync(plan, store, options.prefetch)
-            .map(fetched =>
-              ParquetDataset.deltaDataset(
+            .flatMap(fetched =>
+              ParquetDataset.deltaDatasetAsync(
                 uri.toString,
                 plan,
                 fetched,
                 options,
-                Some(store),
+                store,
                 ownsStore
               )
             )

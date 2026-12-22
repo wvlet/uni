@@ -56,7 +56,7 @@ private[cloud] object DeltaWrite:
   case class ColumnStats(name: String, nulls: Option[Long], min: Option[Any], max: Option[Any])
 
   /** Reader features a write may meet: they don't change how files are added or removed */
-  private val ReaderFeatures: Set[String] = DeltaLog.SupportedReaderFeatures + "deletionVectors"
+  private val ReaderFeatures: Set[String] = DeltaLog.SupportedReaderFeatures
 
   private val WriterFeatures: Set[String] = Set(
     "appendOnly",

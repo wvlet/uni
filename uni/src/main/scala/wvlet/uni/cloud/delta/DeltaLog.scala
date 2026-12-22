@@ -12,6 +12,7 @@ import wvlet.uni.cloud.parquet.format.TimeUnit
 
 import java.nio.charset.StandardCharsets
 import scala.collection.mutable
+import scala.util.control.NonFatal
 
 /**
   * Reads the transaction log of a Delta Lake table: `_delta_log/` under the table root holds one
@@ -25,13 +26,15 @@ private[cloud] object DeltaLog:
 
   /**
     * A live data file: its path as the log records it, partition values (null for null), size, and
-    * its deletion vector descriptor, which a `remove` of the file must repeat
+    * its deletion vector descriptor, which a `remove` of the file must repeat. `numRecords` is the
+    * file's row count, deleted rows included, read only for a file with a deletion vector.
     */
   case class AddFile(
       path: String,
       partitionValues: Map[String, String],
       size: Long,
-      deletionVector: Option[JSONObject] = None
+      deletionVector: Option[JSONObject] = None,
+      numRecords: Option[Long] = None
   )
 
   /** The table at one version, with its `protocol` and `metaData` actions */
@@ -98,8 +101,9 @@ private[cloud] object DeltaLog:
   case class LogPlan(version: Long, checkpoint: Seq[Listed], commits: Seq[Listed]):
     def files: Seq[Listed] = checkpoint ++ commits
 
-  /** Reader features that don't change which rows or columns a read returns */
+  /** Reader features that Uni applies, or that don't change which rows or columns a read returns */
   val SupportedReaderFeatures = Set(
+    "deletionVectors",
     "timestampNtz",
     "vacuumProtocolCheck",
     // Changed column types show in the file footers: numeric widening applies, anything else fails
@@ -186,10 +190,7 @@ private[cloud] object DeltaLog:
     forWrite = false
   )
 
-  /**
-    * With `forWrite`, the protocol is left for the writer to check, and files with deletion vectors
-    * are kept: a writer that only adds files never reads their rows
-    */
+  /** With `forWrite`, the protocol is left for the writer to check */
   def replay(
       tableRoot: String,
       plan: LogPlan,
@@ -204,11 +205,15 @@ private[cloud] object DeltaLog:
       .v
       .foreach {
         case ("add", a: JSONObject) =>
-          val dv = deletionVector(a)
-          if dv.isDefined && !forWrite then
-            unsupported(tableRoot, "deletionVectors")
+          val dv   = deletionVector(a)
           val path = string(a, "path", source)
-          live(fileKey(a)) = AddFile(path, partitionValues(a), long(a, "size"), dv)
+          live(fileKey(a)) = AddFile(
+            path,
+            partitionValues(a),
+            long(a, "size"),
+            dv,
+            dv.flatMap(_ => numRecords(a))
+          )
         // A checkpoint's removes are tombstones for VACUUM; its adds alone are the live files
         case ("remove", r: JSONObject) if !checkpoint =>
           live.remove(fileKey(r))
@@ -291,6 +296,22 @@ private[cloud] object DeltaLog:
     action.get("deletionVector") match
       case Some(JSONObject(kvs)) =>
         Some(JSONObject(kvs.filter((_, v) => !v.isInstanceOf[JSONNull])))
+      case _ =>
+        None
+
+  /** The row count in the statistics of an `add`, which are optional: None if they don't parse */
+  private def numRecords(add: JSONObject): Option[Long] =
+    add.get("stats") match
+      case Some(JSONString(s)) =>
+        try
+          JSON.parse(s) match
+            case o: JSONObject =>
+              Some(long(o, "numRecords")).filter(_ >= 0)
+            case _ =>
+              None
+        catch
+          case NonFatal(_) =>
+            None
       case _ =>
         None
 

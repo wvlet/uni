@@ -148,10 +148,7 @@ class DeltaDeletionVectorTest extends UniTest:
     dvOf(s, "b.parquet") shouldBe Some(obj(diskDv2).toJSON)
     DeltaLog.uniqueId(obj(diskDv2)) shouldBe "uab^-aqEH.-t@S}K{vb[*k^@52"
     DeltaLog.uniqueId(obj(inlineDv)) shouldBe "iwi5b=000010000siXQKl0rr91000f55c8Xg0@@D72lkbi5=-{L"
-    // Reads still refuse deletion vectors
-    intercept[ParquetException] {
-      replay(None, commits, forWrite = false)
-    }.getMessage shouldContain "deletionVectors"
+    replay(None, commits, forWrite = false).files shouldBe s.files
   }
 
   test("a checkpoint's tombstones don't drop its live files") {

@@ -265,7 +265,8 @@ def typedDataset(root: String) = Parquet.dataset(
 - A root with a `_delta_log/` folder is read as a Delta Lake table: only the live files of the
   latest version (`withVersion(n)` for time travel), with partition columns typed by the table
   schema (string, byte/short/integer, long, date; others need `withPartitionType(key,
-  ParquetType.STRING)`). Deletion vectors, column mapping, and v2 checkpoints fail by name.
+  ParquetType.STRING)`). Deletion vectors are applied, so deleted rows are left out; column mapping
+  and v2 checkpoints fail by name.
   `withTableFormat(ParquetTableFormat.Files)` reads the raw files; `ParquetTableFormat.Delta`
   requires a log.
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Delta).withPartitionBy("dt")`
@@ -279,7 +280,7 @@ def typedDataset(root: String) = Parquet.dataset(
   row counts and column min/max/null counts. Tables needing other features (CHECK constraints,
   generated columns, CDF, column mapping, catalog-managed commits, UniForm) fail by name;
   deletion-vector tables take appends and overwrites (each `remove` repeats the file's
-  deletion vector) but still fail to read. S3 at a custom endpoint (MinIO, R2) needs
+  deletion vector). S3 at a custom endpoint (MinIO, R2) needs
   `S3Config.withConditionalWrites(true)`. Every `delta.checkpointInterval` commits (default 10)
   the write adds `{version}.checkpoint.parquet` and `_last_checkpoint`; a failed checkpoint only
   logs a warning.

@@ -419,19 +419,29 @@ class UnityCatalogTest extends UniTest:
       uc.close()
   }
 
-  test("a Delta table with deletion vectors fails and names the feature") {
+  test("read a Delta table with deletion vectors, without its deleted rows") {
+    // The `dv` fixture, written by Spark; see DeltaDeletionVectorReadTest
+    val uc = catalogOf(fakeWithTables(), _.withS3Region("us-west-2"))
+    try
+      ids(uc.dataset("main.sales.dv")) shouldBe
+        ((2L to 40L).filterNot(Set(7L, 8L, 21L, 23L, 25L, 27L, 29L, 38L, 40L)))
+    finally uc.close()
+  }
+
+  test("a Delta table with column mapping fails and names the feature") {
     val fake = fakeWithTables()
-    val log  =
-      """{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["deletionVectors"],"writerFeatures":["deletionVectors"]}}
+    fake.addTable("main.sales.mapped", Some("DELTA"), Some("s3://bucket/delta/mapped"))
+    val log =
+      """{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["deletionVectors","columnMapping"],"writerFeatures":["deletionVectors","columnMapping"]}}
         |{"metaData":{"id":"x","format":{"provider":"parquet","options":{}},"schemaString":"{\"type\":\"struct\",\"fields\":[{\"name\":\"id\",\"type\":\"long\",\"nullable\":true,\"metadata\":{}}]}","partitionColumns":[],"configuration":{},"createdTime":0}}
         |""".stripMargin
     fake.extraObjects = Map(
-      "delta/dv/_delta_log/00000000000000000000.json" -> log.getBytes("UTF-8")
+      "delta/mapped/_delta_log/00000000000000000000.json" -> log.getBytes("UTF-8")
     )
     val uc = catalogOf(fake, _.withS3Region("us-west-2"))
     try
-      val e = intercept[ParquetException](uc.dataset("main.sales.dv"))
-      e.getMessage shouldContain "deletionVectors"
+      val e = intercept[ParquetException](uc.dataset("main.sales.mapped"))
+      e.getMessage shouldContain "doesn't support: columnMapping"
     finally
       uc.close()
   }
