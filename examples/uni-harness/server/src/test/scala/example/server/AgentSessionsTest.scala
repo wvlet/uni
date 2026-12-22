@@ -165,7 +165,20 @@ class AgentSessionsTest extends UniTest:
     f.sessions.moveTo(window1, id, "/work/other")
     f.info(id).error shouldBe None
     f.info(id).session.canResume shouldBe false
-    f.sessions.lastFolder shouldBe Some("/work/other")
+    f.sessions.recentFolders shouldBe Seq("/work/other")
+  }
+
+  test("recent folders come latest first, without repeats or folders that are gone") {
+    val f = Fixture()
+    f.sessions.create(AgentKind.Shell, "/work/uni")
+    f.sessions.useFolder("/work/other") shouldBe true
+    f.sessions.useFolder("/work/none") shouldBe false
+    f.sessions.recentFolders shouldBe Seq("/work/other", "/work/uni")
+    f.sessions.useFolder("/work/uni")
+    f.sessions.recentFolders shouldBe Seq("/work/uni", "/work/other")
+    AgentSessions(f.backend, f.host).recentFolders shouldBe Seq("/work/uni", "/work/other")
+    f.host.folders = Set("/work/other")
+    f.sessions.recentFolders shouldBe Seq("/work/other")
   }
 
 end AgentSessionsTest

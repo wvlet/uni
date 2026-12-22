@@ -42,14 +42,45 @@ class PageSessions(installed: Set[AgentKind]) extends SessionClient:
     AgentKind.values.toSeq.map(k => AgentProgram(k, installed(k)))
   )
 
-  override def list(): Future[Seq[SessionInfo]]                = Future.successful(sessions)
-  override def create(kind: AgentKind): Future[Option[String]] =
-    val id = s"s-${sessions.size + 1}"
-    sessions =
-      SessionInfo(AgentSession(id, kind, s"/work/${id}", 0), SessionStatus.Stopped) +: sessions
-    Future.successful(Some(id))
+  override def list(): Future[Seq[SessionInfo]] = Future.successful(sessions)
+  // What the user has, by folder
+  var tree = Map(
+    "/home/me/work"       -> Seq("uni", "wvlet", ".git"),
+    "/home/me/work/wvlet" -> Seq("spec")
+  )
 
-  override def move(id: String): Future[Boolean]   = Future.successful(true)
+  var recent = Seq("/home/me/work/uni")
+
+  private def resolve(path: String): String =
+    val full = path.replaceFirst("^~", "/home/me").stripSuffix("/")
+    if full.endsWith("/..") then
+      full.stripSuffix("/..").split("/").dropRight(1).mkString("/")
+    else
+      full
+
+  override def folders(): Future[FolderChoices] = Future.successful(
+    FolderChoices(recent, Some("/home/me"))
+  )
+
+  override def listFolder(path: String): Future[FolderList] =
+    val folder = resolve(path)
+    Future.successful(FolderList(folder, None, tree.getOrElse(folder, Seq.empty)))
+
+  override def useFolder(path: String): Future[Option[String]] = Future.successful(
+    Some(resolve(path)).filterNot(_.contains("missing"))
+  )
+
+  override def browse(start: String): Future[Option[String]] = Future.successful(None)
+
+  override def create(kind: AgentKind, folder: String): Future[String] =
+    val id = s"s-${sessions.size + 1}"
+    sessions = SessionInfo(AgentSession(id, kind, folder, 0), SessionStatus.Stopped) +: sessions
+    Future.successful(id)
+
+  override def move(id: String, folder: String): Future[Unit] =
+    calls += s"move ${id} ${folder}"
+    Future.unit
+
   override def remove(id: String): Future[Boolean] =
     sessions = sessions.filterNot(_.id == id)
     changed()
@@ -166,8 +197,9 @@ class AgentsTest extends DomTestSupport:
   }
 
   test("a bell marks a session that is out of view, until it is shown") {
-    val client                                      = PageSessions(AgentKind.values.toSet)
-    val store                                       = SessionStore(client)
+    val client = PageSessions(AgentKind.values.toSet)
+    val store  = SessionStore(client)
+    store.useFolder("/home/me/work/uni")
     def open(kind: AgentKind, id: String): Rx[Unit] = Rx
       .future(store.create(kind))
       .flatMap { _ =>
@@ -223,15 +255,21 @@ class AgentsTest extends DomTestSupport:
       }
       .flatMap { _ =>
         client.print("s-1", "top secret output")
+        fireEvent.click(m.query.queryAll("button").find(_.textContent.contains("▾")).get)
+        steps()
+      }
+      .flatMap { _ =>
+        options shouldContain "/home/me/work/wvlet"
         val agent = UiAgent.install()
         agent
           .api
           .snapshot()
           .map { json =>
             agent.uninstall()
-            Seq("s-1", "Stop", "Remove", "Claude Code", "UI bridge", "top secret").foreach { text =>
-              json shouldNotContain text
-            }
+            Seq("s-1", "Stop", "Remove", "Claude Code", "UI bridge", "top secret", "wvlet")
+              .foreach { text =>
+                json shouldNotContain text
+              }
           }
       }
   }
@@ -300,6 +338,89 @@ class AgentsTest extends DomTestSupport:
     dom.window.dispatchEvent(event.asInstanceOf[dom.Event])
     second.mainView.get shouldBe View.Chats
     Layout.persistent(prefix).mainView.get shouldBe View.Agents
+  }
+
+  private def picker: dom.html.Input = dom
+    .document
+    .querySelector("input[aria-label='Working folder']")
+    .asInstanceOf[dom.html.Input]
+
+  private def options: Seq[String] = dom
+    .document
+    .querySelectorAll("[role=option]")
+    .toSeq
+    .map(_.getAttribute("title"))
+
+  private def press(key: String): Unit = fireEvent.keyDown(picker, key)
+
+  test("a new session starts in the working folder, which the list and typed paths change") {
+    val client = PageSessions(Set(AgentKind.Shell))
+    val (m, _) = shell(Some(client))
+    val chip   = () => m.query.queryAll("button").find(_.textContent.contains("▾")).get
+    steps()
+      .flatMap { _ =>
+        chip().textContent shouldContain "uni"
+        fireEvent.click(chip())
+        steps()
+      }
+      .flatMap { _ =>
+        // The folders next to the current one follow the recent ones
+        options shouldBe Seq("/home/me/work/uni", "/home/me/work/wvlet")
+        fireEvent.input(picker, "wv")
+        steps()
+      }
+      .flatMap { _ =>
+        options shouldBe Seq("/home/me/work/wvlet")
+        press("ArrowRight")
+        steps()
+      }
+      .flatMap { _ =>
+        picker.value shouldBe "~/work/wvlet/"
+        options shouldBe Seq("/home/me/work/wvlet", "/home/me/work/wvlet/spec")
+        press("Enter")
+        steps()
+      }
+      .flatMap { _ =>
+        Option(picker) shouldBe None
+        chip().textContent shouldContain "wvlet"
+        fireEvent.click(buttonNamed(m, "Shell"))
+        steps()
+      }
+      .map(_ => client.sessions.map(_.session.folder) shouldBe Seq("/home/me/work/wvlet"))
+  }
+
+  test("a long folder path keeps its end, and the home folder shows as ~") {
+    val home = Some("/home/me")
+    FolderPath.brief("/home/me/work/uni", home, 20) shouldBe "~/work/uni"
+    FolderPath.brief("/home/me", home, 20) shouldBe "~"
+    FolderPath.brief("/home/median/x", home, 20) shouldBe "/home/median/x"
+    FolderPath.brief("/srv/projects/scala/uni/core", home, 16) shouldBe "…/scala/uni/core"
+    FolderPath.split("C:\\work\\un") shouldBe Some(("C:\\work\\", "un"))
+    FolderPath.child("C:\\work", "uni") shouldBe "C:\\work\\uni"
+  }
+
+  test("without a working folder, starting a session asks for one and then starts") {
+    val client = PageSessions(Set(AgentKind.Shell))
+    client.recent = Seq.empty
+    val (m, _) = shell(Some(client))
+    steps()
+      .flatMap { _ =>
+        fireEvent.click(buttonNamed(m, "Shell"))
+        steps()
+      }
+      .flatMap { _ =>
+        client.sessions shouldBe Seq.empty
+        fireEvent.input(picker, "/missing")
+        press("Enter")
+        steps()
+      }
+      .flatMap { _ =>
+        dom.document.body.textContent shouldContain "No such folder"
+        fireEvent.input(picker, "~/work/uni")
+        press("Enter")
+        steps()
+      }
+      .map(_ => client.sessions.map(_.session.folder) shouldBe Seq("/home/me/work/uni"))
   }
 
   test("the browser app explains that agents need the desktop app") {

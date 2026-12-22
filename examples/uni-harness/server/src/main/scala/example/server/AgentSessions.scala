@@ -10,8 +10,10 @@ import scala.collection.mutable
 import scala.util.control.NonFatal
 
 /** What [[AgentSessions]] saves in `sessions.json`. Terminal output is not saved. */
-case class SavedSessions(sessions: Seq[AgentSession] = Seq.empty, lastFolder: Option[String] = None)
-    derives Weaver
+case class SavedSessions(
+    sessions: Seq[AgentSession] = Seq.empty,
+    recentFolders: Seq[String] = Seq.empty
+) derives Weaver
 
 /** What [[AgentSessions]] needs from the machine it runs on. */
 trait SessionHost:
@@ -57,7 +59,23 @@ class AgentSessions(backend: StoreBackend, host: SessionHost) extends LogSupport
 
   private def saved: SavedSessions = store.get
 
-  def lastFolder: Option[String] = saved.lastFolder
+  /** Folders to offer for a new session, latest first, without those that are gone. */
+  def recentFolders: Seq[String] =
+    (saved.recentFolders ++ saved.sessions.sortBy(s => -s.createdAt).map(_.folder))
+      .distinct
+      .filter(host.isFolder)
+      .take(maxRecentFolders)
+
+  /** Put a folder first in [[recentFolders]]. False when there is no such folder. */
+  def useFolder(folder: String): Boolean =
+    val found = host.isFolder(folder)
+    if found then
+      store.set(saved.copy(recentFolders = withRecent(folder)))
+    found
+
+  private def withRecent(folder: String): Seq[String] = (folder +: saved.recentFolders)
+    .distinct
+    .take(maxRecentFolders)
 
   def list(window: Int): Seq[SessionInfo] = saved
     .sessions
@@ -86,7 +104,7 @@ class AgentSessions(backend: StoreBackend, host: SessionHost) extends LogSupport
     val nextId =
       saved.sessions.flatMap(_.id.stripPrefix("s-").toIntOption).maxOption.getOrElse(0) + 1
     val s = AgentSession(s"s-${nextId}", kind, folder, host.now())
-    store.set(SavedSessions(saved.sessions :+ s, Some(folder)))
+    store.set(SavedSessions(saved.sessions :+ s, withRecent(folder)))
     host.onChanged()
     s
 
@@ -98,7 +116,7 @@ class AgentSessions(backend: StoreBackend, host: SessionHost) extends LogSupport
       halt(id)
       ended.remove(id)
       update(id)(_.copy(folder = folder, conversationId = None, hasRun = false))
-      store.set(saved.copy(lastFolder = Some(folder)))
+      store.set(saved.copy(recentFolders = withRecent(folder)))
       host.onChanged()
 
   /** Start a session's program, replacing one that this window still runs. */
@@ -253,6 +271,8 @@ end AgentSessions
 object AgentSessions:
   /** The file that holds the sessions, next to `conversations.json`. */
   val fileName = "sessions.json"
+
+  private val maxRecentFolders = 8
 
   private class Running(val window: Int, val pty: PtyProcess, val bridge: Option[BridgeAccess])
 

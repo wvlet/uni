@@ -1,6 +1,6 @@
 package example.server
 
-import example.api.{AgentKind, ProgramList, SessionList}
+import example.api.{AgentKind, FolderChoices, ProgramList, SessionList}
 import wvlet.uni.cli.term.{NodePty, PtyOptions, PtyProcess}
 import wvlet.uni.electron.ElectronRPCServerConfig
 import wvlet.uni.log.LogSupport
@@ -16,8 +16,8 @@ import scala.scalajs.js.annotation.JSExportTopLevel
   * Serves [[AgentSessions]] to the renderer's Agents view, through the preload script's
   * `uniSessions` bridge.
   *
-  * The main process shows the folder picker and the confirmations as native dialogs. So a page
-  * never supplies a path or a command, and an agent that operates the page can't answer them.
+  * The page names a kind of session and a folder, never a command. Confirmations are native
+  * dialogs, so an agent that operates the page can't answer them.
   */
 object SessionBridge extends LogSupport:
   private val senderCheck                   = ElectronRPCServerConfig()
@@ -90,34 +90,47 @@ object SessionBridge extends LogSupport:
     handle(ipcMain, "session-list") { (sender, _) =>
       Weaver.toJson(SessionList(sessions.list(watch(sender, sessions))))
     }
-    // Resolves to the new session's id, or null when the user cancels the picker
-    handle(ipcMain, "session-create") { (sender, args) =>
+    handle(ipcMain, "session-folders") { (_, _) =>
+      Weaver.toJson(FolderChoices(sessions.recentFolders, HostShell.homeDir))
+    }
+    handle(ipcMain, "session-folder-list") { (_, args) =>
+      withText(args(0)) { text =>
+        FolderBrowser.list(text).map(l => Weaver.toJson(l): js.Any).toJSPromise
+      }
+    }
+    // Resolves to the absolute path, or null when there is no such folder
+    handle(ipcMain, "session-folder-use") { (_, args) =>
+      withText(args(0)) { text =>
+        val folder = FolderBrowser.resolve(text)
+        if sessions.useFolder(folder) then
+          folder
+        else
+          null
+      }
+    }
+    // The system dialog. Resolves to null when the user cancels it
+    handle(ipcMain, "session-folder-browse") { (sender, args) =>
+      withText(args(0)) { start =>
+        dialogs
+          .pickFolder(sender, "Choose a working folder", FolderBrowser.resolve(start))
+          .map(_.orNull: js.Any)
+          .toJSPromise
+      }
+    }
+    // Resolves to the new session's id
+    handle(ipcMain, "session-create") { (_, args) =>
       AgentKind.values.find(k => (args(0): Any) == k.toString) match
         case Some(kind) =>
-          dialogs
-            .pickFolder(
-              sender,
-              s"Choose a folder for ${kind.label}",
-              sessions.lastFolder.filter(HostShell.isFolder).orElse(HostShell.homeDir)
-            )
-            .map(_.map(sessions.create(kind, _).id).orNull: js.Any)
-            .toJSPromise
+          withText(args(1))(folder => sessions.create(kind, FolderBrowser.resolve(folder)).id)
         case None =>
           null
     }
     handle(ipcMain, "session-move") { (sender, args) =>
       withId(args) { id =>
-        dialogs
-          .pickFolder(
-            sender,
-            "Choose another folder",
-            sessions.lastFolder.orElse(HostShell.homeDir)
-          )
-          .map { folder =>
-            folder.foreach(sessions.moveTo(windowOf(sender), id, _))
-            folder.isDefined: js.Any
-          }
-          .toJSPromise
+        withText(args(1)) { folder =>
+          sessions.moveTo(windowOf(sender), id, FolderBrowser.resolve(folder))
+          true
+        }
       }
     }
     // Resolves to true when the session was removed
@@ -206,9 +219,11 @@ object SessionBridge extends LogSupport:
       case _ =>
         0
 
-  private def withId(args: js.Array[js.Any])(f: String => js.Any): js.Any =
-    if js.typeOf(args(0)) == "string" then
-      f(args(0).toString)
+  private def withId(args: js.Array[js.Any])(f: String => js.Any): js.Any = withText(args(0))(f)
+
+  private def withText(v: js.Any)(f: String => js.Any): js.Any =
+    if js.typeOf(v) == "string" then
+      f(v.toString)
     else
       null
 
@@ -251,7 +266,7 @@ class NativeDialogs(electron: js.Dynamic):
 
   private def ask(result: js.Dynamic) = result.asInstanceOf[js.Promise[js.Dynamic]].toFuture
 
-  def pickFolder(sender: js.Dynamic, title: String, start: Option[String]) = ask(
+  def pickFolder(sender: js.Dynamic, title: String, start: String) = ask(
     electron
       .dialog
       .showOpenDialog(
@@ -261,7 +276,7 @@ class NativeDialogs(electron: js.Dynamic):
             message = title,
             title = title,
             buttonLabel = "Open",
-            defaultPath = start.orUndefined,
+            defaultPath = start,
             properties = js.Array("openDirectory", "createDirectory")
           )
       )

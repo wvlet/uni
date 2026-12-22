@@ -153,12 +153,40 @@ class SessionListView(store: Option[SessionStore]) extends RxElement:
       )
     )
 
+  private def folderButton(store: SessionStore): RxElement = button(
+    ariaLabel ->
+      store.folder.map(_.fold("Choose a working folder")(f => s"Working folder: ${f}. Change it")),
+    titleAttr -> store.folder.map(_.getOrElse("")),
+    cls       ->
+      "mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left transition hover:bg-hover",
+    span(cls -> "text-muted", Icons.folder),
+    Rx.computed(store.folder, store.home)((f, home) => f.map(_ -> home))
+      .map {
+        case Some((f, home)) =>
+          span(
+            cls -> "min-w-0 flex-1",
+            span(cls -> "block truncate text-[13px] font-semibold", FolderPath.name(f)),
+            span(cls -> "block truncate text-[11px] text-faint", FolderPath.brief(f, home, 34))
+          )
+        case None =>
+          span(cls -> "min-w-0 flex-1 text-[13px] text-brand", "Choose a working folder")
+      },
+    span(cls -> "text-faint", "▾")
+  )
+
   private def list(store: SessionStore): RxElement = div(
     cls -> "flex min-h-0 flex-1 flex-col",
     UiAgent.hidden,
     div(
       cls -> "space-y-1.5 px-3 pb-3",
       Ui.overline("New session"),
+      FolderPicker(
+        store.client,
+        store.folder,
+        store.pickerOpen,
+        folderButton(store),
+        store.useFolder
+      ),
       AgentKind.values.toSeq.map(startButton(store, _))
     ),
     div(
@@ -166,7 +194,7 @@ class SessionListView(store: Option[SessionStore]) extends RxElement:
       p(
         cls    -> "px-3 py-6 text-center text-[12px] text-faint",
         hidden -> store.sessions.map(_.nonEmpty),
-        "No sessions yet. Start one in a project folder."
+        "No sessions yet. Start one in the folder above."
       ),
       each(
         Rx.computed(store.sessions, store.selected, store.attention, store.titles) {
@@ -352,7 +380,16 @@ class AgentsView(store: Option[SessionStore], layout: Layout) extends RxElement:
     Rx.computed(store.current)(_.flatMap(s => s.error.map(e => (s.id, e))))
       .map {
         case Some((id, message)) =>
-          AgentsView.problem(message, action("Choose Folder", () => store.move(id)))
+          AgentsView.problem(
+            message,
+            FolderPicker(
+              store.client,
+              store.folder,
+              Rx.variable(false),
+              action("Choose Folder", () => ()),
+              folder => store.move(id, folder)
+            )
+          )
         case None =>
           span()
       },
@@ -361,7 +398,7 @@ class AgentsView(store: Option[SessionStore], layout: Layout) extends RxElement:
         case None =>
           AgentsView.message(
             "No session selected",
-            "Start Claude Code, Codex, or a shell from the sidebar, in the folder it should work in."
+            "Choose a working folder in the sidebar, then start Claude Code, Codex, or a shell there."
           )
         case Some((_, true)) =>
           AgentsView.message(

@@ -42,22 +42,52 @@ object HostShell extends LogSupport:
 
   /**
     * End a program and the processes it started. An agent CLI runs commands in process groups of
-    * their own, which don't get the hangup of the pty and would go on changing the project.
+    * their own, which don't get the hangup of the pty and would go on changing the project. What
+    * still runs after `graceMillis` is killed.
     */
-  def killTree(pty: PtyProcess): Unit =
-    // Listed first: once their parent ends, they no longer lead back to it
-    val started = pty.pid.filterNot(_ => isWindows).fold(Seq.empty)(descendants)
-    pty.kill()
-    started.foreach { pid =>
-      try
-        process.kill(pid, "SIGTERM")
-      catch
-        case NonFatal(_) =>
-          // It has already ended
-          ()
-    }
+  def killTree(pty: PtyProcess, graceMillis: Int = 3000): Unit =
+    pty.pid.filterNot(_ => isWindows) match
+      case Some(root) =>
+        val started = freeze(root)
+        started.foreach(signal(_, "SIGTERM"))
+        pty.kill()
+        val all = root +: started
+        all.foreach(signal(_, "SIGCONT"))
+        js.timers.setTimeout(graceMillis.toDouble)(all.foreach(signal(_, "SIGKILL")))
+      case None =>
+        pty.kill()
 
-  private def descendants(root: Int): Seq[Int] =
+  // Pauses the program and everything below it, so that nothing can start another process between
+  // the listing and the kill. Returns the processes below it.
+  private def freeze(root: Int): Seq[Int] =
+    @scala.annotation.tailrec
+    def loop(known: Seq[Int], rounds: Int): Seq[Int] =
+      val more = descendants(root).filterNot(known.contains)
+      more.foreach(signal(_, "SIGSTOP"))
+      if more.isEmpty || rounds == 0 then
+        known ++ more
+      else
+        loop(known ++ more, rounds - 1)
+    signal(root, "SIGSTOP")
+    loop(Seq.empty, 10)
+
+  private def signal(pid: Int, name: String): Unit =
+    try
+      process.kill(pid, name)
+    catch
+      case NonFatal(_) =>
+        // It has already ended
+        ()
+
+  private[server] def isAlive(pid: Int): Boolean =
+    try
+      process.kill(pid, 0)
+      true
+    catch
+      case NonFatal(_) =>
+        false
+
+  private[server] def descendants(root: Int): Seq[Int] =
     try
       val out = module("child_process").execFileSync(
         "ps",

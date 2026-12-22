@@ -1,6 +1,8 @@
 package example.server
 
 import example.api.AgentKind
+import wvlet.uni.cli.term.PtyProcess
+import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
 import scala.scalajs.js
@@ -69,6 +71,43 @@ class AgentCommandTest extends UniTest:
     val ps = "  10 1\n  11 10\n  12 11\n  13 10\n  20 1\n  21 20\n"
     HostShell.descendantsIn(ps, 10).sorted shouldBe Seq(11, 12, 13)
     HostShell.descendantsIn(ps, 12) shouldBe Seq.empty
+  }
+
+  test("ending a program ends what it started, even what ignores the first signal") {
+    if HostShell.isWindows then
+      skip("Windows has no signals")
+    val child = scala
+      .scalajs
+      .js
+      .Dynamic
+      .global
+      .process
+      .getBuiltinModule("node:child_process")
+      .spawn(
+        "sh",
+        scala.scalajs.js.Array("-c", "sh -c 'trap \"\" TERM; while :; do sleep 0.05; done' & wait"),
+        scala.scalajs.js.Dynamic.literal(stdio = "ignore")
+      )
+    val pty =
+      new PtyProcess:
+        override def pid: Option[Int]                       = Some(child.pid.asInstanceOf[Int])
+        override def write(data: String): Unit              = ()
+        override def resize(cols: Int, rows: Int): Unit     = ()
+        override def onData(listener: String => Unit): Unit = ()
+        override def onExit(listener: Int => Unit): Unit    = ()
+        override def kill(): Unit                           = child.kill("SIGHUP")
+    def after(millis: Int): Rx[Unit] = Rx
+      .delay(millis, java.util.concurrent.TimeUnit.MILLISECONDS)
+      .map(_ => ())
+    var below = Seq.empty[Int]
+    after(500)
+      .flatMap { _ =>
+        below = HostShell.descendants(pty.pid.get)
+        below.isEmpty shouldBe false
+        HostShell.killTree(pty, graceMillis = 200)
+        after(600)
+      }
+      .map(_ => below.filter(HostShell.isAlive) shouldBe Seq.empty)
   }
 
 end AgentCommandTest

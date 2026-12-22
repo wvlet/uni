@@ -69,3 +69,20 @@ case class SessionList(sessions: Seq[SessionInfo] = Seq.empty) derives Weaver
 
 /** The programs a new session can run. */
 case class ProgramList(programs: Seq[AgentProgram] = Seq.empty) derives Weaver
+
+/** The folders to offer for a new session, latest first. */
+case class FolderChoices(recent: Seq[String] = Seq.empty, home: Option[String] = None)
+    derives Weaver
+
+/**
+  * The folders inside `folder`, by name.
+  *
+  * @param error
+  *   why it could not be read
+  */
+case class FolderList(
+    folder: String,
+    parent: Option[String] = None,
+    names: Seq[String] = Seq.empty,
+    error: Option[String] = None
+) derives Weaver

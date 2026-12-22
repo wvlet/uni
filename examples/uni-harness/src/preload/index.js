@@ -66,12 +66,16 @@ contextBridge.exposeInMainWorld('uniPty', {
 })
 
 // The Agents view: sessions that run Claude Code, Codex, or a shell in the main process. Lists and
-// programs arrive as JSON. Folders and confirmations are native dialogs, so no path passes here.
+// programs arrive as JSON. The page names a kind of session and a folder, never a command.
 contextBridge.exposeInMainWorld('uniSessions', {
   programs: () => ipcRenderer.invoke('session-programs'),
   list: () => ipcRenderer.invoke('session-list'),
-  create: (kind) => ipcRenderer.invoke('session-create', kind),
-  move: (id) => ipcRenderer.invoke('session-move', id),
+  folders: () => ipcRenderer.invoke('session-folders'),
+  listFolder: (path) => ipcRenderer.invoke('session-folder-list', path),
+  useFolder: (path) => ipcRenderer.invoke('session-folder-use', path),
+  browse: (start) => ipcRenderer.invoke('session-folder-browse', start),
+  create: (kind, folder) => ipcRenderer.invoke('session-create', kind, folder),
+  move: (id, folder) => ipcRenderer.invoke('session-move', id, folder),
   remove: (id) => ipcRenderer.invoke('session-remove', id),
   start: (id, cols, rows, resume, run) =>
     ipcRenderer.send('session-start', id, cols, rows, resume, run),
