@@ -38,11 +38,16 @@ val rawFiles = Parquet.dataset(
   `integer`, `long`, and `date` partition columns read as STRING, INT32, INT64, and DATE. To read a
   partition of another type, declare it as a string with
   `withPartitionType(key, ParquetType.STRING)`.
+- **Deletion vectors** are applied: rows that Spark or Databricks deleted without rewriting their
+  file are left out, before any filter. Databricks turns deletion vectors on by default. The vectors
+  load when the dataset opens. If one is missing, damaged, or doesn't match the log, the open fails,
+  so deleted rows never come back.
 - **Versions.** `withVersion(n)` reads version `n` while the log still holds a checkpoint at or
   before it and every commit after it. Otherwise the error names the readable range.
 - **Format.** `withTableFormat(ParquetTableFormat.Files)` reads every Parquet file under a table
-  root as plain files. `withVersion` and `ParquetTableFormat.Delta` need the table's root, not a
-  glob or a list of files.
+  root as plain files, deleted rows included. If the table has `deletion_vector_*.bin` files, add
+  `withFileExtension(".parquet")` to skip them. `withVersion` and `ParquetTableFormat.Delta` need
+  the table's root, not a glob or a list of files.
 
 ## Writing a table
 
@@ -89,11 +94,9 @@ Parquet.writeDataset(
 - **Table properties.** `withTableProperties` sets the properties of a new table. Of the `delta.*`
   properties, only `delta.appendOnly` is accepted, which refuses later overwrites.
 - **Features.** Uni writes tables whose protocol needs only `appendOnly`, `invariants` (with none
-  set), `timestampNtz`, `typeWidening`, `vacuumProtocolCheck`, or `deletionVectors`. Databricks
-  enables deletion vectors by default. Uni writes none, and an overwrite removes files together
-  with their deletion vectors. Uni can't read such a
-  table back, but Spark, delta-rs, and DuckDB can. Other features fail before
-  any file is written, and the error names them: CHECK constraints, generated and identity
+  set), `timestampNtz`, `typeWidening`, `vacuumProtocolCheck`, or `deletionVectors`. Uni writes
+  no deletion vectors, and an overwrite removes files together with theirs. Other features fail
+  before any file is written, and the error names them: CHECK constraints, generated and identity
   columns, change data feed, column mapping, row tracking, clustering, UniForm, and
   catalog-managed commits.
 - **Checkpoints.** Every `delta.checkpointInterval` commits (10 unless the table sets it), the write
@@ -104,8 +107,11 @@ Parquet.writeDataset(
 
 ## What is not supported
 
-- **Deletion vectors, column mapping, and v2 checkpoints** fail when the dataset opens, and the
-  error names the feature. Spark, delta-rs, and DuckDB read these tables.
+- **Column mapping and v2 checkpoints** fail when the dataset opens, and the error names the
+  feature. Spark, delta-rs, and DuckDB read these tables.
+- **More than 268 million deleted rows** in one table's deletion vectors fail when the dataset
+  opens. Rewrite the files with Spark's `OPTIMIZE` or `REORG TABLE ... APPLY (PURGE)` first. The
+  positions of a table's deleted rows take 8 bytes of memory each.
 - **Schema changes, deletes, updates, and vacuum** are not written. Use Spark or delta-rs.
 - **Delta UniForm.** A root with both `_delta_log/` and Iceberg metadata reads as Delta.
 

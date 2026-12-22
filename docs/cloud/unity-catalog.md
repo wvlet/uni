@@ -244,7 +244,7 @@ def exportOrders(uc: UnityCatalog, orders: Seq[Order], more: Seq[Order]): Unit =
   your server refuses to, write the table with `Parquet.writeDataset` first, then register it.
 - A table whose Delta protocol needs features that Uni doesn't write fails before any file is
   written, and the error names the features. Tables with deletion vectors, which Databricks
-  enables by default, take appends and overwrites, though Uni can't read them back.
+  enables by default, take appends and overwrites.
 - Unity Catalog's column list isn't changed by a write, and the table's schema never changes.
 
 ### External Parquet tables
@@ -314,10 +314,9 @@ features Uni doesn't write, throws `ParquetException` before any file is written
 
 ## Limitations
 
-- **Delta features.** The Delta reader rejects deletion vectors, column mapping, and v2
-  checkpoints, and the error names the feature. Databricks enables deletion vectors by default for
-  new tables. To read such a table, turn on UniForm Iceberg, which Uni then reads through the
-  Iceberg endpoint. See [Delta Lake tables](./delta#what-is-not-supported).
+- **Delta features.** The Delta reader applies deletion vectors, but rejects column mapping and v2
+  checkpoints, and the error names the feature. To read such a table, turn on UniForm Iceberg,
+  which Uni then reads through the Iceberg endpoint. See [Delta Lake tables](./delta#what-is-not-supported).
 - **Writes.** Managed Delta and UniForm tables aren't written, nor are external Delta tables whose
   protocol needs features Uni doesn't support (see [Delta Lake tables](./delta#writing-a-table)).
   Managed tables are created only as Iceberg tables through the Iceberg endpoint, never through staging

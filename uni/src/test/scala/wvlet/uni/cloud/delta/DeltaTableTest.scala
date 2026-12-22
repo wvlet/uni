@@ -218,14 +218,18 @@ class DeltaTableTest extends UniTest:
         commit(0)   ->
           utf8(Seq(protocol, metaLine(pointSchema), addLine("a.parquet", a.length)).mkString("\n"))
       ).path
-    val dv = intercept[ParquetException] {
-      Parquet.dataset(table(protocolLine(3, Seq("deletionVectors", "timestampNtz"))))
+    val v2 = intercept[ParquetException] {
+      Parquet.dataset(table(protocolLine(3, Seq("deletionVectors", "v2Checkpoint"))))
     }
-    dv.getMessage shouldContain "doesn't support: deletionVectors"
+    v2.getMessage shouldContain "doesn't support: v2Checkpoint"
+    val mapped = intercept[ParquetException] {
+      Parquet.dataset(table(protocolLine(3, Seq("deletionVectors", "columnMapping"))))
+    }
+    mapped.getMessage shouldContain "doesn't support: columnMapping"
     val cm = intercept[ParquetException](Parquet.dataset(table(protocolLine(2))))
     cm.getMessage shouldContain "columnMapping"
     // Features that don't change reads are fine
-    val ok = Parquet.dataset(table(protocolLine(3, Seq("timestampNtz", "vacuumProtocolCheck"))))
+    val ok = Parquet.dataset(table(protocolLine(3, Seq("timestampNtz", "deletionVectors"))))
     try ok.readAs[DeltaPoint]().toSeq shouldBe Seq(DeltaPoint(1, 1.5))
     finally ok.close()
   }
@@ -241,7 +245,7 @@ class DeltaTableTest extends UniTest:
               "\n"
             )
           ),
-        commit(1) -> utf8(protocolLine(3, Seq("deletionVectors")))
+        commit(1) -> utf8(protocolLine(3, Seq("columnMapping")))
       ).path
     intercept[ParquetException](Parquet.dataset(root))
     val v0 = Parquet.dataset(root, ParquetDatasetOptions.default.withVersion(0))

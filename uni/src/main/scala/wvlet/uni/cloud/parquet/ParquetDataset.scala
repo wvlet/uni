@@ -127,7 +127,10 @@ class ParquetDataset private[parquet] (
       * `initial-default` (see [[IcebergTable.Resolved.defaults]])
       */
     columnDefaults: Map[String, Any] = Map.empty,
-    /** Deleted row positions of each file (sorted), from an Iceberg table's delete files */
+    /**
+      * Deleted row positions of each file (sorted), from an Iceberg table's delete files or a Delta
+      * table's deletion vectors
+      */
     rowDeletes: Map[String, Array[Long]] = Map.empty,
     /** The equality deletes of each file, from an Iceberg table's equality-delete files */
     equalityDeletes: IcebergDeletes.Equalities = Map.empty,
@@ -1755,7 +1758,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       )
     DeltaLog.plan(rootNameOf(root), listed, options.version)
 
-  /** A dataset of a Delta table's live files at the planned version */
+  /** A dataset of a Delta table's live rows at the planned version */
   private[parquet] def deltaDataset(
       root: String,
       plan: DeltaLog.LogPlan,
@@ -1764,6 +1767,35 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       store: Option[ObjectStore],
       ownsStore: Boolean
   ): ParquetDataset =
+    val (deletes, build) = deltaTable(root, plan, fetched, options, store, ownsStore)
+    build(ParallelMap(deletes, options.prefetch)(fetchBytes(_, store)))
+
+  private[parquet] def deltaDatasetAsync(
+      root: String,
+      plan: DeltaLog.LogPlan,
+      fetched: Seq[Array[Byte]],
+      options: ParquetDatasetOptions,
+      store: ObjectStore,
+      ownsStore: Boolean
+  ): Rx[ParquetDataset] =
+    val (deletes, build) = deltaTable(root, plan, fetched, options, Some(store), ownsStore)
+    fetchAllAsync(deletes, options.prefetch) { p =>
+      store
+        .getAsync(ObjectUri.parse(p))
+        .recoverWith { case e: Exception =>
+          Rx.exception(readFailure(p, e))
+        }
+    }.map(build)
+
+  /** The deletion vector files a Delta table needs, and its dataset given their bytes */
+  private def deltaTable(
+      root: String,
+      plan: DeltaLog.LogPlan,
+      fetched: Seq[Array[Byte]],
+      options: ParquetDatasetOptions,
+      store: Option[ObjectStore],
+      ownsStore: Boolean
+  ): (IndexedSeq[String], IndexedSeq[Array[Byte]] => ParquetDataset) =
     val tableRoot = rootNameOf(root)
     val snapshot  = DeltaLog.replay(tableRoot, plan, fetched)
     val fields    = DeltaLog.fields(snapshot.schema)
@@ -1795,10 +1827,10 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           )
         partitionColumn(k, tpe, i)
       }
-    val files = snapshot
-      .files
-      .map { a =>
-        val path = deltaFilePath(tableRoot, a.path, store.isDefined)
+    val resolved = snapshot.files.map(a => deltaFilePath(tableRoot, a.path, store.isDefined) -> a)
+    val deletes  = deltaDeletes(tableRoot, resolved, store.isDefined)
+    val files    = resolved
+      .map { (path, a) =>
         DatasetFile(
           path,
           a.size,
@@ -1823,18 +1855,59 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           .fields
       else
         IndexedSeq.empty
-    ParquetDataset(
-      tableRoot,
-      files,
-      columns,
-      store,
-      ownsStore,
-      options.prefetch,
-      schemaFields,
-      footerReader = options.footerReader
+    (
+      deletes.paths,
+      bytes =>
+        ParquetDataset(
+          tableRoot,
+          files,
+          columns,
+          store,
+          ownsStore,
+          options.prefetch,
+          schemaFields,
+          rowDeletes = deletes.positions(bytes),
+          footerReader = options.footerReader
+        )
     )
 
-  end deltaDataset
+  end deltaTable
+
+  /** The deletion vectors of a Delta table's live files, given with their resolved paths */
+  private def deltaDeletes(
+      tableRoot: String,
+      files: IndexedSeq[(String, DeltaLog.AddFile)],
+      objects: Boolean
+  ): DeltaDeletionVector.Pending =
+    val vectors = files.flatMap { (path, a) =>
+      a.deletionVector.map(DeltaDeletionVector.DataFile(path, _, a.numRecords))
+    }
+    if vectors.nonEmpty then
+      // Deletes are kept by resolved path, which different paths in the log may share
+      val count = files.groupMapReduce(_._1)(_ => 1)(_ + _)
+      vectors
+        .find(v => count(v.path) > 1)
+        .foreach { v =>
+          throw ParquetException(
+            s"The Delta table ${tableRoot} lists ${v
+                .path} more than once, and one has a deletion vector"
+          )
+        }
+    DeltaDeletionVector.plan(
+      tableRoot,
+      vectors,
+      relative =
+        p =>
+          val path = s"${tableRoot}${checkedPath(tableRoot, p, p)}"
+          if objects then
+            path
+          else
+            localPath(path)
+      ,
+      absolute = deltaFilePath(tableRoot, _, objects)
+    )
+
+  end deltaDeletes
 
   /** A data file's path or URI, from the relative or absolute URI that the log records */
   private def deltaFilePath(tableRoot: String, p: String, objects: Boolean): String =
@@ -1853,7 +1926,12 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
             s"s3${p.substring(3)}"
           else
             p
-        val uri  = ObjectUri.parse(normalized)
+        val uri =
+          try
+            ObjectUri.parse(normalized)
+          catch
+            case _: IllegalArgumentException =>
+              throw outside
         val base = ObjectUri.parse(tableRoot)
         if uri.scheme != base.scheme || uri.bucket != base.bucket then
           throw outside
@@ -2016,26 +2094,25 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       case IcebergTable.Step.Done(t) =>
         Rx.single(t)
       case IcebergTable.Step.Fetch(paths, next) =>
-        def loop(
-            batches: List[IndexedSeq[String]],
-            acc: Vector[Array[Byte]]
-        ): Rx[Vector[Array[Byte]]] =
-          batches match
-            case Nil =>
-              Rx.single(acc)
-            case batch :: rest =>
-              Rx.delay(0, java.util.concurrent.TimeUnit.MILLISECONDS)
-                .flatMap(_ =>
-                  RxParallel.parSequenceN(prefetch)(
-                    batch.map(p => store.getAsync(ObjectUri.parse(p)))
-                  )
-                )
-                .flatMap(bytes => loop(rest, acc ++ bytes))
-        loop(paths.grouped(IcebergFetchBatch).toList, Vector.empty).flatMap(bytes =>
+        fetchAllAsync(paths, prefetch)(p => store.getAsync(ObjectUri.parse(p))).flatMap(bytes =>
           runIcebergAsync(next(bytes), store, prefetch)
         )
 
-  private val IcebergFetchBatch = 64
+  /** Fetches files in batches, each after a timer hop, as [[runIcebergAsync]] describes */
+  private def fetchAllAsync(paths: IndexedSeq[String], prefetch: Int)(
+      fetch: String => Rx[Array[Byte]]
+  ): Rx[Vector[Array[Byte]]] =
+    def loop(batches: List[IndexedSeq[String]], acc: Vector[Array[Byte]]): Rx[Vector[Array[Byte]]] =
+      batches match
+        case Nil =>
+          Rx.single(acc)
+        case batch :: rest =>
+          Rx.delay(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .flatMap(_ => RxParallel.parSequenceN(prefetch)(batch.map(fetch)))
+            .flatMap(bytes => loop(rest, acc ++ bytes))
+    loop(paths.grouped(FetchBatch).toList, Vector.empty)
+
+  private val FetchBatch = 64
 
   private def fetchBytes(path: String, store: Option[ObjectStore]): Array[Byte] =
     try
@@ -2048,7 +2125,12 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       case e: ParquetException =>
         throw e
       case e: Exception =>
-        throw ParquetException(s"Failed to read ${path}: ${e.getMessage}", e)
+        throw readFailure(path, e)
+
+  private def readFailure(path: String, e: Exception): ParquetException = ParquetException(
+    s"Failed to read ${path}: ${e.getMessage}",
+    e
+  )
 
   /** A dataset of an Iceberg table's live files at the chosen snapshot */
   private[parquet] def icebergDataset(

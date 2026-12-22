@@ -343,12 +343,33 @@ private[cloud] object IcebergDeletes:
     val len   = beInt(file, start)
     if len.toLong + 8 != size then
       fail(s"length ${len} doesn't match the blob size ${size}")
-    if !(0 until 4).forall(i => file(start + 4 + i) == Magic(i)) then
+    if !hasMagic(file, start + 4) then
       fail("bad magic")
     val crc = beInt(file, start + 4 + len)
     if CRC32.compute(file, start + 4, len) != crc then
       fail("checksum mismatch")
-    Roaring64(file, start + 8, start + 4 + len, cardinality, fail).read()
+    bitmapPositions(file, start + 4, start + 4 + len, cardinality, fail)
+
+  /**
+    * The positions of the magic and the bitmap in `b(start until end)`, which must be inside `b`,
+    * with the checks of [[deletionVector]]. Delta's inline vectors have only this part.
+    */
+  def bitmapPositions(
+      b: Array[Byte],
+      start: Int,
+      end: Int,
+      cardinality: Long,
+      fail: String => Nothing
+  ): Array[Long] =
+    if end - start < 12 then
+      fail(s"${end - start} bytes are too few for a bitmap")
+    if !hasMagic(b, start) then
+      fail("bad magic")
+    Roaring64(b, start + 4, end, cardinality, fail).read()
+
+  private def hasMagic(b: Array[Byte], at: Int): Boolean = (0 until 4).forall(i =>
+    b(at + i) == Magic(i)
+  )
 
   private def beInt(b: Array[Byte], i: Int): Int =
     ((b(i) & 0xff) << 24) | ((b(i + 1) & 0xff) << 16) | ((b(i + 2) & 0xff) << 8) | (b(i + 3) & 0xff)
