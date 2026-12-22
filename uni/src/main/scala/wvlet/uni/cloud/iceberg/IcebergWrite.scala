@@ -1276,17 +1276,30 @@ private[cloud] object IcebergWrite:
       partitions: VectorMap[String, Any],
       numRows: Long,
       size: Long,
-      rowGroups: IndexedSeq[RowGroupMeta]
+      splitOffsets: Seq[Long],
+      columns: Seq[IcebergColumnMetrics]
   )
 
+  object DataFile:
+    /** A file written with `schema`, whose metrics come from its row groups */
+    def of(
+        schema: ParquetSchema,
+        path: String,
+        partitions: VectorMap[String, Any],
+        numRows: Long,
+        size: Long,
+        rowGroups: IndexedSeq[RowGroupMeta]
+    ): DataFile = DataFile(
+      path,
+      partitions,
+      numRows,
+      size,
+      IcebergDataFile.splitOffsetsOf(rowGroups),
+      IcebergColumnMetrics.of(schema, rowGroups)
+    )
+
   /** A manifest's `data_file` record of a new data file, with its column metrics */
-  def dataFileRecord(
-      schema: ParquetSchema,
-      f: DataFile,
-      uri: String,
-      partition: Any
-  ): Map[String, Any] =
-    val m                                = metrics(schema, f)
+  def dataFileRecord(f: DataFile, uri: String, partition: Any): Map[String, Any] =
     def mapOf[V](xs: Seq[(Int, V)]): Any =
       if xs.isEmpty then
         null
@@ -1299,80 +1312,19 @@ private[cloud] object IcebergWrite:
       "partition"          -> partition,
       "record_count"       -> f.numRows,
       "file_size_in_bytes" -> f.size,
-      "column_sizes"       -> mapOf(m.columnSizes),
-      "value_counts"       -> mapOf(m.valueCounts),
-      "null_value_counts"  -> mapOf(m.nullCounts),
-      "lower_bounds"       -> mapOf(m.lower),
-      "upper_bounds"       -> mapOf(m.upper),
-      "split_offsets"      -> f.rowGroups.flatMap(_.columns.headOption.map(_.startOffset)).sorted
+      "column_sizes"       -> mapOf(f.columns.map(c => c.fieldId -> c.compressedSize)),
+      "value_counts"       -> mapOf(f.columns.map(c => c.fieldId -> c.numValues)),
+      "null_value_counts"  -> mapOf(f.columns.flatMap(c => c.numNulls.map(c.fieldId -> _))),
+      "lower_bounds"       -> mapOf(f.columns.flatMap(c => c.lower.map(c.fieldId -> _))),
+      "upper_bounds"       -> mapOf(f.columns.flatMap(c => c.upper.map(c.fieldId -> _))),
+      "split_offsets"      -> f.splitOffsets
     )
-
-  /** Per-column metrics by field ID, from the row-group statistics of a top-level leaf column */
-  private case class Metrics(
-      columnSizes: Seq[(Int, Long)],
-      valueCounts: Seq[(Int, Long)],
-      nullCounts: Seq[(Int, Long)],
-      lower: Seq[(Int, Array[Byte])],
-      upper: Seq[(Int, Array[Byte])]
-  )
-
-  private def metrics(schema: ParquetSchema, f: DataFile): Metrics =
-    val sizes  = Seq.newBuilder[(Int, Long)]
-    val counts = Seq.newBuilder[(Int, Long)]
-    val nulls  = Seq.newBuilder[(Int, Long)]
-    val lower  = Seq.newBuilder[(Int, Array[Byte])]
-    val upper  = Seq.newBuilder[(Int, Array[Byte])]
-    schema
-      .columns
-      .foreach { c =>
-        c.fieldId
-          .filter(_ => c.maxRepetitionLevel == 0)
-          .foreach { id =>
-            val chunks = f.rowGroups.flatMap(_.columns.lift(c.columnIndex))
-            if chunks.size == f.rowGroups.size then
-              sizes += id  -> chunks.map(_.totalCompressedSize).sum
-              counts += id -> chunks.map(_.numValues).sum
-              val stats = chunks.flatMap(_.statistics)
-              if stats.size == chunks.size && stats.forall(_.nullCount.isDefined) then
-                nulls += id -> stats.map(_.nullCount.get).sum
-              boundOrder(c).foreach { cmp =>
-                // Row groups with only nulls have no min or max
-                val ranges     = stats.filterNot(_.isLegacyMinMax).flatMap(s => s.min.zip(s.max))
-                val withValues = chunks.count(ch =>
-                  ch.statistics.forall(s => !s.nullCount.contains(ch.numValues))
-                )
-                if ranges.nonEmpty && ranges.size == withValues then
-                  lower += id ->
-                    ranges
-                      .map(_._1)
-                      .reduce((a, b) =>
-                        if cmp(a, b) <= 0 then
-                          a
-                        else
-                          b
-                      )
-                  upper += id ->
-                    ranges
-                      .map(_._2)
-                      .reduce((a, b) =>
-                        if cmp(a, b) >= 0 then
-                          a
-                        else
-                          b
-                      )
-              }
-            end if
-          }
-      }
-    Metrics(sizes.result(), counts.result(), nulls.result(), lower.result(), upper.result())
-
-  end metrics
 
   /**
     * How to compare the PLAIN-encoded min and max of a column, for types whose Iceberg bound bytes
     * are the same bytes. Float, double, decimal, and UUID bounds are left out.
     */
-  private def boundOrder(c: ParquetField.Primitive): Option[(Array[Byte], Array[Byte]) => Int] =
+  def boundOrder(c: ParquetField.Primitive): Option[(Array[Byte], Array[Byte]) => Int] =
     def le(b: Array[Byte], n: Int): Long =
       var v = 0L
       var i = n - 1
@@ -1773,7 +1725,6 @@ private[cloud] object IcebergWrite:
           "status"      -> 1,
           "snapshot_id" -> snapshotId,
           "data_file"   -> dataFileRecord(
-            plan.fileSchema,
             f,
             layout.uriOf(f.path),
             spec

@@ -198,6 +198,11 @@ private[cloud] final class DatasetWriterCore private (
   /** For an Iceberg write: the table this write commits to, and the file schema with field IDs */
   private val iceberg: Option[IcebergWrite.Plan] = planIceberg()
 
+  /** The table this Iceberg write commits to */
+  def icebergPlan: IcebergWrite.Plan = iceberg.getOrElse(
+    throw IllegalStateException(s"${rootName} is not an Iceberg write")
+  )
+
   /** For a Delta write: the table this write commits to, or the table it creates */
   private val delta: Option[DeltaWrite.Plan] = planDelta()
 
@@ -1096,20 +1101,22 @@ private[cloud] final class DatasetWriterCore private (
     writeRuns()
     fatal(open.valuesIterator.toList.foreach(finish))
     state = State.Closed
-    val p = iceberg.getOrElse(throw IllegalStateException(s"${rootName} is not an Iceberg write"))
-    (p, dataFiles)
+    (icebergPlan, dataFiles)
 
   private def dataFiles: IndexedSeq[IcebergWrite.DataFile] =
     committed
       .map(_._1)
       .map(w =>
-        IcebergWrite.DataFile(
-          w.path,
-          w.partitions,
-          w.numRows,
-          w.size,
-          rowGroupsOf.getOrElse(w.path, IndexedSeq.empty)
-        )
+        IcebergWrite
+          .DataFile
+          .of(
+            fileSchema,
+            w.path,
+            w.partitions,
+            w.numRows,
+            w.size,
+            rowGroupsOf.getOrElse(w.path, IndexedSeq.empty)
+          )
       )
       .toIndexedSeq
 

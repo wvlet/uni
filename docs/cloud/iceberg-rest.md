@@ -96,6 +96,9 @@ object CatalogWriteExample extends LogSupport:
   `newDatasetRecordWriter` and `newDatasetBatchWriter` write records and column batches with a
   schema you give. `options` takes the same settings as a [dataset write](./parquet): the mode
   (`Append`, `Overwrite`), `withReplacedFiles`, partitioning, and file sizes.
+- `newFileCommit(id, schema, options)` commits
+  [files that other processes wrote](./iceberg#committing-files-written-elsewhere). Those processes
+  need storage credentials of their own.
 - Writing to a table that doesn't exist yet creates it from the rows' schema
   (create table as select). The table is staged, so no reader sees it before the rows are
   committed with it. When another writer creates the same table first, the write fails and its

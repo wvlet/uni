@@ -110,6 +110,9 @@ private[cloud] final class FileWriter(
   /** The row groups written so far, with their column statistics */
   private[cloud] def rowGroupMetas: IndexedSeq[RowGroupMeta] = rowGroups.toIndexedSeq
 
+  /** Whether [[close]] wrote the whole file */
+  private[cloud] def isFinished: Boolean = finished
+
   /** The file size if it were closed now, not counting the footer */
   private[cloud] def estimatedSize: Long = output.position + bufferedSize
 
@@ -127,6 +130,8 @@ private[cloud] final class FileWriter(
         flushRowGroup()
         buffered = 0
       }
+
+  private var finished = false
 
   private def ensureOpen(): Unit =
     failure.foreach(e =>
@@ -197,6 +202,7 @@ private[cloud] final class FileWriter(
         output.flush()
         closed = true
         output.close()
+        finished = true
       }
 
 end FileWriter

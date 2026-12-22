@@ -45,6 +45,46 @@ import scala.util.control.NonFatal
 object Iceberg:
 
   /**
+    * Opens a write to the Iceberg table at `root` whose Parquet files other writers make, as the
+    * tasks of a distributed query do; see [[IcebergFileCommit]]. The mode and table properties of
+    * `options` work as in a dataset write, which also creates a missing table. The table can't be
+    * partitioned
+    */
+  def newFileCommit(
+      root: String,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions
+  ): IcebergFileCommit = fileCommitAt(datasetTarget(root), schema, options)
+
+  def newFileCommit(
+      store: ObjectStore,
+      root: String,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions
+  ): IcebergFileCommit = fileCommitAt(
+    DatasetTarget.Objects(store, ParquetDataset.objectRoot(root), ownsStore = false),
+    schema,
+    options
+  )
+
+  private[cloud] def fileCommitAt(
+      target: DatasetTarget,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions
+  ): IcebergFileCommit =
+    val plan =
+      DatasetWriterCore
+        .create(target, schema, options.withTableFormat(ParquetTableFormat.Iceberg))
+        .icebergPlan
+    if plan.spec.nonEmpty then
+      target.closeStore()
+      throw ParquetException(
+        s"${target
+            .rootName} is partitioned, and Uni commits files of other writers only to unpartitioned Iceberg tables"
+      )
+    IcebergFileCommit(target, plan)
+
+  /**
     * Commits schema changes to the Apache Iceberg table at `root` (a Hadoop table, as Uni writes),
     * in order, as one new schema. No data file is rewritten.
     */
@@ -650,22 +690,13 @@ object Iceberg:
         def finish(): Unit                     =
           open.foreach { (w, path) =>
             w.close()
-            val f = IcebergWrite.DataFile(
-              path,
-              VectorMap.empty,
-              w.numRows,
-              w.bytesWritten,
-              w.rowGroupMetas
-            )
+            val f = IcebergWrite
+              .DataFile
+              .of(schema, path, VectorMap.empty, w.numRows, w.bytesWritten, w.rowGroupMetas)
             out +=
               IcebergWrite.CompactedFile(
                 head,
-                IcebergWrite.dataFileRecord(
-                  schema,
-                  f,
-                  IcebergWrite.uriOf(layout, t, path),
-                  head.partition
-                )
+                IcebergWrite.dataFileRecord(f, IcebergWrite.uriOf(layout, t, path), head.partition)
               )
           }
           open = None

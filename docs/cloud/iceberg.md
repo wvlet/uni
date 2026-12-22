@@ -186,6 +186,37 @@ Parquet.writeDataset(
 Writing no rows only removes the files. If another writer removed one of the files while this write
 ran, the commit fails.
 
+## Committing files written elsewhere
+
+When several processes write the rows of one table, such as the tasks of a distributed query, let
+each write its own Parquet files and commit them all in one snapshot. Open the commit first, because
+the files need the table's field IDs, which are in its `schema`:
+
+```scala skip
+val c = Iceberg.newFileCommit(root, schema, options)
+try
+  // In each process, which gets c.root and c.schema:
+  val path = "data/part-0.parquet"
+  val w    = Parquet.newBatchWriter(s"${c.root}${path}", c.schema)
+  w.writeAll(batches)
+  w.close()
+  val file = IcebergDataFile.of(path, w)
+  // Then in the first one, with the files of all:
+  c.commit(Seq(file))
+finally c.close()
+```
+
+- `options` takes the mode and table properties of a [dataset write](./parquet), so the commit
+  can create the table, append to it, or replace its rows.
+- An `IcebergDataFile` holds the file's path relative to the table's root, its size, and its column
+  metrics. It has only numbers, strings, and bytes, so you can send it between processes.
+- `commit` returns the snapshot ID. When another writer commits first, it retries as other writes
+  do.
+- Uni never deletes the files you commit. If `commit` throws `IcebergCommitUncertain`, the commit
+  may have landed, so keep the files and ask again with `c.landed()`. After any other error, you can
+  delete them.
+- The table can't be partitioned.
+
 ## Reading data files directly
 
 To read a table's files in parallel, you can open a data file with `Parquet.open` when
