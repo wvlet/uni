@@ -29,8 +29,11 @@ class EventLog(stage: () => Option[dom.Element]) extends RxElement:
     known ++= a.snapshot().flatMap(_.flatten).map(_.ref)
   }
 
+  // Stands in for the stage until it is on the page. The whole body would add every example's refs
+  private val nothing = dom.document.createElement("div")
+
   override def onMount(node: Any): Unit =
-    val a = UiAgent.install(AgentPolicy.readOnly, root = stage().getOrElse(dom.document.body))
+    val a = UiAgent.install(AgentPolicy.readOnly, root = stage().getOrElse(nothing))
     agent = Some(a)
     learn()
     timer = dom.window.setInterval(() => learn(), 1000)

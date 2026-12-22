@@ -547,7 +547,7 @@
     flex: none;
     place-content: center;
     margin: 0;
-    border: 1px solid var(--uni-faint);
+    border: 1px solid var(--uni-muted);
     background: var(--uni-raised);
     cursor: inherit;
     transition:
@@ -619,7 +619,7 @@
     transform: translateX(15px);
   }
 
-  [dir='rtl'] .uni-switch__track:checked::before {
+  .uni-switch__track:checked:dir(rtl)::before {
     transform: translateX(-15px);
   }
 
@@ -666,7 +666,7 @@
     cursor: pointer;
   }
 
-  [dir='rtl'] .uni-slider {
+  .uni-slider:dir(rtl) {
     --uni-slider-direction: to left;
   }
 
@@ -734,6 +734,28 @@
   .uni-slider:focus-visible::-moz-range-thumb {
     outline: 2px solid var(--uni-focus);
     outline-offset: 1px;
+  }
+
+  /* High-contrast modes drop backgrounds, which show the state of these controls */
+  @media (forced-colors: active) {
+    .uni-checkbox__box,
+    .uni-switch__track,
+    .uni-radio__dot,
+    .uni-slider {
+      --uni-accent: Highlight;
+      --uni-accent-fg: HighlightText;
+      --uni-danger: CanvasText;
+      --uni-focus: Highlight;
+      --uni-line: Canvas;
+      --uni-muted: CanvasText;
+      --uni-raised: Canvas;
+      --uni-surface: Canvas;
+      forced-color-adjust: none;
+    }
+
+    .uni-slider {
+      --uni-line: CanvasText;
+    }
   }
 
   /* Field: a label, a hint, the control, and its error */

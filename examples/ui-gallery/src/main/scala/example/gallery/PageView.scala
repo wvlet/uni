@@ -295,11 +295,22 @@ class A11yPanel(page: ComponentPage, root: () => Option[dom.Element]) extends Rx
     if appears && !running.get then
       run()
 
+  private def textOf(ids: String): Option[String] = Option(ids)
+    .map(_.split("\\s+").toSeq.flatMap(id => Option(dom.document.getElementById(id))))
+    .map(_.map(_.textContent.trim).mkString(" "))
+    .filter(_.nonEmpty)
+
   private def describe(el: dom.Element): String =
     val role  = Option(el.getAttribute("role")).map(r => s"[role=${r}]").getOrElse("")
-    val label = Option(el.getAttribute("aria-label")).orElse(
-      Option(el.textContent).map(_.trim.take(24))
-    )
+    val label = Option(el.getAttribute("aria-label"))
+      .orElse(textOf(el.getAttribute("aria-labelledby")))
+      .orElse(
+        Option(el.id)
+          .filter(_.nonEmpty)
+          .flatMap(id => Option(dom.document.querySelector(s"label[for='${id}']")))
+          .map(_.textContent.trim)
+      )
+      .orElse(Option(el.textContent).map(_.trim.take(24)))
     s"<${el.tagName.toLowerCase}>${role}${label
         .filter(_.nonEmpty)
         .map(l => s" \"${l}\"")

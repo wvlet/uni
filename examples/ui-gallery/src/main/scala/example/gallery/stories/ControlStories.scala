@@ -460,6 +460,47 @@ object ControlStories:
   end radioGroupHorizontal
   // #endregion
 
+  // #region radio-group/guard
+  inline def radioGroupGuard: RxElement =
+    val seat    = Rx.variable("Aisle")
+    val message = Rx.variable("Middle is sold out")
+
+    div(
+      cls -> "demo-stack",
+      Field(
+        "Seat",
+        RadioGroup(seat, options = Seq("Aisle", "Middle", "Window"), optionLabel = s => s)
+          .onChange { d =>
+            if d.value == "Middle" then
+              d.cancel()
+              message := "Refused: Middle is sold out"
+            else
+              message := s"You chose ${d.value}"
+          }
+      ),
+      p(cls -> "demo-note", message)
+    )
+  end radioGroupGuard
+  // #endregion
+
+  // #region radio-group/states
+  inline def radioGroupStates: RxElement =
+    val sizes = Seq("S", "M", "L")
+
+    div(
+      cls -> "demo-stack",
+      RadioGroup(Rx.variable("M"), options = sizes, optionLabel = s => s)
+        .withLabel("Invalid sizes")
+        .horizontal
+        .withInvalid(Rx.const(true)),
+      RadioGroup(Rx.variable("M"), options = sizes, optionLabel = s => s)
+        .withLabel("Disabled sizes")
+        .horizontal
+        .withDisabled(true)
+    )
+  end radioGroupStates
+  // #endregion
+
   // #region slider/basic
   inline def sliderBasic: RxElement =
     val volume = Rx.variable(40.0)
@@ -490,6 +531,36 @@ object ControlStories:
       Button("Reset").ghost.small.onClick(() => zoom := 1.0)
     )
   end sliderSteps
+  // #endregion
+
+  // #region slider/guard
+  inline def sliderGuard: RxElement =
+    val budget = Rx.variable(40.0)
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Field(
+        "Budget",
+        Slider(budget)
+          .withValueText(v => s"${v} dollars")
+          .onChange { d =>
+            d.value match
+              case v: Double if v > 80 =>
+                d.cancel()
+              case _ =>
+          }
+      ),
+      p(cls -> "demo-note", budget.map(v => s"${v} dollars of at most 80"))
+    )
+  end sliderGuard
+  // #endregion
+
+  // #region slider/states
+  inline def sliderStates: RxElement = div(
+    cls -> "demo-stack demo-narrow",
+    Slider(Rx.variable(60.0)).withLabel("Invalid").withInvalid(Rx.const(true)),
+    Slider(Rx.variable(60.0)).withLabel("Disabled").withDisabled(true)
+  )
   // #endregion
 
   // #region code-editor/sql
@@ -1059,7 +1130,13 @@ object ControlStories:
           "radio-group/horizontal",
           "Side by side, nothing chosen",
           "An RxVar[Option[A]] starts with no option checked."
-        )(radioGroupHorizontal)
+        )(radioGroupHorizontal),
+        Story("radio-group/guard", "Refuse a choice", "Choose Middle: the group keeps your seat.")(
+          radioGroupGuard
+        ),
+        Story("radio-group/states", "Invalid and disabled", "Red borders, and a faded group.")(
+          radioGroupStates
+        )
       ),
       ApiDoc.of[RadioGroup[?]],
       Seq(A11yCheck(AriaPattern.RadioGroup, "[role=radiogroup]"))
@@ -1072,7 +1149,13 @@ object ControlStories:
         Story("slider/basic", "Basic", "Drag the handle, or focus it and use the arrow keys.")(
           sliderBasic
         ),
-        Story("slider/steps", "Range and steps", "From 50% to 200% in steps of 25%.")(sliderSteps)
+        Story("slider/steps", "Range and steps", "From 50% to 200% in steps of 25%.")(sliderSteps),
+        Story("slider/guard", "Refuse a change", "Drag past 80: the handle stops there.")(
+          sliderGuard
+        ),
+        Story("slider/states", "Invalid and disabled", "A red slider, and a faded one.")(
+          sliderStates
+        )
       ),
       ApiDoc.of[Slider],
       Seq(A11yCheck(AriaPattern.Slider, ".uni-slider"))
