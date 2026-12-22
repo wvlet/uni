@@ -18,8 +18,6 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.surface.{MethodSurface, Surface}
 import wvlet.uni.weaver.Weaver
 
-import scala.util.Try
-
 /**
   * RPC client that dispatches method calls via HTTP using the same path/envelope convention as
   * RPCRouter. This is the client-side mirror of RPCRouter.
@@ -109,6 +107,11 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
                 )
               )
           )
+          .recoverWith[Array[Byte]] {
+            case _ if reader.exists(_.isEnded) =>
+              // The end frame has arrived: nothing is missing
+              Rx.empty
+          }
           .transformFailure {
             // Each platform reports a cut connection with an exception of its own
             case e if reader.isDefined && !e.isInstanceOf[HttpException] =>
@@ -117,15 +120,15 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
           // The failure is reported; don't let the end of the body report another one
           .tapOnFailure(_ => reader = None)
           .map { chunk =>
-            val results = reader.fold(Seq.empty)(_.feed(chunk))
-            if results.exists(_.isFailure) then
+            val part = reader.fold(RPCStreamPart.empty)(_.feed(chunk))
+            if part.failure.isDefined then
               reader = None
-            results
+            part
           }
           // Close the connection at the first failure: the server may send without an end
-          .takeThrough(_.exists(_.isFailure))
-          .flatMap(RPCClient.emit)
-          .concat(Rx.single(()).flatMap(_ => RPCClient.emit(reader.fold(Seq.empty)(_.finish()))))
+          .takeThrough(_.failure.isDefined)
+          .concat(Rx.single(()).map(_ => reader.fold(RPCStreamPart.empty)(_.finish())))
+          .flatMap(_.toRx)
       }
       .map(_.asInstanceOf[A])
 
@@ -197,11 +200,6 @@ object RPCClient:
   // SSE first: a server without binary frames reads only the first media type
   private val StreamAccept =
     s"${ContentType.TextEventStream.value}, ${ContentType.ApplicationRPCStream.value}"
-
-  /** Emit the values up to the first failure */
-  private def emit(results: Seq[Try[Any]]): Rx[Any] =
-    val (values, rest) = results.span(_.isSuccess)
-    Rx.fromSeq(values ++ rest.take(1)).map(_.get)
 
   /**
     * Create an RPC client for a service trait.

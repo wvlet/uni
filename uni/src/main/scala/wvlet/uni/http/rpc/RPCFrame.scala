@@ -57,6 +57,8 @@ private[rpc] object RPCFrame:
 
   def encodeError(json: Array[Byte]): Array[Byte] = encode(ErrorKind, json)
 
+  def isError(frame: Array[Byte]): Boolean = frame(0) == ErrorKind
+
   def encodeEnd: Array[Byte] = encode(EndKind, Array.emptyByteArray)
 
   private def encode(kind: Int, payload: Array[Byte]): Array[Byte] =
@@ -89,8 +91,10 @@ private[rpc] class RPCFrameDecoder(maxPayloadBytes: Int):
   private var payload       = Array.emptyByteArray
   private var payloadSize   = 0
   private var payloadLength = 0
-  // An error or end frame was read, or the stream is invalid
-  private var ended = false
+  private var ended         = false
+
+  /** An error or end frame was read, or the stream is invalid */
+  def isEnded: Boolean = ended
 
   /** The frames completed by `chunk`. An `Invalid` one is the last. */
   def feed(chunk: Array[Byte]): Seq[RPCFrame] =

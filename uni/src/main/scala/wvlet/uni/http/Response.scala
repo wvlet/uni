@@ -109,7 +109,8 @@ case class Response(
   /**
     * Whether this response is an SSE event stream with streaming events
     */
-  def isEventStream: Boolean = content == HttpContent.Empty && contentType.exists(_.isEventStream)
+  def isEventStream: Boolean =
+    content == HttpContent.Empty && !isByteStream && contentType.exists(_.isEventStream)
 
   def withEvents(events: Rx[ServerSentEvent]): Response = copy(events = events)
 

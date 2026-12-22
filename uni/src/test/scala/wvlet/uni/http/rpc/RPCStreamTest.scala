@@ -23,6 +23,8 @@ trait CountApi:
   def answer(): Int
   def letters(word: String): RxStream[String]
   def blobs(size: Int): RxStream[Blob]
+  def anything(): RxStream[Any]
+  def throwAt(n: Int): RxStream[Int]
 
 case class Blob(name: String, data: Array[Byte])
 
@@ -33,6 +35,17 @@ class CountApiImpl extends CountApi:
     .concat(Rx.exception(ServiceStatus.INVALID_ARGUMENT_U2.newException("too far")))
 
   def answer(): Int = 42
+
+  def anything(): RxStream[Any] = RxStream(Rx.single(Map("a" -> 1)))
+
+  def throwAt(n: Int): RxStream[Int] = RxStream(
+    Rx.fromSeq(1 to 3)
+      .map { i =>
+        if i == n then
+          throw ServiceStatus.INVALID_ARGUMENT_U2.newException(s"bad ${i}")
+        i
+      }
+  )
 
   def letters(word: String): RxStream[String] = RxStream(Rx.fromSeq(word.map(_.toString)))
 
@@ -87,6 +100,26 @@ private class InMemoryStreamingChannelFactory(
           Rx.single(response.content.toContentBytes)
 
 end InMemoryStreamingChannelFactory
+
+/** Answers every streaming call with `body`, as a server of any behavior could. */
+private class FixedBodyChannelFactory(contentType: String, body: Rx[Array[Byte]])
+    extends HttpChannelFactory:
+  override def newChannel: HttpChannel = throw NotImplementedError("async only")
+
+  override def newAsyncChannel: HttpAsyncChannel =
+    new HttpAsyncChannel:
+      override def send(request: Request, config: HttpClientConfig): Rx[Response] =
+        throw NotImplementedError("streaming only")
+
+      override def sendStreaming(request: Request, config: HttpClientConfig): Rx[Array[Byte]] = body
+
+      override def sendStreaming(
+          request: Request,
+          config: HttpClientConfig,
+          onResponse: HttpResponse => Unit
+      ): Rx[Array[Byte]] =
+        onResponse(Response.ok.withContentType(ContentType(contentType)))
+        body
 
 class RPCStreamTest extends UniTest:
   private val client =
@@ -264,6 +297,71 @@ class RPCStreamTest extends UniTest:
         }
     )
     values shouldBe Seq(1, -1)
+  }
+
+  private val binaryType = "application/x-uni-rpc-stream"
+
+  private def fixed(contentType: String, body: Rx[Array[Byte]]): RPCAsyncClient = clientOf(
+    FixedBodyChannelFactory(contentType, body)
+  )
+
+  test("nothing follows the error of a method whose operator throws") {
+    for accept <- Seq(s"text/event-stream, ${binaryType}", "text/event-stream") do
+      val req = Request
+        .post(s"/${RPCClient.of[CountApi].serviceName}/throwAt")
+        .withJsonContent("""{"request":{"n":2}}""")
+        .withAccept(accept)
+      val (responses, _) = collect(dispatcher.dispatch(req))
+      // The first value, then the error
+      val (chunks, failure) = collect(responses.head.streamedBody)
+      failure shouldBe None
+      chunks.size shouldBe 2
+      String(chunks.last, "UTF-8") shouldContain "bad 2"
+  }
+
+  test("refuse a value that nests too deeply for the stack") {
+    val nested            = Array.fill(200000)(0x91.toByte) :+ 0xc0.toByte
+    val header            = Array[Byte](1, 0, 0x03, 0x0d, 0x41)
+    val (values, failure) = collect(
+      fixed(binaryType, Rx.single(header ++ nested)).stream[Any]("anything")
+    )
+    values shouldBe Seq.empty
+    failure.map(_.getMessage).getOrElse("") shouldContain "nest deeper than 512"
+  }
+
+  test("a connection error after the end frame is not a cut") {
+    val whole =
+      RPCFrame.encodeValue(
+        wvlet.uni.weaver.Weaver.intWeaver.asInstanceOf[wvlet.uni.weaver.Weaver[Any]],
+        7
+      ) ++ RPCFrame.encodeEnd
+    val body = Rx.single(whole).concat(Rx.exception(java.io.IOException("reset")))
+    collect(fixed(binaryType, body).stream[Int]("answer")) shouldBe (Seq(7), None)
+  }
+
+  test("an answer without streaming fails at its first bytes") {
+    var read = 0
+    val body = Rx.fromIterator(
+      Iterator
+        .from(0)
+        .take(1000)
+        .map { _ =>
+          read += 1
+          Array[Byte](1)
+        }
+    )
+    val (_, failure) = collect(fixed("application/json", body).stream[Int]("answer"))
+    failure shouldMatch { case Some(e: ServiceException) =>
+      e.status shouldBe ServiceStatus.UNIMPLEMENTED_U8
+    }
+    read shouldBe 1
+    collect(fixed("application/json", Rx.empty).stream[Int]("answer"))._2.isDefined shouldBe true
+  }
+
+  test("a byte stream of SSE text is a byte stream, not a stream of events") {
+    val r = Response.byteStream(Rx.empty, ContentType.TextEventStream)
+    r.isByteStream shouldBe true
+    r.isEventStream shouldBe false
   }
 
   test("acceptsBinaryStream needs both types, SSE first") {

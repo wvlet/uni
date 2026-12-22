@@ -30,6 +30,7 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.weaver.Weaver
 
 import java.nio.charset.StandardCharsets
+import scala.util.{Failure, Success}
 
 /**
   * Transport-neutral dispatcher for RPC requests.
@@ -169,19 +170,26 @@ class RPCDispatcher(routers: Seq[RPCRouter], detailedErrors: Boolean = false) ex
     val frames: Rx[Array[Byte]] = rx
       .map(v => RPCFrame.encodeValue(weaver, v))
       .concat(Rx.single(RPCFrame.encodeEnd))
-      .recoverWith { case e: Throwable =>
-        // Completes the stream, so no end frame follows
-        Rx.single(RPCFrame.encodeError(errorMessageJson(e).getBytes(StandardCharsets.UTF_8)))
+      .transform {
+        case Success(frame) =>
+          frame
+        case Failure(e) =>
+          RPCFrame.encodeError(errorMessageJson(e).getBytes(StandardCharsets.UTF_8))
       }
+      // An operator that throws doesn't end its source, but the error is the last frame
+      .takeThrough(RPCFrame.isError)
     Response.byteStream(frames, ContentType.ApplicationRPCStream)
 
   private def eventStream(rx: Rx[?], route: RPCRoute): Response =
     val events: Rx[ServerSentEvent] = rx
       .map(v => ServerSentEvent.data(route.codec.encodeResult(v)))
-      .recoverWith { case e: Throwable =>
-        // recoverWith, not recover: the error event must also complete the stream
-        Rx.single(ServerSentEvent.data(errorMessageJson(e)).withEvent(RPCDispatcher.ErrorEvent))
+      .transform {
+        case Success(event) =>
+          event
+        case Failure(e) =>
+          ServerSentEvent.data(errorMessageJson(e)).withEvent(RPCDispatcher.ErrorEvent)
       }
+      .takeThrough(_.event.contains(RPCDispatcher.ErrorEvent))
     Response.eventStream(events)
 
   /** The JSON body [[errorResponse]] would send for `e`, for the error of a stream. */

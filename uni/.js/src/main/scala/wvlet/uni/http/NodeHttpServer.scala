@@ -388,8 +388,8 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     stream.applyDynamic("pipe")(res, js.Dynamic.literal(end = false))
 
   private def writeStreamedResponse(res: js.Dynamic, response: Response): Unit =
-    // Stream Server-Sent Events or byte chunks. Node uses chunked transfer encoding automatically when no
-    // Content-Length is set. This mirrors NettyRequestHandler.sendSseResponse.
+    // Stream Server-Sent Events or byte chunks. Node uses chunked transfer encoding automatically
+    // when no Content-Length is set. This mirrors NettyRequestHandler.sendStreamedResponse.
     res.applyDynamic("setHeader")(HttpHeader.ContentType, response.streamedContentType)
     res.applyDynamic("setHeader")(HttpHeader.CacheControl, "no-cache")
     res.applyDynamic("setHeader")(HttpHeader.Connection, "keep-alive")

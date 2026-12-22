@@ -14,6 +14,7 @@
 package wvlet.uni.http.rpc
 
 import wvlet.uni.http.{HttpErrorCode, HttpException}
+import wvlet.uni.msgpack.spi.{ErrorCode, MessageException, MessagePack}
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
@@ -108,6 +109,20 @@ class RPCFrameTest extends UniTest:
     }
     // Exactly at the limit
     decode(value(1021), 100, limit = 1024).last shouldBe "cut"
+  }
+
+  test("check the nesting depth of arrays and maps") {
+    val max = MessageException.MaxNestingDepth
+    // Arrays of [nil, ...] and maps of {nil: ...}
+    def nested(opening: Seq[Int], depth: Int): Array[Byte] =
+      (Seq.fill(depth)(opening).flatten :+ 0xc0).map(_.toByte).toArray
+    for opening <- Seq(Seq(0x91), Seq(0x92, 0xc0), Seq(0x81, 0xc0)) do
+      MessagePack.checkNestingDepth(nested(opening, max))
+      intercept[MessageException] {
+        MessagePack.checkNestingDepth(nested(opening, max + 1))
+      }.errorCode shouldBe ErrorCode.TOO_DEEP_NESTING
+    // Many values side by side are not deep
+    MessagePack.checkNestingDepth(Weaver.weave(Seq.fill(2000)(Seq(1, 2))))
   }
 
   test("any bytes decode the same for every read size") {

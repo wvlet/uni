@@ -53,6 +53,7 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - `RPCFrame` (`http/rpc`) is a contract between peers of different versions. Any change that an existing reader would refuse needs a new media type, offered after the ones clients already list.
 - `text/event-stream` stays first in the client's `Accept`: servers without binary frames read only the first type.
 - Only an error or end frame ends a stream. A body that stops without one was cut and must fail, never complete.
+- A frame's MessagePack goes through `MessagePack.checkNestingDepth` before a weaver, which recurses without a limit. Do the same for any other MessagePack from a peer.
 - `RPCFrameDecoder` refuses a frame over `maxStreamValueBytes` from its header, and its buffer grows only as bytes arrive. How the body is split into reads must not change the result (`RPCFrameTest` fuzzes this).
 
 ### Metadata and row files
