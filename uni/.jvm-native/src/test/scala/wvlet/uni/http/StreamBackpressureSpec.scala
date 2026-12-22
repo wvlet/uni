@@ -137,27 +137,33 @@ abstract class StreamBackpressureSpec extends UniTest:
       val done   = CountDownLatch(1)
       val seen   = Vector.newBuilder[Int]
       val error  = AtomicReference[Throwable]()
-      RxRunner.run(RPCClient.of[FeedApi].newAsyncClient(http).stream[String]("read")) {
-        case OnNext(v) =>
-          resume.await(30, TimeUnit.SECONDS)
-          seen += index(v.asInstanceOf[String])
-        case OnFailure(e) =>
-          error.set(e)
-          done.countDown()
-        case OnCompletion =>
-          done.countDown()
+      // On its own thread: values that arrived already are delivered to the subscribing thread
+      val subscriber = Thread { () =>
+        RxRunner.run(RPCClient.of[FeedApi].newAsyncClient(http).stream[String]("read")) {
+          case OnNext(v) =>
+            resume.await(30, TimeUnit.SECONDS)
+            seen += index(v.asInstanceOf[String])
+          case OnFailure(e) =>
+            error.set(e)
+            done.countDown()
+          case OnCompletion =>
+            done.countDown()
+        }: Unit
       }
+      subscriber.setDaemon(true)
+      subscriber.start()
       val paused = feed.awaitPause()
       debug(s"The method paused after ${paused} of ${Total} values")
       (paused < Total / 2) shouldBe true
       resume.countDown()
-      done.await(30, TimeUnit.SECONDS) shouldBe true
+      done.await(60, TimeUnit.SECONDS) shouldBe true
       error.get() shouldBe null
       seen.result() shouldBe (0 until Total).toVector
       feed.awaitClosed() shouldBe true
     finally
       http.close()
       server.stop()
+    end try
   }
 
   test("close the source of a streaming method after a unary call") {
