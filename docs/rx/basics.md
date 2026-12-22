@@ -27,6 +27,20 @@ val numbers = Rx.fromSeq(1 to 10)
 val items = Rx.sequence("a", "b", "c")
 ```
 
+### From an iterator or a file
+
+`Rx.fromIterator` reads the next element only after the subscriber has handled the one before, so
+the data never has to fit in memory. `Rx.fromSeq` copies its input to a list first. For an iterator
+over a file or a connection, use `Rx.fromResource`, which also closes it:
+
+```scala
+val ids   = Rx.fromIterator(Iterator.from(1).map(i => s"id-${i}"))
+val lines = Rx.fromResource(scala.io.Source.fromFile("access.log"))(_.getLines())
+```
+
+Each subscription opens the file again, and closes it when the stream ends, when the subscription is
+cancelled, or when the subscriber wants no more elements, as with `take(n)`.
+
 ### Empty stream
 
 ```scala

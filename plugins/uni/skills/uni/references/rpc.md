@@ -199,6 +199,9 @@ def printReply(http: HttpAsyncClient): Unit =
   for `call`. A failure mid-stream arrives as an `rpc-error` event and fails the
   `Rx` with the server's `ServiceException`.
 - Streaming calls are never retried.
+- For a result larger than memory, return `RxStream(Rx.fromResource(open)(read))` or
+  `RxStream(Rx.fromIterator(it))`: the JVM and Native servers read the next element
+  only when the client keeps up. The Node.js server doesn't wait yet.
 - Cancelling the `Rx` (unsubscribe, `take(n)`) stops the server stream over HTTP
   (fetch, JVM, and Native clients) and Electron IPC.
 - Streams over HTTP (JVM, Node, and Native servers; fetch, JVM, and Native

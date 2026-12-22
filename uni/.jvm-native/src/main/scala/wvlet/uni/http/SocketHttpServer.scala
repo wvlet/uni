@@ -14,7 +14,7 @@
 package wvlet.uni.http
 
 import wvlet.uni.log.LogSupport
-import wvlet.uni.rx.{Cancelable, OnCompletion, OnFailure, OnError, OnNext, Rx, RxRunner}
+import wvlet.uni.rx.{OnCompletion, OnFailure, OnError, OnNext, Rx, RxRunner}
 
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, ExecutorService, TimeUnit}
@@ -604,48 +604,52 @@ abstract class SocketHttpServer private[http] (
       val done = CountDownLatch(1)
       val ok   = AtomicBoolean(true)
       // stop() ends the stream at once, rather than at the next disconnect probe
-      val drained = AtomicBoolean(false)
-      state.onDrain =
-        () =>
-          drained.set(true)
-          done.countDown()
-      if !running.get() then
-        state.onDrain.run()
-      // Delegate Cancelable: RxRunner.run can emit synchronously (Rx.fromSeq) before the real
-      // subscription handle is assigned, and an async source may emit on another thread — so the
-      // cancel flag and handle are atomics for correct cross-thread visibility.
-      val cancelled                = AtomicBoolean(false)
-      val realSubscription         = AtomicReference[Cancelable](Cancelable.empty)
-      val subscription: Cancelable = Cancelable { () =>
-        cancelled.set(true)
-        realSubscription.get().cancel
-      }
+      val drained    = AtomicBoolean(false)
+      val subscribed = AtomicBoolean(false)
+      // An async source may emit on another thread
+      val cancelled = AtomicBoolean(false)
       // The event source may emit on another thread (e.g. a timer), so socket writes happen there
       // while this worker probes/closes the connection. Serialize writes with the teardown under a
       // lock so the fd is never closed mid-send (which could leak bytes into a reused fd).
       val writeLock = Object()
-      realSubscription.set(
-        RxRunner.run(response.events) {
-          case OnNext(event) =>
-            writeLock.synchronized {
-              if !cancelled.get() then
-                val data = event
-                  .asInstanceOf[ServerSentEvent]
-                  .toContent
-                  .getBytes(StandardCharsets.UTF_8)
-                if !conn.write(HttpResponseWriter.chunk(data)) then
-                  ok.set(false)
-                  subscription.cancel
-                  done.countDown()
-            }
-          case OnFailure(e) =>
-            warn(s"SSE stream error: ${e.getMessage}", e)
-            ok.set(false)
-            done.countDown()
-          case OnCompletion =>
-            done.countDown()
+      // A synchronous source (Rx.fromIterator) runs to its end inside this call, so a failed write
+      // or stop() must be able to cancel it from within
+      val subscription =
+        RxRunner.runCancelable(response.events) { subscription =>
+          state.onDrain =
+            () =>
+              drained.set(true)
+              done.countDown()
+              // Stop a synchronous source. Once subscribed, the worker cancels instead, so that
+              // onCancel hooks don't run on the thread that calls stop()
+              if !subscribed.get() then
+                subscription.cancel
+          if !running.get() then
+            state.onDrain.run()
+
+          {
+            case OnNext(event) =>
+              writeLock.synchronized {
+                if !cancelled.get() then
+                  val data = event
+                    .asInstanceOf[ServerSentEvent]
+                    .toContent
+                    .getBytes(StandardCharsets.UTF_8)
+                  if !conn.write(HttpResponseWriter.chunk(data)) then
+                    ok.set(false)
+                    cancelled.set(true)
+                    subscription.cancel
+                    done.countDown()
+              }
+            case OnFailure(e) =>
+              warn(s"SSE stream error: ${e.getMessage}", e)
+              ok.set(false)
+              done.countDown()
+            case OnCompletion =>
+              done.countDown()
+          }
         }
-      )
+      subscribed.set(true)
       // Wait for the stream to terminate, but probe the socket between waits so an idle client
       // disconnect is detected promptly (a disconnected peer reads as readable-then-EOF or a hangup).
       var alive = true

@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
 
 val one   = Rx.single { 40 + 2 }           // lazy, evaluated per run
 val many  = Rx.fromSeq(1 to 5)             // also Rx.sequence(1, 2, 3), Rx.empty[Int]
+val lazily = Rx.fromIterator(Iterator.from(1).take(5)) // reads each element after the one before was handled
+val lines  = Rx.fromResource(scala.io.Source.fromFile("data.txt"))(_.getLines()) // and closes the file
 val err   = Rx.exception[Int](IllegalStateException("boom"))
 val ticks = Rx.interval(100, TimeUnit.MILLISECONDS).take(3) // 3 ticks, then completes
 

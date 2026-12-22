@@ -160,6 +160,9 @@ class NettyHttpServer(config: NettyServerConfig) extends HttpServer with LogSupp
               readTimeout.foreach(h =>
                 pipeline.addLast(NettyHttpServer.RequestArrivalProbeName, h.arrivalProbe)
               )
+            // Without an executor of its own, so it runs on the event loop and can wake a handler
+            // thread that waits
+            pipeline.addLast("writeBackpressure", WriteBackpressureHandler())
             pipeline.addLast("decoder", codec.decoder)
             pipeline.addLast("encoder", codec.encoder)
             pipeline.addLast("decodeFailure", DecodeFailureHandler())

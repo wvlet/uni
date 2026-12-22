@@ -92,6 +92,71 @@ object RxRunner extends LogSupport:
             RxResult.Stop
     }
 
+  // Scala.js has no ThreadLocal.withInitial
+  private val readingOnDemand: ThreadLocal[Boolean] =
+    new ThreadLocal[Boolean]:
+      override def initialValue(): Boolean = false
+
+  /**
+    * Run `body`, which delivers the values of a source that takes the next one only after the
+    * delivery returns.
+    */
+  private[uni] def onDemand[A](body: => A): A =
+    val outer = readingOnDemand.get()
+    readingOnDemand.set(true)
+    try body
+    finally readingOnDemand.set(outer)
+
+  /**
+    * Whether an effect may block this thread to hold its source back. False on a thread that only
+    * pushes a value, such as the timer thread or a caller of `RxVar.:=`, which others wait for.
+    */
+  private[uni] def isOnDemand: Boolean = readingOnDemand.get()
+
+  /**
+    * [[run]] whose effect can cancel the run while `rx` is still being subscribed. A source that
+    * emits synchronously returns from `run` only at its end, so the `Cancelable` that `run` returns
+    * comes too late to stop it. `start` gets the `Cancelable` before anything is subscribed. After
+    * a cancel, the effect gets no more events.
+    */
+  private[uni] def runCancelable[A, U](rx: RxOps[A])(
+      start: Cancelable => RxRunEvent => U
+  ): Cancelable =
+    val cancelled    = AtomicBoolean(false)
+    val sources      = EarlySources(null)
+    val upstream     = AtomicReference[Cancelable](Cancelable.empty)
+    val subscription = Cancelable { () =>
+      cancelled.set(true)
+      try sources.fire()
+      finally upstream.getAndSet(Cancelable.empty).cancel
+    }
+    val effect = start(subscription)
+    val ended  = AtomicBoolean(false)
+    upstream.set(
+      tracked(RxRunner(sources), rx, "run", endsAtError = true) { ev =>
+        if cancelled.get() || ended.get() then
+          RxResult.Stop
+        else
+          ev match
+            case v: OnNext =>
+              effect(v)
+              if cancelled.get() then
+                RxResult.Stop
+              else
+                RxResult.Continue
+            case other =>
+              if ended.compareAndSet(false, true) then
+                effect(toTerminal(other))
+              RxResult.Stop
+      }
+    )
+    // Cancelled before the upstream was known
+    if cancelled.get() then
+      upstream.getAndSet(Cancelable.empty).cancel
+    subscription
+
+  end runCancelable
+
   /**
     * Run until the first event is observed. Only the first event (OnNext, OnCompletion, or
     * OnFailure, which an error arrives as) is passed to the effect: some sources (e.g., RxVar,
@@ -187,14 +252,14 @@ object RxRunner extends LogSupport:
       }
 
   /**
-    * The `RxSource`s that were subscribed before the first event of a `timeout`'s input.
-    * Subscribing to one may block the thread, so its `Cancelable` is not returned in time for the
-    * timeout.
+    * The sources that a `timeout` or [[runCancelable]] must be able to cancel while they are being
+    * subscribed. Subscribing to one may block the thread, so its `Cancelable` is not returned in
+    * time.
     */
   private class EarlySources(parent: EarlySources):
     private var open    = true
     private var fired   = false
-    private var sources = List.empty[Cancelable]
+    private val sources = mutable.Set.empty[Cancelable]
 
     /** Register a source before reading from it */
     def add(c: Cancelable): Unit =
@@ -202,25 +267,33 @@ object RxRunner extends LogSupport:
         parent.add(c)
       val cancelNow = synchronized {
         if open then
-          sources = c :: sources
+          sources += c
         fired
       }
       if cancelNow then
         c.cancel
 
+    /** The source ended or was cancelled, so a long run doesn't accumulate finished sources */
+    def remove(c: Cancelable): Unit =
+      if parent != null then
+        parent.remove(c)
+      synchronized {
+        sources -= c
+      }
+
     /** The first event arrived, or the subscription was cancelled */
     def close(): Unit = synchronized {
       open = false
-      sources = Nil
+      sources.clear()
     }
 
-    /** The timeout fired: cancel the sources, and every one subscribed from now on */
+    /** Cancel the sources, and every one subscribed from now on */
     def fire(): Unit =
       val toCancel = synchronized {
-        val cs = sources
+        val cs = sources.toList
         open = false
         fired = true
-        sources = Nil
+        sources.clear()
         cs
       }
       toCancel.foreach { c =>
@@ -242,7 +315,8 @@ end RxRunner
   * error, and `run` / `runOnce` answer `Stop` to the event that ends their run.
   *
   * @param early
-  *   the `timeout`s that must reach a source which blocks while it is being subscribed, or null
+  *   the `timeout`s or cancelable run that must reach a source which blocks while it is being
+  *   subscribed, or null
   */
 class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
   runner =>
@@ -1188,13 +1262,19 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
         // A timeout must be able to stop the loop before this returns
         if early != null then
           early.add(subscription)
-        Try(inputList.eval.toList) match
-          case Success(lst) =>
-            loop(lst)
-          case Failure(e) =>
-            // A failed source ends with OnFailure
-            effect(OnFailure(e))
+        try
+          Try(inputList.eval.toList) match
+            case Success(lst) =>
+              loop(lst)
+            case Failure(e) =>
+              // A failed source ends with OnFailure
+              effect(OnFailure(e))
+        finally
+          if early != null then
+            early.remove(subscription)
         subscription
+      case IteratorOp(open) =>
+        iterate(open)(effect)
       case source: RxSource[?] =>
         val cancelled = AtomicBoolean(false)
         // Set by OnCompletion, or by a downstream Stop: nothing more is read
@@ -1205,6 +1285,11 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
 
         def active: Boolean = !cancelled.get && !ended.get
 
+        def finish(): Unit =
+          ended.set(true)
+          if early != null then
+            early.remove(subscription)
+
         def deliver(ev: RxEvent): RxResult =
           awaiting.set(false)
           if cancelled.get || ended.get then
@@ -1212,7 +1297,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
           else
             ev match
               case end: OnEnd =>
-                ended.set(true)
+                finish()
                 effect(end)
               case other =>
                 val r =
@@ -1222,7 +1307,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                     case _ =>
                       effect(other)
                 if !r.toContinue then
-                  ended.set(true)
+                  finish()
                 r
 
         // False if a cancel came before this read. A cancel that comes later wakes the read
@@ -1270,8 +1355,10 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
             again = !state.compareAndSet(0, 2)
         end pull
 
-        val subscription = Cancelable { () =>
+        lazy val subscription: Cancelable = Cancelable { () =>
           if cancelled.compareAndSet(false, true) then
+            if early != null then
+              early.remove(subscription)
             current.get.cancel
             wakeNext()
         }
@@ -1280,6 +1367,72 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
           early.add(subscription)
         pull()
         subscription
+
+  /**
+    * Read an iterator one element at a time, until it ends, the downstream stops, or the
+    * subscription is cancelled. This thread closes it in every case, so a close never overlaps a
+    * read.
+    */
+  private def iterate(open: () => (Iterator[Any], () => Unit))(
+      effect: RxEvent => RxResult
+  ): Cancelable =
+    val cancelled    = AtomicBoolean(false)
+    val subscription = Cancelable(() => cancelled.set(true))
+    if early != null then
+      early.add(subscription)
+
+    def read(it: Iterator[Any]): RxEvent =
+      Try(
+        if it.hasNext then
+          OnNext(it.next())
+        else
+          OnCompletion
+      ) match
+        case Success(ev) =>
+          ev
+        case Failure(e) =>
+          // A failed source ends with OnFailure
+          OnFailure(e)
+
+    try
+      if !cancelled.get then
+        Try(open()) match
+          case Failure(e) =>
+            effect(OnFailure(e))
+          case Success((it, close)) =>
+            var last: Option[OnEnd] = None
+            var stopped             = false
+            try RxRunner.onDemand {
+                while last.isEmpty && !stopped && !cancelled.get do
+                  read(it) match
+                    case e: OnEnd =>
+                      last = Some(e)
+                    case ev =>
+                      if !cancelled.get then
+                        stopped = !effect(ev).toContinue
+              }
+            finally Try(close())
+                .failed
+                .foreach { e =>
+                  last match
+                    case Some(OnFailure(cause)) =>
+                      if cause ne e then
+                        cause.addSuppressed(e)
+                    case Some(_) =>
+                      last = Some(OnFailure(e))
+                    case None =>
+                      // Stopped or cancelled: the downstream wants no more events
+                      RxRunner.reportUnhandled(e)
+                }
+            if !cancelled.get then
+              last.foreach(effect(_))
+    finally
+      if early != null then
+        early.remove(subscription)
+    end try
+    subscription
+
+  end iterate
 
   /**
     * Send the value of a source that has only one, then complete. If the downstream throws on the

@@ -24,6 +24,7 @@ import scala.language.higherKinds
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
+import scala.util.control.NonFatal
 
 /**
   * A common interface for Rx and RxOption operators
@@ -751,6 +752,40 @@ object Rx extends LogSupport:
     */
   def fromSeq[A](lst: => Seq[A]): Rx[A] = SeqOp(LazyF0(lst))
 
+  /**
+    * Emit the elements of an iterator, reading each one only after the downstream has handled the
+    * one before, so the input never has to fit in memory. Each subscription evaluates `it` again.
+    *
+    * An iterator over a file or a connection has to be closed: use [[fromResource]] for it.
+    */
+  def fromIterator[A](it: => Iterator[A]): Rx[A] = IteratorOp(() => (it, () => ()))
+
+  /**
+    * Open a resource and emit the elements that `read` returns for it, reading each one only after
+    * the downstream has handled the one before. Each subscription opens its own resource, and
+    * closes it when the stream completes or fails, when the subscription is cancelled, or when the
+    * downstream wants no more elements (such as `take(n)`).
+    * {{{
+    * Rx.fromResource(scala.io.Source.fromFile("data.txt"))(_.getLines())
+    * }}}
+    *
+    * A read in progress is not interrupted: a cancel closes the resource once the read returns.
+    */
+  def fromResource[R <: AutoCloseable, A](open: => R)(read: R => Iterator[A]): Rx[A] = IteratorOp {
+    () =>
+      val resource = open
+      try
+        (read(resource), () => resource.close())
+      catch
+        case e: Throwable =>
+          try
+            resource.close()
+          catch
+            case NonFatal(ce) if ce ne e =>
+              e.addSuppressed(ce)
+          throw e
+  }
+
   def fromTry[A](t: Try[A]): Rx[A] = TryOp(LazyF0(t))
 
   /**
@@ -1232,6 +1267,10 @@ object Rx extends LogSupport:
     override def parents: Seq[RxOps[?]] = Seq.empty
 
   case class SeqOp[A](lst: LazyF0[Seq[A]]) extends Rx[A]:
+    override def parents: Seq[RxOps[?]] = Seq.empty
+
+  /** Each call of `open` returns a new iterator and the function that closes it */
+  case class IteratorOp[A](open: () => (Iterator[A], () => Unit)) extends Rx[A]:
     override def parents: Seq[RxOps[?]] = Seq.empty
 
   case class TryOp[A](v: LazyF0[Try[A]]) extends Rx[A]:

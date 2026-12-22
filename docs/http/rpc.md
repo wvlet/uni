@@ -274,8 +274,39 @@ its JSON. A plain `call` to the same method gets the first value only.
   [`ServiceException`](#serviceexception).
 - **No retry.** The client sends a streaming call once.
 - **Cancellation.** Cancelling the `Rx`, by an unsubscribe or `take(n)`, stops the server stream.
+- **Large results.** See [below](#large-results).
 - **Platforms.** Servers and clients stream on the JVM, Scala.js, and Scala Native. For Electron,
   see [Electron](./electron#streaming-calls).
+
+### Large results
+
+A streaming method can return more data than fits in memory. Read it with `Rx.fromIterator` or
+`Rx.fromResource`, which take the next element only once the server has room to send it:
+
+```scala
+trait LogApi:
+  def readLog(name: String): RxStream[String]
+
+class LogApiImpl(files: Map[String, String]) extends LogApi:
+  def readLog(name: String): RxStream[String] =
+    RxStream(Rx.fromResource(scala.io.Source.fromFile(files(name)))(_.getLines()))
+```
+
+When the client reads slowly, the method waits. When the client cancels or disconnects, the server
+closes the file. This has a few limits:
+
+- **Client.** A JVM or Native client slows the server down while its subscriber is busy. The
+  subscriber has to do its work before it returns, since `parFlatMap` queues the values it can't
+  start yet.
+- **Live data.** For values that arrive over time, feed an `RxBoundedQueue` with `offer`, which
+  waits while the queue is full. `Rx.queue`, `RxVar`, and timers can't be held back: Netty keeps
+  their unsent values in memory, and on the built-in JVM server and the Native server, the thread
+  that sends the value waits for the client.
+- **Paused clients.** The built-in JVM server and the Native server close a connection whose client
+  reads nothing for 30 seconds. Netty keeps it open, along with the file, until the client
+  disconnects. Set the limit on any of them with [`withWriteTimeoutMillis`](./server).
+- **Node.js.** The Node.js server doesn't wait for a slow client yet, so it holds the unsent values
+  in memory.
 
 ### Generated clients
 
