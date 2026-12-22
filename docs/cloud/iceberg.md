@@ -206,6 +206,9 @@ try
 finally c.close()
 ```
 
+- `Parquet.newBatchWriter` writes to a local path. When the table is in an object store, pass it
+  `store.newOutputStream(ObjectUri.parse(s"${c.root}${path}"))` instead of the path. `commit`
+  doesn't check that the files exist.
 - `options` takes the mode and table properties of a [dataset write](./parquet), so the commit
   can create the table, append to it, or replace its rows.
 - An `IcebergDataFile` holds the file's path relative to the table's root, its size, and its column
@@ -214,7 +217,8 @@ finally c.close()
   do.
 - Uni never deletes the files you commit. If `commit` throws `IcebergCommitUncertain`, the commit
   may have landed, so keep the files and ask again with `c.landed()`. After any other error, you can
-  delete them.
+  delete them, or call `commit` again. A second call never commits twice: if the first one landed,
+  it returns that snapshot.
 - The table can't be partitioned.
 
 ## Reading data files directly

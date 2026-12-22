@@ -6,6 +6,7 @@ import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.parquet.ParquetSchema
 import wvlet.uni.log.LogSupport
 
+import scala.collection.immutable.VectorMap
 import scala.util.control.NonFatal
 
 /**
@@ -25,6 +26,9 @@ import scala.util.control.NonFatal
   *   c.close()
   * }}}
   *
+  * `Parquet.newBatchWriter` takes a local path. For a root in an object store, give it an output
+  * stream of the store. It isn't checked that the files exist.
+  *
   * It never deletes the files it is given: after a failed commit they are the caller's to delete,
   * and after an [[IcebergCommitUncertain]] they must stay.
   */
@@ -37,90 +41,95 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
   /** The table's root, ending with a separator. Files are named relative to it */
   def root: String = target.rootName
 
-  private var state     = Option.empty[IcebergWrite.CommitState]
+  // A commit that was sent, until its outcome is known
+  private var pending   = Option.empty[IcebergWrite.CommitState]
   private var committed = Option.empty[IcebergWrite.Committed]
 
   /**
     * Commits the files as one snapshot and returns its ID, or none when an append has no files. On
-    * losing a race to another writer, it retries as the dataset writers do. It can be called once.
+    * losing a race to another writer, it retries as the dataset writers do.
     *
     * Throws [[IcebergCommitUncertain]] when the commit may have landed; after any other failure it
-    * has not
+    * has not. Calling it again never commits twice: it returns the snapshot of an earlier call that
+    * landed, and tries again only after one that did not
     */
   def commit(files: Seq[IcebergDataFile]): Option[Long] =
-    if state.isDefined then
-      throw IllegalStateException(s"The files of this write to ${root} were already committed")
-    checkFiles(files)
-    if files.isEmpty && plan.base.isDefined && plan.removal == IcebergWrite.Removal.Keep then
-      None
+    val earlier = landed()
+    if earlier.isDefined then
+      earlier
     else
-      val c = IcebergWrite.CommitState(
-        plan,
-        files
-          .map(f =>
-            IcebergWrite.DataFile(
-              localPath(f.path),
-              scala.collection.immutable.VectorMap.empty,
-              f.numRows,
-              f.sizeInBytes,
-              f.splitOffsets,
-              f.columns
-            )
-          )
-          .toIndexedSeq
-      )
-      state = Some(c)
-      try
-        landedAs(run(c.run()))
-      catch
-        case NonFatal(e) =>
-          val found =
-            try
-              if c.mayHaveCommitted then
-                landed()
-              else
-                discard(c)
-                None
-            catch
-              case NonFatal(v) =>
-                e.addSuppressed(v)
-                throw IcebergCommitUncertain(root, e)
-          if found.isEmpty then
-            throw e
-      committed.map(_.snapshotId)
-    end if
+      checkFiles(files)
+      if files.isEmpty && plan.base.isDefined && plan.removal == IcebergWrite.Removal.Keep then
+        None
+      else
+        run(files)
 
-  end commit
+  private def run(files: Seq[IcebergDataFile]): Option[Long] =
+    val c = IcebergWrite.CommitState(
+      plan,
+      files
+        .map(f =>
+          IcebergWrite.DataFile(
+            localPath(f.path),
+            VectorMap.empty,
+            f.numRows,
+            f.sizeInBytes,
+            f.splitOffsets,
+            f.columns
+          )
+        )
+        .toIndexedSeq
+    )
+    pending = Some(c)
+    try
+      landedAs(steps(c.run()))
+    catch
+      case NonFatal(e) =>
+        if !c.mayHaveCommitted then
+          discard(c)
+          throw e
+        val found =
+          try
+            landed()
+          catch
+            case v: IcebergCommitUncertain =>
+              e.addSuppressed(v)
+              throw IcebergCommitUncertain(root, e)
+        if found.isEmpty then
+          throw e
+    committed.map(_.snapshotId)
+
+  end run
 
   /**
     * Looks for the snapshot of [[commit]] in the table, such as after an
     * [[IcebergCommitUncertain]]: its ID, or none when it didn't land and can't anymore. Throws
-    * while that isn't known
+    * [[IcebergCommitUncertain]] while that isn't known
     */
   def landed(): Option[Long] =
-    if committed.isEmpty then
-      state.foreach { c =>
-        val found =
-          try
-            run(c.verify())
-          catch
-            case e: IcebergCatalogTable.CommitStateUnknown =>
-              throw IcebergCommitUncertain(root, e)
-        found match
-          case Some(done) =>
-            landedAs(done)
-          case None =>
-            discard(c)
-      }
+    pending.foreach { c =>
+      val found =
+        try
+          steps(c.verify())
+        catch
+          case NonFatal(e) =>
+            throw IcebergCommitUncertain(root, e)
+      found match
+        case Some(done) =>
+          landedAs(done)
+        case None =>
+          discard(c)
+    }
     committed.map(_.snapshotId)
 
   /** Closes the store that this opened. It doesn't commit */
   override def close(): Unit = target.closeStore()
 
-  private def run[A](step: IcebergWrite.Step[A]): A = DatasetWriterCore.runStepsSync(target, step)
+  private def steps[A](step: IcebergWrite.Step[A]): A = DatasetWriterCore.runStepsSync(target, step)
 
   private def landedAs(c: IcebergWrite.Committed): Unit =
     committed = Some(c)
+    pending = None
     // Readers find the newest version without the hint, so its failure isn't the commit's
     try
       IcebergWrite
@@ -136,18 +145,19 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
         warn(s"Committed snapshot ${c.snapshotId} to ${root}: ${e.getMessage}")
 
   /** Deletes the manifests of a commit that didn't land */
-  private def discard(c: IcebergWrite.CommitState): Unit = c
-    .writtenFiles
-    .foreach { path =>
-      try
-        DatasetWriterCore.runSync(
-          target,
-          DatasetWriterCore.RootAction.Delete(path, s"Failed to delete ${path}")
-        )
-      catch
-        case NonFatal(e) =>
-          warn(e.getMessage)
-    }
+  private def discard(c: IcebergWrite.CommitState): Unit =
+    pending = None
+    c.writtenFiles
+      .foreach { path =>
+        try
+          DatasetWriterCore.runSync(
+            target,
+            DatasetWriterCore.RootAction.Delete(path, s"Failed to delete ${path}")
+          )
+        catch
+          case NonFatal(e) =>
+            warn(e.getMessage)
+      }
 
   private def localPath(path: String): String =
     val sep = target.rootName.last

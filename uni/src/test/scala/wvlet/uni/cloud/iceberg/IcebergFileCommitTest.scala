@@ -172,6 +172,21 @@ class IcebergFileCommitTest extends UniTest:
     exists(root, "b") shouldBe true
   }
 
+  test("commit the same files again after a commit that failed before it was sent") {
+    val root = newRoot()
+    using(Iceberg.newFileCommit(root, schema, create)) { c =>
+      val f = write(c, "a", 1)
+      // A file in place of the metadata folder fails the manifest's write
+      val metadata = IOPath.parse(s"${root}/metadata")
+      FileSystem.writeString(metadata, "")
+      intercept[ParquetException](c.commit(Seq(f)))
+      c.landed() shouldBe None
+      FileSystem.delete(metadata)
+      c.commit(Seq(f)).isDefined shouldBe true
+    }
+    ids(root) shouldBe Seq(1L)
+  }
+
   test("write with the field IDs of the table") {
     val root = newRoot()
     commit(root, create)("a" -> Seq(1))
@@ -203,9 +218,10 @@ class IcebergFileCommitTest extends UniTest:
       Seq("a.parquet", "/data/a.parquet", "data/../../a.parquet", "metadata/a.parquet", "data//a")
         .foreach(p => intercept[IllegalArgumentException](c.commit(Seq(f.copy(path = p)))))
       intercept[IllegalArgumentException](c.commit(Seq(f, f))).getMessage shouldContain "twice"
-      // None of these used up the commit, which runs once
-      c.commit(Seq(f)).isDefined shouldBe true
-      intercept[IllegalStateException](c.commit(Seq(f)))
+      val id = c.commit(Seq(f))
+      id.isDefined shouldBe true
+      // A second call finds the first one's snapshot
+      c.commit(Seq(f)) shouldBe id
     }
     ids(root) shouldBe Seq(1L)
   }
@@ -262,10 +278,14 @@ class IcebergFileCommitTest extends UniTest:
       rows(catalog) shouldBe Seq(1L, 2L)
       // Landed, but the table can't be loaded until later
       fake.commitFailures = List(HttpStatus.GatewayTimeout_504 -> true)
-      fake.failLoadsAfterCommit = 1
+      fake.failLoadsAfterCommit = 2
       using(catalog.newFileCommit(events, schema, append)) { c =>
-        intercept[IcebergCommitUncertain](c.commit(Seq(put(fake, c, "c", 3))))
+        val f = put(fake, c, "c", 3)
+        intercept[IcebergCommitUncertain](c.commit(Seq(f)))
+        // The catalog still doesn't answer
+        intercept[IcebergCommitUncertain](c.landed())
         c.landed().isDefined shouldBe true
+        c.commit(Seq(f)) shouldBe c.landed()
       }
       fake.failLoadsAfterCommit = 0
       rows(catalog) shouldBe Seq(1L, 2L, 3L)
