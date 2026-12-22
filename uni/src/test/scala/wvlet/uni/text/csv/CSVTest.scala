@@ -45,6 +45,18 @@ class CSVTest extends UniTest:
       Seq(IndexedSeq("a", "b"), IndexedSeq("1", "2"), IndexedSeq("3", "4"))
   }
 
+  test("keep a BOM that starts the first field") {
+    val records = Seq(IndexedSeq("\uFEFFa", "b"), IndexedSeq("\uFEFF1", "2"))
+    for format <- Seq(CSV, TSV, TSV.quoted, CSV.noQuote()) do
+      format.parse(format.writeRecords(records)) shouldBe records
+      format.parse(format.writeRecords(Seq(Seq("\uFEFF")))) shouldBe Seq(IndexedSeq("\uFEFF"))
+    // Only the start of the text needs the extra one
+    TSV.writeRecords(records) shouldBe "\uFEFF\uFEFFa\tb\n\uFEFF1\t2\n"
+
+    val people = Seq(CSVPerson("\uFEFFAlice", 30))
+    CSV.noHeader().read[CSVPerson](CSV.noHeader().write(people)) shouldBe people
+  }
+
   test("skip blank lines but keep empty fields") {
     CSV.parse("a,b\n\n1,\n\r\n,2\n") shouldBe
       Seq(IndexedSeq("a", "b"), IndexedSeq("1", ""), IndexedSeq("", "2"))

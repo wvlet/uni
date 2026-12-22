@@ -85,7 +85,7 @@ Every setting has a `withXXX` method, and an optional one has a `noXXX` method t
 | `withLenient()` / `noLenient()` | off | Reads malformed quotes as text instead of failing. See [Errors](#errors) |
 | `withFormulaEscape()` | off | Escapes spreadsheet formulas on write |
 
-The reader also accepts CRLF line endings, a leading byte order mark, and a file with no final line break, and it skips blank lines. In a one-column file, an empty line is a missing value instead.
+The reader also accepts CRLF line endings, a leading byte order mark, and a file with no final line break, and it skips blank lines. In a one-column file, an empty line is a missing value instead. When the first field itself starts with a byte order mark, the writer adds another before it, so the field reads back unchanged.
 
 ## Errors
 

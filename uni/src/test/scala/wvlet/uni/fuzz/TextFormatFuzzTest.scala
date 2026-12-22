@@ -40,6 +40,18 @@ class TextFormatFuzzTest extends UniTest:
     .withExpectedCases { case _: TextParseException =>
     }
 
+  // YAML's `.nan` reads as a NaN, which isn't equal to itself
+  private def comparable(v: JSONValue): Any =
+    v match
+      case JSONDouble(d) if d.isNaN =>
+        "NaN" -> "JSONDouble"
+      case JSONArray(xs) =>
+        xs.map(comparable)
+      case JSONObject(kvs) =>
+        kvs.map((k, x) => k -> comparable(x))
+      case other =>
+        other
+
   test("YAML parses or rejects input, and written documents read back the same") {
     fuzzString("yaml-parse")
       .withSeeds(
@@ -71,7 +83,7 @@ class TextFormatFuzzTest extends UniTest:
       ) { s =>
         val docs = YAML.parseDocuments(s)
         val text = YAML.writeStream(docs)
-        YAML.parseAll(text) shouldBe YAML.parseAll(s)
+        YAML.parseAll(text).map(comparable) shouldBe YAML.parseAll(s).map(comparable)
       }
   }
 

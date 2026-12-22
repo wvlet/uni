@@ -36,6 +36,7 @@ private[csv] final class CSVWriter(format: CSVFormat):
   private val quote     = format.quote
   private val style     = format.escapeStyle
   private val nullText  = format.nullString.getOrElse("")
+  private var atStart   = true
 
   // Records have no missing values. When the null string is empty, an empty field is written bare
   // (`a,`), as other CSV tools do, instead of quoted (`a,""`)
@@ -52,6 +53,7 @@ private[csv] final class CSVWriter(format: CSVFormat):
   ): Unit = records
     .iterator
     .foreach { r =>
+      val start = out.length
       if r.size == 1 && r.head.isEmpty then
         // A bare empty field is a blank line, which readers skip. Quote it, or write the null
         // string (`\N` in TSV), which reads back as an empty field
@@ -61,6 +63,7 @@ private[csv] final class CSVWriter(format: CSVFormat):
         else
           out ++= nullText
         out += '\n'
+        keepLeadingBOM(start, out)
       else
         writeRecord(r.map(recordField), out)
       afterRow()
@@ -153,6 +156,7 @@ private[csv] final class CSVWriter(format: CSVFormat):
     * Write a record. `None` is a missing value, written as the null string.
     */
   private def writeRecord(fields: Seq[Option[String]], out: StringBuilder): Unit =
+    val start = out.length
     var first = true
     fields.foreach { f =>
       if !first then
@@ -165,6 +169,15 @@ private[csv] final class CSVWriter(format: CSVFormat):
           writeField(escapeFormula(s), out)
     }
     out += '\n'
+    keepLeadingBOM(start, out)
+
+  // Readers drop one byte order mark at the start of the text. When the data itself starts with one,
+  // write another before it, so that the data's own is kept. TSV has no escape for it
+  private def keepLeadingBOM(start: Int, out: StringBuilder): Unit =
+    if atStart then
+      atStart = false
+      if out.charAt(start) == CSVWriter.BOM then
+        out.insert(start, CSVWriter.BOM)
 
   private def escapeFormula(s: String): String =
     if format.formulaEscape && s.nonEmpty && CSVWriter.isFormulaStart(s.charAt(0)) &&
@@ -238,6 +251,8 @@ private[csv] final class CSVWriter(format: CSVFormat):
 end CSVWriter
 
 private[csv] object CSVWriter:
+  private val BOM: Char = '\uFEFF'
+
   private val numberPattern = """[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?""".r
 
   def isFormulaStart(c: Char): Boolean =
