@@ -1,5 +1,6 @@
 package wvlet.uni.cloud.parquet
 
+import wvlet.uni.cloud.parquet.format.RowGroupMeta
 import wvlet.uni.cloud.parquet.writer.BatchShredder
 import wvlet.uni.cloud.parquet.writer.FileWriter
 
@@ -55,6 +56,14 @@ class ParquetBatchWriter private[parquet] (core: FileWriter, shredder: BatchShre
     finally shredder.release()
 
   def writeAll(batches: IterableOnce[ColumnBatch]): Unit = batches.iterator.foreach(write)
+
+  /** Whether the file is complete: closed, and neither aborted nor failed */
+  private[cloud] def isFinished: Boolean = core.isFinished
+
+  /** The size of the finished file */
+  private[cloud] def bytesWritten: Long = core.bytesWritten
+
+  private[cloud] def rowGroupMetas: IndexedSeq[RowGroupMeta] = core.rowGroupMetas
 
   /** Stops writing without finishing the file; see [[ParquetWriter.abort]] */
   def abort(): Unit = core.abort()

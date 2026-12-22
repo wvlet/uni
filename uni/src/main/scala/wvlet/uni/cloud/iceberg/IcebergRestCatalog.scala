@@ -407,6 +407,18 @@ class IcebergRestCatalog private[uni] (
     val opts = tableOptions(options)
     ParquetDatasetBatchWriter(DatasetWriterCore.create(writeTarget(id, schema, opts), schema, opts))
 
+  /**
+    * Opens a write to the table whose Parquet files other writers make, as
+    * [[Iceberg.newFileCommit]] does. They need storage credentials of their own
+    */
+  def newFileCommit(
+      id: IcebergTableId,
+      schema: ParquetSchema,
+      options: ParquetDatasetWriteOptions = ParquetDatasetWriteOptions.default
+  ): IcebergFileCommit =
+    val opts = tableOptions(options)
+    Iceberg.fileCommitAt(writeTarget(id, schema, opts), schema, opts)
+
   /** Deletes the rows `filter` matches, merge-on-read, as [[Iceberg.deleteRows]] does */
   def deleteRows(id: IcebergTableId, filter: ParquetFilter): Long =
     Iceberg.withTarget(tableTarget(id))(Iceberg.deleteRowsAt(_, filter))
