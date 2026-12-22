@@ -92,6 +92,24 @@ object RxRunner extends LogSupport:
             RxResult.Stop
     }
 
+  private val readingOnDemand = ThreadLocal.withInitial[Boolean](() => false)
+
+  /**
+    * Run `body`, which delivers the values of a source that takes the next one only after the
+    * delivery returns.
+    */
+  private[uni] def onDemand[A](body: => A): A =
+    val outer = readingOnDemand.get()
+    readingOnDemand.set(true)
+    try body
+    finally readingOnDemand.set(outer)
+
+  /**
+    * Whether an effect may block this thread to hold its source back. False on a thread that only
+    * pushes a value, such as the timer thread or a caller of `RxVar.:=`, which others wait for.
+    */
+  private[uni] def isOnDemand: Boolean = readingOnDemand.get()
+
   /**
     * [[run]] whose effect can cancel the run while `rx` is still being subscribed. A source that
     * emits synchronously returns from `run` only at its end, so the `Cancelable` that `run` returns
@@ -1381,14 +1399,15 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
           case Success((it, close)) =>
             var last: Option[OnEnd] = None
             var stopped             = false
-            try
-              while last.isEmpty && !stopped && !cancelled.get do
-                read(it) match
-                  case e: OnEnd =>
-                    last = Some(e)
-                  case ev =>
-                    if !cancelled.get then
-                      stopped = !effect(ev).toContinue
+            try RxRunner.onDemand {
+                while last.isEmpty && !stopped && !cancelled.get do
+                  read(it) match
+                    case e: OnEnd =>
+                      last = Some(e)
+                    case ev =>
+                      if !cancelled.get then
+                        stopped = !effect(ev).toContinue
+              }
             finally Try(close())
                 .failed
                 .foreach { e =>

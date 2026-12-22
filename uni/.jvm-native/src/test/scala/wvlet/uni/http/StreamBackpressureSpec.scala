@@ -14,7 +14,16 @@
 package wvlet.uni.http
 
 import wvlet.uni.http.rpc.{RPCClient, RPCHandler, RPCRouter}
-import wvlet.uni.rx.{OnCompletion, OnFailure, OnNext, Rx, RxRunner, RxStream}
+import wvlet.uni.rx.{
+  OnCompletion,
+  OnFailure,
+  OnNext,
+  Rx,
+  RxBoundedQueue,
+  RxRunner,
+  RxStream,
+  evalOnBlocking
+}
 import wvlet.uni.test.UniTest
 
 import java.io.{BufferedReader, InputStreamReader}
@@ -81,13 +90,16 @@ abstract class StreamBackpressureSpec extends UniTest:
   private val Total = 2000
 
   private def withFeed[A](feed: Feed)(body: HttpServer => A): A =
+    withStream(Rx.fromResource(feed)(_.values))(body)
+
+  protected def withStream[A](values: Rx[String])(body: HttpServer => A): A =
     val server = startServer(_ =>
-      Rx.single(Response.eventStream(Rx.fromResource(feed)(_.values).map(ServerSentEvent.data(_))))
+      Rx.single(Response.eventStream(values.map(ServerSentEvent.data(_))))
     )
     try body(server)
     finally server.stop()
 
-  private def openStream(server: HttpServer): Socket =
+  protected def openStream(server: HttpServer): Socket =
     val socket = Socket()
     socket.setReceiveBufferSize(64 * 1024)
     socket.setSoTimeout(20000)
@@ -123,6 +135,34 @@ abstract class StreamBackpressureSpec extends UniTest:
             n += 1
         seen.result() shouldBe (0 until Total).toVector
         feed.awaitClosed() shouldBe true
+      finally
+        socket.close()
+    }
+  }
+
+  test("hold back a source that starts on another thread") {
+    val feed = Feed(Total)
+    withStream(Rx.single(()).evalOnBlocking.flatMap(_ => Rx.fromResource(feed)(_.values))) {
+      server =>
+        val socket = openStream(server)
+        try (feed.awaitPause() < Total / 2) shouldBe true
+        finally socket.close()
+        feed.awaitClosed() shouldBe true
+    }
+  }
+
+  test("hold back a producer that offers to an RxBoundedQueue") {
+    val feed     = Feed(Total)
+    val queue    = RxBoundedQueue[String](4)
+    val producer = Thread(() => feed.values.foreach(v => queue.offer(v).await))
+    producer.setDaemon(true)
+    withStream(queue) { server =>
+      val socket = openStream(server)
+      try
+        // The response head shows that the stream is being served
+        (socket.getInputStream.read() >= 0) shouldBe true
+        producer.start()
+        (feed.awaitPause() < Total / 2) shouldBe true
       finally
         socket.close()
     }

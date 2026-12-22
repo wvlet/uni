@@ -182,7 +182,8 @@ object RxBoundedQueue:
         false
 
     override def offer(a: A): Rx[Unit] =
-      if tryOfferLoop(a) then
+      // A waiting taker handles the element on this thread
+      if RxRunner.onDemand(tryOfferLoop(a)) then
         Rx.single(())
       else
         Rx.AsyncOp[Unit](callback => offerAsync(a, callback), "RxBoundedQueue.offer")
@@ -190,7 +191,7 @@ object RxBoundedQueue:
     private def offerAsync(a: A, callback: Try[Unit] => Boolean): Cancelable =
       // Once the element is accepted, the offer stands even if its run was cancelled meanwhile
       val offerer = (a, () => callback(Success(())): Unit)
-      if offerWithCallback(offerer) then
+      if RxRunner.onDemand(offerWithCallback(offerer)) then
         offerer._2()
         Cancelable.empty
       else

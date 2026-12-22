@@ -299,10 +299,12 @@ closes the file. This has a few limits:
   subscriber has to do its work before it returns, since `parFlatMap` queues the values it can't
   start yet.
 - **Live data.** For values that arrive over time, feed an `RxBoundedQueue` with `offer`, which
-  waits while the queue is full. `Rx.queue`, `RxVar`, and timers don't wait for a slow client.
+  waits while the queue is full. `Rx.queue`, `RxVar`, and timers can't be held back: Netty keeps
+  their unsent values in memory, and on the built-in JVM server and the Native server, the thread
+  that sends the value waits for the client.
 - **Paused clients.** The built-in JVM server and the Native server close a connection whose client
-  reads nothing for 30 seconds. Change this with
-  [`withWriteTimeoutMillis`](./server).
+  reads nothing for 30 seconds. Netty keeps it open, along with the file, until the client
+  disconnects. Set the limit on any of them with [`withWriteTimeoutMillis`](./server).
 - **Node.js.** The Node.js server doesn't wait for a slow client yet, so it holds the unsent values
   in memory.
 

@@ -36,12 +36,12 @@ Lane: Standard. It adds public API and changes how two server backends deliver s
 - **Two new sources,** which read one element at a time, once per subscription:
   - `Rx.fromIterator[A](it: => Iterator[A]): Rx[A]`
   - `Rx.fromResource[R <: AutoCloseable, A](open: => R)(read: R => Iterator[A]): Rx[A]` closes the resource when the stream completes, fails, is cancelled, or when the subscriber wants no more values (such as a unary call to a streaming method). The close waits for a read in progress.
-- **Netty waits like the other two servers.** When the channel's send buffer is full, the thread that emits the value waits until there is room or the channel closes. Each Netty stream already has its own thread for this.
-  - An event-loop thread never waits, because that could stall other connections. A value emitted there is queued, as today.
+- **Netty waits like the other two servers,** but only on a thread that reads the source on demand: the stream's own thread, `Rx.fromIterator` and `Rx.fromResource`, and `RxBoundedQueue.offer`.
+  - The timer thread, `RxVar` setters, and event-loop threads never wait, because one stalled client would then stop work for others. Their values are queued, as today.
 - **A disconnect, a cancel, or `stop()` ends a synchronous source** on all three servers, before its next element.
 - **This covers all SSE responses,** not only RPC, since they share the write path.
 - **What the docs will say about the limits:**
-  - For live data, such as following a log's tail, use `RxBoundedQueue` with `offer`. `RxVar`, timers, and `Rx.queue` accept values faster than the client reads them.
+  - For live data, such as following a log's tail, use `RxBoundedQueue` with `offer`. `RxVar`, timers, and `Rx.queue` can't be held back.
   - `parFlatMap` queues its input without a limit while its slots are busy, until PR 3.
   - The JVM built-in and Native servers close a connection whose client reads nothing for 30 seconds by default (`writeTimeoutMillis`), so a paused follower must reconnect or raise the limit. Netty has no such timeout by default.
 - **Tests, on each of the three servers:** a client stops reading a large stream, the producer stops after a bounded number of values, and the client then gets every value in order once it reads again. A disconnect and `stop()` each end an endless iterator and close its resource.

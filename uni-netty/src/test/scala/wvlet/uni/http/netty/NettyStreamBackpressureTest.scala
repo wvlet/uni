@@ -14,6 +14,9 @@
 package wvlet.uni.http.netty
 
 import wvlet.uni.http.{HttpServer, RxHttpHandler, StreamBackpressureSpec}
+import wvlet.uni.rx.Rx
+
+import java.util.concurrent.{CountDownLatch, TimeUnit}
 
 /** Backpressure of streamed responses on the Netty server. */
 class NettyStreamBackpressureTest extends StreamBackpressureSpec:
@@ -22,3 +25,25 @@ class NettyStreamBackpressureTest extends StreamBackpressureSpec:
     .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 1)
     .withRxHandler(handler)
     .start()
+
+  test("not block a thread that updates an RxVar") {
+    val payload = "x" * (16 * 1024)
+    val latest  = Rx.variable("start")
+    withStream(latest) { server =>
+      val socket = openStream(server)
+      try
+        (socket.getInputStream.read() >= 0) shouldBe true
+        val done      = CountDownLatch(1)
+        val publisher = Thread { () =>
+          (1 to 1000).foreach(i => latest := s"${i} ${payload}")
+          done.countDown()
+        }
+        publisher.setDaemon(true)
+        publisher.start()
+        done.await(10, TimeUnit.SECONDS) shouldBe true
+      finally
+        socket.close()
+    }
+  }
+
+end NettyStreamBackpressureTest

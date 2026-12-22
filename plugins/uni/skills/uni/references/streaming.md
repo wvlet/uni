@@ -40,7 +40,9 @@ streams; over the cap clients get 503 (`Http.server.withMaxStreamingConnections(
 default 256 on the JVM). They also wait for a slow client, so build large streams
 with `Rx.fromIterator` or `Rx.fromResource` (reads one element at a time, closes
 the resource on cancel or disconnect), and live ones with `RxBoundedQueue.offer`.
-`Rx.queue`, `RxVar`, and timers don't wait, and neither does the Node.js server.
+`Rx.queue`, `RxVar`, and timers can't be held back, and the Node.js server never
+waits. Netty has no write timeout by default; the others drop a client that reads
+nothing for 30 s (`Http.server.withWriteTimeoutMillis(ms)`).
 
 ## SSE client
 

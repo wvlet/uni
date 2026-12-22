@@ -14,7 +14,7 @@
 package wvlet.uni.http
 
 import wvlet.uni.log.LogSupport
-import wvlet.uni.rx.{Cancelable, OnCompletion, OnFailure, OnError, OnNext, Rx, RxRunner}
+import wvlet.uni.rx.{OnCompletion, OnFailure, OnError, OnNext, Rx, RxRunner}
 
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, ExecutorService, TimeUnit}
@@ -604,7 +604,8 @@ abstract class SocketHttpServer private[http] (
       val done = CountDownLatch(1)
       val ok   = AtomicBoolean(true)
       // stop() ends the stream at once, rather than at the next disconnect probe
-      val drained = AtomicBoolean(false)
+      val drained    = AtomicBoolean(false)
+      val subscribed = AtomicBoolean(false)
       // An async source may emit on another thread
       val cancelled = AtomicBoolean(false)
       // The event source may emit on another thread (e.g. a timer), so socket writes happen there
@@ -619,7 +620,10 @@ abstract class SocketHttpServer private[http] (
             () =>
               drained.set(true)
               done.countDown()
-              subscription.cancel
+              // Stop a synchronous source. Once subscribed, the worker cancels instead, so that
+              // onCancel hooks don't run on the thread that calls stop()
+              if !subscribed.get() then
+                subscription.cancel
           if !running.get() then
             state.onDrain.run()
 
@@ -645,6 +649,7 @@ abstract class SocketHttpServer private[http] (
               done.countDown()
           }
         }
+      subscribed.set(true)
       // Wait for the stream to terminate, but probe the socket between waits so an idle client
       // disconnect is detected promptly (a disconnected peer reads as readable-then-EOF or a hangup).
       var alive = true
