@@ -403,7 +403,7 @@ class NettyServerSecurityTest extends UniTest:
           head shouldContain " 200 "
         }
     }
-    logs.warnings shouldContain "Too many concurrent SSE streams (limit 1)"
+    logs.warnings shouldContain "Too many concurrent streams (limit 1)"
   }
 
 end NettyServerSecurityTest

@@ -628,6 +628,13 @@ trait Rx[+A] extends RxOps[A]:
   def take(n: Long): Rx[A] = TakeOp(this, n)
 
   /**
+    * Emit the values up to and including the first one that `isLast` accepts, then complete and
+    * cancel this source, as [[take]] does. A failure raised downstream only stops the source from
+    * being read; this also releases what it holds, such as a connection.
+    */
+  private[uni] def takeThrough(isLast: A => Boolean): Rx[A] = TakeThroughOp(this, isLast)
+
+  /**
     * Emit the first item of the source within each sampling period. For example, this is useful to
     * prevent double-clicks of buttons.
     */
@@ -1476,6 +1483,9 @@ object Rx extends LogSupport:
     override def parents: Seq[RxOps[?]] = Seq.empty
 
   case class SampleFrameOp[A](input: RxOps[A], frames: RxFrameProvider) extends UnaryRx[A, A]
+
+  case class TakeThroughOp[A](input: RxOps[A], isLast: A => Boolean) extends Rx[A]:
+    override def parents: Seq[RxOps[?]] = Seq(input)
 
   case class TakeOp[A](input: RxOps[A], n: Long) extends Rx[A]:
     override def parents: Seq[RxOps[?]] = Seq(input)

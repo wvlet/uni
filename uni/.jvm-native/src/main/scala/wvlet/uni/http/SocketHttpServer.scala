@@ -453,13 +453,13 @@ abstract class SocketHttpServer private[http] (
     val keepAlive = requestKeepAlive && bodyReusable && running.get()
     val isHead    = request.method == HttpMethod.HEAD
     val sent      =
-      if response.isEventStream then
+      if response.isStreamed then
         if isHead then
           // HEAD: send the streaming response headers but no event body.
-          conn.write(HttpResponseWriter.serializeSseHeaders(response, keepAlive))
+          conn.write(HttpResponseWriter.serializeStreamHeaders(response, keepAlive))
         else
           withStreamingSlot(state) {
-            streamSse(state, response, keepAlive)
+            streamBody(state, response, keepAlive)
           }.getOrElse(false)
       else
         response.content match
@@ -587,18 +587,19 @@ abstract class SocketHttpServer private[http] (
         streamLimiter.release()
 
   /**
-    * Stream a Server-Sent Events response with chunked transfer encoding. Each `ServerSentEvent` is
-    * written as one chunk; the worker thread blocks until the event stream terminates (SSE is
-    * long-lived by design, so no handler-await timeout is applied here). A failed chunk write
-    * cancels the subscription. Returns whether the connection is still usable for keep-alive.
+    * Stream a response body with chunked transfer encoding. Each `ServerSentEvent`, or element of
+    * `Response.chunks`, is written as one chunk; the worker thread blocks until the stream
+    * terminates (it is long-lived by design, so no handler-await timeout is applied here). A failed
+    * chunk write cancels the subscription. Returns whether the connection is still usable for
+    * keep-alive.
     *
     * The worker is parked until the stream terminates, but it periodically probes the socket (every
     * idleTimeoutMillis) so a client that disconnects while the stream is *idle* is detected and the
     * subscription cancelled, rather than leaking the worker until the next event fails to write.
     */
-  private def streamSse(state: ConnectionState, response: Response, keepAlive: Boolean): Boolean =
+  private def streamBody(state: ConnectionState, response: Response, keepAlive: Boolean): Boolean =
     val conn = state.conn
-    if !conn.write(HttpResponseWriter.serializeSseHeaders(response, keepAlive)) then
+    if !conn.write(HttpResponseWriter.serializeStreamHeaders(response, keepAlive)) then
       false
     else
       val done = CountDownLatch(1)
@@ -615,7 +616,7 @@ abstract class SocketHttpServer private[http] (
       // A synchronous source (Rx.fromIterator) runs to its end inside this call, so a failed write
       // or stop() must be able to cancel it from within
       val subscription =
-        RxRunner.runCancelable(response.events) { subscription =>
+        RxRunner.runCancelable(response.streamedBody) { subscription =>
           state.onDrain =
             () =>
               drained.set(true)
@@ -631,10 +632,7 @@ abstract class SocketHttpServer private[http] (
             case OnNext(event) =>
               writeLock.synchronized {
                 if !cancelled.get() then
-                  val data = event
-                    .asInstanceOf[ServerSentEvent]
-                    .toContent
-                    .getBytes(StandardCharsets.UTF_8)
+                  val data = event.asInstanceOf[Array[Byte]]
                   if !conn.write(HttpResponseWriter.chunk(data)) then
                     ok.set(false)
                     cancelled.set(true)
@@ -642,7 +640,7 @@ abstract class SocketHttpServer private[http] (
                     done.countDown()
               }
             case OnFailure(e) =>
-              warn(s"SSE stream error: ${e.getMessage}", e)
+              warn(s"Response stream error: ${e.getMessage}", e)
               ok.set(false)
               done.countDown()
             case OnCompletion =>
@@ -679,7 +677,7 @@ abstract class SocketHttpServer private[http] (
       ok.get() && alive && conn.write(HttpResponseWriter.finalChunk)
     end if
 
-  end streamSse
+  end streamBody
 
   /**
     * Run the handler and block for its single response. The handler may be asynchronous (Rx), so

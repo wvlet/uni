@@ -210,6 +210,29 @@ class ChatController:
 - For a custom codec, put a `given Weaver[A]` in `A`'s companion object, or import it where you call `Router.of`.
 - A malformed or mismatched body returns 400, and the response never echoes the body. A required body in another content type returns 415.
 
+### Streaming response bodies
+
+`Response.byteStream` sends a body while an `Rx` produces it, so the body can be larger than memory:
+
+```scala
+import wvlet.uni.rx.Rx
+
+val response = Response.byteStream(
+  Rx.fromResource(openExport())(_.chunks), // Iterator[Array[Byte]]
+  ContentType.TextCsv
+)
+```
+
+- `Rx.fromResource` and `Rx.fromIterator` read the next chunk only when the client keeps up, and stop
+  when it disconnects. The [limits of streaming RPC](./rpc#large-results) apply here too.
+- If the `Rx` fails, the server closes the connection without ending the body, so the client sees a
+  failure and not a short body.
+- The body is not compressed, and it takes a `withMaxStreamingConnections` slot while it is sent.
+- A filter that wraps the streamed body handles `response.chunks` when `response.isByteStream`, and
+  `response.events` when `response.isEventStream`. Streaming RPC uses either, depending on the client.
+
+For text events, use [Server-Sent Events](./sse).
+
 ### Streaming request bodies
 
 A request body is read into memory before the handler runs, up to
@@ -383,7 +406,7 @@ HttpAccessLogFilter.addEntry(request, "user_id", user.id)
 
 - The log shows credential headers such as `authorization`, `cookie`, and `x-api-key` as `[redacted]`. Use `withRedactedHeaders(...)` and `withExcludedHeaders(...)` to change the lists.
 - `@Endpoint` and RPC calls also log `rpc_method` and `rpc_args`. The log leaves out parameters marked `@secret` (`wvlet.uni.surface.secret`), and `noRpcArgs()` turns `rpc_args` off.
-- When an SSE stream ends, the filter writes a second entry to the stream writer.
+- When a streamed response (SSE, `Response.byteStream`, or streaming RPC) ends, the filter writes a second entry to the stream writer. Its `stream_event_count` counts the chunks sent, which for streaming RPC include the end frame.
 - For Fluentd or another sink, implement `HttpAccessLogWriter.write(entry: Map[String, Any])`.
 
 ### CORS
@@ -440,7 +463,7 @@ A public API server usually reviews these together:
 
 - `.withMaxContentLength(n)`: the largest request body the API accepts.
 - `.withIdleTimeoutMillis(ms)`: longer than the idle timeout of the load balancer in front, or the server closes connections the balancer still reuses.
-- `.withMaxStreamingConnections(n)`: the number of concurrent SSE streams. Streams over the limit get 503.
+- `.withMaxStreamingConnections(n)`: the number of concurrent streamed responses. Streams over the limit get 503.
 - `.withHost("0.0.0.0")` / `.withAllowedHosts(...)`: required behind a load balancer or in a container.
 
 ### Server lifecycle

@@ -17,14 +17,22 @@ import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.JSONValue
 import wvlet.uni.rx.Rx
 
+import java.nio.charset.StandardCharsets
+
 /**
   * An immutable HTTP response representation
+  *
+  * @param events
+  *   the events of a `text/event-stream` response, see [[Response.eventStream]]
+  * @param chunks
+  *   the body of a streamed response of any other type, see [[Response.byteStream]]
   */
 case class Response(
     status: HttpStatus,
     headers: HttpMultiMap = HttpMultiMap.empty,
     content: HttpContent = HttpContent.Empty,
-    events: Rx[ServerSentEvent] = Response.NoEvents
+    events: Rx[ServerSentEvent] = Response.NoEvents,
+    chunks: Rx[Array[Byte]] = Response.NoChunks
 ):
 
   def isSuccessful: Boolean    = status.isSuccessful
@@ -105,11 +113,36 @@ case class Response(
 
   def withEvents(events: Rx[ServerSentEvent]): Response = copy(events = events)
 
+  /**
+    * Whether this response streams its body from [[chunks]]
+    */
+  def isByteStream: Boolean = content == HttpContent.Empty && (chunks ne Response.NoChunks)
+
+  def withChunks(chunks: Rx[Array[Byte]]): Response = copy(chunks = chunks)
+
+  /** Whether a server writes the body as it is produced, from [[events]] or [[chunks]] */
+  private[http] def isStreamed: Boolean = isByteStream || isEventStream
+
+  /** The bytes of a streamed body */
+  private[http] def streamedBody: Rx[Array[Byte]] =
+    if isByteStream then
+      chunks
+    else
+      events.map(_.toContent.getBytes(StandardCharsets.UTF_8))
+
+  /** The `Content-Type` a server sends for a streamed body */
+  private[http] def streamedContentType: String =
+    if isByteStream then
+      contentType.getOrElse(ContentType.ApplicationOctetStream).value
+    else
+      ContentType.TextEventStream.value
+
 end Response
 
 object Response:
   // Shared by every response without events: Rx.empty builds a new Rx on each call
   private val NoEvents: Rx[ServerSentEvent] = Rx.empty
+  private val NoChunks: Rx[Array[Byte]]     = Rx.empty
 
   def apply(status: HttpStatus): Response = Response(status, HttpMultiMap.empty, HttpContent.Empty)
 
@@ -167,5 +200,17 @@ object Response:
   def eventStream(events: Rx[ServerSentEvent]): Response = Response(HttpStatus.Ok_200)
     .setHeader(HttpHeader.ContentType, ContentType.TextEventStream.toString)
     .withEvents(events)
+
+  /**
+    * Create a response whose body is sent as `chunks` produces it, without holding it in memory. A
+    * slow client holds the source back, and a disconnect ends it, as for [[eventStream]].
+    *
+    * If `chunks` fails, the server closes the connection without ending the body, so the client
+    * sees a failure rather than a short body.
+    */
+  def byteStream(
+      chunks: Rx[Array[Byte]],
+      contentType: ContentType = ContentType.ApplicationOctetStream
+  ): Response = Response(HttpStatus.Ok_200).withContentType(contentType).withChunks(chunks)
 
 end Response

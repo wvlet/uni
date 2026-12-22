@@ -14,7 +14,7 @@
 package wvlet.uni.electron
 
 import wvlet.uni.log.LogSupport
-import wvlet.uni.http.{Response, ServerSentEvent}
+import wvlet.uni.http.{Request, Response, ServerSentEvent}
 import wvlet.uni.http.ServiceStatus
 import wvlet.uni.http.rpc.{RPCDispatcher, RPCRouter}
 import wvlet.uni.rx.{Cancelable, OnCompletion, OnFailure, OnError, OnNext, RxRunner}
@@ -222,6 +222,14 @@ object ElectronRPCServer extends LogSupport:
 
   end RunningStreams
 
+  /** The request of a streaming call, answered with SSE because stream messages carry text. */
+  private def textStreamRequest(payload: js.Dynamic): Request =
+    val request = ElectronIPC.toRequest(payload)
+    if RPCDispatcher.acceptsBinaryStream(request) then
+      request.withAcceptEventStream
+    else
+      request
+
   /**
     * Run a streaming request through the dispatcher and forward its response to the renderer as
     * stream messages (see [[ElectronIPC]]). A response that is not an event stream, such as an RPC
@@ -282,7 +290,7 @@ object ElectronRPCServer extends LogSupport:
     // A malformed payload must still end the renderer's call, not leave it waiting
     try
       dispatching =
-        RxRunner.run(dispatcher.dispatch(ElectronIPC.toRequest(payload))) {
+        RxRunner.run(dispatcher.dispatch(textStreamRequest(payload))) {
           case OnNext(v) =>
             if !finished then
               forward(v.asInstanceOf[Response])

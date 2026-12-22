@@ -27,6 +27,9 @@ import wvlet.uni.http.ServerSentEvent
 import wvlet.uni.http.TelemetryFilter
 import wvlet.uni.log.LogSupport
 import wvlet.uni.rx.Rx
+import wvlet.uni.weaver.Weaver
+
+import java.nio.charset.StandardCharsets
 
 /**
   * Transport-neutral dispatcher for RPC requests.
@@ -37,11 +40,17 @@ import wvlet.uni.rx.Rx
   * expects, so any transport that can deliver a `Request` and return a `Response` works: HTTP
   * ([[RPCHandler]]), Electron IPC (`wvlet.uni.electron.ElectronRPCServer`), etc.
   *
-  * A request that accepts `text/event-stream` (sent by [[RPCAsyncClient.stream]]) gets every value
-  * of the method's `Rx` as a Server-Sent Event, instead of only the first one. Each event's data is
-  * the JSON of one value. A failure after the stream started is sent as an
-  * [[RPCDispatcher.ErrorEvent]] event whose data is the RPC error message JSON, and ends the
-  * stream. Failures before the method returns are sent as ordinary error responses.
+  * A request that accepts `text/event-stream` first (sent by [[RPCAsyncClient.stream]]) gets every
+  * value of the method's `Rx`, instead of only the first one:
+  *
+  *   - If it also accepts `application/x-uni-rpc-stream`, as Uni's clients do, the response is a
+  *     [[wvlet.uni.http.Response.byteStream]] of binary frames: one per value in MessagePack, then
+  *     an error or end frame.
+  *   - Otherwise each value is a Server-Sent Event whose data is the value's JSON. A failure after
+  *     the stream started is sent as an [[RPCDispatcher.ErrorEvent]] event whose data is the RPC
+  *     error message JSON, and ends the stream.
+  *
+  * Failures before the method returns are sent as ordinary error responses.
   *
   * @param routers
   *   service routers to dispatch across. Paths are unique per service, so multiple services can be
@@ -113,9 +122,9 @@ class RPCDispatcher(routers: Seq[RPCRouter], detailedErrors: Boolean = false) ex
       val eventStream = RPCDispatcher.acceptsEventStream(request)
       result match
         case rx: Rx[?] if eventStream =>
-          Rx.single(streamResponse(rx, route))
+          Rx.single(streamResponse(rx, route, request))
         case value if eventStream =>
-          Rx.single(streamResponse(Rx.single(value), route))
+          Rx.single(streamResponse(Rx.single(value), route, request))
         case rx: Rx[?] =>
           rx.map(v => successResponse(v, route))
             .recover {
@@ -147,18 +156,35 @@ class RPCDispatcher(routers: Seq[RPCRouter], detailedErrors: Boolean = false) ex
       HttpContent.ByteContent(json, RPCDispatcher.JsonContentType)
     )
 
-  private def streamResponse(rx: Rx[?], route: RPCRoute): Response =
+  private def streamResponse(rx: Rx[?], route: RPCRoute, request: Request): Response =
+    val response =
+      if RPCDispatcher.acceptsBinaryStream(request) then
+        binaryStream(rx, route)
+      else
+        eventStream(rx, route)
+    response.addHeader(HttpHeader.XRPCStatus, ServiceStatus.SUCCESS_S0.code.toString)
+
+  private def binaryStream(rx: Rx[?], route: RPCRoute): Response =
+    val weaver                  = route.codec.returnWeaver.asInstanceOf[Weaver[Any]]
+    val frames: Rx[Array[Byte]] = rx
+      .map(v => RPCFrame.encodeValue(weaver, v))
+      .concat(Rx.single(RPCFrame.encodeEnd))
+      .recoverWith { case e: Throwable =>
+        // Completes the stream, so no end frame follows
+        Rx.single(RPCFrame.encodeError(errorMessageJson(e).getBytes(StandardCharsets.UTF_8)))
+      }
+    Response.byteStream(frames, ContentType.ApplicationRPCStream)
+
+  private def eventStream(rx: Rx[?], route: RPCRoute): Response =
     val events: Rx[ServerSentEvent] = rx
       .map(v => ServerSentEvent.data(route.codec.encodeResult(v)))
       .recoverWith { case e: Throwable =>
         // recoverWith, not recover: the error event must also complete the stream
         Rx.single(ServerSentEvent.data(errorMessageJson(e)).withEvent(RPCDispatcher.ErrorEvent))
       }
-    Response
-      .eventStream(events)
-      .addHeader(HttpHeader.XRPCStatus, ServiceStatus.SUCCESS_S0.code.toString)
+    Response.eventStream(events)
 
-  /** The JSON body [[errorResponse]] would send for `e`, for an error event in a stream. */
+  /** The JSON body [[errorResponse]] would send for `e`, for the error of a stream. */
   private def errorMessageJson(e: Throwable): String =
     if !e.isInstanceOf[ServiceException] then
       warn(s"Unexpected error in RPC stream: ${e.getMessage}", e)
@@ -207,13 +233,35 @@ object RPCDispatcher:
   def acceptsEventStream(request: Request): Boolean = request
     .header(HttpHeader.Accept)
     .exists { accept =>
-      // indexOf, not split(','): Scala's split(Char) escapes the separator, and on Scala Native an
-      // escaped separator compiles a regex on every call
-      val first     = before(accept, ',')
-      val mediaType = before(first, ';')
-      mediaType.trim.equalsIgnoreCase(ContentType.TextEventStream.value)
+      isMediaType(before(accept, ','), ContentType.TextEventStream)
     }
 
+  /**
+    * Whether the caller reads a streaming response in binary frames: it asks for a stream as
+    * [[acceptsEventStream]] defines, and lists `application/x-uni-rpc-stream` after
+    * `text/event-stream`. That order makes a server without binary frames answer with SSE.
+    */
+  def acceptsBinaryStream(request: Request): Boolean =
+    acceptsEventStream(request) &&
+      request
+        .header(HttpHeader.Accept)
+        .exists { accept =>
+          var from  = accept.indexOf(',')
+          var found = false
+          while !found && from >= 0 do
+            val rest = accept.substring(from + 1)
+            found = isMediaType(before(rest, ','), ContentType.ApplicationRPCStream)
+            from = accept.indexOf(',', from + 1)
+          found
+        }
+
+  private def isMediaType(accepted: String, contentType: ContentType): Boolean = before(
+    accepted,
+    ';'
+  ).trim.equalsIgnoreCase(contentType.value)
+
+  // indexOf, not split(','): Scala's split(Char) escapes the separator, and on Scala Native an
+  // escaped separator compiles a regex on every call
   private def before(s: String, sep: Char): String =
     s.indexOf(sep) match
       case -1 =>

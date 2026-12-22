@@ -17,13 +17,14 @@ import wvlet.uni.http.*
 import wvlet.uni.rx.{OnCompletion, OnFailure, OnError, OnNext, Rx, RxRunner, RxStream}
 import wvlet.uni.test.UniTest
 
-import java.nio.charset.StandardCharsets
-
 trait CountApi:
   def countTo(n: Int): Rx[Int]
   def failAfter(n: Int): Rx[Int]
   def answer(): Int
   def letters(word: String): RxStream[String]
+  def blobs(size: Int): RxStream[Blob]
+
+case class Blob(name: String, data: Array[Byte])
 
 class CountApiImpl extends CountApi:
   def countTo(n: Int): Rx[Int]   = Rx.fromSeq(1 to n)
@@ -35,11 +36,21 @@ class CountApiImpl extends CountApi:
 
   def letters(word: String): RxStream[String] = RxStream(Rx.fromSeq(word.map(_.toString)))
 
+  def blobs(size: Int): RxStream[Blob] = RxStream(
+    Rx.fromSeq(1 to 2).map(i => Blob(s"b${i}", Array.tabulate(size)(j => (i * j).toByte)))
+  )
+
 /**
-  * Serves streaming calls from an RPCDispatcher in memory: an event-stream response becomes the
-  * bytes of its SSE body, as an HTTP server would write them.
+  * Serves streaming calls from an RPCDispatcher in memory: a streamed response becomes the bytes of
+  * its body, as an HTTP server would write them. `transformBody` stands for the network.
   */
-private class InMemoryStreamingChannelFactory(dispatcher: RPCDispatcher) extends HttpChannelFactory:
+private class InMemoryStreamingChannelFactory(
+    dispatcher: RPCDispatcher,
+    transformBody: Rx[Array[Byte]] => Rx[Array[Byte]] = identity
+) extends HttpChannelFactory:
+  // The Content-Type of the last streamed response
+  var lastContentType: Option[String] = None
+
   private def handle(request: Request): Response =
     var result: Response = null
     RxRunner.runOnce(dispatcher.dispatch(request)) {
@@ -69,8 +80,9 @@ private class InMemoryStreamingChannelFactory(dispatcher: RPCDispatcher) extends
         onResponse(response.withContent(HttpContent.Empty))
         if !response.isSuccessful then
           Rx.exception(HttpException.fromResponse(response))
-        else if response.isEventStream then
-          response.events.map(_.toContent.getBytes(StandardCharsets.UTF_8))
+        else if response.isStreamed then
+          lastContentType = response.contentType.map(_.value)
+          transformBody(response.streamedBody)
         else
           Rx.single(response.content.toContentBytes)
 
@@ -145,6 +157,124 @@ class RPCStreamTest extends UniTest:
     failure shouldMatch { case Some(e: ServiceException) =>
       e.status shouldBe ServiceStatus.UNIMPLEMENTED_U8
     }
+  }
+
+  private val dispatcher = RPCDispatcher(RPCRouter.of[CountApi](CountApiImpl()))
+
+  private def clientOf(
+      factory: HttpChannelFactory,
+      config: HttpClientConfig => HttpClientConfig = identity
+  ): RPCAsyncClient = RPCClient
+    .of[CountApi]
+    .newAsyncClient(config(Http.client.withChannelFactory(factory)).newAsyncClient)
+
+  /** A dispatcher that sees only the first media type, as one without binary frames does */
+  private def sseOnly: RPCDispatcher =
+    new RPCDispatcher(Seq(RPCRouter.of[CountApi](CountApiImpl()))):
+      override def dispatch(request: Request): Rx[Response] =
+        val accept = request.header(HttpHeader.Accept).getOrElse("")
+        super.dispatch(request.withAccept(accept.takeWhile(_ != ',')))
+
+  test("both formats carry the same values and failures") {
+    val binary = InMemoryStreamingChannelFactory(dispatcher)
+    val sse    = InMemoryStreamingChannelFactory(sseOnly)
+    for (factory, contentType) <- Seq(
+        binary -> "application/x-uni-rpc-stream",
+        sse    -> "text/event-stream"
+      )
+    do
+      val rpc = clientOf(factory)
+      collect(rpc.stream[Int]("countTo", 3)) shouldBe (Seq(1, 2, 3), None)
+      factory.lastContentType shouldBe Some(contentType)
+      collect(rpc.stream[Int]("countTo", 0)) shouldBe (Seq.empty, None)
+      val (blobs, blobFailure) = collect(rpc.stream[Blob]("blobs", 1000))
+      blobFailure shouldBe None
+      blobs.map(_.name) shouldBe Seq("b1", "b2")
+      blobs(1).data.toSeq shouldBe Seq.tabulate(1000)(j => (2 * j).toByte)
+      val (values, failure) = collect(rpc.stream[Int]("failAfter", 2))
+      values shouldBe Seq(1, 2)
+      failure shouldMatch { case Some(e: ServiceException) =>
+        e.message shouldBe "too far"
+      }
+  }
+
+  test("a request filter can keep streams on SSE") {
+    val factory = InMemoryStreamingChannelFactory(dispatcher)
+    val rpc     = clientOf(
+      factory,
+      _.withRequestFilter { r =>
+        if RPCDispatcher.acceptsBinaryStream(r) then
+          r.withAcceptEventStream
+        else
+          r
+      }
+    )
+    collect(rpc.stream[Int]("countTo", 2)) shouldBe (Seq(1, 2), None)
+    factory.lastContentType shouldBe Some("text/event-stream")
+  }
+
+  test("binary frames carry a value that is too large for SSE") {
+    val (values, failure) = collect(rpc.stream[Blob]("blobs", 1000000))
+    failure shouldBe None
+    values.map(_.data.length) shouldBe Seq(1000000, 1000000)
+  }
+
+  test("refuse a value over maxStreamValueBytes") {
+    val rpc = clientOf(InMemoryStreamingChannelFactory(dispatcher), _.withMaxStreamValueBytes(500))
+    val (values, failure) = collect(rpc.stream[Blob]("blobs", 1000))
+    values shouldBe Seq.empty
+    failure shouldMatch { case Some(e: HttpException) =>
+      e.getMessage shouldContain "over the limit of 500 bytes"
+    }
+  }
+
+  test("a stream that is cut fails with HttpException after its values") {
+    // A body that ends normally, but without the end frame
+    val silent = InMemoryStreamingChannelFactory(dispatcher, _.take(2))
+    // A connection error in the middle of the body
+    val broken = InMemoryStreamingChannelFactory(
+      dispatcher,
+      _.take(2).concat(Rx.exception(java.io.IOException("reset")))
+    )
+    for factory <- Seq(silent, broken) do
+      val (values, failure) = collect(clientOf(factory).stream[Int]("countTo", 3))
+      values shouldBe Seq(1, 2)
+      failure shouldMatch { case Some(e: HttpException) =>
+        e.errorCode shouldBe HttpErrorCode.ConnectionFailed
+      }
+  }
+
+  test("a failure is reported once") {
+    val broken = InMemoryStreamingChannelFactory(
+      dispatcher,
+      _.take(1).concat(Rx.exception(java.io.IOException("reset")))
+    )
+    collect(
+      clientOf(broken)
+        .stream[Int]("countTo", 3)
+        .recover { case _: HttpException =>
+          -1
+        }
+    ) shouldBe (Seq(1, -1), None)
+    val (values, _) = collect(
+      rpc
+        .stream[Int]("failAfter", 1)
+        .recover { case _ =>
+          -1
+        }
+    )
+    values shouldBe Seq(1, -1)
+  }
+
+  test("acceptsBinaryStream needs both types, SSE first") {
+    val req                              = Request.post("/CountApi/countTo")
+    def accepts(accept: String): Boolean = RPCDispatcher.acceptsBinaryStream(req.withAccept(accept))
+    RPCDispatcher.acceptsBinaryStream(req) shouldBe false
+    accepts("text/event-stream, application/x-uni-rpc-stream") shouldBe true
+    accepts("text/event-stream;q=1, */*, Application/X-Uni-RPC-Stream;q=0.5") shouldBe true
+    accepts("text/event-stream") shouldBe false
+    accepts("application/x-uni-rpc-stream") shouldBe false
+    accepts("application/json, text/event-stream, application/x-uni-rpc-stream") shouldBe false
   }
 
   test("acceptsEventStream reads the Accept header") {

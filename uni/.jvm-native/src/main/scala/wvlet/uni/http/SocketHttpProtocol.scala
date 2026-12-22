@@ -1201,12 +1201,14 @@ private[http] object HttpResponseWriter:
       HttpMultiMap.equalsIgnoreCase(name, HttpHeader.TransferEncoding)
 
   /**
-    * Serialize the status line + headers for a streaming (SSE) response: `text/event-stream` with
+    * Serialize the status line + headers for a streamed response (SSE or `Response.byteStream`):
     * `Transfer-Encoding: chunked` and no `Content-Length`. The body is then written as chunks via
     * [[chunk]] / [[finalChunk]]. Mirrors the Netty/Node SSE response.
     */
-  def serializeSseHeaders(response: Response, keepAlive: Boolean): Array[Byte] =
+  def serializeStreamHeaders(response: Response, keepAlive: Boolean): Array[Byte] =
     val sb = StringBuilder()
+    // SSE is never cached; another stream may choose its own policy
+    val ownCacheControl = response.isByteStream && response.hasHeader(HttpHeader.CacheControl)
     sb.append("HTTP/1.1 ")
       .append(response.status.code)
       .append(" ")
@@ -1216,14 +1218,17 @@ private[http] object HttpResponseWriter:
       .headers
       .entries
       .foreach { case (name, value) =>
-        if !isManagedHeader(name) && !name.equalsIgnoreCase(HttpHeader.CacheControl) then
+        if !isManagedHeader(name) &&
+          (ownCacheControl || !name.equalsIgnoreCase(HttpHeader.CacheControl))
+        then
           sb.append(name).append(": ").append(value).append("\r\n")
       }
     sb.append(HttpHeader.ContentType)
       .append(": ")
-      .append(ContentType.TextEventStream.value)
+      .append(response.streamedContentType)
       .append("\r\n")
-    sb.append(HttpHeader.CacheControl).append(": no-cache\r\n")
+    if !ownCacheControl then
+      sb.append(HttpHeader.CacheControl).append(": no-cache\r\n")
     sb.append(HttpHeader.TransferEncoding).append(": chunked\r\n")
     sb.append(HttpHeader.Connection)
       .append(": ")
@@ -1237,7 +1242,7 @@ private[http] object HttpResponseWriter:
     sb.append("\r\n")
     sb.toString.getBytes(StandardCharsets.ISO_8859_1)
 
-  end serializeSseHeaders
+  end serializeStreamHeaders
 
   /**
     * One HTTP chunked-transfer chunk: `<hex-length>\r\n<data>\r\n`. Empty data yields no bytes (a
@@ -1248,7 +1253,10 @@ private[http] object HttpResponseWriter:
       Array.emptyByteArray
     else
       val header = s"${Integer.toHexString(data.length)}\r\n".getBytes(StandardCharsets.ISO_8859_1)
-      header ++ data ++ CRLF
+      val out    = java.util.Arrays.copyOf(header, header.length + data.length + CRLF.length)
+      System.arraycopy(data, 0, out, header.length, data.length)
+      System.arraycopy(CRLF, 0, out, header.length + data.length, CRLF.length)
+      out
 
   /** The interim response to `Expect: 100-continue`. */
   val Continue100: Array[Byte] = "HTTP/1.1 100 Continue\r\n\r\n".getBytes(

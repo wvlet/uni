@@ -36,6 +36,9 @@ object ContentType:
   val ApplicationGzip: ContentType           = "application/gzip"
   val ApplicationJavaScript: ContentType     = "application/javascript"
 
+  /** A streaming RPC response in binary frames, see `wvlet.uni.http.rpc.RPCFrame`. */
+  val ApplicationRPCStream: ContentType = "application/x-uni-rpc-stream"
+
   // Text types
   val TextPlain: ContentType       = "text/plain"
   val TextHtml: ContentType        = "text/html"

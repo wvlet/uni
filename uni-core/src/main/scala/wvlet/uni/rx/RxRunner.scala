@@ -649,44 +649,12 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
           Cancelable.empty
         else
           var count = 0L
-          val done  = AtomicBoolean(false)
-          // A placeholder for the upstream Cancelable, which is set after run(in) returns
-          var c = Cancelable.empty
-          c =
-            run(in) {
-              case _ if done.get() =>
-                // Some sources (e.g., RxVar, Rx.single) keep emitting after Stop
-                RxResult.Stop
-              case ev @ OnError(_) =>
-                // An error does not end the stream: pass it on without counting it
-                effect(ev)
-              case OnNext(v) =>
-                count += 1
-                val result = effect(OnNext(v.asInstanceOf[A]))
-                if count < n then
-                  if !result.toContinue then
-                    // The downstream stopped early. Forward nothing more, but keep the upstream
-                    // subscribed so that its own completion still drives operators such as concat.
-                    done.set(true)
-                  result
-                else
-                  // Complete right after the nth value without waiting for the next upstream event,
-                  // unless the downstream stopped
-                  if done.compareAndSet(false, true) && result.toContinue then
-                    effect(OnCompletion)
-                  c.cancel
-                  RxResult.Stop
-              case other =>
-                if done.compareAndSet(false, true) then
-                  c.cancel
-                  effect(other)
-                else
-                  RxResult.Stop
-            }
-          // The nth value may arrive synchronously before run(in) returns
-          if done.get() then
-            c.cancel
-          c
+          takeThrough(in, effect) { _ =>
+            count += 1
+            count >= n
+          }
+      case TakeThroughOp(in, isLast) =>
+        takeThrough(in, effect)(isLast.asInstanceOf[Any => Boolean])
       case IntervalOp(interval, unit, time) =>
         val intervalMillis = TimeUnit.MILLISECONDS.convert(interval, unit).max(1)
         val stopped        = AtomicBoolean(false)
@@ -2308,6 +2276,51 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
         threads.head :: remove(threads.tail, t)
 
   end EndGate
+
+  /** Emit the values up to the first one that `isLast` accepts, then complete and cancel `in`. */
+  private def takeThrough(in: RxOps[?], effect: RxEvent => RxResult)(
+      isLast: Any => Boolean
+  ): Cancelable =
+    val done = AtomicBoolean(false)
+    // A placeholder for the upstream Cancelable, which is set after run(in) returns
+    var c = Cancelable.empty
+    c =
+      run(in) {
+        case _ if done.get() =>
+          // Some sources (e.g., RxVar, Rx.single) keep emitting after Stop
+          RxResult.Stop
+        case ev @ OnError(_) =>
+          // An error does not end the stream: pass it on without counting it
+          effect(ev)
+        case OnNext(v) =>
+          val last   = isLast(v)
+          val result = effect(OnNext(v))
+          if !last then
+            if !result.toContinue then
+              // The downstream stopped early. Forward nothing more, but keep the upstream
+              // subscribed so that its own completion still drives operators such as concat.
+              done.set(true)
+            result
+          else
+            // Complete right after the last value without waiting for the next upstream event,
+            // unless the downstream stopped
+            if done.compareAndSet(false, true) && result.toContinue then
+              effect(OnCompletion)
+            c.cancel
+            RxResult.Stop
+        case other =>
+          if done.compareAndSet(false, true) then
+            c.cancel
+            effect(other)
+          else
+            RxResult.Stop
+      }
+    // The last value may arrive synchronously before run(in) returns
+    if done.get() then
+      c.cancel
+    c
+
+  end takeThrough
 
   /**
     * The nested stream of flatMap and transformRx, which the next input value replaces, and the end

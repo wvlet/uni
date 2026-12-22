@@ -26,7 +26,7 @@ import wvlet.uni.rx.{
 }
 import wvlet.uni.test.UniTest
 
-import java.io.{BufferedReader, InputStreamReader}
+import java.io.{BufferedReader, ByteArrayOutputStream, InputStreamReader}
 import java.net.{InetSocketAddress, Socket}
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
@@ -89,13 +89,25 @@ abstract class StreamBackpressureSpec extends UniTest:
   // 32 MB in total: far more than the socket buffers of both ends hold
   private val Total = 2000
 
-  private def withFeed[A](feed: Feed)(body: HttpServer => A): A =
-    withStream(Rx.fromResource(feed)(_.values))(body)
-
-  protected def withStream[A](values: Rx[String])(body: HttpServer => A): A =
-    val server = startServer(_ =>
-      Rx.single(Response.eventStream(values.map(ServerSentEvent.data(_))))
+  // Both kinds of streamed response share the write path. The byte stream sends the same text
+  private val formats: Seq[(String, Rx[String] => Response)] = Seq(
+    "events" -> (values => Response.eventStream(values.map(ServerSentEvent.data(_)))),
+    "bytes"  -> (
+      values =>
+        Response.byteStream(
+          values.map(v => s"data: ${v}\n\n".getBytes(StandardCharsets.UTF_8)),
+          ContentType.TextPlain
+        )
     )
+  )
+
+  private def withFeed[A](feed: Feed, format: Rx[String] => Response)(body: HttpServer => A): A =
+    withStream(Rx.fromResource(feed)(_.values), format)(body)
+
+  protected def withStream[A](values: Rx[String], format: Rx[String] => Response = formats.head._2)(
+      body: HttpServer => A
+  ): A =
+    val server = startServer(_ => Rx.single(format(values)))
     try body(server)
     finally server.stop()
 
@@ -112,33 +124,34 @@ abstract class StreamBackpressureSpec extends UniTest:
 
   private def index(value: String): Int = value.takeWhile(_ != ' ').toInt
 
-  test("hold the source back while the client doesn't read") {
-    val feed = Feed(Total)
-    withFeed(feed) { server =>
-      val socket = openStream(server)
-      try
-        val paused = feed.awaitPause()
-        debug(s"The source paused after ${paused} of ${Total} values")
-        (paused < Total / 2) shouldBe true
-        feed.closed.getCount shouldBe 1L
+  for (name, format) <- formats do
+    test(s"hold the source back while the client doesn't read (${name})") {
+      val feed = Feed(Total)
+      withFeed(feed, format) { server =>
+        val socket = openStream(server)
+        try
+          val paused = feed.awaitPause()
+          debug(s"The source paused after ${paused} of ${Total} values")
+          (paused < Total / 2) shouldBe true
+          feed.closed.getCount shouldBe 1L
 
-        // Every value arrives, in order, once the client reads
-        val in   = BufferedReader(InputStreamReader(socket.getInputStream, StandardCharsets.UTF_8))
-        val seen = Vector.newBuilder[Int]
-        var n    = 0
-        while n < Total do
-          val line = in.readLine()
-          if line == null then
-            fail(s"The stream ended after ${n} values")
-          if line.startsWith("data: ") then
-            seen += index(line.stripPrefix("data: "))
-            n += 1
-        seen.result() shouldBe (0 until Total).toVector
-        feed.awaitClosed() shouldBe true
-      finally
-        socket.close()
+          // Every value arrives, in order, once the client reads
+          val in = BufferedReader(InputStreamReader(socket.getInputStream, StandardCharsets.UTF_8))
+          val seen = Vector.newBuilder[Int]
+          var n    = 0
+          while n < Total do
+            val line = in.readLine()
+            if line == null then
+              fail(s"The stream ended after ${n} values")
+            if line.startsWith("data: ") then
+              seen += index(line.stripPrefix("data: "))
+              n += 1
+          seen.result() shouldBe (0 until Total).toVector
+          feed.awaitClosed() shouldBe true
+        finally
+          socket.close()
+      }
     }
-  }
 
   test("hold back a source that starts on another thread") {
     val feed = Feed(Total)
@@ -219,31 +232,105 @@ abstract class StreamBackpressureSpec extends UniTest:
       server.stop()
   }
 
-  test("end an endless source when the client disconnects") {
-    val feed = Feed()
-    withFeed(feed) { server =>
-      val socket = openStream(server)
-      try
-        (socket.getInputStream.read() >= 0) shouldBe true
-        feed.awaitPause()
-        feed.closed.getCount shouldBe 1L
-      finally
-        socket.close()
-      feed.awaitClosed() shouldBe true
+  for (name, format) <- formats do
+    test(s"end an endless source when the client disconnects (${name})") {
+      val feed = Feed()
+      withFeed(feed, format) { server =>
+        val socket = openStream(server)
+        try
+          (socket.getInputStream.read() >= 0) shouldBe true
+          feed.awaitPause()
+          feed.closed.getCount shouldBe 1L
+        finally
+          socket.close()
+        feed.awaitClosed() shouldBe true
+      }
+    }
+
+  for (name, format) <- formats do
+    test(s"end an endless source when the server stops (${name})") {
+      val feed = Feed()
+      withFeed(feed, format) { server =>
+        val socket = openStream(server)
+        try
+          feed.awaitPause()
+          server.stop()
+          feed.awaitClosed() shouldBe true
+        finally
+          socket.close()
+      }
+    }
+
+  test("stream bytes with their content type and headers, unchanged") {
+    val chunks = Seq.tabulate(50)(i => Array.tabulate(i * 997)(j => (i + j).toByte))
+    withResponse(
+      Response
+        .byteStream(Rx.fromSeq(chunks), ContentType("application/x-test"))
+        .addHeader("X-Test", "1")
+    ) { http =>
+      val head = AtomicReference[HttpResponse]()
+      val out  = ByteArrayOutputStream()
+      endOf(http.sendStreaming(Request.get("/"), head.set(_)).tap(b => out.write(b))) shouldBe None
+      out.toByteArray.toSeq shouldBe chunks.flatten
+      head.get().contentType.map(_.fullType) shouldBe Some("application/x-test")
+      head.get().header("X-Test") shouldBe Some("1")
+      head.get().header(HttpHeader.CacheControl) shouldBe Some("no-cache")
     }
   }
 
-  test("end an endless source when the server stops") {
-    val feed = Feed()
-    withFeed(feed) { server =>
-      val socket = openStream(server)
-      try
-        feed.awaitPause()
-        server.stop()
-        feed.awaitClosed() shouldBe true
-      finally
-        socket.close()
+  test("cut the body of a byte stream that fails") {
+    val broken = Rx
+      .single("first".getBytes(StandardCharsets.UTF_8))
+      .concat(Rx.exception(IllegalStateException("broken source")))
+    withResponse(Response.byteStream(broken)) { http =>
+      val out = ByteArrayOutputStream()
+      endOf(http.sendStreaming(Request.get("/")).tap(b => out.write(b))).isDefined shouldBe true
+      out.toString("UTF-8") shouldBe "first"
     }
   }
+
+  test("close the source of a streaming method when a value is over the client's limit") {
+    val feed   = Feed()
+    val server = startServer(RPCHandler(RPCRouter.of[FeedApi](FeedApiImpl(feed))))
+    val http   =
+      Http
+        .client
+        .withBaseUri(s"http://127.0.0.1:${server.localPort}")
+        .withMaxStreamValueBytes(1024)
+        .newAsyncClient
+    try
+      endOf(RPCClient.of[FeedApi].newAsyncClient(http).stream[String]("read")) shouldMatch {
+        case Some(e: HttpException) =>
+          e.getMessage shouldContain "over the limit of 1024 bytes"
+      }
+      feed.awaitClosed() shouldBe true
+    finally
+      http.close()
+      server.stop()
+  }
+
+  private def withResponse[A](response: Response)(body: HttpAsyncClient => A): A =
+    val server = startServer(_ => Rx.single(response))
+    val http   = Http.client.withBaseUri(s"http://127.0.0.1:${server.localPort}").newAsyncClient
+    try
+      body(http)
+    finally
+      http.close()
+      server.stop()
+
+  /** Run a stream to its end, and return its failure */
+  private def endOf(rx: Rx[?]): Option[Throwable] =
+    val done    = CountDownLatch(1)
+    val failure = AtomicReference[Option[Throwable]](None)
+    RxRunner.run(rx) {
+      case OnFailure(e) =>
+        failure.set(Some(e))
+        done.countDown()
+      case OnCompletion =>
+        done.countDown()
+      case _ =>
+    }
+    done.await(30, TimeUnit.SECONDS) shouldBe true
+    failure.get()
 
 end StreamBackpressureSpec

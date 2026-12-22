@@ -276,6 +276,51 @@ class NodeServerTest extends UniTest:
       }
   }
 
+  test("stream bytes, and cut the body when their source fails") {
+    import wvlet.uni.rx.{OnCompletion, OnFailure, OnNext, RxRunner}
+    import scala.concurrent.Promise
+
+    val chunks = Seq.tabulate(20)(i => Array.tabulate(i * 997)(j => (i + j).toByte))
+    NodeServerConfig()
+      .withRxHandler { req =>
+        val whole: Rx[Array[Byte]] = Rx.fromSeq(chunks)
+        val body                   =
+          if req.path == "/broken" then
+            whole.concat(Rx.exception(IllegalStateException("broken source")))
+          else
+            whole
+        Rx.single(Response.byteStream(body, ContentType("application/x-test")))
+      }
+      .withPort(0)
+      .startAndAwait { server =>
+        var contentType = Option.empty[String]
+        // The bytes received, and whether the body failed
+        def read(path: String): Rx[(Seq[Byte], Boolean)] =
+          val end   = Promise[(Seq[Byte], Boolean)]()
+          val bytes = Seq.newBuilder[Byte]
+          RxRunner.run(
+            asyncClient(server).sendStreaming(
+              Request.get(path),
+              r => contentType = r.contentType.map(_.fullType)
+            )
+          ) {
+            case OnNext(chunk) =>
+              bytes ++= chunk.asInstanceOf[Array[Byte]]
+            case OnFailure(_) =>
+              end.trySuccess((bytes.result(), true))
+            case OnCompletion =>
+              end.trySuccess((bytes.result(), false))
+          }
+          Rx.future(end.future)
+
+        read("/whole").flatMap { result =>
+          result shouldBe (chunks.flatten, false)
+          contentType shouldBe Some("application/x-test")
+          read("/broken").map(_._2 shouldBe true)
+        }
+      }
+  }
+
   test("abort the fetch and stop the server stream when the client cancels") {
     import wvlet.uni.rx.{Cancelable, OnNext, RxRunner}
     import scala.concurrent.Promise

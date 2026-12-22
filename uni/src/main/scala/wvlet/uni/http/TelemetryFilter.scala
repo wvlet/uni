@@ -89,6 +89,8 @@ class TelemetryFilter(telemetry: Telemetry) extends RxHttpFilter:
           call.setStatus(response.status)
           if response.isEventStream then
             Success(response.withEvents(TelemetryFilter.endWithStream(response.events)(call.end)))
+          else if response.isByteStream then
+            Success(response.withChunks(TelemetryFilter.endWithStream(response.chunks)(call.end)))
           else
             call.end(None)
             Success(response)

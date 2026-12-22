@@ -846,17 +846,19 @@ object PrimitiveWeaver:
     )
 
   /**
-    * Array[Byte] packs as an array of numbers, like other arrays, and also unpacks from MessagePack
-    * binary, which Parquet and other binary sources produce
+    * Array[Byte] packs as an array of numbers, like other arrays, or as MessagePack binary with
+    * `WeaverConfig.packBytesAsBinary`. It unpacks from both, as Parquet and other binary sources
+    * produce binary
     */
   given byteArrayWeaver: Weaver[Array[Byte]] =
     val base = arrayWeaver[Byte]
     new Weaver[Array[Byte]]:
-      override def pack(p: Packer, v: Array[Byte], config: WeaverConfig): Unit = base.pack(
-        p,
-        v,
-        config
-      )
+      override def pack(p: Packer, v: Array[Byte], config: WeaverConfig): Unit =
+        if config.packBytesAsBinary then
+          p.packBinaryHeader(v.length)
+          p.writePayload(v)
+        else
+          base.pack(p, v, config)
 
       override def unpack(u: Unpacker, context: WeaverContext): Unit =
         u.getNextValueType match
