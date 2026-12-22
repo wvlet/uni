@@ -226,6 +226,20 @@ asyncClient
   }
 ```
 
+To read the status and headers first, pass a function. A status other than 2xx then fails the `Rx`
+with an `HttpException` that carries the response:
+
+```scala
+asyncClient
+  .sendStreaming(
+    Request.get("https://example.com/large-file"),
+    response => info(s"Receiving ${response.contentType}")
+  )
+  .subscribe { chunk: Array[Byte] =>
+    processChunk(chunk)
+  }
+```
+
 ## Client configuration
 
 ```scala

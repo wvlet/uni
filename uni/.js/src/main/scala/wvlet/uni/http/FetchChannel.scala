@@ -159,7 +159,7 @@ class FetchChannel extends HttpAsyncChannel:
             source.stop()
           else
             try
-              val chunk = new Int8Array(result.value.buffer).toArray
+              val chunk = NodeBytes.toBytes(result.value.asInstanceOf[js.Dynamic])
               source.set(Some(chunk))
               process()
             catch

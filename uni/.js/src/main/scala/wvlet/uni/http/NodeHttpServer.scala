@@ -275,8 +275,8 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     // an uncaught throw would crash the Node process — guard the whole write here. Every caller
     // (runResponse, handleRequest's catch blocks, the 400 path) relies on this not throwing.
     try
-      if response.isEventStream then
-        writeSseResponse(res, response)
+      if response.isStreamed then
+        writeStreamedResponse(res, response)
       else
         response.content match
           case file: HttpContent.FileContent =>
@@ -387,10 +387,10 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     // end = false: the response is ended in onEnd, once the whole body was read
     stream.applyDynamic("pipe")(res, js.Dynamic.literal(end = false))
 
-  private def writeSseResponse(res: js.Dynamic, response: Response): Unit =
-    // Stream Server-Sent Events. Node uses chunked transfer encoding automatically when no
-    // Content-Length is set. This mirrors NettyRequestHandler.sendSseResponse.
-    res.applyDynamic("setHeader")(HttpHeader.ContentType, ContentType.TextEventStream.value)
+  private def writeStreamedResponse(res: js.Dynamic, response: Response): Unit =
+    // Stream Server-Sent Events or byte chunks. Node uses chunked transfer encoding automatically
+    // when no Content-Length is set. This mirrors NettyRequestHandler.sendStreamedResponse.
+    res.applyDynamic("setHeader")(HttpHeader.ContentType, response.streamedContentType)
     res.applyDynamic("setHeader")(HttpHeader.CacheControl, "no-cache")
     res.applyDynamic("setHeader")(HttpHeader.Connection, "keep-alive")
     response
@@ -407,7 +407,7 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
         res.applyDynamic("end")()
       catch
         case e: Throwable =>
-          debug(s"SSE end failed: ${e.getMessage}")
+          debug(s"Stream end failed: ${e.getMessage}")
 
     // RxRunner.run can emit synchronously (e.g. Rx.fromSeq), so a write failure may fire a callback
     // before run() returns and the real subscription is assigned. A delegate Cancelable lets us
@@ -421,20 +421,24 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     }
 
     realSubscription =
-      RxRunner.run(response.events) {
+      RxRunner.run(response.streamedBody) {
         case OnNext(event) =>
           // write can throw ("write after end"/destroyed socket) if the client left mid-stream;
           // on the event loop that would crash the process, so cancel the stream instead.
           if !cancelled then
             try
-              res.applyDynamic("write")(event.asInstanceOf[ServerSentEvent].toContent)
+              res.applyDynamic("write")(NodeBytes.toUint8Array(event.asInstanceOf[Array[Byte]]))
             catch
               case e: Throwable =>
-                warn(s"SSE write failed, cancelling stream: ${e.getMessage}", e)
+                warn(s"Stream write failed, cancelling stream: ${e.getMessage}", e)
                 subscription.cancel
         case OnFailure(e) =>
-          warn(s"SSE stream error: ${e.getMessage}", e)
-          endQuietly()
+          warn(s"Response stream error: ${e.getMessage}", e)
+          if response.isByteStream then
+            // Cut the body, so the client can tell that it is not complete
+            res.applyDynamic("destroy")()
+          else
+            endQuietly()
         case OnCompletion =>
           endQuietly()
       }
@@ -444,7 +448,7 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     val onClose: js.Function0[Unit] = () => subscription.cancel
     res.applyDynamic("on")("close", onClose)
 
-  end writeSseResponse
+  end writeStreamedResponse
 
   /**
     * Set response headers, preserving duplicate header names (e.g. multiple `Set-Cookie`) by

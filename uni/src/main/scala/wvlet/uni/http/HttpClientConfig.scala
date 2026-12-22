@@ -30,6 +30,9 @@ case class HttpClientConfig(
     // Upper bound on a single response size. Currently enforced only by the Node.js sync HTTP
     // channel, which must size a fixed SharedArrayBuffer up front; other channels ignore it.
     maxResponseBytes: Int = 16 * 1024 * 1024,
+    // Upper bound on one value of a streaming RPC response in binary frames, as sent. A larger one
+    // fails the call before it is read. The whole stream has no limit.
+    maxStreamValueBytes: Int = 16 * 1024 * 1024,
     retryContext: RetryContext =
       Retry
         .withBackOff(maxRetry = 3, initialIntervalMillis = 1000, maxIntervalMillis = 30000)
@@ -51,6 +54,8 @@ case class HttpClientConfig(
   def withMaxRedirects(max: Int): HttpClientConfig = copy(maxRedirects = max)
 
   def withMaxResponseBytes(bytes: Int): HttpClientConfig = copy(maxResponseBytes = bytes)
+
+  def withMaxStreamValueBytes(bytes: Int): HttpClientConfig = copy(maxStreamValueBytes = bytes)
 
   def withRetryContext(ctx: RetryContext): HttpClientConfig = copy(retryContext = ctx)
   def noRetry: HttpClientConfig = copy(retryContext = retryContext.noRetry)

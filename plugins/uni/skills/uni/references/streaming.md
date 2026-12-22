@@ -44,6 +44,10 @@ the resource on cancel or disconnect), and live ones with `RxBoundedQueue.offer`
 waits. Netty has no write timeout by default; the others drop a client that reads
 nothing for 30 s (`Http.server.withWriteTimeoutMillis(ms)`).
 
+For a body of any other type, return `Response.byteStream(chunks, contentType)` with an
+`Rx[Array[Byte]]`. If it fails, the server cuts the connection, so the client sees a failure.
+Read one with `client.sendStreaming(request, response => ...)`.
+
 ## SSE client
 
 `sendSSE` is on the async client. It sets `Accept: text/event-stream`, sends

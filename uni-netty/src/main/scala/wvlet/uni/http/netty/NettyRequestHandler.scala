@@ -54,7 +54,6 @@ import wvlet.uni.http.{
   RequestAttribute,
   Response,
   RxHttpHandler,
-  ServerSentEvent,
   WebSocketRejection,
   WebSocketRoute
 }
@@ -63,7 +62,6 @@ import wvlet.uni.rx.{OnCompletion, OnFailure, OnError, OnNext, Rx, RxRunner}
 
 import java.io.RandomAccessFile
 import java.net.InetSocketAddress
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.{ExecutorService, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.annotation.nowarn
@@ -346,8 +344,8 @@ class NettyRequestHandler(
         if responded.compareAndSet(false, true) then
           val resp = response.asInstanceOf[Response]
           try
-            if resp.isEventStream then
-              sendSseResponse(ctx, resp)
+            if resp.isStreamed then
+              sendStreamedResponse(ctx, resp)
             else
               sendResponse(ctx, resp, keepAlive)
           catch
@@ -369,9 +367,9 @@ class NettyRequestHandler(
 
   end runRxResponse
 
-  private def sendSseResponse(ctx: ChannelHandlerContext, response: Response): Unit =
+  private def sendStreamedResponse(ctx: ChannelHandlerContext, response: Response): Unit =
     if !streamLimiter.tryAcquire() then
-      warn(s"Too many concurrent SSE streams (limit ${streamLimiter.limit}); rejecting with 503")
+      warn(s"Too many concurrent streams (limit ${streamLimiter.limit}); rejecting with 503")
       sendResponse(ctx, Response.serviceUnavailable, keepAlive = false)
       return
     // The stream ends by closing the connection, so the slot is held until then
@@ -383,7 +381,7 @@ class NettyRequestHandler(
       HttpVersion.HTTP_1_1,
       HttpResponseStatus.valueOf(response.status.code)
     )
-    nettyResponse.headers().set(HttpHeaderNames.CONTENT_TYPE, "text/event-stream")
+    nettyResponse.headers().set(HttpHeaderNames.CONTENT_TYPE, response.streamedContentType)
     nettyResponse.headers().set(HttpHeaderNames.TRANSFER_ENCODING, HttpHeaderValues.CHUNKED)
     nettyResponse.headers().set(HttpHeaderNames.CACHE_CONTROL, HttpHeaderValues.NO_CACHE)
     // The channel is closed after the last chunk of the stream, so the connection must not be reused
@@ -410,7 +408,18 @@ class NettyRequestHandler(
       case _: java.util.NoSuchElementException =>
         ()
 
-    // Offload SSE stream consumption to a separate thread pool to avoid blocking
+    // A byte stream that failed is cut without its last chunk, so the client can tell. The empty
+    // buffer lets the chunks before it go out first
+    def endFailed(): Unit =
+      if ctx.channel().isActive then
+        val last =
+          if response.isByteStream then
+            Unpooled.EMPTY_BUFFER
+          else
+            LastHttpContent.EMPTY_LAST_CONTENT
+        ctx.writeAndFlush(last).addListener(ChannelFutureListener.CLOSE)
+
+    // Offload stream consumption to a separate thread pool to avoid blocking
     // the Netty event loop with long-running streams. The task writes the headers, so a stream the
     // pool rejects can still be answered with 503.
     // ctx.writeAndFlush() is thread-safe in Netty and can be called from any thread.
@@ -420,7 +429,7 @@ class NettyRequestHandler(
           ctx.writeAndFlush(nettyResponse)
           val backpressure  = ctx.pipeline().get(classOf[WriteBackpressureHandler])
           def start(): Unit =
-            RxRunner.runCancelable(response.events) { subscription =>
+            RxRunner.runCancelable(response.streamedBody) { subscription =>
               // A client that disconnects (or aborts its fetch) can't read the rest; stop producing
               // it. The listener runs right away if the channel is already closed.
               ctx
@@ -430,19 +439,15 @@ class NettyRequestHandler(
 
               {
                 case OnNext(event) =>
-                  val sse     = event.asInstanceOf[ServerSentEvent]
-                  val content = sse.toContent
-                  val buf     = Unpooled.copiedBuffer(content.getBytes(StandardCharsets.UTF_8))
+                  // Copied: the source may reuse its array before the write completes
+                  val buf = Unpooled.copiedBuffer(event.asInstanceOf[Array[Byte]])
                   ctx.writeAndFlush(DefaultHttpContent(buf))
                   // Hold the source back while the client reads slowly
                   if backpressure != null && RxRunner.isOnDemand then
                     backpressure.awaitWritable()
                 case OnFailure(e) =>
-                  warn(s"SSE stream error: ${e.getMessage}", e)
-                  if ctx.channel().isActive then
-                    ctx
-                      .writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
-                      .addListener(ChannelFutureListener.CLOSE)
+                  warn(s"Response stream error: ${e.getMessage}", e)
+                  endFailed()
                 case OnCompletion =>
                   ctx
                     .writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
@@ -453,11 +458,8 @@ class NettyRequestHandler(
           RxRunner.onDemand(start())
         catch
           case e: Exception =>
-            warn(s"SSE stream processing error: ${e.getMessage}", e)
-            if ctx.channel().isActive then
-              ctx
-                .writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT)
-                .addListener(ChannelFutureListener.CLOSE)
+            warn(s"Response stream processing error: ${e.getMessage}", e)
+            endFailed()
       }
     catch
       case _: java.util.concurrent.RejectedExecutionException =>
@@ -467,7 +469,7 @@ class NettyRequestHandler(
         sendResponse(ctx, Response.serviceUnavailable, keepAlive = false)
     end try
 
-  end sendSseResponse
+  end sendStreamedResponse
 
   private def sendResponse(
       ctx: ChannelHandlerContext,

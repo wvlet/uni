@@ -74,52 +74,63 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
 
   /**
     * Make a streaming RPC call: the returned Rx emits every value the server method's `Rx` emits,
-    * as each arrives, and completes when the server's stream ends. The request accepts
-    * `text/event-stream`, so [[RPCDispatcher]] answers with Server-Sent Events.
+    * as each arrives, and completes when the server's stream ends.
+    *
+    * The request accepts `text/event-stream` and then `application/x-uni-rpc-stream`, so
+    * [[RPCDispatcher]] answers with binary frames, and a server of an older version with
+    * Server-Sent Events. In binary frames, a value may have at most
+    * `HttpClientConfig.maxStreamValueBytes`.
     *
     * A failure before the stream starts fails the Rx with the same `HttpException` a unary call
-    * gets; a failure while streaming fails it with the server's [[ServiceException]]. The call is
-    * not retried, as a stream that has started cannot be replayed.
+    * gets; a failure while streaming fails it with the server's [[ServiceException]]. A stream that
+    * is cut fails with an `HttpException`; with Server-Sent Events, only if the HTTP client notices
+    * the cut. The call is not retried, as a stream that has started cannot be replayed.
     */
   def streamAsync[A](client: HttpAsyncClient, methodName: String, args: Seq[Any]): Rx[A] =
     val codec  = lookupCodec(methodName)
     val weaver = codec.returnWeaver.asInstanceOf[Weaver[Any]]
-    // A server without streaming RPC answers with plain JSON, which parses as no events at all;
-    // fail then instead of completing as if the stream were empty
-    var streamed = true
-    val req      = buildRequest(methodName, codec, args)
-      .withAcceptEventStream
-      .withEventHandler(
-        new ServerSentEventHandler:
-          override def onConnect(response: HttpResponse): Unit =
-            streamed = response.contentType.exists(_.isEventStream)
-          override def onEvent(e: ServerSentEvent): Unit = ()
-          // The returned Rx reports errors; don't log them twice
-          override def onError(e: Throwable): Unit = ()
-      )
-    client
-      .sendSSE(req)
-      .map { event =>
-        if event.event.contains(RPCDispatcher.ErrorEvent) then
-          throw ServiceException.fromJson(event.data)
-        else
-          weaver.fromJson(event.data).asInstanceOf[A]
-      }
-      .concat(
-        Rx.single(())
-          .flatMap { _ =>
-            if streamed then
-              Rx.empty
-            else
-              Rx.exception(
-                ServiceStatus
-                  .UNIMPLEMENTED_U8
-                  .newException(
-                    s"${serviceName}.${methodName} answered without streaming. Does the server support streaming RPC?"
-                  )
+    val req    = buildRequest(methodName, codec, args).withAccept(RPCClient.StreamAccept)
+    // The state of one run of the stream
+    Rx.single(())
+      .flatMap { _ =>
+        var reader = Option.empty[RPCStreamReader]
+        client
+          .sendStreaming(
+            req,
+            response =>
+              reader = Some(
+                RPCStreamReader(
+                  response.contentType,
+                  weaver,
+                  s"${serviceName}.${methodName}",
+                  client.config.maxStreamValueBytes
+                )
               )
+          )
+          .recoverWith[Array[Byte]] {
+            case _ if reader.exists(_.isEnded) =>
+              // The end frame has arrived: nothing is missing
+              Rx.empty
           }
-      )
+          .transformFailure {
+            // Each platform reports a cut connection with an exception of its own
+            case e if reader.isDefined && !e.isInstanceOf[HttpException] =>
+              HttpException.connectionFailed(s"The RPC stream was cut: ${e.getMessage}", e)
+          }
+          // The failure is reported; don't let the end of the body report another one
+          .tapOnFailure(_ => reader = None)
+          .map { chunk =>
+            val part = reader.fold(RPCStreamPart.empty)(_.feed(chunk))
+            if part.failure.isDefined then
+              reader = None
+            part
+          }
+          // Close the connection at the first failure: the server may send without an end
+          .takeThrough(_.failure.isDefined)
+          .concat(Rx.single(()).map(_ => reader.fold(RPCStreamPart.empty)(_.finish())))
+          .flatMap(_.toRx)
+      }
+      .map(_.asInstanceOf[A])
 
   end streamAsync
 
@@ -185,6 +196,10 @@ class RPCAsyncClient(val rpcClient: RPCClient, val httpClient: HttpAsyncClient):
   )
 
 object RPCClient:
+
+  // SSE first: a server without binary frames reads only the first media type
+  private val StreamAccept =
+    s"${ContentType.TextEventStream.value}, ${ContentType.ApplicationRPCStream.value}"
 
   /**
     * Create an RPC client for a service trait.

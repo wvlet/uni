@@ -103,6 +103,20 @@ trait HttpAsyncClient extends AutoCloseable:
   def sendStreaming(request: HttpRequest): Rx[Array[Byte]]
 
   /**
+    * Send an HTTP request and stream the response as an Rx of byte chunks, reporting the response
+    * status and headers first.
+    *
+    * `onResponse` is called with the status and headers (without the body) before any chunk. For a
+    * non-2xx status, the Rx fails with an [[HttpException]] that carries the response and its body,
+    * and emits no chunk. The request is sent once, without retry.
+    *
+    * The default implementation buffers the body with [[send]] and emits it as one chunk. A client
+    * that can read the body as it arrives overrides it, as Uni's own clients do.
+    */
+  def sendStreaming(request: HttpRequest, onResponse: HttpResponse => Unit): Rx[Array[Byte]] =
+    HttpAsyncChannel.streamBuffered(send(request), onResponse)
+
+  /**
     * Send an HTTP request and stream the response as Server-Sent Events.
     *
     * This method:

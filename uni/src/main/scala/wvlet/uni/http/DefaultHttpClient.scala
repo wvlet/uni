@@ -200,6 +200,29 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
     else
       applyAsyncFilter(resolvedRequest).flatMap(channel.sendStreaming(_, config))
 
+  override def sendStreaming(
+      request: HttpRequest,
+      onResponse: HttpResponse => Unit
+  ): Rx[Array[Byte]] =
+    val resolvedRequest = prepareRequest(request)
+    if config.telemetry.isEnabled then
+      traced(resolvedRequest) { trace =>
+        trace.onAttempt()
+        trace.endWithStream(
+          applyAsyncFilter(trace.request).flatMap(
+            channel.sendStreaming(
+              _,
+              config,
+              response =>
+                trace.onResponse(response)
+                onResponse(response)
+            )
+          )
+        )
+      }
+    else
+      applyAsyncFilter(resolvedRequest).flatMap(channel.sendStreaming(_, config, onResponse))
+
   /**
     * Start the client span when the returned Rx runs, with the span current on the calling thread
     * as its parent. Running the Rx again makes a new call, so it gets a new span.

@@ -112,6 +112,18 @@ trait Weaver[A]:
     packer.toByteArray
 
   /**
+    * The value as MessagePack after `headerSize` zero bytes, which the caller fills in. It saves
+    * the copy that prepending a header to [[toMsgPack]] would need.
+    */
+  private[uni] def toMsgPackWithHeader(v: A, headerSize: Int, config: WeaverConfig): Array[Byte] =
+    Weaver.withScratchPacker { packer =>
+      pack(packer, v, config)
+      val out = new Array[Byte](Math.addExact(headerSize, packer.writtenSize))
+      System.arraycopy(packer.writtenArray, 0, out, headerSize, packer.writtenSize)
+      out
+    }
+
+  /**
     * Pack the value v as MessagePack value using the given packer.
     * @param p
     * @param v

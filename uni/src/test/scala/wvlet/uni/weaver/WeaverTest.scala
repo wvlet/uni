@@ -703,9 +703,25 @@ class WeaverTest extends UniTest:
     Weaver.fromSurfaceOpt(Surface.of[Seq[java.math.BigInteger]]) shouldBe None
   }
 
+  test("pack Array[Byte] as binary only with packBytesAsBinary, and read both forms") {
+    val value  = WeaverTest.HasBytes("a", Array[Byte](1, -1, 127))
+    val weaver = Weaver
+      .fromSurface(wvlet.uni.surface.Surface.of[WeaverTest.HasBytes])
+      .asInstanceOf[Weaver[WeaverTest.HasBytes]]
+    val numbers = weaver.weave(value)
+    val binary  = weaver.weave(value, WeaverConfig().withPackBytesAsBinary(true))
+    // bin8: 0xc4, length, bytes
+    binary.toSeq.endsWith(Seq(0xc4, 3, 1, -1, 127).map(_.toByte)) shouldBe true
+    numbers.toSeq.containsSlice(Seq(0xc4, 3).map(_.toByte)) shouldBe false
+    weaver.unweave(numbers).data.toSeq shouldBe value.data.toSeq
+    weaver.unweave(binary).data.toSeq shouldBe value.data.toSeq
+    weaver.toJson(value) shouldBe """{"name":"a","data":[1,-1,127]}"""
+  }
+
 end WeaverTest
 
 object WeaverTest:
+  case class HasBytes(name: String, data: Array[Byte])
   case class HasEither(e: Either[String, Int])
   case class Greeting(message: String)
   case class ConfigWithAnyMap(name: String, properties: Map[String, Any] = Map.empty)

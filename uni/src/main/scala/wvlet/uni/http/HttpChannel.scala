@@ -111,7 +111,18 @@ trait HttpAsyncChannel extends AutoCloseable:
       request: HttpRequest,
       config: HttpClientConfig,
       onResponse: HttpResponse => Unit
-  ): Rx[Array[Byte]] = send(request, config).flatMap { response =>
+  ): Rx[Array[Byte]] = HttpAsyncChannel.streamBuffered(send(request, config), onResponse)
+
+  def close(): Unit = ()
+
+end HttpAsyncChannel
+
+private[http] object HttpAsyncChannel:
+  /** Emit the body of a buffered response as one chunk, after reporting its head. */
+  def streamBuffered(
+      response: Rx[HttpResponse],
+      onResponse: HttpResponse => Unit
+  ): Rx[Array[Byte]] = response.flatMap { response =>
     onResponse(response.withContent(HttpContent.Empty))
     if !response.isSuccessful then
       Rx.exception(HttpException.fromResponse(response))
@@ -120,10 +131,6 @@ trait HttpAsyncChannel extends AutoCloseable:
     else
       Rx.single(response.content.toContentBytes)
   }
-
-  def close(): Unit = ()
-
-end HttpAsyncChannel
 
 /**
   * Factory for creating platform-specific HttpChannel implementations.

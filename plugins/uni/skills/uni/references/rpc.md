@@ -171,9 +171,9 @@ class UserServiceClient(http: HttpSyncClient) extends UserService:
 
 A method that returns `RxStream[A]` (`wvlet.uni.rx.RxStream`, an `Rx` subtype)
 emits many values (tokens, progress, log lines). Call it with `stream` instead of
-`call` to receive each value as the server emits it. `stream` sends
-`Accept: text/event-stream`, and the dispatcher answers with one SSE `data:` event
-per value. A plain `call` still gets the first value only. Build the result with
+`call` to receive each value as the server emits it. Values travel in binary frames,
+with `Array[Byte]` as raw bytes; a client that accepts only `text/event-stream` (curl,
+older versions) gets one SSE `data:` event with JSON per value. A plain `call` still gets the first value only. Build the result with
 `RxStream(rx)`; operators like `map` return a plain `Rx`, so wrap the finished chain.
 
 ```scala reset
@@ -196,8 +196,10 @@ def printReply(http: HttpAsyncClient): Unit =
 ```
 
 - A failure before the method returns fails the `Rx` with an `HttpException`, as
-  for `call`. A failure mid-stream arrives as an `rpc-error` event and fails the
-  `Rx` with the server's `ServiceException`.
+  for `call`. A failure mid-stream fails the `Rx` with the server's
+  `ServiceException`, and a cut connection fails it with an `HttpException`.
+- One streamed value may take up to 16 MiB; change it with
+  `Http.client.withMaxStreamValueBytes(bytes)`.
 - Streaming calls are never retried.
 - For a result larger than memory, return `RxStream(Rx.fromResource(open)(read))` or
   `RxStream(Rx.fromIterator(it))`: the JVM and Native servers read the next element

@@ -127,7 +127,19 @@ class HttpAccessLogFilter(
               context.entries ++ extraEntries(request, Some(response))
           )
           if response.isEventStream then
-            Success(response.withEvents(logStream(request, response, startMillis, context, rpc)))
+            Success(
+              response.withEvents(
+                logStream(request, response, response.events, startMillis, context, rpc)(
+                  _.toContent.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                )
+              )
+            )
+          else if response.isByteStream then
+            Success(
+              response.withChunks(
+                logStream(request, response, response.chunks, startMillis, context, rpc)(_.length)
+              )
+            )
           else
             Success(response)
         else
@@ -160,13 +172,14 @@ class HttpAccessLogFilter(
 
   end apply
 
-  private def logStream(
+  private def logStream[A](
       request: Request,
       response: Response,
+      stream: Rx[A],
       startMillis: Long,
       context: HttpAccessLogFilter.LogContext,
       rpc: Map[String, Any]
-  ): Rx[ServerSentEvent] =
+  )(sizeOf: A => Int): Rx[A] =
     val streamStartNanos = System.nanoTime()
     var count            = 0L
     var bytes            = 0L
@@ -187,19 +200,18 @@ class HttpAccessLogFilter(
           extraEntries(request, Some(response))
       write(config.streamWriter.getOrElse(writer), entry)
 
-    val counted = response
-      .events
+    val counted = stream
       .tap { e =>
         count += 1
-        bytes += e.toContent.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+        bytes += sizeOf(e)
       }
       .tapOnFailure(e => writeStreamEntry(Some(e)))
     // Runs after the last event, since concat subscribes to it only when `counted` completes
-    val onCompletion: Rx[ServerSentEvent] = Rx
+    val onCompletion: Rx[A] = Rx
       .single(())
       .flatMap { _ =>
         writeStreamEntry(None)
-        Rx.empty[ServerSentEvent]
+        Rx.empty[A]
       }
     counted.concat(onCompletion)
 

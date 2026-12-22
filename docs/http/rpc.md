@@ -266,12 +266,13 @@ rpc.stream[String]("streamReply", "Uni").run(token => print(token))
 ```
 
 `RxStream(rx)` runs like `rx`. Rx operators such as `map` return a plain `Rx`, so wrap the
-finished chain. The server sends each value as one [Server-Sent Events](./sse) `data:` event with
-its JSON. A plain `call` to the same method gets the first value only.
+finished chain. A plain `call` to the same method gets the first value only.
 
 - **Errors.** A failure before the method returns fails the `Rx` with an `HttpException`. A
   failure after the stream starts ends the stream and fails the `Rx` with the
   [`ServiceException`](#serviceexception).
+- **Cut connections.** A stream that is cut fails the `Rx` with an `HttpException`, so it never looks
+  like the end of the results.
 - **No retry.** The client sends a streaming call once.
 - **Cancellation.** Cancelling the `Rx`, by an unsubscribe or `take(n)`, stops the server stream.
 - **Large results.** See [below](#large-results).
@@ -307,6 +308,59 @@ closes the file. This has a few limits:
   disconnects. Set the limit on any of them with [`withWriteTimeoutMillis`](./server).
 - **Node.js.** The Node.js server doesn't wait for a slow client yet, so it holds the unsent values
   in memory.
+
+### Binary values
+
+Streamed values travel as MessagePack, so `Array[Byte]`, alone or in a case class, is sent as raw
+bytes:
+
+```scala
+case class LogBatch(offset: Long, records: Array[Byte])
+
+trait ReplicationApi:
+  def follow(offset: Long): RxStream[LogBatch]
+```
+
+A client accepts values of up to 16 MiB, and fails the stream for a larger one. Change the limit with
+`Http.client.withMaxStreamValueBytes(bytes)`. The stream as a whole has no limit.
+
+### Wire format
+
+The client sends `Accept: text/event-stream, application/x-uni-rpc-stream`. The server answers a
+client that lists both types with binary frames, and one that lists only `text/event-stream` with
+[Server-Sent Events](./sse), one `data:` event with JSON per value. Clients and servers from before
+binary frames therefore keep working with newer ones, over Server-Sent Events. That format has two
+limits: a value may take at most 1 Mi characters of JSON, about 280 KB of `Array[Byte]`, and only the
+HTTP client can notice a cut connection.
+
+A frame is a 1-byte kind, the payload length as a 4-byte big-endian integer, and the payload:
+
+| Kind | Payload |
+|------|---------|
+| 1: value | One value in MessagePack |
+| 2: error | The JSON of the RPC error; the last frame |
+| 3: end | Empty; the last frame |
+
+To read a stream with `curl`, ask for events:
+
+```bash
+curl -N -H "Accept: text/event-stream" -H "Content-Type: application/json" \
+  -d '{"request": {"prompt": "Uni"}}' http://localhost:8080/example.ChatApi/streamReply
+```
+
+A proxy may pass Server-Sent Events through at once but hold back a response of another type. If you
+can't change the proxy, keep the client on Server-Sent Events:
+
+```scala
+import wvlet.uni.http.rpc.RPCDispatcher
+
+val http = Http.client
+  .addRequestFilter { request =>
+    if RPCDispatcher.acceptsBinaryStream(request) then request.withAcceptEventStream
+    else request
+  }
+  .newAsyncClient
+```
 
 ### Generated clients
 

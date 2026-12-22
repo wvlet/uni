@@ -123,6 +123,6 @@ The parser skips comments (lines that start with `:`) and unknown fields, and re
 
 - Set `id` on events of a resumable stream. A client sends `Last-Event-ID` to resume after a disconnect.
 - Use `event` types to send several kinds of messages on one stream.
-- SSE is text. For large binary data, send a reference and fetch the data separately.
+- SSE is text. For binary data, use [`Response.byteStream`](./server#streaming-response-bodies).
 
-For streaming RPC results over SSE, see [Streaming results](./rpc#streaming-results).
+To stream the results of an RPC method, see [Streaming results](./rpc#streaming-results).
