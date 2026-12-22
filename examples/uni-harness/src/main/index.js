@@ -18,6 +18,11 @@ import * as pty from 'node-pty'
 // operate the UI. Without it there is no endpoint, and the renderer does not install UiAgent.
 const agentBridge = process.argv.includes('--agent-bridge')
 
+// The canvas color of the OS theme, so a window doesn't flash before the first paint. The dark one
+// is --uni-canvas in src/renderer/style.css.
+const darkCanvas = '#12242a'
+const canvasColor = () => (nativeTheme.shouldUseDarkColors ? darkCanvas : '#eef3f4')
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1200,
@@ -25,8 +30,7 @@ function createWindow() {
     minWidth: 720,
     minHeight: 480,
     title: 'Uni Harness',
-    // The canvas color of the OS theme, so the window doesn't flash before the first paint
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#061114' : '#eef3f4',
+    backgroundColor: canvasColor(),
     // On macOS, hide the title bar; the renderer draws a 40px strip for the window buttons
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 13 } }
@@ -76,7 +80,7 @@ function createWindow() {
             minWidth: 320,
             minHeight: 240,
             autoHideMenuBar: true,
-            backgroundColor: nativeTheme.shouldUseDarkColors ? '#061114' : '#eef3f4',
+            backgroundColor: canvasColor(),
             // The same sandbox as this window: a child with another sandbox setting opens in a
             // separate process with no opener, so `window.open` returns null and detach fails
             webPreferences: { sandbox: false }

@@ -166,7 +166,7 @@ class Welcome(transport: Transport, onPick: String => Unit) extends RxElement:
           },
           div(
             cls ->
-              "mb-3 grid size-9 place-items-center rounded-xl bg-brand-soft text-brand transition group-hover:bg-brand group-hover:text-white",
+              "mb-3 grid size-9 place-items-center rounded-xl bg-brand-soft text-brand transition group-hover:bg-brand group-hover:text-brand-fg",
             icon
           ),
           div(cls -> "text-[13px] font-semibold", title),

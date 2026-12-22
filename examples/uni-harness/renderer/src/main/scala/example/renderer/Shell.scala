@@ -221,7 +221,7 @@ class IconRail(layout: Layout, agentsWaiting: Rx[Boolean] = Rx.const(false)) ext
         "mt-1 grid size-9 place-items-center rounded-lg transition hover:bg-hover active:scale-95",
       span(
         cls ->
-          "relative grid size-6 place-items-center rounded-full bg-gradient-to-br from-brand-2 to-brand text-white shadow-[0_4px_12px_-6px_var(--h-brand)] ring-1 ring-white/25",
+          "relative grid size-6 place-items-center rounded-full bg-gradient-to-br from-brand-2 to-brand text-brand-fg shadow-[0_4px_12px_-6px_var(--h-brand)] ring-1 ring-white/25",
         Icons.user,
         span(
           cls ->
