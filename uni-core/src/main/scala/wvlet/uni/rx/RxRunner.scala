@@ -92,7 +92,10 @@ object RxRunner extends LogSupport:
             RxResult.Stop
     }
 
-  private val readingOnDemand = ThreadLocal.withInitial[Boolean](() => false)
+  // Scala.js has no ThreadLocal.withInitial
+  private val readingOnDemand: ThreadLocal[Boolean] =
+    new ThreadLocal[Boolean]:
+      override def initialValue(): Boolean = false
 
   /**
     * Run `body`, which delivers the values of a source that takes the next one only after the
