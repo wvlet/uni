@@ -243,7 +243,7 @@ lazy val uni = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     jvmNativeSharedSources,
     // Optional: applications that add snappy-java get its native Snappy decoder (SnappyJava.java).
     // Provided keeps it out of uni's runtime dependencies; tests also check the codecs against it
-    libraryDependencies += "org.xerial.snappy" % "snappy-java" % "1.1.10.12" % Provided,
+    libraryDependencies += "org.xerial.snappy" % "snappy-java" % "1.1.10.13" % Provided,
     // A library jar has no single entry point (uni ships several CLI mains, such as
     // OpenAPIGeneratorMain), so its manifest names none and packaging does not warn about the choice
     Compile / packageBin / mainClass := None
