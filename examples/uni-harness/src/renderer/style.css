@@ -73,6 +73,7 @@
   --h-primary-1: #2e7685;
   --h-primary-2: #3c99ad;
   --h-rail-fg: #5b7176;
+  --h-bubble-shadow: var(--h-brand);
   --h-aurora-1: rgb(60 153 173 / 0.20);
   --h-aurora-2: rgb(8 189 203 / 0.12);
   --h-aurora-3: rgb(183 185 180 / 0.25);
@@ -106,6 +107,7 @@
     --h-rail-fg: #98b0b5;
     --h-primary-1: #176877;
     --h-primary-2: #1b7d92;
+    --h-bubble-shadow: rgb(6 17 20 / 0.7);
     --h-aurora-1: rgb(37 167 193 / 0.18);
     --h-aurora-2: rgb(8 189 203 / 0.1);
     --h-aurora-3: rgb(110 123 117 / 0.16);
@@ -169,7 +171,7 @@ body {
   background: linear-gradient(135deg, var(--h-primary-1), var(--h-primary-2));
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.18) inset,
-    0 8px 24px -12px var(--h-brand);
+    0 8px 24px -12px var(--h-bubble-shadow);
 }
 
 /* The composer: a glass card whose border turns into the brand gradient on focus */

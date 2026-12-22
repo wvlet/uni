@@ -38,6 +38,7 @@ Lane: UI. This is a styling change on existing screens, with no new setting, flo
 
 - Text, including muted and faint, meets 4.5:1 on each surface it appears on, hover included.
 - White text on the primary gradient gets a slightly deeper end color to reach 4.5:1. Icons on a solid accent use the accent's own foreground color, which is still white in light mode.
+- The user's chat bubble casts a dark shadow instead of an accent-colored glow, which looked too bright.
 - The terminal keeps the `uniDark` ANSI colors on the new surface color, so it blends with the app. ANSI 0 (black) and 8 (bright black, used for dim text) become `#38545c` and `#8fa9af`, because they would lose contrast on it. This is a copy in the harness; the shared preset is unchanged.
 - The Electron window's first-paint color follows the new canvas, for main and detached windows. It follows the OS only, as today, so a Settings choice that differs from the OS can still flash. That is outside this change.
 - The dark values are written once, through a Tailwind variant that covers both cases (dark from the OS and dark picked in Settings), so the two cannot drift apart.
