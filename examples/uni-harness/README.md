@@ -57,6 +57,9 @@ flowchart LR
   ⌘↑/⌘↓ (Ctrl+Shift+↑/↓) jump between prompts, and a failed command offers **Explain error**, which
   asks the chat about the command and its output. Set `UNI_HARNESS_NO_SHELL_INTEGRATION=1` to
   start the shell unchanged.
+- **Claude Code and Codex, side by side.** The Agents view ([`Agents.scala`](renderer/src/main/scala/example/renderer/Agents.scala))
+  runs each agent CLI, or a shell, in a terminal of its own, in your working folder. See
+  [Run Claude Code and Codex](#run-claude-code-and-codex).
 - **Replies in Markdown.** [`MarkdownView`](renderer/src/main/scala/example/renderer/MarkdownView.scala)
   parses each reply with Uni's [Markdown parser](../../docs/text/markdown.md) and builds the
   elements from its AST, with no `innerHTML`: raw HTML shows as text, only `http`, `https`, and
@@ -69,9 +72,36 @@ flowchart LR
 - **A native-feeling window.** On macOS the Electron window hides its title bar; a 40px strip
   holds the window buttons and drags the window.
 
-The assistant is a mock that echoes your message a word at a time, so the example needs no API key.
+The chat's assistant is a mock that echoes your message a word at a time, so the example needs no API key.
 Pass your model's token stream (`String => Rx[String]`) to `ChatService(respond = ...)` to make it
 real, or wrap a model that answers at once with `ChatService.atOnce`.
+
+## Run Claude Code and Codex
+
+Open **Agents** in the icon rail of the desktop app, choose a working folder, and start Claude Code,
+Codex, or Shell there. The app runs the CLI you installed, with your own login, settings, and approval
+prompts, so the example needs no API key. The browser app can't run programs, and says so.
+
+- The working folder is at the top of the sidebar, and applies to new sessions. Click it for your recent folders and the ones next to
+  the current folder. Type to filter them, or type a path such as `~/work/` to look inside it.
+  **Browse…** opens the system dialog.
+- Several sessions run at once. The sidebar shows which ones are running or have exited, and marks one
+  that rings the terminal bell while you look elsewhere.
+- **Stop** ends the program. **Resume** continues the Claude Code conversation, or opens Codex's own
+  list of conversations. **Restart** begins a new conversation in the same folder.
+- The list is saved as `sessions.json`, next to `conversations.json`. Terminal output is not saved.
+- Closing a window stops its sessions, and asks first. Reloading the page also stops them.
+- CLIs start through your login shell, so they are found as in your own terminal.
+
+[`AgentSessions`](server/src/main/scala/example/server/AgentSessions.scala) owns the sessions in the
+main process. The page sends a kind of session and a folder, and never a command: the main process
+builds the command line
+([`AgentCommand`](server/src/main/scala/example/server/AgentCommand.scala)).
+
+Under `pnpm dev:agent`, Claude Code and Codex sessions also connect to the agent bridge below, and can
+read and operate the window they run in. Each session gets its own token, passed in an environment
+variable and revoked when the session ends. The Agents view itself is hidden from the bridge, so an
+agent can't start, stop, or remove sessions.
 
 ## Let an AI agent drive it
 

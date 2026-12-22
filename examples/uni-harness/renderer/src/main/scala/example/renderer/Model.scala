@@ -12,6 +12,7 @@ enum Transport(val label: String, val detail: String):
 /** The sidebar views selected from the icon rail. */
 enum View(val label: String) derives StorageCodec:
   case Chats    extends View("Chats")
+  case Agents   extends View("Agents")
   case Files    extends View("Files")
   case Settings extends View("Settings")
 

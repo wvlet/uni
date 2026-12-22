@@ -495,4 +495,14 @@ class TerminalViewTest extends DomTestSupport:
     }
   }
 
+  test("a program that asks for the background gets the current theme's") {
+    val term    = TerminalEmulator()
+    val view    = TerminalView(term)
+    val replies = StringBuilder()
+    term.onData(replies.append(_))
+    view.setTheme(TerminalTheme.uniLight)
+    term.write("\u001b]11;?\u0007")
+    replies.result() shouldContain "rgb:fbfb/fdfd/fdfd"
+  }
+
 end TerminalViewTest

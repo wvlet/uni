@@ -117,6 +117,39 @@ class TerminalEmulator(config: TerminalConfig = TerminalConfig()):
     */
   def workingDirectory: String = _workingDirectory
 
+  // Default colors as X11 color specs ("rgb:RRRR/GGGG/BBBB"), or "" when unknown
+  private var foregroundSpec = ""
+  private var backgroundSpec = ""
+
+  /**
+    * Set the default colors, as `#rrggbb`, that the terminal reports to programs asking for them
+    * (OSC 10 and 11). Programs use the answer to pick a light or dark theme. Queries get no answer
+    * until this is called, or for a color in another format. [[wvlet.uni.dom.TerminalView]] calls
+    * it with its theme.
+    */
+  def setDefaultColors(foreground: String, background: String): Unit =
+    foregroundSpec = TerminalEmulator.colorSpec(foreground)
+    backgroundSpec = TerminalEmulator.colorSpec(background)
+
+  // `first` is the code of the first item; each following item is for the next code. Only queries
+  // are answered: a program can't change the colors
+  private def reportColors(first: Int, items: String): Unit = items
+    .split(";", -1)
+    .zipWithIndex
+    .foreach { (item, i) =>
+      val code = first + i
+      val spec =
+        code match
+          case 10 =>
+            foregroundSpec
+          case 11 =>
+            backgroundSpec
+          case _ =>
+            ""
+      if item == "?" && spec.nonEmpty then
+        send(s"\u001b]${code};${spec}\u001b\\")
+    }
+
   /**
     * The modes that change how [[input]] encodes keys, paste, and mouse events
     */
@@ -404,6 +437,8 @@ class TerminalEmulator(config: TerminalConfig = TerminalConfig()):
               0
             else
               hyperlinkId(uri)
+        case "10" | "11" =>
+          reportColors(command.toInt, arg)
         case "133" =>
           promptMark(arg)
         case _ =>
@@ -717,5 +752,16 @@ class TerminalEmulator(config: TerminalConfig = TerminalConfig()):
             (-1, p.size)
 
   end Handler
+
+end TerminalEmulator
+
+object TerminalEmulator:
+  /** `#rrggbb` as an X11 color spec with 16 bits per channel, or "" for another format. */
+  private[term] def colorSpec(color: String): String =
+    if color.matches("#[0-9a-fA-F]{6}") then
+      val channels = color.drop(1).grouped(2).map(c => c + c)
+      channels.mkString("rgb:", "/", "").toLowerCase
+    else
+      ""
 
 end TerminalEmulator

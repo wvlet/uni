@@ -19,10 +19,6 @@ object Palette:
     .withLabel("Search or run a command")
 
   def commands(layout: Layout, store: ChatStore, onNewChat: () => Unit): Rx[Seq[Command]] =
-    def showView(v: View): Unit =
-      layout.view        := v
-      layout.sidebarOpen := true
-
     val actions =
       Seq(
         Command("new-chat", "New chat").withGroup("Chat").onRun(onNewChat),
@@ -43,11 +39,11 @@ object Palette:
               .withKeywords("dock")
               .onRun(() => layout.showDock(t))
           ) ++
-        Seq(View.Files, View.Settings).map(v =>
+        Seq(View.Agents, View.Files, View.Settings).map(v =>
           Command(s"view-${v}", s"Show ${v.label}")
             .withGroup("View")
             .withKeywords("sidebar")
-            .onRun(() => showView(v))
+            .onRun(() => layout.showView(v))
         ) ++
         Seq(ColorScheme.System, ColorScheme.Light, ColorScheme.Dark).map(t =>
           Command(s"theme-${t}", s"Theme: ${t.label}")
@@ -65,7 +61,7 @@ object Palette:
               .withGroup("Conversations")
               .withHint(ago(c.updatedAt))
               .onRun { () =>
-                showView(View.Chats)
+                layout.showView(View.Chats)
                 store.select(c.id)
               }
           )

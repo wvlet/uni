@@ -90,9 +90,9 @@ class TerminalPane(
             exited := true
             // The title described the program that just ended
             title := ""
-            // Leave the alternate screen and reset modes a killed full-screen program left on
+            TerminalPane.leaveFullScreen(term)
             term.write(
-              s"\u001b[?1049l\u001b[!p\r\n\u001b[2m[process exited with code ${code}] Press Enter to restart\u001b[0m\r\n"
+              s"\r\n\u001b[2m[process exited with code ${code}] Press Enter to restart\u001b[0m\r\n"
             )
           )
           term.onData { data =>
@@ -114,24 +114,7 @@ class TerminalPane(
   }
 
   override def onMount(node: Any): Unit =
-    themeWatch = appTheme
-      .join(MediaQuery.prefersDarkMode)
-      .run { (theme, systemDark) =>
-        val dark =
-          theme match
-            case ColorScheme.System =>
-              systemDark
-            case ColorScheme.Light =>
-              false
-            case ColorScheme.Dark =>
-              true
-        view.setTheme(
-          if dark then
-            TerminalTheme.uniDark
-          else
-            TerminalTheme.uniLight
-        )
-      }
+    themeWatch = TerminalPane.followTheme(view, appTheme)
     // Start after the view measured the pane, so the shell starts at the right size
     dom.window.setTimeout(() => start(), 0)
     dom.window.setTimeout(() => view.focus(), 0)
@@ -199,6 +182,42 @@ end TerminalPane
 
 object TerminalPane:
   val fallbackTitle = "Terminal"
+
+  /**
+    * End what a killed full-screen program may leave on: an unfinished synchronized frame, which
+    * would hold back all drawing, the alternate screen, and its input modes.
+    */
+  def leaveFullScreen(term: TerminalEmulator): Unit =
+    term.write("\u001b[?2026l")
+    // On the normal screen, 1049l would move the cursor back into earlier output
+    if term.screen.isAlternate then
+      term.write("\u001b[?1049l")
+    term.write("\u001b[!p")
+
+  /** Keep a terminal in the app's light or dark mode. */
+  def followTheme(view: TerminalView, appTheme: Rx[ColorScheme]): Cancelable = appTheme
+    .join(MediaQuery.prefersDarkMode)
+    .run { (theme, systemDark) =>
+      val dark =
+        theme match
+          case ColorScheme.System =>
+            systemDark
+          case ColorScheme.Light =>
+            false
+          case ColorScheme.Dark =>
+            true
+      view.setTheme(
+        if dark then
+          TerminalTheme.uniDark
+        else
+          TerminalTheme.uniLight
+      )
+    }
+
+  /** Whether the keyboard goes to a terminal now. */
+  def hasFocus: Boolean =
+    val e = dom.document.activeElement
+    e != null && e.closest(".uni-terminal") != null
 
   // Output beyond this is cut from the top, keeping the end, where errors usually are
   private val maxOutputLines = 80

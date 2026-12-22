@@ -205,4 +205,26 @@ class AgentBridgeTest extends UniTest:
     }
   }
 
+  test("a session's token reaches its own window, and stops working once revoked") {
+    // The user is in window 2 while the session of window 1 calls
+    val opened = windows(window(1, "mine"), window(2, "theirs", focused = true))
+    val tokens = AgentBridge.Tokens()
+    tokens.add("user", AgentBridge.Forwarder(opened))
+    tokens.add("session", AgentBridge.Forwarder(opened, home = Some(1)))
+    def call(token: String) = AgentBridge
+      .handler(tokens)
+      .handle(post(callTool("snapshot", "{}"), Some(s"Bearer ${token}")))
+    Rx.zip(call("user"), call("session"))
+      .flatMap { (user, session) =>
+        user.contentAsString.getOrElse("") shouldContain "theirs"
+        session.contentAsString.getOrElse("") shouldContain "mine"
+        tokens.revoke("session")
+        Rx.zip(call("session"), call("user"))
+      }
+      .map { (session, user) =>
+        session.status shouldBe HttpStatus.Unauthorized_401
+        user.status shouldBe HttpStatus.Ok_200
+      }
+  }
+
 end AgentBridgeTest

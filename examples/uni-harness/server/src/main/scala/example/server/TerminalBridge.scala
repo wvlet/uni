@@ -30,11 +30,11 @@ object TerminalBridge extends LogSupport:
       val id     = sender.id.asInstanceOf[Int]
       sessions.remove(id).foreach(_.kill())
       val options           = PtyOptions(cols = intArg(args, 0, 80), rows = intArg(args, 1, 24))
-      val shell             = defaultShell
+      val shell             = HostShell.defaultShell
       val (shellArgs, opts) = ShellIntegration.wrap(
         shell,
         Seq.empty,
-        homeDir.fold(options)(options.withCwd)
+        HostShell.homeDir.fold(options)(options.withCwd)
       )
       val pty = NodePty.spawn(nodePty, shell, shellArgs, opts)
       sessions(id) = pty
@@ -108,20 +108,5 @@ object TerminalBridge extends LogSupport:
       args(i).asInstanceOf[Double].toInt
     else
       default
-
-  private def env(name: String): Option[String] =
-    val v = js.Dynamic.global.process.env.selectDynamic(name)
-    if js.isUndefined(v) || v == null then
-      None
-    else
-      Some(v.toString)
-
-  private def defaultShell: String =
-    if js.Dynamic.global.process.platform.toString == "win32" then
-      env("COMSPEC").getOrElse("powershell.exe")
-    else
-      env("SHELL").getOrElse("/bin/sh")
-
-  private def homeDir: Option[String] = env("HOME").orElse(env("USERPROFILE"))
 
 end TerminalBridge

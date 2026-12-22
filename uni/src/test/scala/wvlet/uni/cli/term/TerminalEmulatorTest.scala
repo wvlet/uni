@@ -377,4 +377,23 @@ class TerminalEmulatorTest extends UniTest:
     (t.screen.scrollbackVersion > version) shouldBe true
   }
 
+  test("report the default colors to programs that ask, and ignore attempts to change them") {
+    val t       = term()
+    val replies = StringBuilder()
+    t.onData(replies.append(_))
+    t.write("\u001b]11;?\u0007")
+    replies.result() shouldBe ""
+    t.setDefaultColors("#10272C", "#fbfdfd")
+    t.write("\u001b]11;?\u0007")
+    replies.result() shouldBe "\u001b]11;rgb:fbfb/fdfd/fdfd\u001b\\"
+    replies.clear()
+    t.write("\u001b]11;#000000\u0007\u001b]10;?;?\u001b\\")
+    replies.result() shouldBe
+      "\u001b]10;rgb:1010/2727/2c2c\u001b\\\u001b]11;rgb:fbfb/fdfd/fdfd\u001b\\"
+    t.setDefaultColors("black", "white")
+    replies.clear()
+    t.write("\u001b]10;?;?\u0007")
+    replies.result() shouldBe ""
+  }
+
 end TerminalEmulatorTest

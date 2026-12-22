@@ -41,7 +41,7 @@ object HarnessApp:
     val log   = RpcLog()
     val api   = TrackedChatApi(ChatApiClient(Http.client.newAsyncClient), log)
     val store = ChatStore(api, explain(transport))
-    Shell(Layout.persistent(), store, log, transport).renderTo("app")
+    Shell(Layout.persistent(), store, log, transport, SessionClient.fromPreload()).renderTo("app")
     serveAgent(window)
 
   /**

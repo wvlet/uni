@@ -73,24 +73,46 @@ object AgentBridge:
       }
     }
 
+  /** The tokens that open the endpoint. Each one reaches its own tools until it is revoked. */
+  class Tokens:
+    private var handlers = Map.empty[String, RxHttpHandler]
+
+    def add(token: String, api: HarnessAgentApi): Unit =
+      handlers += token ->
+        MCPServer()
+          .withName("uni-harness")
+          .withVersion("0.1.0")
+          .withTools[HarnessAgentApi](api)
+          .httpHandler
+
+    def revoke(token: String): Unit = handlers -= token
+
+    def handlerOf(request: Request): Option[RxHttpHandler] = handlers.collectFirst {
+      case (token, h) if isAuthorized(request, token) =>
+        h
+    }
+
+  end Tokens
+
   /** The MCP endpoint for `api`, behind the bearer token. */
   def handler(api: HarnessAgentApi, token: String): RxHttpHandler =
-    val mcp =
-      MCPServer()
-        .withName("uni-harness")
-        .withVersion("0.1.0")
-        .withTools[HarnessAgentApi](api)
-        .httpHandler
-    RxHttpHandler { request =>
-      if request.path != Path then
-        Rx.single(Response.notFound)
-      else if !isAuthorized(request, token) then
-        Rx.single(
-          Response(HttpStatus.Unauthorized_401).addHeader(HttpHeader.WWWAuthenticate, "Bearer")
-        )
-      else
-        mcp.handle(request)
-    }
+    val tokens = Tokens()
+    tokens.add(token, api)
+    handler(tokens)
+
+  /** The MCP endpoint, open to the holders of `tokens`. */
+  def handler(tokens: Tokens): RxHttpHandler = RxHttpHandler { request =>
+    if request.path != Path then
+      Rx.single(Response.notFound)
+    else
+      tokens.handlerOf(request) match
+        case Some(mcp) =>
+          mcp.handle(request)
+        case None =>
+          Rx.single(
+            Response(HttpStatus.Unauthorized_401).addHeader(HttpHeader.WWWAuthenticate, "Bearer")
+          )
+  }
 
   /**
     * A window the bridge can send calls to: its Electron `BrowserWindow.id`, the RPC client of its
@@ -143,12 +165,16 @@ object AgentBridge:
     * The bridge's tools: `UiAgentApi` calls forwarded to the chosen window's renderer, plus
     * `windows`. Each result wraps the renderer's JSON as `{"window": id, "result": ...}`, so the
     * agent sees which window answered.
+    *
+    * @param home
+    *   the window of the session that makes the calls. A call without a window id goes there, even
+    *   while the user is in another window.
     */
-  class Forwarder(opened: AgentWindows) extends HarnessAgentApi:
+  class Forwarder(opened: AgentWindows, home: Option[Int] = None) extends HarnessAgentApi:
     private val rpc = RPCClient.of[UiAgentApi]
 
     private def call(window: Option[Int], method: String, args: Any*): Rx[String] =
-      opened.resolve(window) match
+      opened.resolve(window.orElse(home)) match
         case Right(w) =>
           rpc
             .callAsync[String](w.client, method, args)
@@ -157,7 +183,7 @@ object AgentBridge:
           Rx.exception(e)
 
     override def windows(): Rx[String] =
-      val default = opened.default.map(_.id)
+      val default = home.orElse(opened.default.map(_.id))
       val items   = opened
         .all
         .map { w =>
@@ -192,6 +218,26 @@ object AgentBridge:
   private val opened: AgentWindows       = AgentWindows()
   private var ipcMain: js.Dynamic        = js.Dynamic.literal()
   private var server: Option[HttpServer] = None
+  private val tokens: Tokens             = Tokens()
+  private var url: Option[String]        = None
+  // The BrowserWindow id of each attached webContents, which is how IPC names a window
+  private var windowIds = Map.empty[Int, Int]
+
+  /**
+    * Open the bridge to one agent session of a window (its `webContents.id`), with a token of its
+    * own. None while the bridge is off.
+    */
+  def grant(webContentsId: Int): Option[BridgeAccess] =
+    for
+      u      <- url
+      window <- windowIds.get(webContentsId)
+    yield
+      val access = BridgeAccess(u, newToken())
+      tokens.add(access.token, Forwarder(opened, home = Some(window)))
+      access
+
+  /** Close the bridge to a session that ended. */
+  def revoke(access: BridgeAccess): Unit = tokens.revoke(access.token)
 
   /**
     * Start the bridge and resolve with `{ url, token }` once it listens. Call [[attach]] with each
@@ -203,21 +249,15 @@ object AgentBridge:
     server.foreach(_.stop())
     this.ipcMain = ipcMain
     val token = newToken()
-    val s     = Http
-      .server
-      .withHost("127.0.0.1")
-      .withPort(0)
-      .withRxHandler(handler(Forwarder(opened), token))
-      .start()
+    tokens.add(token, Forwarder(opened))
+    val s = Http.server.withHost("127.0.0.1").withPort(0).withRxHandler(handler(tokens)).start()
     server = Some(s)
     val ready = js.Promise[js.Object] { (resolve, reject) =>
       s.whenReady
         .map { ready =>
-          resolve(
-            js.Dynamic
-              .literal(url = s"http://127.0.0.1:${ready.localPort}${Path}", token = token)
-              .asInstanceOf[js.Object]
-          )
+          val endpoint = s"http://127.0.0.1:${ready.localPort}${Path}"
+          url = Some(endpoint)
+          resolve(js.Dynamic.literal(url = endpoint, token = token).asInstanceOf[js.Object])
         }
         .recover { case e: Throwable =>
           reject(js.Error(s"Failed to start the agent bridge: ${e.getMessage}"))
@@ -248,6 +288,13 @@ object AgentBridge:
         focused = () => isFocused()
       )
     )
-    win.on("closed", () => opened.remove(id))
+    val contents = win.webContents.id.asInstanceOf[Int]
+    windowIds += contents -> id
+    win.on(
+      "closed",
+      () =>
+        opened.remove(id)
+        windowIds -= contents
+    )
 
 end AgentBridge

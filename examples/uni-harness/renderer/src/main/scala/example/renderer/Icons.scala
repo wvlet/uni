@@ -37,6 +37,12 @@ object Icons:
     p("M3.5 7.5A2 2 0 0 1 5.5 5.5h3.6l2 2h7.4a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z")
   )
 
+  def robot: RxElement = i(
+    rect(x -> 4.5, y -> 8.5, width -> 15, height -> 10.5, rx -> 2.5),
+    p("M12 8.5V5M9.5 13v1.5M14.5 13v1.5M2.5 12.5v3M21.5 12.5v3"),
+    circle(cx -> 12, cy -> 4, r -> 1)
+  )
+
   def file: RxElement = i(
     p("M14 3.5H7a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8z"),
     p("M14 3.5V8h4.5")
