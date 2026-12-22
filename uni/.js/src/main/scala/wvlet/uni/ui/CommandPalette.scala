@@ -218,34 +218,6 @@ class CommandPalette(
             }
         case _ =>
 
-  private def highlighted(text: String, positions: Seq[Int]): DomNode =
-    if positions.isEmpty then
-      span(text)
-    else
-      val marked = positions.toSet
-      // Runs of matched and unmatched letters
-      val runs =
-        text
-          .indices
-          .foldLeft(List.empty[(Boolean, StringBuilder)]) { (acc, i) =>
-            val m = marked.contains(i)
-            acc match
-              case (`m`, sb) :: _ =>
-                sb += text.charAt(i)
-                acc
-              case _ =>
-                (m, StringBuilder().append(text.charAt(i))) :: acc
-          }
-          .reverse
-      span(
-        runs.map { (m, sb) =>
-          if m then
-            mark(cls -> "uni-palette__match", sb.toString)
-          else
-            span(sb.toString)
-        }
-      )
-
   private def item(row: CommandPalette.Row): DomNode =
     row match
       case CommandPalette.Heading(g) =>
@@ -273,7 +245,7 @@ class CommandPalette(
           // Keep focus in the input
           EventListenerBinding("pointerdown", e => e.preventDefault()),
           EventListenerBinding("click", e => run(c, ChangeCause.of(ChangeReason.ItemPress, e))),
-          span(cls -> "uni-palette__label", highlighted(c.label, positions)),
+          span(cls -> "uni-palette__label", MatchedText(c.label, positions, "uni-palette__match")),
           c.hint.map(h => span(cls -> "uni-palette__hint", h)).getOrElse(DomNode.empty),
           c.shortcut.map(s => Kbd(s)).getOrElse(DomNode.empty)
         )

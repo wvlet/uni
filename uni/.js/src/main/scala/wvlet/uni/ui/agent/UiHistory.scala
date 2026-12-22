@@ -185,9 +185,9 @@ class UiHistory private (limit: Int):
   private def add(r: AgentRegistry.Reported): Unit =
     // A revert this history makes is not a new change, so undo cannot undo itself
     if !reverting then
-      records.lastOption.filter(sameDrag(_, r)) match
+      records.lastOption.filter(sameGesture(_, r)) match
         case Some(last) =>
-          // One entry per drag: keep the value before the drag and take the newest value
+          // One entry per gesture: keep the value before it and take the newest value
           val value = r.text(r.details.value)
           // Different values can have the same text, so compare the values when they are kept
           val isBack =
@@ -197,7 +197,7 @@ class UiHistory private (limit: Int):
               case None =>
                 value == last.base.previous
           if isBack then
-            // The drag ended where it started, so it changed nothing
+            // The gesture ended where it started, so it changed nothing
             records.removeLast()
           else
             last.undoable = last.undoable.map((previous, _) => (previous, r.details.value))
@@ -205,13 +205,15 @@ class UiHistory private (limit: Int):
         case None =>
           append(r)
 
-  // A drag step of the drag that made `last`, or the Escape that cancels it, when nothing else was
-  // recorded in between. Other writes during a drag, such as an arrow key, stay entries of their own
-  private def sameDrag(last: Record, r: AgentRegistry.Reported): Boolean =
+  // A step of the drag, or of the held key or button, that made `last`, or the Escape that cancels
+  // the drag, when nothing else was recorded in between. Other writes meanwhile, such as an arrow
+  // key during a drag, have another reason and stay entries of their own
+  private def sameGesture(last: Record, r: AgentRegistry.Reported): Boolean =
     r.gesture.exists(g => last.gesture.exists(_ eq g)) &&
-      (last.target eq r.target) && last.state == EntryState.Live &&
-      (r.details.reason == ChangeReason.Drag || r.details.reason == ChangeReason.EscapeKey) &&
-      last.base.reason == ChangeReason.Drag.name
+      (last.target eq r.target) && last.state == EntryState.Live && (
+        last.base.reason == r.details.reason.name ||
+          (last.base.reason == ChangeReason.Drag.name && r.details.reason == ChangeReason.EscapeKey)
+      )
 
   private def append(r: AgentRegistry.Reported): Unit =
     val d          = r.details

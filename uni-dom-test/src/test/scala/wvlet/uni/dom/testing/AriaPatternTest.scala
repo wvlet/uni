@@ -220,6 +220,40 @@ class AriaPatternTest extends UniTest:
     }
   }
 
+  test("a spin button needs a name and a value in range, and must follow the arrow keys") {
+    rules(
+      html("""<input role="spinbutton" value="7" aria-valuenow="7" aria-valuemax="5">"""),
+      AriaPattern.SpinButton
+    ).flatMap { rs =>
+      rs shouldBe Seq("spinbutton/name", "spinbutton/value")
+      val markup =
+        """<input role="spinbutton" aria-label="Size" value="3" aria-valuenow="3" aria-valuemax="4">"""
+      rules(html(markup), AriaPattern.SpinButton, keyboard = true).flatMap { rs =>
+        rs.distinct shouldBe Seq("spinbutton/keys")
+        val s = html(markup).firstElementChild
+        s.addEventListener(
+          "keydown",
+          (e: dom.KeyboardEvent) =>
+            val v = s.getAttribute("aria-valuenow").toInt
+            val d =
+              if e.key == "ArrowUp" then
+                1
+              else
+                -1
+            s.setAttribute("aria-valuenow", math.min(4, v + d).toString)
+        )
+        rules(s, AriaPattern.SpinButton, keyboard = true).flatMap { rs =>
+          rs shouldBe empty
+          rules(
+            html("""<label>Size <input type="number" value="3"></label>"""),
+            AriaPattern.SpinButton,
+            keyboard = true
+          ).map(_ shouldBe empty)
+        }
+      }
+    }
+  }
+
   test("custom radios with none checked must react to Space") {
     val root = html(
       "<div role=\"radiogroup\" aria-label=\"Plan\">" +

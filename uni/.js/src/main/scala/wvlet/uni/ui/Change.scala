@@ -232,8 +232,9 @@ private[ui] object ChangeGate:
   private var gesture: Option[AnyRef] = None
 
   /**
-    * Marks the changes inside `body` as part of the pointer drag `token`, so [[agent.UiHistory]]
-    * keeps one entry for the whole drag. Create a new token when a drag starts.
+    * Marks the changes inside `body` as part of the gesture `token`, a pointer drag or a held key
+    * or button, so [[agent.UiHistory]] keeps one entry for all of it. Create a new token when a
+    * gesture starts.
     */
   def inGesture[A](token: AnyRef)(body: => A): A =
     val saved = gesture

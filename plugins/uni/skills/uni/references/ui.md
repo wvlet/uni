@@ -120,7 +120,7 @@ methods.
 | Group | Components |
 |-------|------------|
 | Controls | `Button` (`.primary`, `.ghost`, `.danger`, `.small`), `IconButton(label, icon)`, `Input(rxVar)`, `Textarea(rxVar)`, `Select(rxVar, options = Seq(...), optionLabel = a => text)` |
-| Forms | `Field("Email", Input(rxVar)).withDescription(hint).withError(rxOptionString)` (visible label, hint, and error, connected to one control), `Checkbox(boolVar, label = "...")` (`.withMixed(rx)`), `Switch(boolVar, label = "...")`, `RadioGroup(rxVar, options = Seq(...), optionLabel = a => text)` (`.horizontal`), `Slider(doubleVar)` (`.withRange(min, max)`, `.withStep(s)`, `.withValueText(f)`) |
+| Forms | `Field("Email", Input(rxVar)).withDescription(hint).withError(rxOptionString)` (visible label, hint, and error, connected to one control), `Checkbox(boolVar, label = "...")` (`.withMixed(rx)`), `Switch(boolVar, label = "...")`, `RadioGroup(rxVar, options = Seq(...), optionLabel = a => text)` (`.horizontal`), `Slider(doubleVar)` (`.withRange(min, max)`, `.withStep(s)`, `.withValueText(f)`), `NumberInput(doubleVar)` (exact number with buttons: `.withRange(min, max)`, `.withMin(m)`, `.withStep(s)`, `.withDecimals(n)`, `.withUnit("GB")`; `NumberInput.optional(optionDoubleVar)` may be empty), `Combobox(optionVar, options = Seq(...), optionLabel = a => text)` (searchable long list, bound to an `RxVar[Option[A]]`), `Combobox.search(optionVar, optionLabel = f)(text => rx)` (options from a server as `Rx[Seq[A]]`) |
 | Navigation and layout | `Stack(content*)` / `Stack.row(content*)` (`.withGap(px)`, `.withAlign(Alignment.Center)`, `.withJustify(Justify.Between)`, `.withWrap(true)`), `Grid(content*)` (`.withColumns(n)` or `.withMinColumnWidth(px)` for responsive columns, `.withGap(px)`) with `GridItem(content*).withColumnSpan(n)`, `Separator()` (`.vertical`, `.decorative`), `TabList(rxVar, label = "...", tabs = Seq(Tab(value, content*)))`, `TabPanel(tabs, render = a => element)`, `FoldablePane(open, width = w, edge = e, content = element).withSplitter(splitter)`, `Splitter(size, range, edge, label)`, `Dock(layoutVar, label = "...", panels = Seq(DockPanel(id, title = "...", content = element)))` (groups float over the grid as `DockLayout(root, floating = Seq(DockFloat.of(DockBox(x, y, w, h), ids*)))`; `.withDetach(true)` opens a panel in its own window; `dock.maximize(id)` / `dock.restore()` make a grid group fill the dock, saved as `DockLayout.maximized`) |
 | Display | `Badge`, `Kbd`, `StatusBar` |
 | Overlays | `Popover(open, trigger = element, content = element)`, `Tooltip(text, trigger = element)`, `Menu(open, trigger = element, entries = Seq(MenuItem(...), ...))`, `ContextMenu(target, entries = Seq(...))`, `Dialog(open, content = element)`, `AlertDialog(open, title = "...")`, `Toaster()` with `.info`/`.success`/`.error`. `.withInline(true)` renders a `Dialog`, `AlertDialog`, or `Popover` in place (a dialog blocks only its `position: relative` panel; CSS places an inline popover) |
@@ -381,7 +381,7 @@ states, an accessible name, id references that resolve, one focus model, and the
 pattern requires. It returns `Rx[Seq[AriaViolation]]`; settle first when an overlay opened, and
 call it last, since the keys change state (`keyboard = false` skips them). Patterns: `Tabs`,
 `Menu`, `MenuButton`, `Listbox`, `Combobox`, `Dialog`, `AlertDialog`, `Tree`, `Grid`, `Tooltip`,
-`RadioGroup`, `Slider`.
+`RadioGroup`, `Slider`, `SpinButton`.
 
 ```scala
 import wvlet.uni.test.empty

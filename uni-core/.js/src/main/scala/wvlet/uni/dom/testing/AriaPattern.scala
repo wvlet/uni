@@ -63,6 +63,12 @@ enum AriaPattern(val rulePrefix: String):
     */
   case Slider extends AriaPattern("slider")
 
+  /**
+    * A `spinbutton`: a number that the up and down arrow keys step. A native
+    * `<input type="number">` gets no keyboard checks.
+    */
+  case SpinButton extends AriaPattern("spinbutton")
+
 end AriaPattern
 
 /**

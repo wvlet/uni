@@ -203,12 +203,30 @@ class UiAgent private (val policy: AgentPolicy, root: () => dom.Element):
           case Some(a) =>
             AgentDom.confirmation(e.element).orElse(a.confirm(value)) match
               case None =>
-                Rx.const(run(ref, a, value))
+                finish(ref, a, run(ref, a, value))
               case Some(message) =>
                 // The question shows in the main window, so bring it up from a detached panel's
                 if e.element.ownerDocument ne dom.document then
                   dom.window.focus()
-                confirmThenRun(message, ref, a, value)
+                confirmThenRun(message, ref, a, value).flatMap(finish(ref, a, _))
+
+  // Waits for an action that takes time, such as a search, and reports the component as it is then
+  private def finish(ref: String, a: AgentAction, r: ActResult): Rx[ActResult] =
+    a.result match
+      case Some(done) if r.status == ActStatus.Applied =>
+        done().map { failure =>
+          ActResult(
+            if failure.isDefined then
+              ActStatus.Refused
+            else
+              ActStatus.Applied
+            ,
+            failure.getOrElse(""),
+            find(ref).map(_._2)
+          )
+        }
+      case _ =>
+        Rx.const(r)
 
   private def confirmThenRun(
       message: String,

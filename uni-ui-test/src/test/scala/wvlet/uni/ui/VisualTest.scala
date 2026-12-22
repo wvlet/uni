@@ -144,6 +144,30 @@ class VisualTest extends UniTest:
       Calls,
       Logs
 
+  visual("combobox-and-number") {
+    gallery(
+      Field("Replicas", NumberInput(Rx.variable(1.0)).withRange(1, 20)).withDescription(
+        "The smallest number turns off the minus button"
+      ),
+      row(
+        NumberInput(Rx.variable(2.5)).withLabel("Memory").withUnit("GB"),
+        NumberInput(Rx.variable(2.5)).withLabel("Invalid").withInvalid(Rx.const(true))
+      ),
+      NumberInput(Rx.variable(3.0)).withLabel("Disabled").withDisabled(true),
+      Combobox(Rx.variable(Option("Tokyo")), options = Seq("Tokyo"), optionLabel = s => s)
+        .withLabel("Disabled city")
+        .withDisabled(true),
+      Field(
+        "City",
+        Combobox(
+          Rx.variable(Option("London")),
+          options = Seq("Berlin", "London", "Tokyo"),
+          optionLabel = s => s
+        )
+      )
+    )
+  }
+
   visual("tabs") {
     val tabs = TabList(
       Rx.variable(Pick.Calls),

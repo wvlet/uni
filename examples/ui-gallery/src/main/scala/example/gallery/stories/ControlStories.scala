@@ -563,6 +563,160 @@ object ControlStories:
   )
   // #endregion
 
+  // #region number-input/basic
+  inline def numberInputBasic: RxElement =
+    val replicas = Rx.variable(3.0)
+
+    div(
+      cls -> "demo-stack",
+      Field("Replicas", NumberInput(replicas).withRange(1, 20)).withDescription("From 1 to 20"),
+      p(cls -> "demo-note", replicas.map(n => s"Running ${n} replicas"))
+    )
+  end numberInputBasic
+  // #endregion
+
+  // #region number-input/steps
+  inline def numberInputSteps: RxElement =
+    val price  = Rx.variable(19.9)
+    val memory = Rx.variable(2.5)
+
+    div(
+      cls -> "demo-stack",
+      Field("Price", NumberInput(price).withMin(0).withStep(0.1).withDecimals(2)),
+      Field("Memory", NumberInput(memory).withRange(0.5, 64).withStep(0.5).withUnit("GB")),
+      p(cls -> "demo-note", Rx.join(price, memory).map((p, m) => s"${p} for ${m} GB"))
+    )
+  end numberInputSteps
+  // #endregion
+
+  // #region number-input/optional
+  inline def numberInputOptional: RxElement =
+    val limit = Rx.variable(Option.empty[Double])
+
+    div(
+      cls -> "demo-stack",
+      Field("Row limit", NumberInput.optional(limit).withMin(1).withPlaceholder("No limit")),
+      p(cls -> "demo-note", limit.map(_.fold("Returns every row")(n => s"Returns ${n} rows")))
+    )
+  end numberInputOptional
+  // #endregion
+
+  // #region number-input/states
+  inline def numberInputStates: RxElement =
+    val even = Rx.variable(4.0)
+
+    div(
+      cls -> "demo-stack",
+      Field(
+        "Even numbers only",
+        NumberInput(even).onChange { d =>
+          d.value match
+            case n: Double if n % 2 != 0 =>
+              d.cancel()
+            case _ =>
+        }
+      ),
+      NumberInput(Rx.variable(7.0)).withLabel("Invalid").withInvalid(Rx.const(true)),
+      NumberInput(Rx.variable(7.0)).withLabel("Disabled").withDisabled(true)
+    )
+  end numberInputStates
+  // #endregion
+
+  // Every time zone the browser knows
+  val timeZones: Seq[String] =
+    scala
+      .scalajs
+      .js
+      .Dynamic
+      .global
+      .Intl
+      .supportedValuesOf("timeZone")
+      .asInstanceOf[scala.scalajs.js.Array[String]]
+      .toSeq
+
+  // #region combobox/basic
+  inline def comboboxBasic: RxElement =
+    val zone = Rx.variable(Option("Asia/Tokyo"))
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Field(
+        "Time zone",
+        Combobox(zone, options = timeZones, optionLabel = z => z.replace("_", " ")).withPlaceholder(
+          "Search time zones"
+        )
+      ),
+      p(cls -> "demo-note", zone.map(_.fold("Nothing chosen")(z => s"You chose ${z}")))
+    )
+  end comboboxBasic
+  // #endregion
+
+  // #region combobox/search
+  inline def comboboxSearch: RxElement =
+    val people = Seq("Ada Lovelace", "Alan Turing", "Barbara Liskov", "Grace Hopper", "Jim Gray")
+    val owner  = Rx.variable(Option.empty[String])
+    // Stands in for a call to a server
+    def findPeople(text: String): Rx[Seq[String]] = Rx
+      .delay(600, java.util.concurrent.TimeUnit.MILLISECONDS)
+      .map(_ => people.filter(_.toLowerCase.contains(text.toLowerCase)))
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Field(
+        "Owner",
+        Combobox
+          .search(owner, optionLabel = (name: String) => name)(text => findPeople(text))
+          .withPlaceholder("Search people")
+      ),
+      p(cls -> "demo-note", owner.map(_.fold("No owner")(o => s"Owned by ${o}")))
+    )
+  end comboboxSearch
+  // #endregion
+
+  // #region combobox/failure
+  inline def comboboxFailure: RxElement =
+    val table = Rx.variable(Option.empty[String])
+    val up    = Rx.variable(false)
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Switch(up, label = "Server is up"),
+      Combobox
+        .search(table, optionLabel = (t: String) => t) { text =>
+          if up.get then
+            Rx.const(Seq("customers", "orders", "products").filter(_.contains(text)))
+          else
+            Rx.exception(Exception("offline"))
+        }
+        .withLabel("Table")
+        .withPlaceholder("Search tables")
+        .withFailedText(e => s"The server is ${e.getMessage}. Press Enter to try again")
+    )
+  end comboboxFailure
+  // #endregion
+
+  // #region combobox/states
+  inline def comboboxStates: RxElement =
+    val sizes = Seq("Small", "Medium", "Large")
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Combobox(Rx.variable(Option("Medium")), options = sizes, optionLabel = s => s)
+        .withLabel("Large is refused")
+        .onChange { d =>
+          if d.value == Some("Large") then
+            d.cancel()
+        },
+      Combobox(Rx.variable(Option("Medium")), options = sizes, optionLabel = s => s)
+        .withLabel("Invalid")
+        .withInvalid(Rx.const(true)),
+      Combobox(Rx.variable(Option("Medium")), options = sizes, optionLabel = s => s)
+        .withLabel("Disabled")
+        .withDisabled(true)
+    )
+  end comboboxStates
+  // #endregion
+
   // #region code-editor/sql
   inline def codeEditorSql: RxElement =
     val query = Rx.variable(
@@ -1159,6 +1313,56 @@ object ControlStories:
       ),
       ApiDoc.of[Slider],
       Seq(A11yCheck(AriaPattern.Slider, ".uni-slider"))
+    ),
+    ComponentPage(
+      "number-input",
+      "NumberInput",
+      "A field for an exact number, with a range, a step, and buttons.",
+      Seq(
+        Story(
+          "number-input/basic",
+          "Basic",
+          "Type a number, use the arrow keys, or hold a button."
+        )(numberInputBasic),
+        Story("number-input/steps", "Steps, decimals, and a unit", "Shift+Up moves ten steps.")(
+          numberInputSteps
+        ),
+        Story("number-input/optional", "Optional", "An empty field means None.")(
+          numberInputOptional
+        ),
+        Story(
+          "number-input/states",
+          "Refused, invalid, and disabled",
+          "Type 5 in the first field."
+        )(numberInputStates)
+      ),
+      ApiDoc.of[NumberInput],
+      Seq(A11yCheck(AriaPattern.SpinButton, "[role=spinbutton]"))
+    ),
+    ComponentPage(
+      "combobox",
+      "Combobox",
+      "A text field that searches a long list of options, or a server, and holds the chosen one.",
+      Seq(
+        Story("combobox/basic", "Basic", "Type part of a city, such as york.")(comboboxBasic),
+        Story("combobox/search", "Search a server", "Each search takes 0.6 seconds.")(
+          comboboxSearch
+        ),
+        Story("combobox/failure", "A failed search", "Open it, then turn the server on.")(
+          comboboxFailure
+        ),
+        Story("combobox/states", "Refused, invalid, and disabled", "Choose Large in the first.")(
+          comboboxStates
+        )
+      ),
+      ApiDoc.of[Combobox[?]],
+      Seq(
+        A11yCheck(
+          AriaPattern.Combobox,
+          "[role=combobox][aria-expanded=true]",
+          "Open a list: the check runs as it opens."
+        )
+      )
     ),
     ComponentPage(
       "code-editor",

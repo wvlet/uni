@@ -139,13 +139,14 @@ A failing check lists each violation on one line, with a rule id you can filter 
 | `Menu` | the open `menu` | `Menu`, `ContextMenu` |
 | `MenuButton` | the closed trigger (it opens and closes the menu) | `Menu` |
 | `Listbox` | the `listbox` | `Select` (open), `VirtualList` |
-| `Combobox` | the `combobox` input | `CommandPalette` |
+| `Combobox` | the `combobox` input | `Combobox`, `CommandPalette` |
 | `Dialog` / `AlertDialog` | the open dialog | `Dialog`, `AlertDialog`, `CommandPalette` |
 | `Tree` | the `tree` | `Tree` |
 | `Grid` | the `grid` | `DataTable` |
 | `Tooltip` | the shown `tooltip` | `Tooltip` |
 | `RadioGroup` | the `radiogroup` | `RadioGroup` |
 | `Slider` | the `slider` or `<input type="range">` | `Slider` |
+| `SpinButton` | the `spinbutton` or `<input type="number">` | `NumberInput` |
 
 The browser handles the keys of native radio buttons and range inputs, and it ignores simulated key
 presses. For those, `checkPattern` checks the structure only.
