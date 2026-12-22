@@ -45,6 +45,9 @@ private case class ComboboxTexts(
 private enum ComboboxStatus:
   case Ready
   case Searching
+
+  /** The list closed before the results came. It keeps its look until it opens again. */
+  case Stopped
   case Failed(message: String)
 
 /**
@@ -179,6 +182,8 @@ class Combobox[A] private (
   private var running = Option.empty[String]
   // The options of the last finished server search, which an agent can choose after the list closes
   private var found: Seq[A] = Seq.empty
+  // The text the rows are for
+  private var shownFor = Option.empty[String]
 
   private object fieldRef extends DomRef[dom.html.Input]:
     override def set(el: dom.html.Input): Unit =
@@ -204,15 +209,19 @@ class Combobox[A] private (
       super.clear()
       following.cancel
       following = Cancelable.empty
-      searching.cancel
+      stopSearch()
       edited = false
       open := false
-      // Ends an agent's wait for the results
-      rows.update(_.copy(status = Ready))
 
   end fieldRef
 
   private def isReady: Boolean = rows.get.status == Ready
+
+  /** Also ends an agent's wait for the results. */
+  private def stopSearch(): Unit =
+    searching.cancel
+    if rows.get.status == Searching then
+      rows.update(_.copy(status = Stopped))
 
   private def showLabel(): Unit = fieldRef.foreach { f =>
     val s = selected.get.fold("")(optionLabel)
@@ -247,12 +256,16 @@ class Combobox[A] private (
           first
     val live = shown.toSet
     optionIds.filterInPlace((a, _) => live.contains(a))
-    active := (
-      if q.isEmpty then
-        selected.get.filter(live.contains)
-      else
-        shown.headOption
-    )
+    // Options that change under the same text keep the highlight a person moved
+    val kept = active.get.filter(a => open.get && shownFor.contains(q) && live.contains(a))
+    shownFor = Some(q)
+    active :=
+      kept.orElse(
+        if q.isEmpty then
+          selected.get.filter(live.contains)
+        else
+          shown.headOption
+      )
     rows :=
       ComboboxRows(
         shown.map(a =>
@@ -261,6 +274,10 @@ class Combobox[A] private (
         options.size - shown.size,
         Ready
       )
+    if kept.isEmpty then
+      scrollToActive()
+
+  end show
 
   /** Lists the options for the current text. A server search first waits `delayMillis`. */
   private def refresh(delayMillis: Double = 0): Unit =
@@ -346,21 +363,15 @@ class Combobox[A] private (
   /** Closes the list and puts the chosen label back. The closing list keeps its rows. */
   private def close(): Unit =
     edited = false
-    searching.cancel
+    stopSearch()
     open := false
-    rows.update(r =>
-      if r.status == Searching then
-        r.copy(status = Ready)
-      else
-        r
-    )
     showLabel()
     selectLabel()
 
   private def write(a: Option[A], cause: ChangeCause): Unit =
     // Close first, so an onChange handler that moves the focus finds nothing to undo on blur
     edited = false
-    searching.cancel
+    stopSearch()
     open := false
     ChangeGate.write(selected, "selected", a, cause, changeHandler)
     showLabel()
@@ -380,6 +391,22 @@ class Combobox[A] private (
       write(None, ChangeCause(ChangeReason.Input, ChangeSource.Keyboard))
     else
       close()
+
+  private def onPress(): Unit =
+    pressed = true
+    // A press that ends outside the field has no click: the next press anywhere forgets it
+    val forget: js.Function1[dom.Event, Unit] = _ => pressed = false
+    fieldRef.foreach(f =>
+      AnyRealm
+        .windowOf(f)
+        .addEventListener(
+          "pointerdown",
+          forget,
+          new dom.EventListenerOptions:
+            capture = true
+            once = true
+        )
+    )
 
   private def onBlur(): Unit =
     // Switching to another window or tab also blurs the field, but keeps it the active element
@@ -453,7 +480,7 @@ class Combobox[A] private (
 
   private def statusText(r: ComboboxRows[A]): String =
     r.status match
-      case Searching =>
+      case Searching | Stopped =>
         texts.searching
       case Failed(message) =>
         message
@@ -480,7 +507,8 @@ class Combobox[A] private (
           role         -> "listbox",
           data("slot") -> "combobox-list",
           ariaLabel    -> fieldRef.current.fold("")(AgentDom.labelOf(_)),
-          ariaBusy     -> rows.map(r => Option.when(r.status == Searching)("true")),
+          ariaBusy     ->
+            rows.map(r => Option.when(r.status == Searching || r.status == Stopped)("true")),
           each(rows.map(_.hits))(_.option)(optionRow)
         ),
         div(
@@ -571,6 +599,8 @@ class Combobox[A] private (
               _.status match
                 case Failed(message) =>
                   Some(message)
+                case Stopped =>
+                  Some("The list closed before the search finished")
                 case _ =>
                   None
             )
@@ -618,7 +648,7 @@ class Combobox[A] private (
       fieldRef.binding,
       AgentRegistry.attach(agentBinding),
       // A click on the Field's label also clicks the input, but doesn't press it
-      EventListenerBinding("pointerdown", _ => pressed = true),
+      EventListenerBinding("pointerdown", _ => onPress()),
       EventListenerBinding(
         "click",
         _ =>

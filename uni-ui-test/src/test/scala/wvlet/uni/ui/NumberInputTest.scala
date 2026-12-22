@@ -32,6 +32,8 @@ class NumberInputTest extends DomTestSupport:
     de.parse("1.500") shouldBe Some(1500.0)
     de.parse("1.5") shouldBe Some(1.5)
     de.parse("1.234,5") shouldBe Some(1234.5)
+    de.parse("0.125") shouldBe Some(0.125)
+    en.parse("0,500") shouldBe Some(0.5)
     fr.parse("1\u202f234,5") shouldBe Some(1234.5)
     en.parse("１２．５") shouldBe Some(12.5)
     en.parse("٤٢") shouldBe Some(42.0)
@@ -49,6 +51,10 @@ class NumberInputTest extends DomTestSupport:
     en.format(0.0000001, None) shouldBe "0.0000001"
     en.format(3.14159, Some(2)) shouldBe "3.14"
     en.format(-0.001, Some(2)) shouldBe "0.00"
+    en.format(1.005, Some(2)) shouldBe "1.01"
+    NumberText.round(1.005, 2) shouldBe 1.01
+    NumberText.round(-1.005, 2) shouldBe -1.01
+    (1 / NumberText.round(-0.001, 2) > 0) shouldBe true
     NumberText.of("de").format(1.5, None) shouldBe "1,5"
     NumberText.add(0.1, 0.2) shouldBe 0.3
     NumberText.times(0.7, 10) shouldBe 7.0
@@ -211,6 +217,19 @@ class NumberInputTest extends DomTestSupport:
     m.get("label").getAttribute("for") shouldBe field(m).id
     attr(field(m), "aria-valuetext") shouldBe Some("5 GB")
     checkPattern(field(m), AriaPattern.SpinButton).map(_ shouldBe empty)
+  }
+
+  test("an agent's number is rounded before it is checked against the range") {
+    val n = Rx.variable(1.0)
+    mount(NumberInput(n).withRange(0, 2.5).withDecimals(0).withLabel("Count"))
+    val agent = UiAgent.install()
+    agent
+      .act("numberinput:count", "setValue", Some("2.5"))
+      .map { r =>
+        agent.uninstall()
+        r.status shouldBe ActStatus.Refused
+        n.get shouldBe 1.0
+      }
   }
 
   test("an agent sets a number in the range, and clears an optional one") {

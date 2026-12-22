@@ -80,7 +80,9 @@ private[ui] class NumberText(val decimal: Char, val group: Char):
     if v.isNaN || v.isInfinity || v.abs >= 1e21 then
       v.toString
     else
-      val s = v.toFixed(decimals.getOrElse(NumberText.decimalsOf(v)))
+      val s = decimals
+        .fold(v)(NumberText.round(v, _))
+        .toFixed(decimals.getOrElse(NumberText.decimalsOf(v)))
       // A small negative number rounds to "-0.00"
       val t =
         if s.startsWith("-") && s.forall(c => !c.isDigit || c == '0') then
@@ -98,7 +100,7 @@ private[ui] object NumberText:
   private def isGrouped(whole: String, group: Char): Boolean =
     val parts = whole.split(group.toString.replace(".", "\\."), -1).toSeq
     parts.size > 1 && parts.forall(p => p.nonEmpty && p.forall(_.isDigit)) &&
-    parts.head.length <= 3 && parts.last.length == 3 &&
+    parts.head.length <= 3 && !parts.head.startsWith("0") && parts.last.length == 3 &&
     parts.drop(1).dropRight(1).forall(p => p.length == 2 || p.length == 3)
 
   /** For a language tag such as `de`; the browser's language by default. */
@@ -153,11 +155,11 @@ private[ui] object NumberText:
   /** `step` taken `n` times, without floating-point noise. */
   def times(step: Double, n: Int): Double = (step * n).toFixed(decimalsOf(step)).toDouble
 
-  /** `v` rounded to `decimals` decimals. */
+  /** `v` rounded to `decimals` decimals as it is written: 1.005 to 1.01, not to 1.00. */
   def round(v: Double, decimals: Int): Double =
-    if v.abs >= 1e21 then
+    if v.isNaN || v.isInfinity || v.abs >= 1e21 then
       v
     else
-      v.toFixed(decimals).toDouble
+      BigDecimal(v.toString).setScale(decimals, BigDecimal.RoundingMode.HALF_UP).toDouble
 
 end NumberText

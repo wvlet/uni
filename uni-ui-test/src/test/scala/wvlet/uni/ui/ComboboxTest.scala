@@ -164,6 +164,43 @@ class ComboboxTest extends DomTestSupport:
       }
   }
 
+  test("typing in a scrolled list scrolls to the first match") {
+    val m = mount(
+      Combobox(Rx.variable(Option(90)), options = (1 to 100).toSeq, optionLabel = i => s"Item ${i}")
+    )
+    key(m, "ArrowDown")
+    settle().map { _ =>
+      val list = all(openPopup).head.asInstanceOf[dom.HTMLElement]
+      list.style.maxHeight = "200px"
+      list.style.setProperty("overflow-y", "auto")
+      list.scrollTop = 1000
+      fireEvent.input(field(m), "item")
+      active shouldBe Seq("Item 1")
+      (list.scrollTop < 100) shouldBe true
+    }
+  }
+
+  test("a press that leaves the field doesn't make a click on the label open the list") {
+    val m = mount(
+      Field("City", combobox(Rx.variable(Option.empty[String])))(id -> "combobox-press")
+    )
+    fireEvent.pointerDown(field(m))
+    Playwright.click("#combobox-press label").map(_ => options shouldBe empty)
+  }
+
+  test("closing during the first search doesn't say that nothing matches") {
+    val m = mount(
+      Combobox.search(Rx.variable(Option.empty[String]), optionLabel = (s: String) => s)(_ =>
+        pause(5000).map(_ => cities)
+      )
+    )
+    key(m, "ArrowDown")
+    val line = all(s"${openPopup} [role=status]").head
+    field(m).focus()
+    field(m).blur()
+    line.textContent shouldBe "Searching…"
+  }
+
   test("a refused choice keeps the old one") {
     val city = Rx.variable(Option("Tokyo"))
     val m    = mount(combobox(city).onChange(_.cancel()))
@@ -209,6 +246,11 @@ class ComboboxTest extends DomTestSupport:
     key(m, "ArrowDown")
     xs := Seq("a", "b")
     options shouldBe Seq("a", "b")
+    key(m, "ArrowDown")
+    key(m, "ArrowDown")
+    active shouldBe Seq("b")
+    xs := Seq("z", "a", "b")
+    active shouldBe Seq("b")
   }
 
   test("a search waits for a pause, and old results can't be chosen") {
@@ -353,6 +395,26 @@ class ComboboxTest extends DomTestSupport:
         agent.uninstall()
         r.status shouldBe ActStatus.Applied
         city.get shouldBe Some("Toronto")
+      }
+  }
+
+  test("an agent's search ends when the choice is cleared meanwhile") {
+    val city = Rx.variable(Option("Tokyo"))
+    mount(
+      Combobox
+        .search(city, optionLabel = (s: String) => s)(_ => pause(5000).map(_ => cities))
+        .withLabel("City")
+    )
+    val agent  = UiAgent.install()
+    var result = Option.empty[ActResult]
+    agent.act("combobox:city", "search", Some("L")).run(r => result = Some(r))
+    result shouldBe None
+    agent
+      .act("combobox:city", "clear")
+      .map { _ =>
+        agent.uninstall()
+        city.get shouldBe None
+        result.map(_.status) shouldBe Some(ActStatus.Refused)
       }
   }
 

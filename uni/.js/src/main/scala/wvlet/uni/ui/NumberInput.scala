@@ -360,12 +360,11 @@ class NumberInput private (
           val n = v
             .trim
             .toDoubleOption
-            .filter(d => !d.isNaN && !d.isInfinity && clamp(d) == d)
+            .filter(d => !d.isNaN && !d.isInfinity)
+            .map(d => decimals.fold(d)(NumberText.round(d, _)))
+            .filter(d => clamp(d) == d)
             .getOrElse(throw AgentInputError(s"'${v}' is not a number${range}"))
-          write(
-            Some(decimals.fold(n)(NumberText.round(n, _))),
-            AgentAction.cause(ChangeReason.Input)
-          )
+          write(Some(n), AgentAction.cause(ChangeReason.Input))
         }
       val clear =
         Option.when(state.canBeEmpty && state.get.isDefined)(
