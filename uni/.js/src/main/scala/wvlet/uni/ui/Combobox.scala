@@ -166,13 +166,19 @@ class Combobox[A] private (
   private val active    = Rx.variable(Option.empty[A])
   private val rows      = Rx.variable(ComboboxRows[A](Seq.empty, 0, Ready))
   // True while the field holds text a person or an agent changed, not the chosen label
-  private var edited    = false
+  private var edited = false
+  // True when a person changed it: only then does leaving an emptied field clear the choice
+  private var typed     = false
   private var composing = false
   private var pressed   = false
   // Every option of a listed source
   private var listed: Seq[A]        = Seq.empty
   private var following: Cancelable = Cancelable.empty
   private var searching: Cancelable = Cancelable.empty
+  // The text a server search is running for, without a pause left to wait
+  private var running = Option.empty[String]
+  // The options of the last finished server search, which an agent can choose after the list closes
+  private var found: Seq[A] = Seq.empty
 
   private object fieldRef extends DomRef[dom.html.Input]:
     override def set(el: dom.html.Input): Unit =
@@ -213,6 +219,12 @@ class Combobox[A] private (
     if f.value != s then
       f.value = s
   }
+
+  /** Selects an unedited text, so that typing replaces it. */
+  private def selectLabel(): Unit = fieldRef
+    .current
+    .filter(f => !edited && (AnyRealm.documentOf(f).activeElement eq f))
+    .foreach(_.select())
 
   private def optionId(a: A): String = optionIds.getOrElseUpdate(a, Ids.next(s"${listId}-option"))
 
@@ -271,6 +283,8 @@ class Combobox[A] private (
         )
       case ComboboxSource.Searched(search) =>
         searching.cancel
+        running = None
+        found = Seq.empty
         // The rows of the last text stay in view, but can't be chosen
         active := None
         rows.update(_.copy(status = Searching))
@@ -280,16 +294,25 @@ class Combobox[A] private (
         else
           run(search, q)
 
+  end refresh
+
   private def run(search: String => Rx[Seq[A]], q: String): Unit =
+    running = Some(q)
     // Cancelling doesn't stop every source, so an answer also checks that it is still wanted
     var wanted                   = true
     var subscription             = Cancelable.empty
     def fail(e: Throwable): Unit =
       if wanted then
+        running = None
         active := None
         rows   := ComboboxRows(Seq.empty, 0, Failed(texts.failed(e)))
+    def answer(xs: Seq[A]): Unit =
+      running = None
+      found = xs.take(limit)
+      show(xs, q)
     searching = Cancelable { () =>
       wanted = false
+      running = None
       subscription.cancel
     }
     try
@@ -297,14 +320,14 @@ class Combobox[A] private (
         RxRunner.run(search(q)) {
           case OnNext(xs) =>
             if wanted then
-              show(xs.asInstanceOf[Seq[A]], q)
+              answer(xs.asInstanceOf[Seq[A]])
           case OnError(e) =>
             fail(e)
           case OnFailure(e) =>
             fail(e)
           case OnCompletion =>
             if wanted && rows.get.status == Searching then
-              show(Seq.empty, q)
+              answer(Seq.empty)
         }
       if !wanted then
         subscription.cancel
@@ -318,6 +341,7 @@ class Combobox[A] private (
     if !open.get && !fieldRef.current.exists(_.disabled) then
       refresh()
       open := true
+      selectLabel()
 
   /** Closes the list and puts the chosen label back. The closing list keeps its rows. */
   private def close(): Unit =
@@ -331,6 +355,7 @@ class Combobox[A] private (
         r
     )
     showLabel()
+    selectLabel()
 
   private def write(a: Option[A], cause: ChangeCause): Unit =
     // Close first, so an onChange handler that moves the focus finds nothing to undo on blur
@@ -339,17 +364,19 @@ class Combobox[A] private (
     open := false
     ChangeGate.write(selected, "selected", a, cause, changeHandler)
     showLabel()
+    selectLabel()
 
   private def choose(a: A, cause: ChangeCause): Unit = write(Some(a), cause)
 
   private def onText(): Unit =
     edited = true
+    typed = true
     refresh(Combobox.pauseMillis)
     open := true
 
   /** The person is done with the field: an emptied field clears the choice. */
   private def leave(): Unit =
-    if edited && selected.get.isDefined && fieldRef.current.exists(_.value.isBlank) then
+    if edited && typed && selected.get.isDefined && fieldRef.current.exists(_.value.isBlank) then
       write(None, ChangeCause(ChangeReason.Input, ChangeSource.Keyboard))
     else
       close()
@@ -395,7 +422,7 @@ class Combobox[A] private (
           e.preventDefault()
           if isReady then
             active.get.foreach(choose(_, ChangeCause.of(ChangeReason.ItemPress, e)))
-          else
+          else if !running.contains(query) then
             // Search now, without the pause: the rows in view are for another text
             refresh()
         case _ =>
@@ -511,10 +538,8 @@ class Combobox[A] private (
     private def choices: Seq[A] =
       if isListed then
         listed
-      else if open.get && isReady then
-        rows.get.hits.map(_.option)
       else
-        Seq.empty
+        found
 
     override def items: Seq[UiItem] =
       val all    = choices
@@ -533,6 +558,7 @@ class Combobox[A] private (
           fieldRef.foreach { f =>
             f.value = t
             edited = true
+            typed = false
             refresh()
             open := true
           }
@@ -598,8 +624,6 @@ class Combobox[A] private (
         _ =>
           if pressed && !open.get then
             openList()
-            if !edited then
-              fieldRef.foreach(_.select())
           pressed = false
       ),
       EventListenerBinding("compositionstart", _ => composing = true),
@@ -616,7 +640,9 @@ class Combobox[A] private (
             onText()
           else
             edited = true
+            typed = true
       ),
+      EventListenerBinding("focus", _ => selectLabel()),
       EventListenerBinding("blur", _ => onBlur()),
       EventListenerBinding("keydown", e => onKey(e.asInstanceOf[dom.KeyboardEvent]))
     ),

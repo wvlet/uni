@@ -155,6 +155,26 @@ class NumberInputTest extends DomTestSupport:
       }
   }
 
+  test("a held arrow key is one undo entry, and a new press is another") {
+    val n                 = Rx.variable(1.0)
+    val m                 = mount(NumberInput(n))
+    val history           = UiHistory.record()
+    def up(held: Boolean) = field(m).dispatchEvent(
+      dom.KeyboardEvent(
+        "keydown",
+        new dom.KeyboardEventInit:
+          key = "ArrowUp"
+          repeat = held
+      )
+    )
+    try
+      Seq(false, true, true, false).foreach(up)
+      n.get shouldBe 5.0
+      history.entries.size shouldBe 2
+    finally
+      history.close()
+  }
+
   test("a mouse click steps once, and so does a press without a pointer") {
     val n = Rx.variable(1.0)
     val m = mount(NumberInput(n)(id -> "number-click"))

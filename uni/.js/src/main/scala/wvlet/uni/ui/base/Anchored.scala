@@ -82,6 +82,24 @@ case class Placement(x: Double, y: Double, side: Side)
   */
 object Anchored:
 
+  /** The room between the anchor and the viewport edge on a side, minus the gap. */
+  private def roomAt(
+      side: Side,
+      anchor: Rect,
+      viewport: Rect,
+      offset: Double,
+      padding: Double
+  ): Double =
+    side match
+      case Side.Top =>
+        anchor.y - viewport.y - offset - padding
+      case Side.Bottom =>
+        viewport.bottom - anchor.bottom - offset - padding
+      case Side.Left =>
+        anchor.x - viewport.x - offset - padding
+      case Side.Right =>
+        viewport.right - anchor.right - offset - padding
+
   /**
     * @param offset
     *   the gap between the anchor and the overlay
@@ -98,17 +116,7 @@ object Anchored:
       offset: Double = 6,
       padding: Double = 8
   ): Placement =
-    // The room between the anchor and the viewport edge on a side, minus the gap
-    def room(s: Side): Double =
-      s match
-        case Side.Top =>
-          anchor.y - viewport.y - offset - padding
-        case Side.Bottom =>
-          viewport.bottom - anchor.bottom - offset - padding
-        case Side.Left =>
-          anchor.x - viewport.x - offset - padding
-        case Side.Right =>
-          viewport.right - anchor.right - offset - padding
+    def room(s: Side): Double = roomAt(s, anchor, viewport, offset, padding)
 
     def size(s: Side): Double =
       if s.isVertical then
@@ -175,6 +183,8 @@ object Anchored:
   /**
     * Measure `overlay`, place it next to `anchor`, and write the result as `position: fixed` with
     * `left`/`top` and `data-side`. Returns the placement.
+    *
+    * `--uni-overlay-room` on the overlay is the room on that side, for a list that shrinks to fit.
     */
   def applyTo(
       overlay: dom.HTMLElement,
@@ -184,19 +194,30 @@ object Anchored:
       offset: Double = 6
   ): Placement =
     overlay.style.position = "fixed"
+    val viewport = Rect.viewportOf(overlay)
     // Layout size, not the bounding box: an enter animation may be scaling the overlay
-    val p = place(
+    def placeNow(): Placement = place(
       anchor,
       overlay.offsetWidth.toDouble,
       overlay.offsetHeight.toDouble,
-      Rect.viewportOf(overlay),
+      viewport,
       side,
       align,
       offset
     )
+    val scrolled = overlay.scrollTop
+    // Choose the side by the full height, then place the overlay as tall as that side allows
+    overlay.style.removeProperty("--uni-overlay-room")
+    val room = roomAt(placeNow().side, anchor, viewport, offset, padding = 8)
+    overlay.style.setProperty("--uni-overlay-room", s"${math.max(0, room)}px")
+    val p = placeNow()
+    if overlay.scrollTop != scrolled then
+      overlay.scrollTop = scrolled
     overlay.style.left = s"${p.x}px"
     overlay.style.top = s"${p.y}px"
     overlay.setAttribute("data-side", p.side.cssName)
     p
+
+  end applyTo
 
 end Anchored

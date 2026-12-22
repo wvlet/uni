@@ -117,6 +117,53 @@ class ComboboxTest extends DomTestSupport:
       }
   }
 
+  test("typing replaces the chosen label however the field was reached") {
+    val m = mount(Field("City", combobox(Rx.variable(Option("Tokyo"))))(id -> "combobox-replace"))
+    Playwright
+      .click("#combobox-replace label")
+      .flatMap(_ => Playwright.press("l"))
+      .flatMap { _ =>
+        field(m).value shouldBe "l"
+        Playwright.press("Enter")
+      }
+      .flatMap(_ => Playwright.press("ArrowDown"))
+      .flatMap(_ => Playwright.press("b"))
+      .flatMap { _ =>
+        field(m).value shouldBe "b"
+        Playwright.press("Escape")
+      }
+      .flatMap(_ => Playwright.press("t"))
+      .map(_ => field(m).value shouldBe "t")
+  }
+
+  test("a long list shrinks to the room beside the field") {
+    // Other test classes share the page, so the stylesheet goes away with this test
+    val stylesheet = dom.document.createElement("style")
+    stylesheet.textContent = UniUiCss.text
+    dom.document.head.appendChild(stylesheet)
+    val m = mount(
+      div(
+        styleAttr -> s"position: fixed; left: 0; top: ${dom.window.innerHeight / 2 - 16}px",
+        Combobox(Rx.variable(Option(1)), options = (1 to 90).toSeq, optionLabel = i => s"Item ${i}")
+          .withLimit(50)
+      )
+    )
+    key(m, "ArrowDown")
+    settle()
+      .map { _ =>
+        val list = all(openPopup).head.getBoundingClientRect()
+        (list.top >= 0) shouldBe true
+        (list.bottom <= dom.window.innerHeight) shouldBe true
+        // How many are left out stays in view
+        val line = all(s"${openPopup} [role=status]").head.getBoundingClientRect()
+        (line.bottom <= list.bottom) shouldBe true
+      }
+      .transformRx { result =>
+        dom.document.head.removeChild(stylesheet)
+        Rx.fromTry(result)
+      }
+  }
+
   test("a refused choice keeps the old one") {
     val city = Rx.variable(Option("Tokyo"))
     val m    = mount(combobox(city).onChange(_.cancel()))
@@ -190,8 +237,8 @@ class ComboboxTest extends DomTestSupport:
       key(m, "Enter")
       fireEvent.click(all(s"${openPopup} [role=option]").head)
       city.get shouldBe None
-      // Enter asked again, so the first answer is out of date
-      asked shouldBe Seq("", "to", "to")
+      // Enter leaves the running search alone
+      asked shouldBe Seq("", "to")
       answers("to") := Some(Seq("Tokyo", "Toronto"))
       options shouldBe Seq("Tokyo", "Toronto")
       key(m, "Enter")
@@ -268,6 +315,44 @@ class ComboboxTest extends DomTestSupport:
       .map { _ =>
         n.get shouldBe None
         agent.uninstall()
+      }
+  }
+
+  test("an agent's empty search doesn't clear the choice when a person leaves the field") {
+    val city  = Rx.variable(Option("Tokyo"))
+    val m     = mount(combobox(city).withLabel("City"))
+    val agent = UiAgent.install()
+    field(m).focus()
+    agent
+      .act("combobox:city", "search", Some(""))
+      .map { _ =>
+        agent.uninstall()
+        field(m).blur()
+        city.get shouldBe Some("Tokyo")
+        field(m).value shouldBe "Tokyo"
+      }
+  }
+
+  test("an agent can choose a search result after the list closes") {
+    val city = Rx.variable(Option.empty[String])
+    val m    = mount(
+      Combobox
+        .search(city, optionLabel = (s: String) => s)(q => Rx.const(cities.filter(_.startsWith(q))))
+        .withLabel("City")
+    )
+    val agent = UiAgent.install()
+    field(m).focus()
+    agent
+      .act("combobox:city", "search", Some("To"))
+      .flatMap { _ =>
+        field(m).blur()
+        options shouldBe empty
+        agent.act("combobox:city", "select", Some("Toronto"))
+      }
+      .map { r =>
+        agent.uninstall()
+        r.status shouldBe ActStatus.Applied
+        city.get shouldBe Some("Toronto")
       }
   }
 

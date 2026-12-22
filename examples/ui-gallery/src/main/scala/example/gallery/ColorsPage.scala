@@ -171,6 +171,7 @@ object ColorsPage:
       "font",
       "duration",
       "overlay-shift",
+      "overlay-room",
       "code-font",
       "code-line-height",
       "code-padding",

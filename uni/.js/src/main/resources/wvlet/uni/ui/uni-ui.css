@@ -1875,6 +1875,12 @@
     opacity: 0.5;
   }
 
+  .uni-combobox__popup {
+    max-height: min(360px, var(--uni-overlay-room, 100vh));
+    /* Keeps the highlighted option above the status line */
+    scroll-padding-bottom: 36px;
+  }
+
   /* Rows of an older search: in view, but not to choose */
   .uni-combobox__popup [aria-busy='true'] .uni-listbox__option {
     opacity: 0.5;
@@ -1886,8 +1892,13 @@
     font-weight: 600;
   }
 
+  /* Stays in view under a long list; the popup has 4px of padding */
   .uni-combobox__status {
-    padding: 6px 8px;
+    position: sticky;
+    bottom: -4px;
+    margin: 0 -4px -4px;
+    padding: 6px 12px 10px;
+    background: var(--uni-raised);
     color: var(--uni-muted);
     font-size: var(--uni-font-size-sm);
   }
