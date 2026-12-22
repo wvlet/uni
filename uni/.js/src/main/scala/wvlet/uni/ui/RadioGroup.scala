@@ -98,7 +98,7 @@ class RadioGroup[A] private (
 
   private def onPick(a: A): Unit =
     val reason =
-      if lastInput.source == ChangeSource.Keyboard then
+      if lastInput.isNavigation then
         ChangeReason.NavigationKey
       else
         ChangeReason.ItemPress

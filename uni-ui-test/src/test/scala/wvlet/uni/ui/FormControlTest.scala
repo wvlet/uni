@@ -312,6 +312,92 @@ class FormControlTest extends DomTestSupport:
     }
   }
 
+  test("a field connects its control before the error first emits, and subscribes to it once") {
+    var runs    = 0
+    val pending = Rx.variable("").filter(_.nonEmpty).map(Option(_))
+    val m       = mount(
+      Field("Name", Input(Rx.variable(""))).withDescription("Required").withError(pending)
+    )
+    m.get("label").getAttribute("for") shouldBe box(m).id
+    describedBy(m, box(m)) shouldBe Seq("Required")
+    mount(
+      Field("Name", Input(Rx.variable(""))).withError(
+        Rx.variable("Taken")
+          .map { e =>
+            runs += 1
+            Option(e)
+          }
+      )
+    )
+    runs shouldBe 1
+  }
+
+  test("a field inside another field keeps its own control") {
+    val error = Rx.variable(Option("Required"))
+    val m     = mount(
+      Field(
+        "Address",
+        div(Field("Street", Input(Rx.variable(""))).withDescription("With number").withError(error))
+      ).withDescription("Where you live")
+    )
+    settle().flatMap { _ =>
+      describedBy(m, box(m)) shouldBe Seq("With number", "Required")
+      m.queryAll("label").map(attr(_, "for")) shouldBe Seq(None, Some(box(m).id))
+      error := None
+      settle().map(_ => attr(box(m), "aria-invalid") shouldBe Some("false"))
+    }
+  }
+
+  test("a drag through values with the same text is undone to where it started") {
+    val volume = Rx.variable(10.0)
+    val m      = mount(
+      Slider(volume)
+        .withLabel("Volume")
+        .withValueText(v =>
+          if v < 34 then
+            "Low"
+          else
+            "High"
+        )
+    )
+    val history = UiHistory.record()
+    try
+      fireEvent.pointerDown(box(m))
+      Seq("20", "30", "40").foreach(fireEvent.input(box(m), _))
+      history.entries.size shouldBe 1
+      history.undo(history.entries.head)
+      volume.get shouldBe 10.0
+    finally
+      history.close()
+  }
+
+  test("Space chooses a radio, and an arrow key moves the choice") {
+    val plan    = Rx.variable(Option.empty[String])
+    var reasons = Seq.empty[ChangeReason]
+    val m       = mount(
+      RadioGroup(plan, options = plans.map(Option(_)), optionLabel = _.getOrElse(""))
+        .withLabel("Plan")
+        .onChange(d => reasons :+= d.reason)
+    )
+    radios(m).head.focus()
+    Playwright
+      .press("Space")
+      .flatMap(_ => Playwright.press("ArrowDown"))
+      .map { _ =>
+        plan.get shouldBe Some("team")
+        reasons shouldBe Seq(ChangeReason.ItemPress, ChangeReason.NavigationKey)
+      }
+  }
+
+  test("an agent gets only the action that changes a mixed checkbox") {
+    mount(Checkbox(Rx.variable(false), label = "All files").withMixed(Rx.const(true)))
+    val agent = UiAgent.install()
+    val node  = agent.snapshot().flatMap(_.flatten).head
+    agent.uninstall()
+    node.value shouldBe Some("mixed")
+    node.actions.map(_.name) shouldBe Seq("check")
+  }
+
   test("an agent reads and sets the form controls") {
     val agree  = Rx.variable(false)
     val sync   = Rx.variable(true)

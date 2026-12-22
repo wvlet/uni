@@ -28,13 +28,22 @@ import scala.scalajs.js
   * and `input` events don't say.
   */
 private[ui] class LastInput:
-  private var last = ChangeSource.Pointer
+  private var last    = ChangeSource.Pointer
+  private var lastKey = ""
 
   def source: ChangeSource = last
 
+  /** Whether a key other than Space, such as an arrow, made the change. */
+  def isNavigation: Boolean = last == ChangeSource.Keyboard && lastKey != " "
+
   def modifiers: Seq[DomNode] = Seq(
     EventListenerBinding("pointerdown", _ => last = ChangeSource.Pointer),
-    EventListenerBinding("keydown", _ => last = ChangeSource.Keyboard)
+    EventListenerBinding(
+      "keydown",
+      e =>
+        last = ChangeSource.Keyboard
+        lastKey = e.asInstanceOf[dom.KeyboardEvent].key
+    )
   )
 
 end LastInput
@@ -108,11 +117,12 @@ private class GatedToggle(
 
     override def actions: Seq[AgentAction] =
       val cause = AgentAction.cause(ChangeReason.Press)
+      // Also while mixed: writing the value `state` already has would change nothing
       Seq(
-        Option.when(isMixed || !state.get)(
+        Option.when(!state.get)(
           AgentAction(words.turnOn, s"Make it ${words.on}")(() => write(true, cause))
         ),
-        Option.when(isMixed || state.get)(
+        Option.when(state.get)(
           AgentAction(words.turnOff, s"Make it ${words.off}")(() => write(false, cause))
         )
       ).flatten

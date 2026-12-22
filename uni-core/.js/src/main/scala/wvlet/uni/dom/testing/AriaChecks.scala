@@ -855,18 +855,20 @@ private[testing] object AriaChecks:
           Nil
         else
           requireOneTabStop(c, g, rs)
-          val before                   = c.count
-          def index()                  = radios.indexWhere(isChecked)
+          val before = c.count
+          // The arrow keys skip disabled radios
+          def enabled                  = radios.filterNot(attr(_, "aria-disabled").contains("true"))
+          def index()                  = enabled.indexWhere(isChecked)
           def go(key: String, by: Int) =
             nav(c, "keys", () => g, key, () => index()) { i =>
               Set(
                 if i < 0 then
                   -1
                 else
-                  (i + by + rs.size) % rs.size
+                  (i + by + enabled.size) % enabled.size
               )
             }
-          if before > 0 || attr(g, "aria-disabled").contains("true") then
+          if before > 0 || attr(g, "aria-disabled").contains("true") || enabled.size < 2 then
             Nil
           else
             List[Step](
@@ -874,8 +876,12 @@ private[testing] object AriaChecks:
               // Space checks the focused radio when none is checked yet
               () =>
                 if index() < 0 then
-                  press(" ")
+                  press(" "),
+              () =>
+                if index() < 0 then
+                  c.fail("keys", g, "Space should check the focused radio when none is checked")
             ) ++ go("ArrowDown", 1) ++ go("ArrowUp", -1) ++ go("ArrowUp", -1) ++ go("ArrowDown", 1)
+        end if
 
   end radioGroup
 

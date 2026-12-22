@@ -220,6 +220,42 @@ class AriaPatternTest extends UniTest:
     }
   }
 
+  test("custom radios with none checked must react to Space") {
+    val root = html(
+      "<div role=\"radiogroup\" aria-label=\"Plan\">" +
+        "<span role=\"radio\" aria-checked=\"false\" tabindex=\"0\">Free</span>" +
+        "<span role=\"radio\" aria-checked=\"false\" tabindex=\"-1\">Team</span></div>"
+    )
+    rules(root, AriaPattern.RadioGroup, keyboard = true).map(_ shouldBe Seq("radiogroup/keys"))
+  }
+
+  test("the arrow keys may skip a disabled custom radio") {
+    val root = html(
+      "<div role=\"radiogroup\" aria-label=\"Plan\">" +
+        "<span role=\"radio\" aria-checked=\"true\" tabindex=\"0\">Free</span>" +
+        "<span role=\"radio\" aria-checked=\"false\" aria-disabled=\"true\">Team</span>" +
+        "<span role=\"radio\" aria-checked=\"false\" tabindex=\"-1\">Pro</span></div>"
+    )
+    root.addEventListener(
+      "keydown",
+      (_: dom.KeyboardEvent) =>
+        val rs    = root.querySelectorAll("[role=radio]")
+        val pair  = Seq(rs(0), rs(2)).map(_.asInstanceOf[dom.HTMLElement])
+        val isOn  = pair.head.getAttribute("aria-checked") == "true"
+        val order =
+          if isOn then
+            pair
+          else
+            pair.reverse
+        order.head.setAttribute("aria-checked", "false")
+        order.head.setAttribute("tabindex", "-1")
+        order.last.setAttribute("aria-checked", "true")
+        order.last.setAttribute("tabindex", "0")
+        order.last.focus()
+    )
+    rules(root, AriaPattern.RadioGroup, keyboard = true).map(_ shouldBe empty)
+  }
+
   test("a custom slider needs a name, a value in range, and a tab stop, and must follow the keys") {
     rules(
       html("""<div role="slider" aria-valuenow="7" aria-valuemax="5"></div>"""),

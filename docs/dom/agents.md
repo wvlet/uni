@@ -33,8 +33,10 @@ agent.changes(since = 0)                              // what people changed, an
 ```
 
 - **Actions.** `press` for a button or menu item, `setText` for a text field, and `select` for a
-  select, tabs, list, or tree. The other actions are `selectCell`, `sort`, `move`, `open`, `close`,
-  `dismiss` for a toast, and `run` for an open `CommandPalette`. The agent's change goes through
+  select, tabs, list, tree, or radio group. A checkbox has `check` and `uncheck`, a switch has
+  `turnOn` and `turnOff`, and a slider has `setValue`. The other actions are `selectCell`, `sort`,
+  `move`, `open`, `close`, `dismiss` for a toast, and `run` for an open `CommandPalette`. The
+  agent's change goes through
   the component's `onChange` with `ChangeSource.Agent`. If a handler cancels it, `act` reports
   `canceled`.
 - **Policy.** Use `AgentPolicy.allowAll`, the default, `AgentPolicy.readOnly`, or
@@ -61,7 +63,7 @@ agent.changes(since = 0)                              // what people changed, an
     .withAgentConfirm(m => Option.when(m.role == "admin")(s"Change the selection of ${m.name}?"))
   ```
 - **Names.** A ref comes from the component's accessible name. A list, tree, table, select,
-  dialog, or palette is named only by its own label, such as `.withLabel` or a dialog's title. An
+  radio group, dialog, or palette is named only by its own label, such as `.withLabel`, a `Field`, or a dialog's title. An
   unlabeled one reads as its kind, such as `list` or `list-2`. A toast is named by its message.
 - **The palette.** An open `CommandPalette` lists every command and runs one per `run`. An agent
   can't press ⌘K, so give agents an opener, such as a button that sets `open`.

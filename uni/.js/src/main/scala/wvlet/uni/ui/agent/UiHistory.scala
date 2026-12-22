@@ -189,7 +189,14 @@ class UiHistory private (limit: Int):
         case Some(last) =>
           // One entry per drag: keep the value before the drag and take the newest value
           val value = r.text(r.details.value)
-          if value == last.base.previous then
+          // Different values can have the same text, so compare the values when they are kept
+          val isBack =
+            last.undoable match
+              case Some((previous, _)) =>
+                previous == r.details.value
+              case None =>
+                value == last.base.previous
+          if isBack then
             // The drag ended where it started, so it changed nothing
             records.removeLast()
           else
