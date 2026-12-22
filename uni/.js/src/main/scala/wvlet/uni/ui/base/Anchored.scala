@@ -184,7 +184,8 @@ object Anchored:
     * Measure `overlay`, place it next to `anchor`, and write the result as `position: fixed` with
     * `left`/`top` and `data-side`. Returns the placement.
     *
-    * `--uni-overlay-room` on the overlay is the room on that side, for a list that shrinks to fit.
+    * `--uni-overlay-room` on the overlay is the height it can have there, for a list that shrinks
+    * to fit: the room above or below the anchor, or the window's height beside it.
     */
   def applyTo(
       overlay: dom.HTMLElement,
@@ -208,7 +209,13 @@ object Anchored:
     val scrolled = overlay.scrollTop
     // Choose the side by the full height, then place the overlay as tall as that side allows
     overlay.style.removeProperty("--uni-overlay-room")
-    val room = roomAt(placeNow().side, anchor, viewport, offset, padding = 8)
+    val padding = 8.0
+    val chosen  = placeNow().side
+    val room    =
+      if chosen.isVertical then
+        roomAt(chosen, anchor, viewport, offset, padding)
+      else
+        viewport.height - 2 * padding
     overlay.style.setProperty("--uni-overlay-room", s"${math.max(0, room)}px")
     val p = placeNow()
     if overlay.scrollTop != scrolled then
