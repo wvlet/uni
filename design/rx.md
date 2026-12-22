@@ -17,6 +17,9 @@ This page owns the shape of Rx's public API and its delivery model. User-facing 
 - `RxScheduler.blocking` (and so `Fiber`) uses virtual threads only on JDK 24 and later. On JDK 21 to 23, a virtual thread that blocks inside `synchronized` pins its carrier thread. Fibers never run on `RxScheduler.default`, so a blocked fiber can't starve CPU work.
 - Hundreds of chained synchronous stages (`concat`, `foldLeft` of `flatMap`s, `parSequenceN` over thousands of already-completed items) overflow the stack, and on a pool thread the error can be swallowed, so a CI job hangs. Keep chains short, materialize into `Rx.fromSeq`, or hop threads with `Rx.delay(0, ...)` between batches.
 
+- A source that emits inside its own subscribe call (`fromSeq`, `fromIterator`) returns its `Cancelable` only at its end. Code that must stop such a source, as the HTTP servers do at a disconnect, uses `RxRunner.runCancelable`. A new source that loops this way must register with `early`, and remove itself when it ends.
+- Backpressure on the JVM and Native is a blocked `effect`: the source reads on once it returns. A Netty event loop thread must never block there.
+
 ## Testing concurrency
 
 - Test `merge`, `join`, and other operators that combine threads with raw sources (an `RxVar` subclass overriding `foreachEvent`), not `RxQueue`: `RxQueue` stops at `Stop`, hides exceptions, and serializes its own events, which hides ordering bugs.
