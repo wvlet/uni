@@ -33,6 +33,8 @@ class FolderBrowserTest extends UniTest:
     FolderBrowser.resolve("~") shouldBe home
     FolderBrowser.resolve("~/a/") shouldBe s"${home}/a"
     FolderBrowser.resolve("/a/b/..") shouldBe "/a"
+    // A name may end with a space
+    FolderBrowser.resolve("/a/b ") shouldBe "/a/b "
   }
 
 end FolderBrowserTest

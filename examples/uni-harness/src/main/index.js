@@ -6,6 +6,7 @@ import {
   wireTerminal,
   wireSessions,
   runningSessions,
+  endingSessions,
   wireLinks,
   startAgentBridge,
   attachAgentBridge
@@ -152,6 +153,14 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+// A program that ignores the first signal is killed a moment later, so don't exit before that
+app.on('will-quit', (event) => {
+  const ending = endingSessions()
+  if (!ending) return
+  event.preventDefault()
+  ending.finally(() => app.exit())
 })
 
 app.on('window-all-closed', () => {

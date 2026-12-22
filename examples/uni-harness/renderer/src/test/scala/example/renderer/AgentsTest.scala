@@ -396,7 +396,32 @@ class AgentsTest extends DomTestSupport:
     FolderPath.brief("/home/median/x", home, 20) shouldBe "/home/median/x"
     FolderPath.brief("/srv/projects/scala/uni/core", home, 16) shouldBe "…/scala/uni/core"
     FolderPath.split("C:\\work\\un") shouldBe Some(("C:\\work\\", "un"))
+    FolderPath.split("\\\\server\\share\\un") shouldBe Some(("\\\\server\\share\\", "un"))
     FolderPath.child("C:\\work", "uni") shouldBe "C:\\work\\uni"
+  }
+
+  test("a picker left open closes with the view, and starts nothing later") {
+    val client = PageSessions(Set(AgentKind.Shell))
+    client.recent = Seq.empty
+    val (m, layout) = shell(Some(client))
+    steps()
+      .flatMap { _ =>
+        fireEvent.click(buttonNamed(m, "Shell"))
+        steps()
+      }
+      .flatMap { _ =>
+        Option(picker).isDefined shouldBe true
+        layout.showView(View.Chats)
+        steps()
+      }
+      .flatMap { _ =>
+        layout.showView(View.Agents)
+        steps()
+      }
+      .map { _ =>
+        Option(picker) shouldBe None
+        client.sessions shouldBe Seq.empty
+      }
   }
 
   test("without a working folder, starting a session asks for one and then starts") {

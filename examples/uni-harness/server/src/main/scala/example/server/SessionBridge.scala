@@ -188,6 +188,13 @@ object SessionBridge extends LogSupport:
   @JSExportTopLevel("runningSessions")
   def runningSessions(webContentsId: Int): Int = active.fold(0)(_.runningIn(webContentsId).size)
 
+  /**
+    * Settles once the stopped sessions' processes have ended, to wait for before the app exits.
+    * Null when there is nothing to wait for.
+    */
+  @JSExportTopLevel("endingSessions")
+  def endingSessions(): js.Promise[Unit] = HostShell.whenAllEnded().map(_.toJSPromise).orNull
+
   private def windowOf(sender: js.Dynamic): Int = sender.id.asInstanceOf[Int]
 
   // Send list changes to this window, and stop its sessions once its page is gone

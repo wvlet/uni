@@ -158,7 +158,7 @@ class SessionListView(store: Option[SessionStore]) extends RxElement:
       store.folder.map(_.fold("Choose a working folder")(f => s"Working folder: ${f}. Change it")),
     titleAttr -> store.folder.map(_.getOrElse("")),
     cls       ->
-      "mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left transition hover:bg-hover",
+      "mb-3 flex w-full items-center gap-2 rounded-lg border border-line bg-raised px-3 py-1.5 text-left transition hover:border-brand/50 hover:bg-hover",
     span(cls -> "text-muted", Icons.folder),
     Rx.computed(store.folder, store.home)((f, home) => f.map(_ -> home))
       .map {
@@ -166,12 +166,12 @@ class SessionListView(store: Option[SessionStore]) extends RxElement:
           span(
             cls -> "min-w-0 flex-1",
             span(cls -> "block truncate text-[13px] font-semibold", FolderPath.name(f)),
-            span(cls -> "block truncate text-[11px] text-faint", FolderPath.brief(f, home, 34))
+            span(cls -> "block truncate text-[11px] text-faint", FolderPath.brief(f, home, 30))
           )
         case None =>
           span(cls -> "min-w-0 flex-1 text-[13px] text-brand", "Choose a working folder")
       },
-    span(cls -> "text-faint", "▾")
+    span(cls -> "text-[15px] text-muted", "▾")
   )
 
   private def list(store: SessionStore): RxElement = div(
@@ -179,7 +179,7 @@ class SessionListView(store: Option[SessionStore]) extends RxElement:
     UiAgent.hidden,
     div(
       cls -> "space-y-1.5 px-3 pb-3",
-      Ui.overline("New session"),
+      Ui.overline("Working folder"),
       FolderPicker(
         store.client,
         store.folder,
@@ -187,6 +187,7 @@ class SessionListView(store: Option[SessionStore]) extends RxElement:
         folderButton(store),
         store.useFolder
       ),
+      Ui.overline("New session"),
       AgentKind.values.toSeq.map(startButton(store, _))
     ),
     div(
@@ -256,6 +257,18 @@ case class SessionRow(info: SessionInfo, active: Boolean, marked: Boolean, title
 
 /** The main area of the Agents view: the selected session's terminal, with its actions above. */
 class AgentsView(store: Option[SessionStore], layout: Layout) extends RxElement:
+  private var sidebarWatch: Cancelable = Cancelable.empty
+
+  // The folder list hangs from the sidebar, so it closes with it
+  override def onMount(node: Any): Unit =
+    sidebarWatch = layout
+      .sidebarOpen
+      .run { open =>
+        if !open then
+          store.foreach(_.pickerOpen := false)
+      }
+
+  override def beforeUnmount: Unit = sidebarWatch.cancel
 
   override def render: RxElement = main(
     cls -> "relative flex min-w-0 flex-1 flex-col bg-surface",

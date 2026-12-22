@@ -82,7 +82,7 @@ Open **Agents** in the icon rail of the desktop app, choose a working folder, an
 Codex, or Shell there. The app runs the CLI you installed, with your own login, settings, and approval
 prompts, so the example needs no API key. The browser app can't run programs, and says so.
 
-- The working folder is above the start buttons. Click it for your recent folders and the ones next to
+- The working folder is at the top of the sidebar, and applies to new sessions. Click it for your recent folders and the ones next to
   the current folder. Type to filter them, or type a path such as `~/work/` to look inside it.
   **Browse…** opens the system dialog.
 - Several sessions run at once. The sidebar shows which ones are running or have exited, and marks one

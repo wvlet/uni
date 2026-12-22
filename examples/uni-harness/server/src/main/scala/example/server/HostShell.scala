@@ -4,6 +4,7 @@ import example.api.{AgentKind, AgentProgram}
 import wvlet.uni.cli.term.PtyProcess
 import wvlet.uni.log.LogSupport
 
+import scala.collection.mutable
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.{Future, Promise}
 import scala.scalajs.js
@@ -41,6 +42,16 @@ object HostShell extends LogSupport:
         false
 
   /**
+    * A running process. A pid is reused after its process ends, but not with the same start time.
+    */
+  private[server] case class Process(pid: Int, parent: Int, startedAt: String):
+    // The parent is left out, because it changes when the parent ends
+    def isSame(p: Process): Boolean = pid == p.pid && startedAt == p.startedAt
+
+  // What was told to end, and may still run
+  private val ending = mutable.ListBuffer.empty[Seq[Process]]
+
+  /**
     * End a program and the processes it started. An agent CLI runs commands in process groups of
     * their own, which don't get the hangup of the pty and would go on changing the project. What
     * still runs after `graceMillis` is killed.
@@ -48,28 +59,59 @@ object HostShell extends LogSupport:
   def killTree(pty: PtyProcess, graceMillis: Int = 3000): Unit =
     pty.pid.filterNot(_ => isWindows) match
       case Some(root) =>
-        val started = freeze(root)
-        started.foreach(signal(_, "SIGTERM"))
+        val all = freeze(Seq(root))
+        all.filter(_.pid != root).foreach(p => signal(p.pid, "SIGTERM"))
         pty.kill()
-        val all = root +: started
-        all.foreach(signal(_, "SIGCONT"))
-        js.timers.setTimeout(graceMillis.toDouble)(all.foreach(signal(_, "SIGKILL")))
+        signal(root, "SIGCONT")
+        all.foreach(p => signal(p.pid, "SIGCONT"))
+        ending += all
+        js.timers
+          .setTimeout(graceMillis.toDouble) {
+            val left = processes().filter(p => all.exists(p.isSame))
+            // They may have started more since
+            val killed = freeze(left.map(_.pid))
+            killed.foreach(p => signal(p.pid, "SIGKILL"))
+            ending -= all
+            ending += killed
+          }
       case None =>
         pty.kill()
 
-  // Pauses the program and everything below it, so that nothing can start another process between
-  // the listing and the kill. Returns the processes below it.
-  private def freeze(root: Int): Seq[Int] =
+  /**
+    * Completes once nothing that [[killTree]] ended still runs, or after `maxMillis`. None when
+    * nothing does already.
+    */
+  def whenAllEnded(maxMillis: Int = 6000): Option[Future[Unit]] =
+    def isEnding =
+      ending.filterInPlace(_.exists(p => isAlive(p.pid)))
+      ending.nonEmpty
+    Option.when(isEnding) {
+      val done                   = Promise[Unit]()
+      def check(left: Int): Unit =
+        if left > 0 && isEnding then
+          js.timers.setTimeout(50)(check(left - 50))
+        else
+          done.success(())
+      check(maxMillis)
+      done.future
+    }
+
+  // Pauses the programs and everything below them, so that nothing can start another process
+  // between the listing and the kill. Returns all of them.
+  private def freeze(roots: Seq[Int]): Seq[Process] =
     @scala.annotation.tailrec
-    def loop(known: Seq[Int], rounds: Int): Seq[Int] =
-      val more = descendants(root).filterNot(known.contains)
-      more.foreach(signal(_, "SIGSTOP"))
+    def loop(known: Seq[Process], rounds: Int): Seq[Process] =
+      val more = treesIn(processes(), roots).filterNot(p => known.exists(p.isSame))
+      more.foreach(p => signal(p.pid, "SIGSTOP"))
       if more.isEmpty || rounds == 0 then
         known ++ more
       else
         loop(known ++ more, rounds - 1)
-    signal(root, "SIGSTOP")
-    loop(Seq.empty, 10)
+    if roots.isEmpty then
+      Seq.empty
+    else
+      roots.foreach(signal(_, "SIGSTOP"))
+      loop(Seq.empty, 10)
 
   private def signal(pid: Int, name: String): Unit =
     try
@@ -87,31 +129,32 @@ object HostShell extends LogSupport:
       case NonFatal(_) =>
         false
 
-  private[server] def descendants(root: Int): Seq[Int] =
+  private[server] def processes(): Seq[Process] =
     try
       val out = module("child_process").execFileSync(
         "ps",
-        js.Array("-A", "-o", "pid=,ppid="),
-        js.Dynamic.literal(encoding = "utf8", timeout = 3000)
+        js.Array("-A", "-o", "pid=,ppid=,lstart="),
+        js.Dynamic.literal(encoding = "utf8", timeout = 3000, maxBuffer = 16 * 1024 * 1024)
       )
-      descendantsIn(out.toString, root)
+      parseProcesses(out.toString)
     catch
       case NonFatal(e) =>
         warn("Could not list the processes a session started", e)
         Seq.empty
 
-  /** The processes below `root`, in lines of a pid and its parent's pid. */
-  private[server] def descendantsIn(ps: String, root: Int): Seq[Int] =
-    val children =
-      ps.linesIterator
-        .map(_.trim.split("\\s+").flatMap(_.toIntOption))
-        .collect { case Array(pid, parent) =>
-          parent -> pid
-        }
-        .toSeq
-        .groupMap(_._1)(_._2)
-    def below(pid: Int): Seq[Int] = children.getOrElse(pid, Seq.empty).flatMap(c => c +: below(c))
-    below(root)
+  private[server] def parseProcesses(ps: String): Seq[Process] =
+    val line = """\s*(\d+)\s+(\d+)\s+(.*?)\s*""".r
+    ps.linesIterator
+      .collect { case line(pid, parent, startedAt) =>
+        Process(pid.toInt, parent.toInt, startedAt)
+      }
+      .toSeq
+
+  /** The processes with the pids `roots`, and the ones below them. */
+  private[server] def treesIn(all: Seq[Process], roots: Seq[Int]): Seq[Process] =
+    val children                       = all.groupBy(_.parent)
+    def tree(p: Process): Seq[Process] = p +: children.getOrElse(p.pid, Seq.empty).flatMap(tree)
+    all.filter(p => roots.contains(p.pid)).flatMap(tree).distinct
 
   /** Which programs a session can run, looked up on the `PATH` a session would have. */
   def programs(): Future[Seq[AgentProgram]] = searchPath().map { dirs =>

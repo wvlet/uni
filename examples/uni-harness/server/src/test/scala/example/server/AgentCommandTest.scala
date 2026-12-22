@@ -5,6 +5,7 @@ import wvlet.uni.cli.term.PtyProcess
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
+import scala.concurrent.ExecutionContext.Implicits.global
 import scala.scalajs.js
 
 class AgentCommandTest extends UniTest:
@@ -68,9 +69,14 @@ class AgentCommandTest extends UniTest:
   }
 
   test("find every process below a program, and none beside it") {
-    val ps = "  10 1\n  11 10\n  12 11\n  13 10\n  20 1\n  21 20\n"
-    HostShell.descendantsIn(ps, 10).sorted shouldBe Seq(11, 12, 13)
-    HostShell.descendantsIn(ps, 12) shouldBe Seq.empty
+    val all = HostShell.parseProcesses(
+      "    1     0 Tue Dec  1 07:00:00 2026\n   10     1 Tue Dec 22 14:00:00 2026    \n" +
+        "   11    10 x\n   12    11 x\n   13    10 x\n   20     1 x\n   21    20 x\n"
+    )
+    all(1) shouldBe HostShell.Process(10, 1, "Tue Dec 22 14:00:00 2026")
+    HostShell.treesIn(all, Seq(10)).map(_.pid).sorted shouldBe Seq(10, 11, 12, 13)
+    HostShell.treesIn(all, Seq(12, 11)).map(_.pid).sorted shouldBe Seq(11, 12)
+    HostShell.treesIn(all, Seq(99)) shouldBe Seq.empty
   }
 
   test("ending a program ends what it started, even what ignores the first signal") {
@@ -85,7 +91,7 @@ class AgentCommandTest extends UniTest:
       .getBuiltinModule("node:child_process")
       .spawn(
         "sh",
-        scala.scalajs.js.Array("-c", "sh -c 'trap \"\" TERM; while :; do sleep 0.05; done' & wait"),
+        scala.scalajs.js.Array("-c", "sh -c 'trap \"\" TERM; while :; do sleep 0.3; done' & wait"),
         scala.scalajs.js.Dynamic.literal(stdio = "ignore")
       )
     val pty =
@@ -99,15 +105,25 @@ class AgentCommandTest extends UniTest:
     def after(millis: Int): Rx[Unit] = Rx
       .delay(millis, java.util.concurrent.TimeUnit.MILLISECONDS)
       .map(_ => ())
-    var below = Seq.empty[Int]
-    after(500)
+    // A long sleep that the script starts only after the first signal must end, too
+    var pids = Set.empty[Int]
+    def late = HostShell.processes().filter(p => pids(p.parent))
+    after(700)
       .flatMap { _ =>
-        below = HostShell.descendants(pty.pid.get)
-        below.isEmpty shouldBe false
-        HostShell.killTree(pty, graceMillis = 200)
-        after(600)
+        pids = HostShell.treesIn(HostShell.processes(), pty.pid.toSeq).map(_.pid).toSet
+        (pids.size > 1) shouldBe true
+        HostShell.killTree(pty, graceMillis = 700)
+        after(400)
       }
-      .map(_ => below.filter(HostShell.isAlive) shouldBe Seq.empty)
+      .flatMap { _ =>
+        pids ++= late.map(_.pid)
+        HostShell.whenAllEnded().isDefined shouldBe true
+        Rx.future(HostShell.whenAllEnded().get)
+      }
+      .map { _ =>
+        pids.filter(HostShell.isAlive) shouldBe Set.empty
+        HostShell.whenAllEnded() shouldBe None
+      }
   }
 
 end AgentCommandTest

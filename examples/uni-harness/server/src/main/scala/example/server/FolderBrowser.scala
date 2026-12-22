@@ -20,14 +20,13 @@ object FolderBrowser:
   private lazy val fs   = module("fs").promises
   private lazy val path = module("path")
 
-  /** The absolute path for what a user typed, where a leading `~` is the home folder. */
+  /** The absolute path for `text`, where a leading `~` is the home folder. */
   def resolve(text: String): String =
     val home = HostShell.homeDir.getOrElse("/")
-    val t    = text.trim
-    if t == "~" || t.startsWith("~/") || t.startsWith("~\\") then
-      path.resolve(home, s"./${t.drop(2)}").toString
+    if text == "~" || text.startsWith("~/") || text.startsWith("~\\") then
+      path.resolve(home, s"./${text.drop(2)}").toString
     else
-      path.resolve(home, t).toString
+      path.resolve(home, text).toString
 
   /** The folders inside `text`, and links to folders. Names that start with a dot come last. */
   def list(text: String): Future[FolderList] =

@@ -67,7 +67,7 @@ object FolderPath:
     if t == "~" then
       Some(("~/", ""))
     else if t.startsWith("~/") || t.startsWith("~\\") || t.startsWith("/") ||
-      t.matches("[A-Za-z]:[/\\\\].*")
+      t.startsWith("\\\\") || t.matches("[A-Za-z]:[/\\\\].*")
     then
       Some(t.splitAt(t.lastIndexWhere(isSeparator) + 1))
     else
@@ -114,7 +114,10 @@ class FolderPicker(
       }
     )
 
-  override def beforeUnmount: Unit = watching.foreach(_.cancel)
+  override def beforeUnmount: Unit =
+    watching.foreach(_.cancel)
+    // Else it opens again with the next mount
+    open := false
 
   private def reset(): Unit =
     listed = ""
@@ -189,7 +192,10 @@ class FolderPicker(
           row.foreach(r => enter(r.path))
         case "Enter" =>
           e.preventDefault()
-          row.map(_.path).orElse(FolderPath.split(query.get).map(_ => query.get)).foreach(choose)
+          row
+            .map(_.path)
+            .orElse(FolderPath.split(query.get).map(_ => query.get.trim))
+            .foreach(choose)
         case _ =>
           ()
 
@@ -258,15 +264,18 @@ class FolderPicker(
     ariaLabel -> "Folders",
     cls       -> "max-h-72 min-h-0 overflow-y-auto",
     Rx.computed(rows, listing, choices) { (all, l, known) =>
-        val up = l.flatMap(_.parent)
-        val at = l.map(x => s"In ${FolderPath.brief(x.folder, known.home, 38)}")
-        all
+        val up   = l.flatMap(_.parent)
+        val at   = l.map(x => s"In ${FolderPath.brief(x.folder, known.home, 38)}")
+        val list = all
           .zipWithIndex
           .flatMap { (row, i) =>
             val first = i == 0 || all(i - 1).group != row.group
             Option.when(first)(heading(row.group, up.filter(_ => at.contains(row.group)))).toSeq :+
               rowView(row, i)
           }
+        // Always there, to go up from an empty folder too
+        val rest = at.filterNot(g => all.exists(_.group == g)).map(heading(_, up))
+        list ++ rest
       }
       .map(nodes => div(nodes)),
     Rx.computed(rows, listing, error)((all, l, e) => e.orElse(note(all, l)))
