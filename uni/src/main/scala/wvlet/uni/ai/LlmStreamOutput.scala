@@ -82,9 +82,11 @@ private[ai] object LlmStreamOutput:
             hasText(raw, "name", "input", "arguments", "result")
           case _ =>
             false
+      case i: ResponseStreamEvent.PartialImage =>
+        i.partialImageB64.nonEmpty
       case ResponseStreamEvent.Unknown(raw) =>
-        // Such as response.custom_tool_call_input.delta; status events have neither field
-        hasText(raw, "delta", "partial_image_b64")
+        // Deltas of types Uni doesn't know; status events have no such field
+        hasText(raw, "delta")
       case _ =>
         false
 
