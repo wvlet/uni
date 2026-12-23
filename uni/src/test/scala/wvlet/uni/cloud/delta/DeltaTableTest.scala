@@ -403,6 +403,56 @@ class DeltaTableTest extends UniTest:
     }
   }
 
+  test("find the sidecars of a v2 checkpoint whatever its name, and beside other checkpoints") {
+    def idsOf(files: Seq[(String, Array[Byte])]): Seq[Any] =
+      val ds = Parquet.dataset(tableDir(files*).path)
+      try ds.readRows().map(_("id")).toSeq
+      finally ds.close()
+    val live    = Seq(0L, 2L, 3L, 4L)
+    val classic = "_delta_log/00000000000000000005.checkpoint.parquet"
+    val part    = "_delta_log/00000000000000000005.checkpoint.0000000001.0000000002.parquet"
+    // A classic name may hold v2 content too
+    idsOf(
+      fixtureFiles("v2_parquet").map((p, b) =>
+        (
+          if p.contains(".checkpoint.") && !p.contains("_sidecars") then
+            classic
+          else
+            p
+        ) -> b
+      )
+    ) shouldBeInAnyOrder live
+    // An incomplete multi-part checkpoint doesn't count
+    idsOf(fixtureFiles("v2_json") :+ (part -> utf8("x"))) shouldBeInAnyOrder live
+    // Sidecar paths are URI-encoded
+    idsOf(
+      fixtureFiles("v2_json").map { (p, b) =>
+        if p.contains("_sidecars") then
+          p.replace("_sidecars/", "_sidecars/a b") -> b
+        else
+          p ->
+            utf8OrBytes(p, b)(
+              _.replace("{\"sidecar\":{\"path\":\"", "{\"sidecar\":{\"path\":\"a%20b")
+            )
+      }
+    ) shouldBeInAnyOrder live
+  }
+
+  test("a damaged or misleading v2 checkpoint fails and names the file") {
+    def failure(edit: String => String): String =
+      val files = fixtureFiles("v2_json").map { (p, b) =>
+        p -> (
+          if p.contains(".checkpoint.") then
+            utf8OrBytes(p, b)(edit)
+          else
+            b
+        )
+      }
+      intercept[ParquetException](Parquet.dataset(tableDir(files*).path)).getMessage
+    failure(s => s.substring(0, s.length / 2)) shouldContain "Can't read the Delta checkpoint"
+    failure(_.replace("{\"path\":\"", "{\"path\":\"..%2F")) shouldContain "refers to the sidecar"
+  }
+
   test("read a v2 checkpoint in an object store asynchronously") {
     storeWith("v2_json").flatMap { store =>
       Parquet

@@ -4,6 +4,7 @@ import wvlet.uni.cloud.parquet.*
 
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
+import wvlet.uni.json.JSONParseException
 import wvlet.uni.cloud.parquet.ParquetDataset.Listed
 import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
@@ -261,15 +262,15 @@ private[cloud] object DeltaLog:
       .checkpoint
       .zip(cpBytes)
       .foreach { (l, bytes) =>
-        checkpointActions(l, bytes, "protocol", "metaData", "add", "remove")(
-          apply(_, l.path, checkpoint = true)
-        )
+        checkpointActions(l, bytes, "protocol", "metaData", "add", "remove", "sidecar") { action =>
+          // Without its sidecars, a checkpoint would look like a table with fewer files
+          if sidecar(l, action).exists(s => !plan.checkpoint.exists(_.path == s.path)) then
+            throw ParquetException(
+              "it keeps its files in sidecars (v2Checkpoint), which Uni reads but doesn't write"
+            )
+          apply(action, l.path, checkpoint = true)
+        }
       }
-    // Without its sidecars, a checkpoint would look like a table with fewer files
-    if sidecars(plan, cpBytes).exists(l => !plan.checkpoint.exists(_.path == l.path)) then
-      throw ParquetException(
-        s"The checkpoint of ${tableRoot} keeps its files in sidecars (v2Checkpoint), which Uni reads but doesn't write"
-      )
     plan
       .commits
       .zip(commitBytes)
@@ -321,26 +322,20 @@ private[cloud] object DeltaLog:
     .zip(checkpointBytes)
     .flatMap { (l, bytes) =>
       val found = Seq.newBuilder[Listed]
-      checkpointActions(l, bytes, "sidecar") { action =>
-        action
-          .get("sidecar")
-          .foreach {
-            case s: JSONObject =>
-              // Always in this folder, though the path may be given in full
-              val name = string(s, "path", l.path).split('/').last
-              if ParquetDataset.hasDotSegment(name) then
-                throw ParquetException(s"${l.path} refers to the sidecar ${name}")
-              val folder = l.path.substring(0, l.path.length - l.segments.last.length)
-              found +=
-                Listed(
-                  s"${folder}${Sidecars}/${name}",
-                  long(s, "sizeInBytes"),
-                  Seq(LogDir, Sidecars, name)
-                )
-            case _ =>
-          }
-      }
+      checkpointActions(l, bytes, "sidecar")(found ++= sidecar(l, _))
       found.result()
+    }
+
+  /** The sidecar file an action of the checkpoint `l` refers to */
+  private def sidecar(l: Listed, action: JSONObject): Option[Listed] = action
+    .get("sidecar")
+    .collect { case s: JSONObject =>
+      // Always in this folder, though the path may be given in full. It is URI-encoded.
+      val name = ParquetDataset.unescape(string(s, "path", l.path).split('/').last)
+      if name.isEmpty || name.contains('/') || ParquetDataset.hasDotSegment(name) then
+        throw ParquetException(s"it refers to the sidecar ${name}")
+      val folder = l.path.substring(0, l.path.length - l.segments.last.length)
+      Listed(s"${folder}${Sidecars}/${name}", long(s, "sizeInBytes"), Seq(LogDir, Sidecars, name))
     }
 
   /**
@@ -365,7 +360,7 @@ private[cloud] object DeltaLog:
         finally
           file.close()
     catch
-      case e: ParquetException =>
+      case e: (ParquetException | JSONParseException) =>
         throw ParquetException(s"Can't read the Delta checkpoint ${l.path}: ${e.getMessage}", e)
 
   /** The whole file and `txn` actions of `plan.files`, for a checkpoint; `fetched` as in replay */

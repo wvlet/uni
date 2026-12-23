@@ -2702,7 +2702,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     }
 
   /** Decodes the `%XX` escapes Hive and Spark write in partition folder names */
-  private[parquet] def unescape(s: String): String =
+  private[cloud] def unescape(s: String): String =
     if !s.contains('%') then
       s
     else
