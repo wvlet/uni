@@ -45,11 +45,12 @@ import scala.util.Success
   * In dedicated workers, [[openSync]] opens a file for synchronous reads and writes in place. While
   * it is open, other reads and writes of the file fail instead of waiting.
   *
-  * A failed write keeps the previous content, or leaves no file if there was none. If the page is
-  * closed during the first write of a file, or the browser doesn't let the file be removed after a
-  * failed first write, an empty file may remain. In the latter case the error of the write has the
-  * removal's error as suppressed. The browser may evict files when space runs low, unless
-  * `navigator.storage.persist()` was granted.
+  * A failed write keeps the previous content, or leaves no file if there was none. The first write
+  * of a file goes to a hidden `.<name>.uni-new` file next to it, which gets the real name once it
+  * is complete. If the page is closed before that, or the browser doesn't let the hidden file be
+  * removed after a failed write, it remains until the next first write of the file or the deletion
+  * of its folder. [[list]] leaves such files out. The browser may evict files when space runs low,
+  * unless `navigator.storage.persist()` was granted.
   */
 object Opfs:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
@@ -63,6 +64,15 @@ object Opfs:
 
   /** The last delay between attempts to remove a locked file. The delays double from 1. */
   private val MaxRemoveDelayMillis = 512
+
+  /** The end of the name of a file whose first write is in progress, or was cut off */
+  private val NewFileSuffix = ".uni-new"
+
+  /** File systems limit a name to 255 bytes, so a longer name than this gets no hidden file */
+  private val MaxNameBytes = 200
+
+  private def isNewFile(name: String): Boolean =
+    name.startsWith(".") && name.endsWith(NewFileSuffix)
 
   /** True if this browser context can read and write the origin private file system */
   def isSupported: Boolean = missingFeature.orElse(missingWritable).isEmpty
@@ -190,8 +200,8 @@ object Opfs:
   // ------------------------------------------------------------
 
   /**
-    * Files and folders under the folder, as absolute paths. Empty if there is no such folder. May
-    * include a file whose first write is still in progress.
+    * Files and folders under the folder, as absolute paths. Empty if there is no such folder. A
+    * file whose first write is still in progress is left out.
     */
   def list(path: IOPath, options: ListOptions = ListOptions.default): Rx[Seq[IOPath]] =
     run(path) { p =>
@@ -212,7 +222,8 @@ object Opfs:
           if depth > maxDepth then
             Future.successful(Seq.empty)
           else
-            entries(dir).flatMap { children =>
+            entries(dir).flatMap { all =>
+              val children = all.filterNot(c => isNewFile(c.name.asInstanceOf[String]))
               children.foldLeft(Future.successful(Seq.empty[IOPath])) { (acc, child) =>
                 acc.flatMap { found =>
                   // Built from segments, so a name is never parsed as a path
@@ -585,7 +596,9 @@ object Opfs:
               throw NoSuchFileException(s"File not found: ${path}")
           }
         else
-          withFileHandle(path, WriteMode.Create)(openHandle(_, js.Dynamic.literal()))
+          withFileHandle(path, WriteMode.Create)((file, _) =>
+            openHandle(file, js.Dynamic.literal())
+          )
       // flatMap, so that an exception thrown by open releases the lock too
       Future
         .unit
@@ -614,15 +627,29 @@ object Opfs:
   }
 
   private def write(path: IOPath, content: Array[Byte], mode: WriteMode): Future[Unit] =
-    withFileHandle(path, mode)(handle => writeTo(handle, content, mode))
+    withFileHandle(path, mode, atomic = true) { (handle, isNew) =>
+      // The hidden file of an interrupted write has old content, so a first write never appends
+      writeTo(handle, content, append = mode == WriteMode.Append && !isNew)
+    }
 
-  /** Runs `body` on the file, creating it if needed. If `body` fails, a created file is removed. */
-  private def withFileHandle[A](path: IOPath, mode: WriteMode)(
-      body: js.Dynamic => Future[A]
+  /**
+    * Runs `body` on the file, creating it if needed, and tells it whether the file is new. If
+    * `body` fails, a created file is removed. With `atomic`, a new file appears under its name only
+    * after `body` completes.
+    */
+  private def withFileHandle[A](path: IOPath, mode: WriteMode, atomic: Boolean = false)(
+      body: (js.Dynamic, Boolean) => Future[A]
   ): Future[A] =
     if path.segments.isEmpty then
       throw IOOperationException(s"Cannot write to a directory: ${path}", FileErrorCode.IsDirectory)
-    val name = path.fileName
+    val name    = path.fileName
+    val newName =
+      if atomic && missingMethod("move").isEmpty &&
+        name.getBytes(StandardCharsets.UTF_8).length <= MaxNameBytes
+      then
+        s".${name}${NewFileSuffix}"
+      else
+        name
     for
       dir      <- folder(path.segments.init, create = true)
       existing <- optional(await[js.Dynamic](dir.getFileHandle(name)))
@@ -635,12 +662,17 @@ object Opfs:
           case Some(h) =>
             Future.successful(h)
           case None =>
-            await[js.Dynamic](dir.getFileHandle(name, js.Dynamic.literal(create = true)))
-      result <- body(handle).recoverWith { case e =>
+            await[js.Dynamic](dir.getFileHandle(newName, js.Dynamic.literal(create = true)))
+      written =
+        if existing.isEmpty && newName != name then
+          body(handle, true).flatMap(r => retryLocked(await[Any](handle.move(name))).map(_ => r))
+        else
+          body(handle, existing.isEmpty)
+      result <- written.recoverWith { case e =>
         // Creating the handle has already made an empty file
         val cleanup =
           if existing.isEmpty then
-            removeUnlocked(dir, name)
+            retryLocked(await[Unit](dir.removeEntry(newName)))
           else
             Future.unit
         cleanup.transformWith {
@@ -658,21 +690,18 @@ object Opfs:
   end withFileHandle
 
   /**
-    * Removes a file whose writable was just aborted. In Chromium the lock of the writable can
-    * outlive `abort()`, and the file can't be removed until it is gone, so this retries for about a
-    * second.
+    * Removes or renames a file whose writable was just aborted or closed. In Chromium the lock of
+    * the writable can outlive `abort()`, and the file can't be changed until it is gone, so this
+    * retries for about a second.
     */
-  private def removeUnlocked(dir: js.Dynamic, name: String, delayMillis: Int = 1): Future[Unit] =
-    await[Unit](dir.removeEntry(name)).recoverWith {
-      case e
-          if errorName(e) == "NoModificationAllowedError" && delayMillis <= MaxRemoveDelayMillis =>
-        val waited = Promise[Unit]()
-        js.timers.setTimeout(delayMillis.toDouble)(waited.success(()))
-        waited.future.flatMap(_ => removeUnlocked(dir, name, delayMillis * 2))
-    }
+  private def retryLocked[A](op: => Future[A], delayMillis: Int = 1): Future[A] = op.recoverWith {
+    case e if errorName(e) == "NoModificationAllowedError" && delayMillis <= MaxRemoveDelayMillis =>
+      val waited = Promise[Unit]()
+      js.timers.setTimeout(delayMillis.toDouble)(waited.success(()))
+      waited.future.flatMap(_ => retryLocked(op, delayMillis * 2))
+  }
 
-  private def writeTo(handle: js.Dynamic, content: Array[Byte], mode: WriteMode): Future[Unit] =
-    val append = mode == WriteMode.Append
+  private def writeTo(handle: js.Dynamic, content: Array[Byte], append: Boolean): Future[Unit] =
     for
       offset <-
         if append then
@@ -702,12 +731,17 @@ object Opfs:
       find(path).flatMap {
         case None =>
           Future.successful(false)
-        case Some(_) =>
-          folder(path.segments.init, create = false)
-            .flatMap(dir =>
-              await[Unit](dir.removeEntry(path.fileName, js.Dynamic.literal(recursive = recursive)))
-            )
-            .map(_ => true)
+        case Some(handle) =>
+          for
+            // Files left by an interrupted first write aren't listed, so they don't fill the folder
+            all <-
+              if recursive || !isFolder(handle) then
+                Future.successful(recursive)
+              else
+                entries(handle).map(_.forall(c => isNewFile(c.name.asInstanceOf[String])))
+            dir <- folder(path.segments.init, create = false)
+            _   <- await[Unit](dir.removeEntry(path.fileName, js.Dynamic.literal(recursive = all)))
+          yield true
       }
     }
 

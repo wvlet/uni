@@ -218,6 +218,94 @@ object OpfsCases extends OpfsCaseList:
     }
   }
 
+  /** The names of all files in the folder, asked from the browser itself */
+  private def rawNames(dir: String): Rx[Seq[String]] =
+    val names = js
+      .Dynamic
+      .global
+      .eval("""(async d => {
+        const names = []
+        const root = await navigator.storage.getDirectory()
+        for await (const n of (await root.getDirectoryHandle(d)).keys()) names.push(n)
+        return names.sort()
+      })""")
+      .apply(dir)
+      .asInstanceOf[js.Promise[js.Array[String]]]
+    Rx.future(names.toFuture)(using scala.scalajs.concurrent.JSExecutionContext.queue).map(_.toSeq)
+
+  /** Runs `body` while a first write of the file waits for its last step, like a slow write */
+  private def duringFirstWrite[A](path: String)(body: => Rx[A]): Rx[A] =
+    val proto    = js.Dynamic.global.FileSystemFileHandle.prototype
+    val original = proto.move
+    val reached  = scala.concurrent.Promise[Unit]()
+    var finish   = () => ()
+    val move: js.ThisFunction1[js.Dynamic, js.Any, js.Any] =
+      (handle, name) =>
+        js.Promise[Any] { (resolve, reject) =>
+          finish = () => resolve(original.call(handle, name).asInstanceOf[js.Thenable[Any]])
+          reached.trySuccess(())
+        }
+    proto.move = move
+    val write  = Opfs.writeString(path, "new")
+    val during = Rx
+      .future(reached.future)(using scala.scalajs.concurrent.JSExecutionContext.queue)
+      .flatMap(_ => body)
+      .transform { r =>
+        proto.move = original
+        finish()
+        r.get
+      }
+    Rx.zip(write, during).map(_._2)
+
+  test("list leaves out a file whose first write is in progress") {
+    withDir { d =>
+      val options = ListOptions().withRecursive(true).withIncludeHidden(true)
+      for
+        _             <- Opfs.writeString(s"${d}/old", "old")
+        (raw, during) <-
+          duringFirstWrite(s"${d}/f") {
+            Rx.zip(rawNames(d), Opfs.list(d, options))
+          }
+        after <- Opfs.list(d, options)
+        text  <- Opfs.readString(s"${d}/f")
+        left  <- rawNames(d)
+      yield
+        raw shouldBe Seq(".f.uni-new", "old")
+        during.map(_.fileName) shouldBe Seq("old")
+        after.map(_.fileName) shouldBe Seq("f", "old")
+        text shouldBe "new"
+        left shouldBe Seq("f", "old")
+    }
+  }
+
+  test("an interrupted first write leaves no file under the name") {
+    withDir { d =>
+      for
+        // What closing the page leaves behind
+        _     <- Opfs.writeString(s"${d}/s/.f.uni-new", "a longer partial content")
+        made  <- Opfs.exists(s"${d}/s/f")
+        _     <- Opfs.appendString(s"${d}/s/f", "x")
+        text  <- Opfs.readString(s"${d}/s/f")
+        _     <- Opfs.delete(s"${d}/s/f")
+        _     <- Opfs.writeString(s"${d}/s/.g.uni-new", "partial")
+        empty <- Opfs.delete(s"${d}/s")
+      yield
+        made shouldBe false
+        text shouldBe "x"
+        empty shouldBe true
+    }
+  }
+
+  test("write files with long names") {
+    withDir { d =>
+      val name = "n" * 250
+      for
+        _    <- Opfs.writeString(s"${d}/${name}", "x")
+        text <- Opfs.readString(s"${d}/${name}")
+      yield text shouldBe "x"
+    }
+  }
+
   test("list and info") {
     withDir { d =>
       for
