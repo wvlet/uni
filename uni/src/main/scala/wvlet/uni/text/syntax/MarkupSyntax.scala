@@ -25,6 +25,8 @@ import scala.collection.mutable.ArrayBuffer
   * `List("comment", "root", "embed:script", "root")`.
   */
 private[syntax] object MarkupSyntax:
+  private val markupComment = Some(BlockComment("<!--", "-->"))
+
   private val tagName = "[A-Za-z_:][A-Za-z0-9_.:-]*"
 
   private val attributes: Seq[SyntaxRule] = Seq(
@@ -78,7 +80,8 @@ private[syntax] object MarkupSyntax:
   val xml: Language = Language(
     "xml",
     RuleTokenizer(Seq(SyntaxState("root", content(Seq.empty))) ++ sharedStates*),
-    closingPairs = Language.defaultClosingPairs('"')
+    closingPairs = Language.defaultClosingPairs('"'),
+    blockComment = markupComment
   )
 
   // `<script>` and `<style>`: their `>` enters the embedded language
@@ -116,8 +119,13 @@ private[syntax] object MarkupSyntax:
     else
       -1
 
-  private val htmlTokenizer: Tokenizer =
-    (line: String, state: LineState) =>
+  private object HtmlTokenizer extends Tokenizer:
+    override private[uni] def embeddedLanguage(state: LineState): Option[Language] = state
+      .stack
+      .find(_.startsWith(embed))
+      .map(frame => embeds(frame.stripPrefix(embed))())
+
+    override def tokenizeLine(line: String, state: LineState): LineTokens =
       val tokens                                             = ArrayBuffer.empty[Token]
       def addShifted(ts: Iterable[Token], offset: Int): Unit = ts.foreach { t =>
         tokens += t.copy(start = t.start + offset, end = t.end + offset)
@@ -163,10 +171,15 @@ private[syntax] object MarkupSyntax:
       end while
       LineTokens(tokens.toIndexedSeq, current)
 
+    end tokenizeLine
+
+  end HtmlTokenizer
+
   val html: Language = Language(
     "html",
-    htmlTokenizer,
-    closingPairs = Language.defaultClosingPairs('"')
+    HtmlTokenizer,
+    closingPairs = Language.defaultClosingPairs('"'),
+    blockComment = markupComment
   )
 
 end MarkupSyntax

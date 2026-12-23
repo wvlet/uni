@@ -172,6 +172,113 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("Mod-/ toggles one block comment around the lines in CSS") {
+    val text = Rx.variable("a {\n  color: red;\n  top: 0;\n}")
+    val m    = mount(CodeEditor(text).withLanguage(Language.css))
+    settle().map { _ =>
+      val ta                       = editorOf(m)
+      val original                 = text.get
+      def selection: String        = ta.value.substring(ta.selectionStart, ta.selectionEnd)
+      def commentKey(): Unit       = typeKey(ta, "/", ctrl = true, meta = true)
+      def caretAt(s: String): Unit =
+        val i = text.get.indexOf(s)
+        ta.setSelectionRange(i, i)
+      ta.focus()
+
+      // A caret stays with its text
+      caretAt("red")
+      commentKey()
+      text.get shouldBe "a {\n  /* color: red; */\n  top: 0;\n}"
+      ta.value.substring(ta.selectionStart).startsWith("red") shouldBe true
+      ta.selectionStart shouldBe ta.selectionEnd
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
+      text.get shouldBe original
+      ta.selectionStart shouldBe original.indexOf("red")
+      typeKey(ta, "z", shift = true, ctrl = !mac, meta = mac)
+      commentKey()
+      text.get shouldBe original
+      ta.selectionStart shouldBe original.indexOf("red")
+
+      // Several lines take one comment, and stay selected
+      ta.setSelectionRange(original.indexOf("red"), original.indexOf("top") + 1)
+      commentKey()
+      text.get shouldBe "a {\n  /* color: red;\n  top: 0; */\n}"
+      selection shouldBe "  /* color: red;\n  top: 0; */"
+      // From any of its lines, Mod-/ removes the whole comment
+      caretAt("top")
+      commentKey()
+      text.get shouldBe original
+      ta.selectionStart shouldBe original.indexOf("top")
+    }
+  }
+
+  test("Mod-/ leaves lines that mix code with block comments, and blank lines") {
+    val text = Rx.variable("")
+    val m    = mount(CodeEditor(text).withLanguage(Language.css))
+    settle().map { _ =>
+      val ta                         = editorOf(m)
+      def toggled(s: String): String =
+        text := s
+        ta.setSelectionRange(0, s.length)
+        typeKey(ta, "/", ctrl = true, meta = true)
+        text.get
+      ta.focus()
+      toggled("a {} /* b */") shouldBe "a {} /* b */"
+      toggled("/* a */ b {}") shouldBe "/* a */ b {}"
+      toggled("  \n") shouldBe "  \n"
+      // Lines of only comments all come back in, whatever their spacing
+      toggled("/* a {} */\n  /*b {}*/") shouldBe "a {}\n  b {}"
+      toggled("/**/") shouldBe ""
+      toggled("/* */") shouldBe ""
+      // A comment mark in a string above the lines is not the start of their comment
+      text := "a::before { content: '/*' }\n/* b {} */"
+      ta.setSelectionRange(text.get.length, text.get.length)
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "a::before { content: '/*' }\nb {}"
+      // An unclosed comment loses its opening mark
+      toggled("/* a {}\nb {}") shouldBe "a {}\nb {}"
+      // A comment mark in a string is not an enclosing comment
+      toggled("a::before { content: '<!--' }") shouldBe "/* a::before { content: '<!--' } */"
+    }
+  }
+
+  test("Mod-/ in HTML uses the comments of the script or style around the line") {
+    val html = "<p>a</p>\n<style>\n  a { top: 0 }\n</style>\n<script>\n  run()\n</script>\n<p>b</p>"
+    val text = Rx.variable(html)
+    val m    = mount(CodeEditor(text).withLanguage(Language.html))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      def toggleAt(s: String): Unit =
+        val i = text.get.indexOf(s)
+        ta.setSelectionRange(i, i)
+        typeKey(ta, "/", ctrl = true, meta = true)
+      val places = Seq("a</p>", "top", "run", "b</p>")
+      places.foreach(toggleAt)
+      text.get shouldBe
+        "<!-- <p>a</p> -->\n<style>\n  /* a { top: 0 } */\n</style>\n<script>\n  // run()\n</script>\n<!-- <p>b</p> -->"
+      places.foreach(toggleAt)
+      text.get shouldBe html
+      // The closing tag ends the style or script even in a comment
+      Seq("</style>", "</script>").foreach(toggleAt)
+      text.get shouldBe html
+    }
+  }
+
+  test("Mod-/ comments XML elements out") {
+    val text = Rx.variable("<a>\n  <b/>\n</a>")
+    val m    = mount(CodeEditor(text).withLanguage(Language.xml))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(6, 6)
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "<a>\n  <!-- <b/> -->\n</a>"
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "<a>\n  <b/>\n</a>"
+    }
+  }
+
   test("key bindings run actions, including chords, in read-only editors too") {
     var ran  = Seq.empty[String]
     val text = Rx.variable("select 1")

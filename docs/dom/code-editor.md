@@ -54,7 +54,8 @@ line `n`.
 - Enter keeps the line's indent, and indents one more level after an opening bracket.
 - Tab indents the selected lines, and Shift-Tab outdents them. To move focus out of the editor,
   press Esc and then Tab.
-- Mod-/ comments the selected lines out, or back in.
+- Mod-/ comments the selected lines out, or back in. HTML, XML, and CSS get one block comment
+  around the lines. Block comments don't nest, so lines that mix code and comments stay as they are.
 - Alt-Up and Alt-Down move the selected lines. Shift-Alt-Up and Shift-Alt-Down copy them.
 - Mod-F opens the find bar. See [Find and replace](#find-and-replace).
 - Ctrl-Space or Alt-Esc opens the completion list. See [Completion and hover](#completion-and-hover).
@@ -172,6 +173,8 @@ val dotenv = Language("dotenv")
   identifiers.
 - `SyntaxRule.groups(pattern, kinds*)` colors each capturing group with its own kind.
 - For a language that rules can't express, implement `Tokenizer.tokenizeLine(line, state)` yourself.
+- An editor comments lines out with `.withLineComment(prefix)`, or with
+  `.withBlockComment(open, close)` when the language has no line comment.
 
 `TokenKind` values map to the `--uni-code-*` color variables, so one theme fits every language.
 `data-code-theme` selects a preset palette. See [Code colors](./theming#code-colors). The same

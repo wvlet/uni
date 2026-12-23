@@ -71,6 +71,9 @@ case class LineTokens(tokens: IndexedSeq[Token], endState: LineState)
 trait Tokenizer:
   def tokenizeLine(line: String, state: LineState): LineTokens
 
+  /** The language of a line starting in `state` when it is embedded, as CSS in `<style>` */
+  private[uni] def embeddedLanguage(state: LineState): Option[Language] = None
+
   /** Tokenize every line of `text`, which is split at `\n` */
   def tokenizeAll(text: String): IndexedSeq[IndexedSeq[Token]] =
     var state = LineState.initial
