@@ -1,6 +1,7 @@
 package wvlet.uni.cloud.plazma
 
 import wvlet.uni.cloud.parquet.ParquetField
+import wvlet.uni.cloud.parquet.format.TimeUnit
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.io.IOPath
@@ -9,6 +10,7 @@ import wvlet.uni.msgpack.spi.Value
 import wvlet.uni.msgpack.spi.Value.*
 import wvlet.uni.test.UniTest
 
+import java.time.Instant
 import scala.collection.immutable.ListMap
 
 object MPC1TestFiles:
@@ -108,6 +110,57 @@ class MPC1Test extends UniTest:
     typeOf(_.packLong(1).packString("a")) shouldBe MPC1ColumnType.ANY
     typeOf(_.packBoolean(true).packLong(1)) shouldBe MPC1ColumnType.ANY
     typeOf(_.packLong(1).packArrayHeader(1).packLong(2)) shouldBe MPC1ColumnType.ANY
+  }
+
+  test("decode timestamps") {
+    val times = Seq(
+      Instant.EPOCH,                                   // 4 bytes
+      Instant.parse("2026-12-23T01:02:03.123456789Z"), // 8 bytes
+      Instant.parse("1969-12-31T23:59:59.999999999Z"), // 12 bytes
+      Instant.parse("1700-01-01T00:00:00.5Z")
+    )
+    val b = block { pk =>
+      times.foreach(pk.packTimestamp(_))
+      pk.packNil
+    }
+    MPC1Decoder.columnType(b) shouldBe MPC1ColumnType.TIMESTAMP
+    val nanos = MPC1Decoder.decodeTimestamps("t", b)
+    nanos.values(1) shouldBe 1797987723123456789L
+    nanos.values(2) shouldBe -1L
+    times.indices.map(nanos.getValue(_)) shouldBe times
+    nanos.isNull(4) shouldBe true
+    val micros = MPC1Decoder.decodeTimestamps("t", b, TimeUnit.MICROS)
+    micros.values(1) shouldBe 1797987723123456L
+    // Rounded down, not toward the epoch
+    micros.values(2) shouldBe -1L
+    MPC1Decoder.decodeTimestamps("t", b, TimeUnit.MILLIS).values(3) shouldBe times(3).toEpochMilli
+  }
+
+  test("timestamps out of range, and values of other types, are null") {
+    val far = Instant.parse("9999-12-31T23:59:59Z")
+    val b   = block(
+      _.packTimestamp(far)
+        .packLong(1)
+        .packExtensionTypeHeader(5, 4)
+        .writePayload(new Array[Byte](4))
+        .packTimestamp(Instant.EPOCH)
+    )
+    MPC1Decoder.columnType(b) shouldBe MPC1ColumnType.ANY
+    val nanos = MPC1Decoder.decodeTimestamps("t", b)
+    (0 until 4).map(nanos.isNull(_)) shouldBe Seq(true, true, true, false)
+    MPC1Decoder.decodeTimestamps("t", b, TimeUnit.MICROS).getValue(0) shouldBe far
+    MPC1Decoder.columnType(
+      block(_.packExtensionTypeHeader(5, 1).writePayload(new Array[Byte](1)))
+    ) shouldBe MPC1ColumnType.ANY
+    // A timestamp of 5 bytes, and one cut short
+    for bytes <- Seq(
+        block(_.packExtensionTypeHeader(-1, 5).writePayload(new Array[Byte](5))),
+        block(_.packTimestamp(Instant.EPOCH)).dropRight(1)
+      )
+    do
+      intercept[MPC1Exception] {
+        MPC1Decoder.decodeTimestamps("t", bytes)
+      }
   }
 
   test("decode nullable typed columns") {
@@ -210,6 +263,13 @@ class MPC1Test extends UniTest:
     intercept[IllegalArgumentException] {
       file.readLongs("no_such_column")
     }
+
+    val timed = MPC1.newWriter(MPC1WriteOptions().noCompression())
+    timed.addRow("t" -> TimestampValue(Instant.EPOCH))
+    val times = MPC1.open(timed.toByteArray)
+    times.columnType("t") shouldBe MPC1ColumnType.TIMESTAMP
+    times.readTimestamps("t").getValue(0) shouldBe Instant.EPOCH
+    times.readTimestamps(0, TimeUnit.MILLIS).values.toSeq shouldBe Seq(0L)
 
     val id = file.columnNames.indexOf("id")
     file.columnType(id) shouldBe MPC1ColumnType.LONG

@@ -709,7 +709,7 @@ val rows  = file.readRows(Seq("time", "user")).toSeq // Iterator[MapValue], nil 
 val times = file.readColumn("time").toSeq            // one value per row, NilValue when missing
 
 // Typed reads: unboxed Parquet ColumnVectors (LongColumn, DoubleColumn, BooleanColumn, BinaryColumn)
-file.columnType("time") // MPC1ColumnType.LONG; DOUBLE, BOOLEAN, STRING, BINARY, NIL, or ANY
+file.columnType("time") // MPC1ColumnType.LONG; DOUBLE, BOOLEAN, STRING, BINARY, TIMESTAMP, NIL, or ANY
 val longs = file.readLongs("time")     // longs.values: Array[Long]; longs.isNull(i) for nil rows
 val names = file.readStrings("user")   // names.getString(i); also readDoubles, readBooleans, readBinaries
 val byIdx = file.readLongs(file.columnNames.indexOf("time")) // every reader also takes a column index
@@ -718,7 +718,8 @@ file.close()
 
 Each distinct string key becomes a column; projected reads fetch only the selected column blocks.
 `columnType` reads only format bytes: int + float → DOUBLE, str + bin → BINARY, arrays, maps,
-timestamps, or other mixes → ANY (use `readColumn`). Schema-on-read: nil and values of another
+other ext values, or other mixes → ANY (use `readColumn`). MessagePack timestamps → TIMESTAMP:
+`readTimestamps(name, unit = NANOS)`, null outside the unit's range. Schema-on-read: nil and values of another
 type are null for every reader (no exception; only a corrupt block throws `MPC1Exception`).
 `readDoubles` widens integers.
 `MPC1Decoder.columnType(block)` / `decodeLongs(name, block)` work on one `readColumnBlock` result.

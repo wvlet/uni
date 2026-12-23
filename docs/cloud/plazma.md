@@ -79,6 +79,8 @@ val prices  = file.readDoubles("price")  // floats, and integers widened to doub
 val active  = file.readBooleans("active")
 val userCol = file.readStrings("user")   // userCol.getString(i)
 val blobs   = file.readBinaries("blob")  // binaries, and strings as UTF-8 bytes
+val times   = file.readTimestamps("at")  // MessagePack timestamps as nanoseconds since the epoch
+times.getValue(0)                        // java.time.Instant, or null
 
 // Every reader also takes a column index, in columnNames order
 val first = file.readLongs(0)
@@ -95,13 +97,15 @@ MPC1 has no schema, so `columnType` finds the type from the values without decod
 | `BOOLEAN` | booleans | `readBooleans` |
 | `STRING` | strings | `readStrings` |
 | `BINARY` | binaries, or binaries and strings | `readBinaries` |
+| `TIMESTAMP` | MessagePack timestamps | `readTimestamps` |
 | `NIL` | only nils, or no rows | any reader (every row is null) |
-| `ANY` | arrays, maps, extension values such as timestamps, or other mixes | `readColumn`, or a typed reader that nulls the other values |
+| `ANY` | arrays, maps, other extension values, or other mixes | `readColumn`, or a typed reader that nulls the other values |
 
 MPC1 is schema-on-read. A typed reader takes the values of its type and returns null for every
 other row, both nil rows and values of another type. `readLongs` on a column of `1, "x", 3`
 returns `1, null, 3`. An unsigned 64-bit integer over `Long.MaxValue` is null for `readLongs`, and
-`readDoubles` reads it. Call `columnType` to pick the reader that keeps every value. For `ANY`
+`readDoubles` reads it. A timestamp outside the years 1678 to 2261 is null for `readTimestamps`;
+`readTimestamps(name, TimeUnit.MICROS)` reads it, without its nanoseconds. Call `columnType` to pick the reader that keeps every value. For `ANY`
 columns, use `readColumn`. Only a corrupt block fails, with an `MPC1Exception`.
 
 `columnType` and each reader read the column block once. To find the type and decode the column
