@@ -18,6 +18,7 @@ import wvlet.uni.log.LogSupport
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
 import scala.collection.mutable.ArrayBuffer
 
@@ -173,7 +174,8 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
   @volatile
   private var stopReading = false
 
-  private val writeQueue = LinkedBlockingQueue[Array[Byte]]()
+  private val writeQueue  = LinkedBlockingQueue[Array[Byte]]()
+  private val queuedBytes = AtomicLong(0)
   @volatile
   private var stopWriting = false
 
@@ -220,8 +222,10 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
               stopWriting = true
             else
               offset += n
+              queuedBytes.addAndGet(-n)
     catch
       case e: Throwable =>
+        stopWriting = true
         warn(s"Writing to the PTY of ${name} (pid ${processId}) failed", e)
 
   private def waitLoop(): Unit =
@@ -268,8 +272,17 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
         warn(s"A PTY listener for ${name} failed", e)
 
   override def write(data: String): Unit =
-    if !closed && data.nonEmpty then
-      writeQueue.add(data.getBytes(StandardCharsets.UTF_8))
+    if !closed && !stopWriting && data.nonEmpty then
+      if queuedBytes.get >= MaxQueuedBytes then
+        throw java
+          .io
+          .IOException(
+            s"${name} (pid ${processId}) doesn't read its input: ${queuedBytes
+                .get} bytes are waiting"
+          )
+      val bytes = data.getBytes(StandardCharsets.UTF_8)
+      queuedBytes.addAndGet(bytes.length)
+      writeQueue.add(bytes)
 
   override def resize(cols: Int, rows: Int): Unit = ioLock.synchronized {
     if !closed then
@@ -303,6 +316,8 @@ private[term] object PosixPtyProcess:
   private final val ReadBufferSize = 8192
   private final val PollMillis     = 100
   private final val DrainMillis    = 500L
+  // One write can go over it, so that a large paste is never refused by itself
+  private[term] final val MaxQueuedBytes = 16L * 1024 * 1024
   // Queued to wake the writer thread when the program exits
   private val WakeUp = Array.emptyByteArray
 
