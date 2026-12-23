@@ -473,9 +473,11 @@ trait FileSystemBase:
     * Each [[FileInfo]] has the path, file type, size, last-modified time (at millisecond
     * precision), POSIX permissions where the platform has them, and `isHidden` (the name starts
     * with a dot). Symbolic links are not followed: a link is reported as [[FileType.SymbolicLink]]
-    * with the size and time of the link itself. Access checks, owner, group, and the access and
-    * creation times are left out: `isReadable` and `isWritable` are true, and `isExecutable`
-    * reflects the execute bits of the permissions. Call [[info]] for those fields.
+    * with the size and time of the link itself. On Windows, a directory junction or another reparse
+    * point is [[FileType.Other]] (Node.js reports a junction as a symbolic link). Access checks,
+    * owner, group, and the access and creation times are left out: `isReadable` and `isWritable`
+    * are true, and `isExecutable` reflects the execute bits of the permissions. Call [[info]] for
+    * those fields.
     *
     * A missing path or a path that is not a directory gives an empty list, as [[list]] does. An
     * entry deleted during the listing is left out.
@@ -527,7 +529,9 @@ trait FileSystemBase:
   def delete(path: String): Boolean = delete(IOPath.parse(path))
 
   /**
-    * Deletes a file or directory recursively. Returns false if the path doesn't exist.
+    * Deletes a file or directory recursively. Returns false if the path doesn't exist. Symbolic
+    * links and Windows junctions are not followed: a link is deleted, and what it points to is
+    * kept.
     *
     * @throws IOOperationException
     *   if an entry can't be deleted

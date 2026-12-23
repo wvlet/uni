@@ -84,4 +84,42 @@ class IOSymlinkTest extends UniTest:
     }
   }
 
+  // tree/ holds links; outside/ sits next to it and must survive
+  private def newLinkedTree(name: String): (IOPath, IOPath) =
+    val tree    = testDir / name / "tree"
+    val outside = testDir / name / "outside"
+    FileSystem.createDirectory(tree / "sub")
+    FileSystem.createDirectory(outside / "nested")
+    FileSystem.writeString(tree / "sub" / "inside.txt", "inside")
+    FileSystem.writeString(outside / "keep.txt", "keep")
+    FileSystem.writeString(outside / "nested" / "keep.txt", "keep")
+    (tree, outside)
+
+  private def checkKept(outside: IOPath): Unit =
+    FileSystem.readString(outside / "keep.txt") shouldBe "keep"
+    FileSystem.readString(outside / "nested" / "keep.txt") shouldBe "keep"
+
+  test("deleteRecursively deletes links, not what they point to") {
+    requireSymlinkSupport()
+    val (tree, outside) = newLinkedTree("delete-tree")
+    FileSystem.createSymlink(tree / "to-dir", outside)
+    FileSystem.createSymlink(tree / "sub" / "to-file", outside / "keep.txt")
+    FileSystem.createSymlink(tree / "sub" / "dangling", outside / "missing")
+
+    FileSystem.deleteRecursively(tree) shouldBe true
+    FileSystem.exists(tree) shouldBe false
+    checkKept(outside)
+  }
+
+  test("deleteRecursively of a link to a directory deletes only the link") {
+    requireSymlinkSupport()
+    val (tree, outside) = newLinkedTree("delete-link")
+    val link            = tree / "to-dir"
+    FileSystem.createSymlink(link, outside)
+
+    FileSystem.deleteRecursively(link) shouldBe true
+    FileSystem.info(link).fileType shouldBe FileType.NotFound
+    checkKept(outside)
+  }
+
 end IOSymlinkTest

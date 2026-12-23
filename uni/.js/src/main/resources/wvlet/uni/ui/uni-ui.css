@@ -2273,6 +2273,14 @@
     color: var(--uni-faint);
   }
 
+  /*
+   * Before the text of an end-aligned header, so the text lines up with the cells. By `order`, not a
+   * reversed row, which would cut off the start of a label that is too long.
+   */
+  .uni-table:not(.uni-table--center-headers) .uni-table__cell--end .uni-table__sort-icon {
+    order: -1;
+  }
+
   .uni-table__sort-icon[data-direction='asc']::before {
     content: '↑';
     color: var(--uni-accent);
@@ -2581,6 +2589,8 @@
   }
   .uni-code-find-match[data-state='current'] {
     background: var(--uni-code-find-match-current);
+    /* The text area's selection isn't painted while the find bar has focus */
+    outline: 1px solid var(--uni-fg);
   }
   /* While the find bar is open, the first line starts below it */
   .uni-code-editor[data-find='open'] .uni-code-overlay,
@@ -2703,6 +2713,31 @@
   }
   .uni-code-editor[data-wrap='true'] .uni-code-overlay,
   .uni-code-editor[data-wrap='true'] .uni-code-input {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  /* Hidden text that measures the height of a row and the rows a wrapped line takes */
+  .uni-code-probe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    pointer-events: none;
+    white-space: pre;
+  }
+  .uni-code-ruler {
+    width: 1000px;
+  }
+  .uni-code-glyphs {
+    width: max-content;
+  }
+  .uni-code-glyphs::before {
+    content: '0000000000iiiiiiiiiiMMMMMMMMMM';
+    white-space: pre;
+  }
+  .uni-code-editor[data-wrap='true'] .uni-code-probe {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

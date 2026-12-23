@@ -60,13 +60,14 @@ object Windowing:
   /**
     * The scroll offset that brings the span from `start` to `start + size` into view with the least
     * movement, or None when it is already in view. A span larger than the viewport shows its start.
+    * Offsets may be negative, as `scrollLeft` is in a right-to-left box.
     */
   def revealSpan(start: Double, size: Double, scroll: Double, viewport: Double): Option[Double] =
     val end = start + size
     if start < scroll then
       Some(start)
     else if end > scroll + viewport then
-      Some(math.max(0.0, math.min(start, end - viewport)))
+      Some(math.min(start, end - viewport))
     else
       None
 

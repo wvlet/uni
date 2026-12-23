@@ -14,7 +14,7 @@
 package wvlet.uni.ui.base
 
 import org.scalajs.dom
-import wvlet.uni.dom.{AnyRealm, Focus}
+import wvlet.uni.dom.{AnyRealm, Focus, Windows}
 
 /**
   * Keeps Tab and Shift+Tab inside a container, for modal dialogs. Call [[FocusTrap.onKeyDown]] from

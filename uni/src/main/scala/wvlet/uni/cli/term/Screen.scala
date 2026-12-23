@@ -217,6 +217,31 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
     else
       normalLines(i - scrollback.size)
 
+  // ---- Marks ----
+
+  private val marks = ArrayBuffer.empty[HistoryMark]
+
+  // The number of the oldest line kept. A line keeps its number until a resize rewraps lines or
+  // moves them back onto the screen
+  private def firstLineNumber: Long = _scrollbackTotal - scrollback.size
+
+  /**
+    * Follow a position in the normal screen's history through resizes, until [[removeMark]]. Lines
+    * are numbered from the first one that entered the scrollback, so row `r` of the normal screen
+    * is `scrollbackTotal + r`.
+    */
+  private[uni] def addMark(line: Long, col: Int): HistoryMark =
+    val m = HistoryMark(line, col)
+    marks += m
+    m
+
+  private[uni] def removeMark(mark: HistoryMark): Unit = marks -= mark
+
+  private var _numberingVersion = 0L
+
+  /** Changes when line numbers stop meaning the same lines: on a resize or a reset. */
+  private[uni] def numberingVersion: Long = _numberingVersion
+
   /**
     * True when the visible row changed since the last [[clearDirty]]
     */
@@ -656,6 +681,8 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
     lastPrinted = 0
     _generation += 1
     _scrollbackVersion += 1
+    _numberingVersion += 1
+    marks.foreach(_.drop())
     markAllDirty()
 
   /**
@@ -766,6 +793,7 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
         while extra > 0 && scrollback.size > 0 do
           normalLines.insert(0, scrollback.popNewest())
           _scrollbackVersion += 1
+          marks.foreach(_.line += 1)
           normalLines.head.resize(_cols, CellColor.Default)
           if !_isAlternate then
             _cursorRow += 1
@@ -788,6 +816,7 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
       _cursorCol = clamp(_cursorCol, 0, _cols - 1)
       wrapPending = pending
       _generation += 1
+      _numberingVersion += 1
     end if
 
   end resize
@@ -808,7 +837,8 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
     val base = old.size
     old ++= normalLines
 
-    // Positions to carry over: the cursor (when the normal screen shows) and the saved cursor
+    // Positions to carry over: the cursor (when the normal screen shows), the saved cursor, and
+    // the marks
     val cursorRow =
       if _isAlternate then
         -1
@@ -820,11 +850,15 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
         _cursorCol + 1
       else
         _cursorCol
-    val trackRow   = Array(cursorRow, base + savedNormal.row)
-    val trackCol   = Array(cursorCol, savedNormal.col)
-    val newRow     = Array(-1, -1)
-    val newCol     = Array(0, 0)
-    val newPending = Array(false, false)
+    val firstLine = firstLineNumber
+    val trackRow  =
+      Array(cursorRow, base + savedNormal.row) ++
+        marks.map(m => math.max(-1, m.line - firstLine).toInt)
+    val trackCol   = Array(cursorCol, savedNormal.col) ++ marks.map(_.col)
+    val tracked    = trackRow.length
+    val newRow     = Array.fill(tracked)(-1)
+    val newCol     = Array.fill(tracked)(0)
+    val newPending = Array.fill(tracked)(false)
 
     // Empty rows below the content and the cursors are dropped; the screen is padded again below
     var end = old.length
@@ -838,7 +872,12 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
     def place(k: Int, col: Int): Unit =
       newRow(k) = out.size - 1
       if col >= newCols then
-        newCol(k) = newCols - 1
+        // A mark can sit after the last column, as the end of a selection does
+        newCol(k) =
+          if k < 2 then
+            newCols - 1
+          else
+            newCols
         newPending(k) = true
       else
         newCol(k) = col
@@ -855,7 +894,7 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
         first.resize(newCols, CellColor.Default)
         first.isWrapped = false
         out += first
-        for k <- 0 until 2 do
+        for k <- 0 until tracked do
           if trackRow(k) == row then
             place(k, trackCol(k))
       else
@@ -893,7 +932,7 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
                 col = 0
               if src.inputCol == c then
                 cur.inputCol = col
-              for k <- 0 until 2 do
+              for k <- 0 until tracked do
                 if trackRow(k) == r && (trackCol(k) == c || (width == 2 && trackCol(k) == c + 1))
                 then
                   place(k, col)
@@ -910,9 +949,15 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
           if src.inputCol >= len then
             cur.inputCol = math.min(col + src.inputCol - len, newCols - 1)
           // A position past the copied cells of this row
-          for k <- 0 until 2 do
+          for k <- 0 until tracked do
             if trackRow(k) == r && trackCol(k) >= len then
-              place(k, col + trackCol(k) - len)
+              // The end of a wrapped row is where the next one starts
+              val past =
+                if k >= 2 && r < last then
+                  0
+                else
+                  trackCol(k) - len
+              place(k, col + past)
           r += 1
         end while
       end if
@@ -923,6 +968,12 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
       out += Line(newCols, CellColor.Default)
       newRow(0) = 0
       newRow(1) = 0
+
+    // A mark on a dropped empty row goes to the end of the text
+    for k <- 2 until tracked do
+      if trackRow(k) >= end && trackRow(k) < old.length then
+        newRow(k) = out.size - 1
+        newCol(k) = math.min(out.last.contentLength, newCols)
 
     // Show the last rows, but never scroll the row the cursor is on off the screen
     val anchor =
@@ -939,6 +990,16 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
       j += 1
     _scrollbackTotal += math.max(0, top - base)
     _scrollbackVersion += 1
+    marks
+      .zipWithIndex
+      .foreach { (m, i) =>
+        val row = newRow(i + 2)
+        if row < 0 then
+          m.drop()
+        else
+          m.line = _scrollbackTotal - top + row
+          m.col = newCol(i + 2)
+      }
 
     normalLines.clear()
     normalLines ++= out.slice(top, math.min(out.size, top + newRows))
@@ -962,6 +1023,17 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
       -1
 
 end Screen
+
+/**
+  * A position in the normal screen's history that follows its text through resizes: a line number
+  * (see [[Screen.addMark]]) and a column.
+  */
+private[uni] final class HistoryMark(private[term] var line: Long, private[term] var col: Int):
+  def lineNumber: Long = line
+  def column: Int      = col
+
+  // The text is gone, such as after a reset
+  private[term] def drop(): Unit = line = -1
 
 /**
   * The cursor shape a program sets with DECSCUSR (`CSI n SP q`)

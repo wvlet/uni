@@ -14,6 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
+import wvlet.uni.dom.AnyRealm
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
@@ -189,11 +190,11 @@ class CommandPalette(
       AgentRegistry.reportCommand(c.id, cause.source)
       ChangeCause.during(cause)(c.action())
 
-  private def moveTo(i: Int): Unit = current
+  private def moveTo(i: Int, doc: dom.Document): Unit = current
     .lift(i)
     .foreach { h =>
       active := Some(h.command.id)
-      Option(dom.document.getElementById(itemId(h.command))).foreach(
+      Option(doc.getElementById(itemId(h.command))).foreach(
         _.asInstanceOf[js.Dynamic].scrollIntoView(js.Dynamic.literal(block = "nearest"))
       )
     }
@@ -214,7 +215,7 @@ class CommandPalette(
             .nextIndex(e.key, i, current.size, Orientation.Vertical)
             .foreach { n =>
               e.preventDefault()
-              moveTo(n)
+              moveTo(n, AnyRealm.documentOf(e.target.asInstanceOf[dom.Node]))
             }
         case _ =>
 

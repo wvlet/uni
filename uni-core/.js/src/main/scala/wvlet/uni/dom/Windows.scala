@@ -11,21 +11,32 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package wvlet.uni.ui.base
+package wvlet.uni.dom
 
 import org.scalajs.dom
-import wvlet.uni.dom.AnyRealm
 import wvlet.uni.rx.Cancelable
 
 import scala.collection.mutable.ArrayBuffer
 import scala.scalajs.js
 
 /**
-  * The other windows uni-ui renders into, such as those a Dock panel is detached into, so code that
-  * asks what has focus, with no node to start from, looks in the window focus last moved into.
+  * The page's window and the others the app renders into, such as those a Dock panel is detached
+  * into. Global listeners use [[each]] to cover all of them, and code that asks what has focus,
+  * with no node to start from, looks in the window focus last moved into.
   */
-private[ui] object Windows:
+private[uni] object Windows:
+  private class Watcher(val attach: dom.HTMLDocument => Cancelable):
+    val attached = ArrayBuffer.empty[(dom.HTMLDocument, Cancelable)]
+
+    def add(doc: dom.HTMLDocument): Unit = attached += doc -> attach(doc)
+
+    def remove(doc: dom.HTMLDocument): Unit =
+      val (gone, _) = attached.partition(_._1 eq doc)
+      attached --= gone
+      gone.foreach(_._2.cancel)
+
   private val documents = ArrayBuffer.empty[dom.HTMLDocument]
+  private val watchers  = ArrayBuffer.empty[Watcher]
   // The document focus last moved into, among the page's and the added ones
   private var last: dom.HTMLDocument = dom.document
 
@@ -42,13 +53,29 @@ private[ui] object Windows:
       dom.document.addEventListener("focusin", onFocusIn, useCapture = true)
     documents += doc
     doc.addEventListener("focusin", onFocusIn, useCapture = true)
+    watchers.toList.foreach(_.add(doc))
     Cancelable { () =>
-      doc.removeEventListener("focusin", onFocusIn, useCapture = true)
-      documents -= doc
-      if last eq doc then
-        last = dom.document
-      if documents.isEmpty then
-        dom.document.removeEventListener("focusin", onFocusIn, useCapture = true)
+      if documents.exists(_ eq doc) then
+        doc.removeEventListener("focusin", onFocusIn, useCapture = true)
+        documents -= doc
+        if last eq doc then
+          last = dom.document
+        if documents.isEmpty then
+          dom.document.removeEventListener("focusin", onFocusIn, useCapture = true)
+        watchers.toList.foreach(_.remove(doc))
+    }
+
+  /**
+    * Runs `attach` for the page's document and for each added one, now and later. What it returns
+    * is canceled when that window goes away, or with the result.
+    */
+  def each(attach: dom.HTMLDocument => Cancelable): Cancelable =
+    val w = Watcher(attach)
+    (dom.document +: documents.toList).foreach(w.add)
+    watchers += w
+    Cancelable { () =>
+      watchers -= w
+      w.attached.toList.foreach((doc, _) => w.remove(doc))
     }
 
   /** The document of the window focus is in: the page's, or a detached window's. */

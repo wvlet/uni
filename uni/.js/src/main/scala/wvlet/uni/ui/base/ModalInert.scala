@@ -20,11 +20,11 @@ import wvlet.uni.rx.Cancelable
 import scala.collection.mutable.ArrayBuffer
 
 /**
-  * Makes the page behind the topmost modal overlay `inert`, so pointers, keyboard, screen readers,
-  * and [[wvlet.uni.ui.agent.UiAgent]] can't reach it. The `<body>` children before the one that
-  * holds the modal become inert; overlays opened later (a popover inside the dialog) are appended
-  * after it and stay live, as does anything marked with [[ModalInert.keepLive]], such as the toast
-  * region.
+  * Makes the page behind the topmost modal overlay of each window `inert`, so pointers, keyboard,
+  * screen readers, and [[wvlet.uni.ui.agent.UiAgent]] can't reach it. The `<body>` children before
+  * the one that holds the modal become inert; overlays opened later (a popover inside the dialog)
+  * are appended after it and stay live, as does anything marked with [[ModalInert.keepLive]], such
+  * as the toast region.
   *
   * A modal rendered in place (an inline dialog) blocks only a region, the element its backdrop
   * covers: everything in the region outside the modal becomes inert, and the rest of the page stays
@@ -70,13 +70,15 @@ private[ui] object ModalInert:
   private def refresh(): Unit =
     marked.foreach(_.removeAttribute("inert"))
     marked.clear()
-    // The topmost page modal blocks the page; each in-place modal blocks its own region
+    // The topmost page modal of each window blocks that window; each in-place modal blocks its own
+    // region
     modals
       .filter(_.region.isEmpty)
-      .lastOption
-      .flatMap(m => bodyChildOf(m.root))
-      .foreach { holder =>
-        dom.document.body.children.toSeq.takeWhile(_ ne holder).foreach(mark)
+      .groupBy(m => AnyRealm.documentOf(m.root))
+      .foreach { (doc, inWindow) =>
+        bodyChildOf(inWindow.last.root, doc.body).foreach { holder =>
+          doc.body.children.toSeq.takeWhile(_ ne holder).foreach(mark)
+        }
       }
     modals.foreach { m =>
       m.region
@@ -94,9 +96,8 @@ private[ui] object ModalInert:
         }
     }
 
-  // The child of <body> that holds `el`
-  private def bodyChildOf(el: dom.Element): Option[dom.Element] =
-    val body          = dom.document.body
+  // The child of `body` that holds `el`
+  private def bodyChildOf(el: dom.Element, body: dom.Element): Option[dom.Element] =
     var cur: dom.Node = el
     while cur != null && cur.parentNode != null && !(cur.parentNode eq body) do
       cur = cur.parentNode

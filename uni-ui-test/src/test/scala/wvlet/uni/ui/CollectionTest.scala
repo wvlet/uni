@@ -1355,6 +1355,41 @@ class CollectionTest extends DomTestSupport:
 
   end for
 
+  for preview <- Seq(true, false) do
+    test(
+      s"a data table keeps the active cell and the focus when its rows subscribe to the sort last (preview: ${preview})"
+    ) {
+      val sort   = Rx.variable(Option(SortBy("name", SortDirection.Ascending)))
+      val source = Rx.variable(0)
+      // Each new source subscribes to the sort again, after the table has
+      val scores = source.flatMap(_ => sort.map(topScores))
+      val base   = DataTable(scores, key = (r: Score) => r.name, columns = scoreColumns).withSort(
+        sort
+      )
+      val m = mount(
+        if preview then
+          base.withPreviewRows(2)
+        else
+          base
+      )
+      val table = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
+      settle().map { _ =>
+        source := 1
+        table.focus()
+        fireEvent.keyDown(table, "ArrowDown")
+        val cell = activeRow(table)
+        cell.map(_.textContent) shouldBe Some("b")
+        val field = m.queryAll(".uni-list__row input").apply(1).asInstanceOf[dom.HTMLElement]
+        field.focus()
+        sort := Some(SortBy("value", SortDirection.Descending))
+        rowTexts(m).map(_.takeWhile(!_.isDigit)).head shouldBe "b"
+        (activeRow(table) == cell) shouldBe true
+        (active eq field) shouldBe true
+      }
+    }
+
+  end for
+
   test("a tree keeps the active row when its roots follow the open rows") {
     case class Node(id: String, kids: Seq[Node])
     val open = Rx.variable(Set("a"))
@@ -1398,6 +1433,59 @@ class CollectionTest extends DomTestSupport:
           (table.scrollHeight > table.clientHeight) shouldBe true
         }
       }
+  }
+
+  test("an auto height follows a header whose height changes alone") {
+    val m = mount(
+      DataTable(Rx.const(nums(3)), key = _.id, columns = numColumns).withAutoHeight(maxRows = 5)
+    )
+    val table  = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
+    val header = m.get(".uni-table__header-row").asInstanceOf[dom.HTMLElement]
+    // Long enough for the first layout's own passes to end
+    settle()
+      .flatMap(_ => frames())
+      .flatMap(_ => frames())
+      .flatMap(_ => frames())
+      .flatMap { _ =>
+        val before = table.clientHeight
+        // As a web font that loads late makes the header taller
+        header.style.minHeight = "60px"
+        frames()
+          .flatMap(_ => frames())
+          .map { _ =>
+            table.clientHeight shouldBe before + 28
+            table.scrollHeight shouldBe table.clientHeight
+          }
+      }
+  }
+
+  test("the header text of an end-aligned sortable column lines up with its cells") {
+    val m = mount(
+      DataTable(
+        Rx.const(nums(3)),
+        key = _.id,
+        columns = Seq(
+          Column[Num]("a", "A", cell = r => span(r.id.toString)).sortBy(_.id).alignEnd,
+          Column[Num]("b", "B", cell = r => span(r.id.toString))
+            .withSubtitle("integer")
+            .sortBy(_.id)
+            .alignEnd
+        )
+      )
+    )
+    def right(e: dom.Element): Double = e.getBoundingClientRect().right
+    def gaps: Seq[Double]             =
+      val row   = m.queryAll(".uni-list__row").head
+      val cells = row.querySelectorAll(".uni-table__cell > span").toSeq
+      val texts = m.queryAll(".uni-table__sort > span:not(.uni-table__sort-icon)")
+      texts.zip(cells).map((t, c) => math.abs(right(t) - right(c)))
+    settle().map { _ =>
+      gaps.size shouldBe 2
+      gaps.forall(_ < 0.6) shouldBe true
+      // Sorting shows the arrow without moving the text
+      fireEvent.click(m.queryAll(".uni-table__sort").head)
+      gaps.forall(_ < 0.6) shouldBe true
+    }
   }
 
   test("an auto height takes in the preview footer, and the footer hides no row") {

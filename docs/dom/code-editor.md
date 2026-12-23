@@ -6,7 +6,8 @@ description: CodeEditor for Scala.js, a lightweight code editor with syntax colo
 
 `CodeEditor` edits code in the browser, with syntax colors, line numbers, markers in the gutter,
 key bindings, and common editing helpers. It is a uni-ui component with no JavaScript dependency,
-for query editors and notebook cells. It fits documents of up to a few thousand lines.
+for query editors and notebook cells. It draws only the lines near the view, so documents of tens of
+thousands of lines stay responsive.
 
 ```scala
 import wvlet.uni.dom.all.*
@@ -54,14 +55,15 @@ line `n`.
 - Enter keeps the line's indent, and indents one more level after an opening bracket.
 - Tab indents the selected lines, and Shift-Tab outdents them. To move focus out of the editor,
   press Esc and then Tab.
-- Mod-/ comments the selected lines out, or back in.
+- Mod-/ comments the selected lines out, or back in. HTML, XML, and CSS get one block comment
+  around the lines. Block comments don't nest, so lines that mix code and comments stay as they are.
 - Alt-Up and Alt-Down move the selected lines. Shift-Alt-Up and Shift-Alt-Down copy them.
 - Mod-F opens the find bar. See [Find and replace](#find-and-replace).
 - Ctrl-Space or Alt-Esc opens the completion list. See [Completion and hover](#completion-and-hover).
 - F8 and Shift-F8 move to the next and previous marker and show its message. Alt-Enter activates a
   clickable marker.
-- Mod-Z undoes, and Shift-Mod-Z or Ctrl-Y redoes. When the app sets `text`, the undo history
-  starts over.
+- Mod-Z undoes, and Shift-Mod-Z or Ctrl-Y redoes. The browser's Undo and Redo menu items work too.
+  When the app sets `text`, the undo history starts over.
 
 While the editor has focus, it highlights the cursor line and the bracket pair next to the cursor.
 To change their colors, set `--uni-code-line-highlight` and `--uni-code-bracket-match`.
@@ -70,7 +72,7 @@ To change their colors, set `--uni-code-line-highlight` and `--uni-code-bracket-
 
 Mod-F opens a find bar at the editor's top right. The bar finds plain text and shows the match
 count. Case is ignored until you press the **Aa** button. Enter and Shift-Enter select the next
-and previous match.
+and previous match. The current match has an outline.
 
 Alt-Mod-F, or Ctrl-H outside macOS, also opens the replace row. **Replace** replaces the current
 match and selects the next one. **All** replaces every match in one undo step. A read-only editor
@@ -127,7 +129,7 @@ These languages are built in:
 | `Language.sql` | Keywords, types, strings, numbers | Block comments |
 | `Language.json` | Keys as properties, values | — |
 | `Language.scala` | Keywords, `def` names, types, annotations, `$x` and `${...}` in strings | Nested block comments, `"""` strings |
-| `Language.yaml` | Keys, values, anchors, tags | Block scalars (`\|`, `>`) |
+| `Language.yaml` | Keys, values, anchors, tags | Block scalars (`\|`, `>`), plain and quoted scalars |
 | `Language.markdown` | Headings, lists, emphasis, code spans, links, and fenced code in the fence's language | Fenced code, HTML comments |
 | `Language.shell` | Keywords, builtins, `$variables`, quotes | Quoted strings, here-documents |
 | `Language.python` | Keywords, `def` and class names, builtins, decorators, f-string fields | `"""` and `'''` strings |
@@ -172,6 +174,8 @@ val dotenv = Language("dotenv")
   identifiers.
 - `SyntaxRule.groups(pattern, kinds*)` colors each capturing group with its own kind.
 - For a language that rules can't express, implement `Tokenizer.tokenizeLine(line, state)` yourself.
+- An editor comments lines out with `.withLineComment(prefix)`, or with
+  `.withBlockComment(open, close)` when the language has no line comment.
 
 `TokenKind` values map to the `--uni-code-*` color variables, so one theme fits every language.
 `data-code-theme` selects a preset palette. See [Code colors](./theming#code-colors). The same

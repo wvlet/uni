@@ -20,7 +20,8 @@ import wvlet.uni.dom.testing.*
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.{JSONArray, JSONObject, JSONString}
 import wvlet.uni.ai.mcp.MCPServer
-import wvlet.uni.rx.Rx
+import wvlet.uni.rx.{Rx, RxVar}
+import wvlet.uni.ui.base.DockModel
 import wvlet.uni.ui.*
 
 import scala.collection.mutable.ArrayBuffer
@@ -459,6 +460,13 @@ class UiAgentTest extends DomTestSupport:
       act.inputSchema.required.asInstanceOf[js.Array[String]].toSeq shouldBe Seq("ref", "action")
       // Chrome rejects a tool without a description
       registered.map(_.description.asInstanceOf[String]).filter(_.isEmpty) shouldBe Seq.empty
+      registered.map(t => js.JSON.stringify(t.annotations)).toSeq shouldBe
+        Seq(
+          """{"readOnlyHint":false,"consequentialHint":true,"untrustedContentHint":false}""",
+          """{"readOnlyHint":true,"consequentialHint":false,"untrustedContentHint":true}""",
+          """{"readOnlyHint":true,"consequentialHint":false,"untrustedContentHint":true}""",
+          """{"readOnlyHint":true,"consequentialHint":false,"untrustedContentHint":true}"""
+        )
       // The browser hands a string result to the agent as-is, so execute resolves with the text
       awaitJs[String](
         act.execute(js.Dynamic.literal(ref = "select:region", action = "select", value = "oregon"))
@@ -510,12 +518,53 @@ class UiAgentTest extends DomTestSupport:
     withModelContext(js.Dynamic.literal(registerTool = register)) {
       val agent = install()
       val off   = agent.installWebMcp()
-      // Let the rejection handler run
-      Rx.delay(10, java.util.concurrent.TimeUnit.MILLISECONDS)
-        .map { _ =>
+      off
+        .registered
+        .map { names =>
           console.warn = warn
+          names shouldBe Seq("changes", "query", "snapshot")
           warnings.exists(_.contains("registerTool(act) failed")) shouldBe true
           off.cancel
+          agent.uninstall()
+        }
+    }
+  }
+
+  test("installWebMcp reports the tools only after the browser registers them") {
+    var resolvers                                                        = Seq.empty[() => Unit]
+    val register: js.Function2[js.Dynamic, js.Dynamic, js.Promise[Unit]] =
+      (_, _) => js.Promise[Unit]((resolve, _) => resolvers :+= (() => resolve(())))
+    mount(Button("Save"))
+    withModelContext(js.Dynamic.literal(registerTool = register)) {
+      val agent = install()
+      val off   = agent.installWebMcp()
+      var names = Option.empty[Seq[String]]
+      off.registered.run(xs => names = Some(xs))
+      def wait = Rx.delay(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+      resolvers.drop(1).foreach(_())
+      wait
+        .flatMap { _ =>
+          names shouldBe None
+          resolvers.head()
+          wait
+        }
+        .map { _ =>
+          names shouldBe Some(Seq("act", "changes", "query", "snapshot"))
+          off.cancel
+          agent.uninstall()
+        }
+    }
+  }
+
+  test("installWebMcp reports no tools without WebMCP") {
+    mount(Button("Save"))
+    withModelContext(js.undefined.asInstanceOf[js.Object]) {
+      val agent = install()
+      agent
+        .installWebMcp()
+        .registered
+        .map { names =>
+          names shouldBe Nil
           agent.uninstall()
         }
     }
@@ -538,8 +587,8 @@ class UiAgentTest extends DomTestSupport:
     def run(name: String, input: js.Object): Rx[String] = tools.flatMap { ts =>
       awaitJs[String](mc.executeTool(ts.find(_.name.asInstanceOf[String] == name).get, input))
     }
-    // registerTool settles asynchronously, so give the registrations a moment
-    Rx.delay(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+    off
+      .registered
       .flatMap(_ => tools)
       .flatMap { ts =>
         ts.map(_.name.asInstanceOf[String]) shouldContain "snapshot"
@@ -615,6 +664,32 @@ class UiAgentTest extends DomTestSupport:
       .map { r =>
         r.status shouldBe ActStatus.Applied
         row.get shouldBe Some(140)
+        agent.uninstall()
+      }
+  }
+
+  test("an agent sees a range of cells by its corners and selects one cell") {
+    val cells = Rx.variable(
+      Option(CellRange(CellKey(1, "a"), CellKey(2, "b"), Seq(1, 2), Seq("a", "b")))
+    )
+    mount(
+      DataTable(
+        Rx.const(Seq(1, 2, 3)),
+        key = (i: Int) => i,
+        columns = Seq(
+          Column[Int]("a", "A", cell = i => span(s"a${i}")),
+          Column[Int]("b", "B", cell = i => span(s"b${i}"))
+        )
+      ).withLabel("Grid").withSelectedCells(cells)
+    )
+    val agent = install()
+    node(agent, "table").value shouldBe Some("1 · A to 2 · B")
+    node(agent, "table").items.map(_.selected) shouldBe Seq(true, true, false)
+    agent
+      .act("table:grid", "selectCell", Some("3 · B"))
+      .map { r =>
+        r.status shouldBe ActStatus.Applied
+        cells.get shouldBe Some(CellRange.cell(CellKey(3, "b")))
         agent.uninstall()
       }
   }
@@ -1047,7 +1122,8 @@ class UiAgentTest extends DomTestSupport:
     val dock  = agent.snapshot().head
     (dock.ref, dock.kind, dock.label, dock.value) shouldBe
       ("dock:workspace", "dock", "Workspace", None)
-    dock.actions.map(_.name) shouldBe Seq("maximize")
+    dock.items.map(i => (i.label, i.selected)) shouldBe Seq(("Files", true), ("Editor", true))
+    dock.actions.map(_.name) shouldBe Seq("maximize", "move", "split", "float")
     // The panels' components nest inside it
     dock.children.map(_.ref) shouldBe Seq("button:refresh")
 
@@ -1059,7 +1135,8 @@ class UiAgentTest extends DomTestSupport:
         seen.last shouldBe ChangeSource.Agent
         val after = node(agent, "dock")
         after.value shouldBe Some("Editor")
-        after.actions.map(_.name) shouldBe Seq("maximize", "restore")
+        after.items.map(_.selected) shouldBe Seq(false, true)
+        after.actions.map(_.name) shouldBe Seq("maximize", "restore", "move", "split", "float")
         // The hidden group's components are out of sight
         after.children shouldBe Nil
         cancel = true
@@ -1068,6 +1145,126 @@ class UiAgentTest extends DomTestSupport:
       .map { r =>
         r.status shouldBe ActStatus.Canceled
         layout.get.maximized shouldBe Some("editor")
+        agent.uninstall()
+      }
+  }
+
+  private def workspace(layout: RxVar[DockLayout]): Dock = Dock(
+    layout,
+    label = "Workspace",
+    panels = Seq("files" -> "Files", "editor" -> "Editor", "log" -> "Log").map((id, title) =>
+      DockPanel(id, title = title, content = div(title))
+    )
+  )
+
+  test("an agent moves, splits, floats, and docks panels, and undo puts them back") {
+    val start  = DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor")))
+    val layout = Rx.variable(start)
+    mount(workspace(layout))
+    val agent                                             = install()
+    val history                                           = UiHistory.record()
+    def act(action: String, value: String): Rx[ActStatus] = agent
+      .act("dock:workspace", action, Some(value))
+      .map(_.status)
+    act("move", """{"panel":"Log","to":"Editor"}""")
+      .flatMap { s =>
+        s shouldBe ActStatus.Applied
+        DockModel.groupOf(layout.get, "log") shouldBe Some(List(1))
+        layout.get.root shouldMatch {
+          case DockNode.Split(_, Seq(_, DockNode.Group(Seq("editor", "log"), Some("log"))), _) =>
+        }
+        act("split", """{"panel":"Log","beside":"Files","side":"bottom"}""")
+      }
+      .flatMap { s =>
+        s shouldBe ActStatus.Applied
+        DockModel.shape(layout.get).root shouldBe
+          DockModel.shape(
+            DockNode.row(
+              DockNode.column(DockNode.group("files"), DockNode.group("log")),
+              DockNode.group("editor")
+            )
+          )
+        act("float", "Editor")
+      }
+      .flatMap { s =>
+        s shouldBe ActStatus.Applied
+        layout.get.floating.map(_.panels) shouldBe Seq(Seq("editor"))
+        node(agent, "dock").actions.map(_.name) shouldBe
+          Seq("maximize", "move", "split", "float", "dock")
+        act("dock", "Editor")
+      }
+      .map { s =>
+        s shouldBe ActStatus.Applied
+        layout.get.floating shouldBe Nil
+        history.undoSource(ChangeSource.Agent).map(_.status).distinct shouldBe
+          Seq(UndoStatus.Reverted)
+        layout.get shouldBe start
+        history.close()
+        agent.uninstall()
+      }
+  }
+
+  test("a dock offers only the moves its panels can make") {
+    val layout = Rx.variable(DockModel.float(DockLayout.of("files", "log"), "log"))
+    mount(workspace(layout))
+    val agent                = install()
+    def actions: Seq[String] = node(agent, "dock").actions.map(_.name)
+    actions shouldBe Seq("maximize", "move", "split", "float", "dock")
+    // Both float: there is no group to split
+    layout := DockModel.float(layout.get, "files")
+    actions shouldBe Seq("move", "dock")
+    // The last panel can still come back to the grid
+    layout := DockModel.close(layout.get, "files")
+    actions shouldBe Seq("dock")
+    agent.uninstall()
+  }
+
+  test("an agent floats a panel of a hidden group at a usable size") {
+    val layout = Rx.variable(
+      DockModel.maximize(
+        DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor"))),
+        "editor"
+      )
+    )
+    mount(workspace(layout))
+    val agent = install()
+    agent
+      .act("dock:workspace", "float", Some("Files"))
+      .map { r =>
+        r.status shouldBe ActStatus.Applied
+        layout.get.maximized shouldBe None
+        layout.get.floating.map(_.box) shouldBe Seq(DockBox.default)
+        agent.uninstall()
+      }
+  }
+
+  test("an agent's panel move with a bad value is refused and changes nothing") {
+    val start = DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor")))
+      .copy(floating = Nil)
+    val layout = Rx.variable(DockModel.float(start, "log"))
+    val before = layout.get
+    mount(workspace(layout))
+    val agent = install()
+    val cases = Seq(
+      ("move", "Log")                                                 -> "panel, to",
+      ("move", """{"panel":"Log"}""")                                 -> "to",
+      ("move", """{"panel":"Nope","to":"Files"}""")                   -> "No panel 'Nope'",
+      ("move", """{"panel":"Files","to":"Files"}""")                  -> "two different panels",
+      ("split", """{"panel":"Log","beside":"Files","side":"up"}""")   -> "left, right, top, bottom",
+      ("split", """{"panel":"Files","beside":"Log","side":"left"}""") -> "floats",
+      ("split", """{"panel":"Editor","beside":"Editor","side":"left"}""") -> "only panel",
+      ("float", "Log")                                                    -> "No item 'Log'"
+    )
+    cases
+      .foldLeft(Rx.single(()): Rx[Unit]) { case (rx, ((action, value), message)) =>
+        rx.flatMap(_ => agent.act("dock:workspace", action, Some(value)))
+          .map { r =>
+            r.status shouldBe ActStatus.Refused
+            r.message shouldContain message
+          }
+      }
+      .map { _ =>
+        layout.get.toJSON shouldBe before.toJSON
         agent.uninstall()
       }
   }

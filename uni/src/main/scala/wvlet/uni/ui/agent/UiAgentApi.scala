@@ -13,6 +13,7 @@
  */
 package wvlet.uni.ui.agent
 
+import wvlet.uni.ai.mcp.toolHints
 import wvlet.uni.surface.description
 import wvlet.uni.rx.Rx
 
@@ -35,12 +36,14 @@ trait UiAgentApi:
       "disabled, and the actions available now with a JSON Schema for each action's value. Call " +
       "it before acting, and again after an action changes the screen."
   )
+  @toolHints(readOnly = true, untrustedContent = true)
   def snapshot(): Rx[String]
 
   @description(
     "Find components without loading the whole tree: by kind (button, select, textfield, tabs, " +
       "menu, menuitem, dialog, list, table, tree), by text in the label or value, or by ref prefix."
   )
+  @toolHints(readOnly = true, untrustedContent = true)
   def query(
       @description("Component kind, such as select")
       kind: Option[String] = None,
@@ -55,12 +58,16 @@ trait UiAgentApi:
       "canceled (the app refused the change), declined (the human said no), refused (not " +
       "allowed, disabled, or a bad value), or not-found."
   )
+  @toolHints(consequential = true)
   def act(
       @description("The component's ref from snapshot")
       ref: String,
       @description("An action listed for the component, such as press, setText, or select")
       action: String,
-      @description("The action's value, matching its JSON Schema; omit when it takes none")
+      @description(
+        "The action's value, matching its JSON Schema: plain text, or JSON text when the schema " +
+          "is an object; omit when it takes none"
+      )
       value: Option[String] = None
   ): Rx[String]
 
@@ -68,6 +75,7 @@ trait UiAgentApi:
     "List the changes the human made since a cursor, such as a selection or typed text. Pass " +
       "the cursor from the previous call (0 the first time) to see only newer changes."
   )
+  @toolHints(readOnly = true, untrustedContent = true)
   def changes(
       @description("The cursor from the previous call, or 0")
       since: Long = 0

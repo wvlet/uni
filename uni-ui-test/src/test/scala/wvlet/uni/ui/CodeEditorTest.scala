@@ -172,6 +172,113 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
+  test("Mod-/ toggles one block comment around the lines in CSS") {
+    val text = Rx.variable("a {\n  color: red;\n  top: 0;\n}")
+    val m    = mount(CodeEditor(text).withLanguage(Language.css))
+    settle().map { _ =>
+      val ta                       = editorOf(m)
+      val original                 = text.get
+      def selection: String        = ta.value.substring(ta.selectionStart, ta.selectionEnd)
+      def commentKey(): Unit       = typeKey(ta, "/", ctrl = true, meta = true)
+      def caretAt(s: String): Unit =
+        val i = text.get.indexOf(s)
+        ta.setSelectionRange(i, i)
+      ta.focus()
+
+      // A caret stays with its text
+      caretAt("red")
+      commentKey()
+      text.get shouldBe "a {\n  /* color: red; */\n  top: 0;\n}"
+      ta.value.substring(ta.selectionStart).startsWith("red") shouldBe true
+      ta.selectionStart shouldBe ta.selectionEnd
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
+      text.get shouldBe original
+      ta.selectionStart shouldBe original.indexOf("red")
+      typeKey(ta, "z", shift = true, ctrl = !mac, meta = mac)
+      commentKey()
+      text.get shouldBe original
+      ta.selectionStart shouldBe original.indexOf("red")
+
+      // Several lines take one comment, and stay selected
+      ta.setSelectionRange(original.indexOf("red"), original.indexOf("top") + 1)
+      commentKey()
+      text.get shouldBe "a {\n  /* color: red;\n  top: 0; */\n}"
+      selection shouldBe "  /* color: red;\n  top: 0; */"
+      // From any of its lines, Mod-/ removes the whole comment
+      caretAt("top")
+      commentKey()
+      text.get shouldBe original
+      ta.selectionStart shouldBe original.indexOf("top")
+    }
+  }
+
+  test("Mod-/ leaves lines that mix code with block comments, and blank lines") {
+    val text = Rx.variable("")
+    val m    = mount(CodeEditor(text).withLanguage(Language.css))
+    settle().map { _ =>
+      val ta                         = editorOf(m)
+      def toggled(s: String): String =
+        text := s
+        ta.setSelectionRange(0, s.length)
+        typeKey(ta, "/", ctrl = true, meta = true)
+        text.get
+      ta.focus()
+      toggled("a {} /* b */") shouldBe "a {} /* b */"
+      toggled("/* a */ b {}") shouldBe "/* a */ b {}"
+      toggled("  \n") shouldBe "  \n"
+      // Lines of only comments all come back in, whatever their spacing
+      toggled("/* a {} */\n  /*b {}*/") shouldBe "a {}\n  b {}"
+      toggled("/**/") shouldBe ""
+      toggled("/* */") shouldBe ""
+      // A comment mark in a string above the lines is not the start of their comment
+      text := "a::before { content: '/*' }\n/* b {} */"
+      ta.setSelectionRange(text.get.length, text.get.length)
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "a::before { content: '/*' }\nb {}"
+      // An unclosed comment loses its opening mark
+      toggled("/* a {}\nb {}") shouldBe "a {}\nb {}"
+      // A comment mark in a string is not an enclosing comment
+      toggled("a::before { content: '<!--' }") shouldBe "/* a::before { content: '<!--' } */"
+    }
+  }
+
+  test("Mod-/ in HTML uses the comments of the script or style around the line") {
+    val html = "<p>a</p>\n<style>\n  a { top: 0 }\n</style>\n<script>\n  run()\n</script>\n<p>b</p>"
+    val text = Rx.variable(html)
+    val m    = mount(CodeEditor(text).withLanguage(Language.html))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      def toggleAt(s: String): Unit =
+        val i = text.get.indexOf(s)
+        ta.setSelectionRange(i, i)
+        typeKey(ta, "/", ctrl = true, meta = true)
+      val places = Seq("a</p>", "top", "run", "b</p>")
+      places.foreach(toggleAt)
+      text.get shouldBe
+        "<!-- <p>a</p> -->\n<style>\n  /* a { top: 0 } */\n</style>\n<script>\n  // run()\n</script>\n<!-- <p>b</p> -->"
+      places.foreach(toggleAt)
+      text.get shouldBe html
+      // The closing tag ends the style or script even in a comment
+      Seq("</style>", "</script>").foreach(toggleAt)
+      text.get shouldBe html
+    }
+  }
+
+  test("Mod-/ comments XML elements out") {
+    val text = Rx.variable("<a>\n  <b/>\n</a>")
+    val m    = mount(CodeEditor(text).withLanguage(Language.xml))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      ta.setSelectionRange(6, 6)
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "<a>\n  <!-- <b/> -->\n</a>"
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "<a>\n  <b/>\n</a>"
+    }
+  }
+
   test("key bindings run actions, including chords, in read-only editors too") {
     var ran  = Seq.empty[String]
     val text = Rx.variable("select 1")
@@ -374,6 +481,57 @@ class CodeEditorTest extends DomTestSupport:
       }
   }
 
+  test("the browser's Redo stays enabled while the editor has a step to redo") {
+    val text   = Rx.variable("a")
+    var writes = Seq.empty[String]
+    val m      = mount(CodeEditor(text))
+    settle().map { _ =>
+      val ta                                 = editorOf(m)
+      def enabled(command: String): Boolean  = dom.document.queryCommandEnabled(command)
+      def modZ(shift: Boolean = false): Unit = typeKey(
+        ta,
+        "z",
+        shift = shift,
+        ctrl = !mac,
+        meta = mac
+      )
+      ta.focus()
+      ta.setSelectionRange(1, 1)
+      " b c".foreach(c => typeKey(ta, c.toString))
+      enabled("redo") shouldBe false
+      val run = text.run(t => writes :+= t)
+      modZ()
+      text.get shouldBe "a b "
+      enabled("redo") shouldBe true
+      (ta.selectionStart, ta.selectionEnd) shouldBe (4, 4)
+      modZ()
+      text.get shouldBe "a"
+      enabled("redo") shouldBe true
+      // The menu item sends beforeinput, which the editor's history answers
+      def menuRedo(): Unit = ta.dispatchEvent(
+        new dom.InputEvent(
+          "beforeinput",
+          js.Dynamic
+            .literal(inputType = "historyRedo", bubbles = true, cancelable = true)
+            .asInstanceOf[dom.InputEventInit]
+        )
+      )
+      menuRedo()
+      text.get shouldBe "a b "
+      enabled("redo") shouldBe true
+      menuRedo()
+      text.get shouldBe "a b c"
+      enabled("redo") shouldBe false
+      // The app saw only the editor's own steps
+      writes shouldBe Seq("a b c", "a b ", "a", "a b ", "a b c")
+      // Typing drops the steps to redo
+      modZ()
+      typeKey(ta, "x")
+      enabled("redo") shouldBe false
+      run.cancel
+    }
+  }
+
   test("a closing bracket typed on a blank line lines up with its opening line") {
     val text                      = Rx.variable("")
     val m                         = mount(CodeEditor(text).withLanguage(Language.sql))
@@ -516,6 +674,13 @@ class CodeEditorTest extends DomTestSupport:
       count.textContent shouldBe "1 of 3"
       (ta.selectionStart, ta.selectionEnd) shouldBe (0, 3)
       matchStates(m) shouldBe Seq("current", "visible", "visible")
+      // Only the current match is outlined, so it stands out without the unpainted selection
+      def outlines: Seq[String] =
+        val all = m.container.querySelectorAll(".uni-code-find-match[data-state]")
+        (0 until all.length).map(i =>
+          dom.window.getComputedStyle(all(i).asInstanceOf[dom.HTMLElement]).outlineStyle
+        )
+      outlines shouldBe Seq("solid", "none", "none")
       // The first line moves below the bar
       val firstMatch = m.get(".uni-code-find-match[data-state='current']").getBoundingClientRect()
       (firstMatch.top >= findBar(m).getBoundingClientRect().bottom) shouldBe true
@@ -701,6 +866,205 @@ class CodeEditorTest extends DomTestSupport:
           lines(i).asInstanceOf[dom.HTMLElement].offsetHeight
       }
     }
+  }
+
+  /**
+    * Checks that the drawn lines and gutter rows are the document's, where the text area has them
+    */
+  private def checkRows(m: Mounted, text: String): Unit =
+    val ta     = editorOf(m)
+    val doc    = text.split("\n", -1)
+    val els    = m.container.querySelectorAll(".uni-code-line")
+    val gutter = m.container.querySelectorAll(".uni-code-gutter-row")
+    val first  =
+      dom
+        .window
+        .getComputedStyle(m.get(".uni-code-gutter-inner"))
+        .asInstanceOf[js.Dynamic]
+        .counterReset
+        .toString
+        .split(" ")(1)
+        .toInt
+    (els.length < 400) shouldBe true
+    gutter.length shouldBe els.length
+    val shown = (0 until els.length).map(els(_).textContent)
+    shown shouldBe doc.slice(first, first + els.length).toSeq
+    def rect(e: dom.Node) = e.asInstanceOf[dom.HTMLElement].getBoundingClientRect()
+    // They cover the view, and gutter rows line up with their lines
+    val view = ta.getBoundingClientRect()
+    (first == 0 || rect(els(0)).top <= view.top) shouldBe true
+    (first + els.length == doc.length || rect(els(els.length - 1)).bottom >= view.bottom) shouldBe
+      true
+    (0 until els.length).foreach { i =>
+      (math.abs(rect(els(i)).top - rect(gutter(i)).top) < 0.6) shouldBe true
+    }
+    // The overlay is as tall as the text area's content
+    val overlay = m.get(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
+    (math.abs(math.max(overlay.offsetHeight, ta.clientHeight) - ta.scrollHeight) <= 1) shouldBe true
+
+  end checkRows
+
+  private def scrollTo(ta: dom.html.TextArea, top: Double): Unit =
+    ta.scrollTop = top
+    ta.dispatchEvent(dom.Event("scroll"))
+
+  /** Wait for a frame or a timer to do its work, up to 5 seconds */
+  private def waitUntil(cond: => Boolean, tries: Int = 250): Rx[Unit] =
+    if cond then
+      Rx.single(())
+    else
+      tries > 0 shouldBe true
+      Rx.delay(20, TimeUnit.MILLISECONDS).flatMap(_ => waitUntil(cond, tries - 1))
+
+  Seq(false, true).foreach { wrapped =>
+    test(s"a long text draws only the lines near the view (word wrap: ${wrapped})") {
+      val text = Rx.variable(
+        (1 to 3000).map(i => s"select ${i}, ${"name " * (i % 40)}").mkString("\n")
+      )
+      val editor = CodeEditor(text).withLanguage(Language.sql).withLineNumbers()
+      // A row height that isn't a multiple of the browser's layout unit
+      val m = mount(
+        div(
+          style := "width: 400px; height: 200px; --uni-code-font-size: 13.37px;",
+          if wrapped then
+            editor.withWordWrap()
+          else
+            editor
+        )
+      )
+      def edit(start: Int, end: Int, s: String): Unit =
+        val ta = editorOf(m)
+        ta.focus()
+        ta.setSelectionRange(start, end)
+        if s.isEmpty then
+          dom.document.execCommand("delete")
+        else
+          dom.document.execCommand("insertText", false, s)
+      settle()
+        .flatMap { _ =>
+          val ta = editorOf(m)
+          checkRows(m, text.get)
+          Seq(0.5, 0.501, 0.499, 1.0, 0.0, 0.3).foreach { at =>
+            scrollTo(ta, ta.scrollHeight * at)
+            checkRows(m, text.get)
+          }
+          // Edits near the view, above it, below it, and across it
+          val mid = text.get.indexOf("select 1000,")
+          edit(mid, mid, "a\nb\n")
+          checkRows(m, text.get)
+          edit(0, 0, "a\nb\nc\n")
+          checkRows(m, text.get)
+          edit(text.get.length, text.get.length, "\nz")
+          checkRows(m, text.get)
+          edit(text.get.indexOf("select 5,"), text.get.indexOf("select 1500,"), "")
+          checkRows(m, text.get)
+          text := text.get.patch(20, "line\n" * 500, 0)
+          checkRows(m, text.get)
+          // From a long text to a short one and back
+          val long = text.get
+          text := "select 1\nfrom t"
+          checkRows(m, text.get)
+          text := long
+          checkRows(m, text.get)
+          // A font change moves every line
+          m.get(".uni-code-editor")
+            .asInstanceOf[dom.HTMLElement]
+            .style
+            .setProperty("--uni-code-font-size", "17px")
+          val overlay = m.get(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
+          waitUntil(math.abs(overlay.offsetHeight - ta.scrollHeight) <= 1)
+        }
+        .flatMap { _ =>
+          // A font of the same height with other widths wraps lines elsewhere
+          val ta     = editorOf(m)
+          val before = ta.scrollHeight
+          m.get(".uni-code-editor")
+            .asInstanceOf[dom.HTMLElement]
+            .style
+            .setProperty("--uni-font-mono", "serif")
+          (ta.scrollHeight != before) shouldBe wrapped
+          val overlay = m.get(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
+          waitUntil(math.abs(overlay.offsetHeight - ta.scrollHeight) <= 1)
+        }
+        .map { _ =>
+          val ta = editorOf(m)
+          scrollTo(ta, ta.scrollHeight / 2)
+          checkRows(m, text.get)
+        }
+    }
+  }
+
+  test("a long text keeps its colors, markers, find matches, and revealed line right") {
+    val source = (1 to 5000).map(i => s"select ${i}").mkString("\n")
+    val text   = Rx.variable(source)
+    val editor = CodeEditor(text)
+      .withLanguage(Language.sql)
+      .withLineNumbers()
+      .withMarkers(Rx.variable(Seq(LineMarker(4000, "error", "bad", clickable = true))))
+    val m = mount(div(style := "width: 400px; height: 200px;", editor))
+    def lineOf(s: String): Option[dom.Element] =
+      val els = m.container.querySelectorAll(".uni-code-line")
+      (0 until els.length).map(els(_).asInstanceOf[dom.Element]).find(_.textContent == s)
+    def inView(e: dom.Element): Boolean =
+      val r = e.getBoundingClientRect()
+      val v = editorOf(m).getBoundingClientRect()
+      r.top >= v.top && r.bottom <= v.bottom
+    settle()
+      .flatMap { _ =>
+        val ta = editorOf(m)
+        ta.focus()
+        m.container.querySelector(".uni-code-marker") shouldBe null
+        fireEvent.keyDown(ta, "F8")
+        editor.cursor.line shouldBe 4000
+        val marker = m.get(".uni-code-marker")
+        marker.getBoundingClientRect().height > 0 shouldBe true
+        inView(lineOf("select 4000").get) shouldBe true
+        editor.revealLine(2500)
+        inView(lineOf("select 2500").get) shouldBe true
+        typeKey(ta, "f", ctrl = !mac, meta = mac)
+        fireEvent.input(findFields(m).head, "select 4321")
+        val found = m.get(".uni-code-find-match[data-state='current']").getBoundingClientRect()
+        val line  = lineOf("select 4321").get
+        inView(line) shouldBe true
+        (math.abs(found.top - line.getBoundingClientRect().top) < 4) shouldBe true
+        fireEvent.keyDown(findFields(m).head, "Escape")
+        // An opened comment colors the rest in slices
+        ta.setSelectionRange(0, 0)
+        dom.document.execCommand("insertText", false, "/*")
+        editor.revealLine(4990)
+        waitUntil(lineOf("select 4990").exists(_.innerHTML.contains("uni-code-comment")))
+      }
+      .map { _ =>
+        val ta = editorOf(m)
+        ta.setSelectionRange(2, 2)
+        dom.document.execCommand("insertText", false, "*/")
+        // The quote closes: the caret's line is no longer a comment, before the slices reach it
+        editor.revealLine(5000)
+        ta.setSelectionRange(ta.value.length, ta.value.length)
+        typeKey(ta, " ")
+        typeKey(ta, "'")
+        text.get.endsWith("select 5000 ''") shouldBe true
+        lineOf("select 5000 ''").get.innerHTML shouldContain "uni-code-keyword"
+      }
+  }
+
+  test("an edit below lines that wait for their color doesn't leave them plain") {
+    val text   = Rx.variable("a")
+    val editor = CodeEditor(text).withLanguage(Language.sql)
+    val m      = mount(div(style := "width: 400px; height: 200px;", editor))
+    settle()
+      .flatMap { _ =>
+        val ta = editorOf(m)
+        ta.focus()
+        text := (1 to 6000).map(i => s"select ${i}").mkString("\n")
+        // The first slice ends at line 2,000, and the next one at 2,500
+        editor.revealLine(2505)
+        val at = ta.value.indexOf("select 2505")
+        ta.setSelectionRange(at, at)
+        dom.document.execCommand("insertText", false, " ")
+        waitUntil(lineHtml(m).forall(_.contains("uni-code-keyword")), tries = 100)
+      }
+      .map(_ => lineHtml(m).size > 20 shouldBe true)
   }
 
   test("Mod-/ and Shift-Tab keep a collapsed caret on its line") {

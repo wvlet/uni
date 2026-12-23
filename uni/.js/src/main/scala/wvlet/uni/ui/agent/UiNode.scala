@@ -143,7 +143,7 @@ case class UiChange(
 
 end UiChange
 
-private[agent] object UiJson:
+private[ui] object UiJson:
   def obj(fields: (String, Option[JSONValue])*): JSONObject = JSONObject(
     fields.collect { case (k, Some(v)) =>
       k -> v
@@ -163,6 +163,15 @@ private[agent] object UiJson:
       "type"        -> JSONString("string"),
       "description" -> JSONString(description),
       "enum"        -> array(choices.map(JSONString(_)))
+    )
+  )
+
+  /** The schema of an object that needs every one of `fields`. */
+  def fields(fields: Seq[(String, JSONObject)]): JSONObject = JSONObject(
+    Seq(
+      "type"       -> JSONString("object"),
+      "properties" -> JSONObject(fields),
+      "required"   -> array(fields.map((k, _) => JSONString(k)))
     )
   )
 

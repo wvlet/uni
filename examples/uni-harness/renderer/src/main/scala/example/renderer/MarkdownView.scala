@@ -5,6 +5,7 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.HtmlTags
 import wvlet.uni.text.markdown.{Block, Inline, ListItem, Markdown, TableAlignment}
+import wvlet.uni.text.syntax.{Language, TokenKind}
 
 import scala.language.implicitConversions
 
@@ -52,7 +53,7 @@ class MarkdownView(source: String, openLink: String => Unit) extends RxElement:
           else
             HtmlTags.attr("data-language") -> language
           ,
-          HtmlTags.tag("code")(code)
+          HtmlTags.tag("code")(highlight(code, language))
         )
       case Block.HtmlBlock(html, _) =>
         // Not trusted: show the markup as text
@@ -80,6 +81,32 @@ class MarkdownView(source: String, openLink: String => Unit) extends RxElement:
             tbody(rows.map(r => tr(r.zipWithIndex.map((c, i) => cell(td, i, c)))))
           )
         )
+
+  /** Code in the colors of uni-ui's `uni-code-*` classes, or plain when the language is unknown */
+  private def highlight(code: String, language: String): Seq[DomNode] = Language
+    .builtIn
+    .get(language.toLowerCase)
+    .filter(_ != Language.plainText)
+    .map { l =>
+      val lines  = code.split("\n", -1).toIndexedSeq
+      val tokens = l.tokenizer.tokenizeAll(code)
+      lines
+        .indices
+        .flatMap { i =>
+          val colored = tokens(i).map { t =>
+            val text = lines(i).substring(t.start, t.end)
+            if t.kind == TokenKind.Text then
+              text: DomNode
+            else
+              span(cls -> s"uni-code-${t.kind.cssName}", text)
+          }
+          if i == 0 then
+            colored
+          else
+            ("\n": DomNode) +: colored
+        }
+    }
+    .getOrElse(Seq(code))
 
   // A tight list shows its paragraphs inline, as `Markdown.toHtml` does
   private def item(it: ListItem, tight: Boolean): RxElement =

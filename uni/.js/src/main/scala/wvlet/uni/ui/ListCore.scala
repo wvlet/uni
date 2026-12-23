@@ -167,7 +167,16 @@ private[ui] class ListCore[A, K](
       case ListSelection.Cell(_, _, _) | ListSelection.Off() =>
         None
 
-  private def order: Seq[K] = current.map(key)
+  // A grid whose user can select several cells
+  private def selectsCells: Boolean =
+    selection match
+      case ListSelection.Cell(s, _, _) =>
+        s.multiple
+      case _ =>
+        false
+
+  /** The keys of the rows as last rendered. */
+  private[ui] def order: Seq[K] = current.map(key)
 
   private def rowId(k: K): String = ids.getOrElseUpdate(k, Ids.next(s"${listId}-row"))
 
@@ -193,6 +202,13 @@ private[ui] class ListCore[A, K](
 
   /** The index of row `k`, if the list has it. */
   private[ui] def indexOf(k: K): Option[Int] = index.get.get(k)
+
+  /** The keys of the rows from `a` to `b`, in either direction, if the list has both. */
+  private[ui] def rowsBetween(a: K, b: K): Option[Seq[K]] =
+    for
+      i <- indexOf(a)
+      j <- indexOf(b)
+    yield current.slice(math.min(i, j), math.max(i, j) + 1).map(key)
 
   /** The scroll container, while mounted. */
   private[ui] def container: Option[dom.HTMLElement] = root
@@ -225,7 +241,6 @@ private[ui] class ListCore[A, K](
   private var heightPending = false
 
   // The height withAutoHeight asks for: the header, the rows up to the count, the footer, and the
-  // rest of the box (borders and a horizontal scrollbar)
   // rest of the box (borders and a horizontal scrollbar). The header and footer come from their
   // boxes, which keep the fraction a subtitle's line height gives and offsetTop rounds away; divided
   // by the box's scale, as under a transformed ancestor they are in screen pixels.
@@ -267,7 +282,8 @@ private[ui] class ListCore[A, K](
       viewport := v
   }
 
-  private def pageSize: Int = math.max(1, viewport.get._2 - 1)
+  /** How many rows PageUp and PageDown move. */
+  private[ui] def pageSize: Int = math.max(1, viewport.get._2 - 1)
 
   private def activeIndex: Int = active.get.flatMap(index.get.get).getOrElse(-1)
 
@@ -295,11 +311,7 @@ private[ui] class ListCore[A, K](
         case ListSelection.Multi(_) =>
           multi.exists(_.select(key(a), cause))
         case ListSelection.Cell(s, active, _) =>
-          column
-            .orElse(active())
-            .exists(c =>
-              ChangeGate.write(s, "selectedCell", Some(CellKey(key(a), c)), cause, changeHandler)
-            )
+          column.orElse(active()).exists(c => s.select(CellKey(key(a), c), cause, changeHandler))
         // Nothing to select: the press only activates the row
         case ListSelection.Off() =>
           true
@@ -319,7 +331,11 @@ private[ui] class ListCore[A, K](
           seedAnchor(sel, from)
         sel.press(key(a), order, e)
       case _ =>
-        select(a, ChangeCause.of(ChangeReason.ItemPress, e))
+        selection match
+          // The grid's cell has extended its range to itself
+          case ListSelection.Cell(s, _, _) if s.multiple && e.shiftKey =>
+          case _                                                       =>
+            select(a, ChangeCause.of(ChangeReason.ItemPress, e))
 
   // Move to row `n` and, with Shift in a multiple selection, extend the selection to it
   private def navigate(n: Int, from: Int, e: dom.KeyboardEvent): Unit =
@@ -416,7 +432,7 @@ private[ui] class ListCore[A, K](
           case ListSelection.Single(s) =>
             s.get.filter(index.get.contains)
           case ListSelection.Cell(s, _, _) =>
-            s.get.map(_.row).filter(index.get.contains)
+            s.focus.map(_.row).filter(index.get.contains)
           case ListSelection.Multi(keys) =>
             multi
               .flatMap(_.anchor)
@@ -444,6 +460,9 @@ private[ui] class ListCore[A, K](
             fitHeight()
         )
         ro.observe(el)
+        // The header and the footer take room from the rows, also when only their own height
+        // changes, as when a web font loads late
+        el.children.toSeq.filterNot(c => spacer.exists(_ eq c)).foreach(ro.observe)
         resize = Some(ro)
       case _ =>
 
@@ -514,7 +533,7 @@ private[ui] class ListCore[A, K](
         case ListSelection.Multi(keys) =>
           keys.get
         case ListSelection.Cell(s, _, _) =>
-          s.get.map(_.row).toSet
+          s.rows
         case ListSelection.Off() =>
           Set.empty
 
@@ -526,7 +545,7 @@ private[ui] class ListCore[A, K](
           case ListSelection.Multi(keys) =>
             Some(keys)
           case ListSelection.Cell(s, _, _) =>
-            Some(s)
+            Some(s.variable)
           case ListSelection.Off() =>
             None
       ).toSeq ++ reorderable.toSeq
@@ -551,8 +570,19 @@ private[ui] class ListCore[A, K](
           cellLabel(c)
         case c: CellKey[?] =>
           cellLabel(c)
+        case Some(r: CellRange[?]) =>
+          rangeLabel(r)
+        case r: CellRange[?] =>
+          rangeLabel(r)
         case _ =>
           formatKeys(v)
+
+    // A range is named by its corners: "list · Method to get · Time"
+    private def rangeLabel(r: CellRange[?]): String =
+      if r.anchor == r.focus then
+        cellLabel(r.focus)
+      else
+        s"${cellLabel(r.anchor)} to ${cellLabel(r.focus)}"
 
     private def formatKeys(v: Any): String =
       val keys: Iterable[Any] =
@@ -573,7 +603,7 @@ private[ui] class ListCore[A, K](
     override def value: Option[String] =
       selection match
         case ListSelection.Cell(s, _, _) =>
-          s.get.map(cellLabel)
+          s.focus.map(_ => format(s.variable.get))
         case _ =>
           val keys = selectedKeys
           Option.when(keys.nonEmpty)(format(keys))
@@ -700,7 +730,7 @@ private[ui] class ListCore[A, K](
             else
               a.map(k => c.fold(rowId(k))(cellId(k, _)))
           },
-      if multi.nonEmpty then
+      if multi.nonEmpty || selectsCells then
         ariaMultiselectable -> "true"
       else
         DomNode.empty
@@ -779,11 +809,11 @@ private[ui] enum ListSelection[K]:
   case Off()
 
   /**
-    * One cell of a grid: `column` gives the id of the active column, and `columns` pairs each
-    * column id with its header, which names the cell for agents.
+    * Cells of a grid: `column` gives the id of the active column, and `columns` pairs each column
+    * id with its header, which names the cell for agents.
     */
   case Cell(
-      selected: RxVar[Option[CellKey[K]]],
+      selected: CellSelection[K],
       column: () => Option[String],
       columns: Seq[(String, String)]
   )

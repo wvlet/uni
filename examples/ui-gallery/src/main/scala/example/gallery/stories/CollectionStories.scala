@@ -310,6 +310,38 @@ object CollectionStories:
   end dataTableCell
   // #endregion
 
+  // #region data-table/cells
+  case class Quarter(region: String, q1: Int, q2: Int, q3: Int)
+
+  inline def dataTableCells: RxElement =
+    val sales = Rx.const(
+      Seq(Quarter("East", 12, 18, 9), Quarter("North", 7, 11, 14), Quarter("West", 21, 16, 19))
+    )
+    val range = Rx.variable(Option.empty[CellRange[String]])
+
+    div(
+      cls -> "demo-stack",
+      DataTable(
+        sales,
+        key = _.region,
+        columns = Seq(
+          Column[Quarter]("region", "Region", cell = r => span(r.region)),
+          Column[Quarter]("q1", "Q1", cell = r => span(r.q1.toString)).alignEnd,
+          Column[Quarter]("q2", "Q2", cell = r => span(r.q2.toString)).alignEnd,
+          Column[Quarter]("q3", "Q3", cell = r => span(r.q3.toString)).alignEnd
+        )
+      ).withLabel("Sales").withSelectedCells(range)(styleAttr += "height: 160px"),
+      p(
+        cls -> "demo-note",
+        range.map(
+          _.map(r => s"${r.rows.size} × ${r.columns.size} cells")
+            .getOrElse("Click a cell, then Shift+click another")
+        )
+      )
+    )
+  end dataTableCells
+  // #endregion
+
   // #region data-table/widgets
   case class Job(id: Int, name: String, status: String)
 
@@ -525,6 +557,11 @@ object CollectionStories:
           "Cell selection",
           "Move with the arrow keys; Enter selects a cell instead of a row."
         )(dataTableCell),
+        Story(
+          "data-table/cells",
+          "Cell ranges",
+          "Shift with an arrow key or a click extends the selected cells."
+        )(dataTableCells),
         Story(
           "data-table/widgets",
           "Buttons in cells",

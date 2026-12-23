@@ -88,9 +88,10 @@ class Select[A] private (
     .lift(i)
     .foreach { a =>
       active := Some(a)
-      Option(dom.document.getElementById(optionId(a))).foreach(
-        _.asInstanceOf[js.Dynamic].scrollIntoView(js.Dynamic.literal(block = "nearest"))
-      )
+      triggerRef
+        .current
+        .flatMap(t => Option(AnyRealm.documentOf(t).getElementById(optionId(a))))
+        .foreach(_.asInstanceOf[js.Dynamic].scrollIntoView(js.Dynamic.literal(block = "nearest")))
     }
 
   private def onListKey(e: dom.KeyboardEvent): Unit =

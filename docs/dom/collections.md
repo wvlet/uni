@@ -51,7 +51,7 @@ The live table below shows its source in the **Code** tab:
 |-----------|--------------|
 | `VirtualList(items, rowHeight = 24, key = a => k, render = a => node)` | A long list with `role="listbox"`. `.withSelected(rxVar)` or `.withMultiSelect(setVar)`, `.onSelect`, `.withTypeahead(label)`, `.withOverscan(n)`, `.withReorder(itemsVar)`. `.withRowLabel(a => text)` names rows for `UiAgent`, and `.withAgentConfirm(a => Option(msg))` asks the human before an agent selects or drops a guarded row |
 | `Tree(roots, children = a => Seq(...), key = a => k, render = a => node)` | An expandable tree with `role="tree"` over your own data. `.withExpanded(rxVar)` holds the open keys. It also takes `.withSelected` or `.withMultiSelect(setVar)`, `.onSelect`, `.withTypeahead`, `.withRowHeight`, `.withRowLabel`, and `.withAgentConfirm` |
-| `DataTable(rows, key = a => k, columns = Seq(...))` | A table with `role="grid"` and a sticky header. A `Column(id, header, cell = a => node)` takes `.sortBy(f)`, `.withWidth("120px")`, `.alignEnd`, and `.withSubtitle(text)`. `.withSort(rxVar)` holds the `SortBy`. The table also takes `.withSelected`, `.withMultiSelect`, `.withSelectedCell`, `.noSelection()`, `.withCenteredHeaders()`, `.withPreviewRows(n)`, `.withAutoHeight(maxRows)`, `.withReorder(rowsVar)`, `.withRowLabel`, and `.withAgentConfirm` |
+| `DataTable(rows, key = a => k, columns = Seq(...))` | A table with `role="grid"` and a sticky header. A `Column(id, header, cell = a => node)` takes `.sortBy(f)`, `.withWidth("120px")`, `.alignEnd`, and `.withSubtitle(text)`. `.withSort(rxVar)` holds the `SortBy`. The table also takes `.withSelected`, `.withMultiSelect`, `.withSelectedCell`, `.withSelectedCells`, `.noSelection()`, `.withCenteredHeaders()`, `.withPreviewRows(n)`, `.withAutoHeight(maxRows)`, `.withReorder(rowsVar)`, `.withRowLabel`, and `.withAgentConfirm` |
 | `CommandPalette(open, commands)` | A ⌘K search box over `Command`s in a dialog near the top of the window. Typing filters by fuzzy match. `Command(id, label)` takes `.withGroup`, `.withHint`, `.withShortcut`, `.withKeywords`, and `.onRun` |
 
 - **Keys.** Each row is keyed, as with `each`, so a row keeps its DOM node while it stays in view.
@@ -64,7 +64,13 @@ The live table below shows its source in the **Code** tab:
   it. Escape or F2 moves focus back to the cell.
 - **Cell selection.** `.withSelectedCell(cellVar)` on a table, with an
   `RxVar[Option[CellKey[K]]]`, selects one cell instead of a row. `onChange` sees the key
-  `selectedCell`.
+  `selectedCell`. `.withSelectedCells(rangeVar)`, with an `RxVar[Option[CellRange[K]]]`, selects a
+  rectangle of cells. Shift with a click, an arrow key, Home, End, PageUp, or PageDown extends it,
+  Ctrl+A selects every cell, and Escape clears. The `CellRange` has the row keys, in the order they
+  were shown, and the column ids. `onChange` sees the key `selectedCells`.
+
+<UiGallery story="data-table/cells" embed height="260px" />
+
 - **Read-only results.** For a grid of query results, `.withSubtitle("bigint")` on a `Column`
   adds a second header line, such as the column type. `.noSelection()` makes a click, Enter, or
   Space select nothing, and `onSelect` still runs. `.withCenteredHeaders()` centers each header.

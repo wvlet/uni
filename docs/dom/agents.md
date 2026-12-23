@@ -81,15 +81,26 @@ agent.changes(since = 0)                              // what people changed, an
     .withTypeahead(_.title)
     .withRowLabel(d => s"${d.title} (#${d.id})") // agents see "Plan (#1)"
   ```
-- **Dock.** A `Dock` is a `dock` node that contains the panels' components. It offers `maximize`
-  and `restore`. Agents can't move, split, or float panels. Components in a detached window are
-  inside the `dock` node too, and `act` works on them.
+- **Dock.** A `Dock` is a `dock` node that contains the panels' components and lists its panels as
+  `items`, with the ones on screen selected. An agent rearranges them by title:
+  - `maximize` and `restore` make a panel's group fill the dock, and show every group again.
+  - `move` takes `{"panel": "Log", "to": "Editor"}` and puts the panel in that group as the next tab.
+  - `split` takes `{"panel": "Log", "beside": "Editor", "side": "bottom"}` and gives the panel a
+    group of its own. `side` is `left`, `right`, `top`, or `bottom`.
+  - `float` lifts a panel over the dock, and `dock` puts a floating one back.
+
+  Components in a detached window are inside the `dock` node too, and `act` works on them. To let
+  agents use the panels but not rearrange them, leave the `dock` kind out of the policy:
+  `AgentPolicy.allow(t => t.kind != "dock")`.
 - **Changes.** `agent.changes(cursor)` returns what people and app code changed since the cursor,
   without the agent's own changes. An agent can call it at the start of its turn.
   `agent.subscribe(c => ...)` sees every change as it happens.
 - **Transports.** `agent.api` is the same API as JSON text (`wvlet.uni.ui.agent.UiAgentApi`).
   `MCPServer().withTools[UiAgentApi](agent.api)` serves it as MCP tools. `agent.installWebMcp()`
   registers it with the browser's WebMCP (`document.modelContext`) where the browser offers it.
+  The browser adds the tools a moment later, and the result's `registered` emits their names then.
+  Both transports mark `act` as consequential, and the other tools as read-only with untrusted
+  content, since they return text from the page.
   In Electron, `ElectronRenderer.serve(RPCRouter.of[UiAgentApi](agent.api))` serves it to the main
   process, which can expose it as an MCP endpoint. See
   [Calling the renderer from the main process](../http/electron#calling-the-renderer-from-the-main-process).

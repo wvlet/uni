@@ -53,7 +53,7 @@ class DismissLayer(
   *   - Escape dismisses only the topmost overlay.
   *   - A press outside dismisses each non-modal overlay from the top until one contains the target.
   *     A modal overlay (a dialog) stops the walk, so a click on its backdrop never closes what lies
-  *     beneath it.
+  *     beneath it. It ignores presses in other windows, which it doesn't block.
   *   - When an overlay leaves the stack, the overlays opened from inside it (a popover whose
   *     trigger is in a dialog) are dismissed too, with [[ChangeReason.ParentClose]].
   *
@@ -153,7 +153,7 @@ object Dismiss:
           )
         }
 
-  private def onPointerDown(e: dom.Event): Unit =
+  private def onPointerDown(doc: dom.Document, e: dom.Event): Unit =
     e.target match
       case AnyRealm.Node(target) =>
         // Walk a snapshot from the top: dismissing changes the stack
@@ -163,7 +163,7 @@ object Dismiss:
           val layer = it.next()
           if layer.contains(target) then
             going = false
-          else
+          else if !layer.modal || (documentOf(layer) eq doc) then
             if layer.dismissOnOutside then
               ChangeCause.during(ChangeCause(ChangeReason.OutsidePress, ChangeSource.Pointer))(
                 layer.onDismiss()
@@ -174,7 +174,7 @@ object Dismiss:
 
   private def install(doc: dom.Document): Cancelable =
     val key: js.Function1[dom.KeyboardEvent, Unit] = e => onKeyDown(doc, e)
-    val press: js.Function1[dom.Event, Unit]       = e => onPointerDown(e)
+    val press: js.Function1[dom.Event, Unit]       = e => onPointerDown(doc, e)
     doc.addEventListener("keydown", key)
     // Capture, so an app's stopPropagation inside the page doesn't hide the press
     doc.addEventListener("pointerdown", press, useCapture = true)

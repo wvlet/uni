@@ -34,7 +34,8 @@ case class MCPTool(
     name: String,
     description: Option[String],
     inputSchema: JSONObject,
-    private[mcp] val route: RPCRoute
+    private[mcp] val route: RPCRoute,
+    hints: Option[MCPToolHints] = None
 )
 
 /**
@@ -55,7 +56,8 @@ case class MCPTool(
   * }}}
   *
   * Every public method of the trait becomes a tool named after the method. Tool descriptions come
-  * from the [[wvlet.uni.surface.description]] annotation. Dispatch reuses the transport-neutral
+  * from the [[wvlet.uni.surface.description]] annotation, and hints for agents (read-only,
+  * consequential, untrusted content) from [[toolHints]]. Dispatch reuses the transport-neutral
   * [[wvlet.uni.http.rpc.RPCDispatcher]], so parameter decoding behaves exactly like uni RPC
   * (canonical-name matching, default values, `Option` handling, `Rx[A]` return types).
   *
@@ -130,7 +132,8 @@ case class MCPServer(
             route.codec.weaverConfig.discriminatorFieldName
           )
         ),
-        route = route
+        route = route,
+        hints = method.findAnnotation("toolHints").map(MCPToolHints.of)
       )
     }
     .sortBy(_.name)
@@ -279,6 +282,7 @@ case class MCPServer(
               fields += "name" -> JSONString(t.name)
               t.description.foreach(d => fields += "description" -> JSONString(d))
               fields += "inputSchema" -> t.inputSchema
+              t.hints.foreach(h => fields += "annotations" -> h.toJSON)
               JSONObject(fields.result())
             }
             .toIndexedSeq
