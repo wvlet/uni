@@ -16,7 +16,7 @@ package wvlet.uni.telemetry
 import java.util.concurrent.atomic.AtomicBoolean
 import scala.collection.mutable
 
-/** A span attribute value: the scalar types OpenTelemetry attributes allow. */
+/** A span attribute value: a scalar type of OpenTelemetry attributes, or an array of strings. */
 type AttributeValue = String | Long | Double | Boolean | Seq[String]
 
 /** The role of a span, as in OpenTelemetry. */

@@ -12,7 +12,7 @@
 
 - Lane: Standard, pre-approved. It adds a case to a public type.
 - `AttributeValue` also allows `Seq[String]`, and `Span.setAttribute` takes one. OTLP sends it as an `arrayValue`.
-- UI event attributes share the type, so their sinks and the relay pass arrays on too. The relay bounds their size as it does for the other values.
+- UI event attributes share the type, so their sinks pass arrays on too. The UI telemetry relay still drops them, since it accepts only flat values from a browser.
 
 ## Alternatives and Why Not?
 

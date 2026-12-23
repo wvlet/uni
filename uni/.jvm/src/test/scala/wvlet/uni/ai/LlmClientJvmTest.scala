@@ -171,7 +171,7 @@ class LlmClientJvmTest extends UniTest:
           "text/event-stream",
           sse(
             "" ->
-              """{"candidates":[{"content":{"role":"model","parts":[{"text":"Gem"}]}}],"modelVersion":"gemini-2.5-flash"}""",
+              """{"candidates":[{"content":{"role":"model","parts":[{"text":"Gem"}]}},{"index":1,"finishReason":"MAX_TOKENS"}],"modelVersion":"gemini-2.5-flash"}""",
             "" ->
               """{"candidates":[{"content":{"role":"model","parts":[{"text":"ini"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":2,"totalTokenCount":4}}"""
           )
@@ -531,7 +531,7 @@ class LlmClientJvmTest extends UniTest:
     g.name shouldBe "generate_content gemini-2.5-flash"
     g.attributes("gen_ai.provider.name") shouldBe "gcp.gemini"
     g.attributes("gen_ai.response.model") shouldBe "gemini-2.5-flash"
-    g.attributes("gen_ai.response.finish_reasons") shouldBe Seq("STOP")
+    g.attributes("gen_ai.response.finish_reasons") shouldBe Seq("STOP", "MAX_TOKENS")
     g.attributes("gen_ai.usage.input_tokens") shouldBe 2L
     g.attributes("gen_ai.usage.output_tokens") shouldBe 2L
     Seq(responses, chat, gemini).foreach(_.close())
