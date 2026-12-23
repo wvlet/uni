@@ -106,9 +106,10 @@ end CorsPolicy
   * A handler failure on a request from an allowed origin becomes a generic 500 here, with the CORS
   * headers, so the browser reports the 500 instead of a CORS error. The exception is logged, and an
   * outer [[HttpAccessLogFilter]] records its `exception_class` and `exception_message`. The body is
-  * always `Internal Server Error`, even with `withDetailedErrors`. Failures on other requests pass
-  * through to the server unchanged. Add an error filter that maps exceptions to statuses after this
-  * one (inside it), so it sees the failure first and its response also gets CORS headers.
+  * `Internal Server Error`, or the exception message when the server enables `withDetailedErrors`.
+  * Failures on other requests pass through to the server unchanged. Add an error filter that maps
+  * exceptions to statuses after this one (inside it), so it sees the failure first and its response
+  * also gets CORS headers.
   */
 class CorsFilter(policy: CorsPolicy) extends RxHttpFilter with LogSupport:
   require(
@@ -167,7 +168,8 @@ class CorsFilter(policy: CorsPolicy) extends RxHttpFilter with LogSupport:
           Option(e.getMessage).foreach(
             HttpAccessLogFilter.addEntry(request, "exception_message", _)
           )
-          Rx.single(HttpServerSecurity.errorResponse(e, detailedErrors = false))
+          val detailedErrors = request.attribute(HttpServerSecurity.DetailedErrors).getOrElse(false)
+          Rx.single(HttpServerSecurity.errorResponse(e, detailedErrors))
       }
 
   private def preflight(request: Request, origin: String, method: String): Response =

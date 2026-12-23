@@ -212,6 +212,30 @@ class CorsFilterTest extends UniTest:
     response.header(HttpHeader.Vary) shouldBe Some("Origin")
   }
 
+  test("show the exception message in the 500 only when the server enables detailedErrors") {
+    val request = Request.get("/api").addHeader(HttpHeader.Origin, App)
+
+    def respond(config: HttpServerConfig): Response =
+      var result = Option.empty[Response]
+      captureLogs {
+        config.effectiveHandler.handle(request).run(r => result = Some(r))
+      }
+      result.get
+
+    val serverFilter = Http.server.withFilter(CorsFilter(policy)).withRxHandler(failing)
+    // A handler that applies CorsFilter itself, as a router with its own filters does
+    val innerFilter = Http
+      .server
+      .withRxHandler(RxHttpHandler(req => CorsFilter(policy)(req, failing)))
+
+    for config <- Seq(serverFilter, innerFilter) do
+      respond(config).contentAsString shouldBe Some("Internal Server Error")
+      val detailed = respond(config.withDetailedErrors(true))
+      detailed.status shouldBe HttpStatus.InternalServerError_500
+      detailed.contentAsString shouldBe Some("boom")
+      detailed.header(HttpHeader.AccessControlAllowOrigin) shouldBe Some(App)
+  }
+
   test("answer a synchronous handler throw from an allowed origin with a 500") {
     val throwing = RxHttpHandler(_ => throw IllegalStateException("boom"))
     var result   = Option.empty[Try[Response]]

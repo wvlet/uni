@@ -78,13 +78,21 @@ trait HttpServerConfigBase:
     * filter semantics stay consistent across platforms.
     */
   def effectiveHandler: RxHttpHandler =
-    if filters.isEmpty then
-      handler
-    else
-      val chained = RxHttpFilter.chain(filters)
+    val filtered =
+      if filters.isEmpty then
+        handler
+      else
+        val chained = RxHttpFilter.chain(filters)
+        RxHttpHandler { request =>
+          chained.apply(request, handler)
+        }
+    if detailedErrors then
+      // Set without server filters too: the handler may be a router with filters of its own
       RxHttpHandler { request =>
-        chained.apply(request, handler)
+        filtered.handle(request.withAttribute(HttpServerSecurity.DetailedErrors, true))
       }
+    else
+      filtered
 
   /**
     * Start the server and return the running server instance. Backends override this with a
