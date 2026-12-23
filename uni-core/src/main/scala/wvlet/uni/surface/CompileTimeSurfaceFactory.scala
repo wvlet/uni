@@ -679,11 +679,227 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           false
     )
 
+  private def isScalaEnum(t: TypeRepr): Boolean =
+    t <:< TypeRepr.of[scala.reflect.Enum] && !(t =:= TypeRepr.of[Nothing])
+
+  /**
+    * The type of an enum's parameterized case, with the type arguments of `enumType` applied, e.g.
+    * `Just[Int]` for `Maybe[Int]`. None when those don't determine the arguments of the case.
+    */
+  private def enumCaseTypeOf(enumType: TypeRepr, enumCase: Symbol): Option[TypeRepr] =
+    val params = enumCase.typeMembers.filter(_.isTypeParam)
+    if params.isEmpty then
+      Some(enumCase.typeRef)
+    else
+      val bound = typeArgsOf(enumCase.typeRef.baseType(enumType.typeSymbol)).zip(
+        typeArgsOf(enumType)
+      )
+      // The enum may fix the same parameter twice, as in `extends P[X, X]`
+      val args = params.flatMap { p =>
+        bound.collect {
+          case (q, arg) if q.typeSymbol == p =>
+            arg
+        } match
+          case arg :: rest if rest.forall(_ =:= arg) =>
+            Some(arg)
+          case _ =>
+            None
+      }
+      Option.when(args.size == params.size)(enumCase.typeRef.appliedTo(args))
+
+  /**
+    * Whether the generated code can list the cases of a generic enum. Otherwise the enum keeps a
+    * plain surface.
+    */
+  private def isResolvableEnum(t: AppliedType): Boolean =
+    val enumSymbol = t.typeSymbol
+    // Not a wildcard, or a type constructor such as `Option` (or an alias of one) for `F[_]`
+    def isSimple(arg: TypeRepr): Boolean =
+      arg.dealias match
+        case _: TypeBounds | _: TypeLambda =>
+          false
+        case _: AppliedType =>
+          true
+        case other =>
+          !isGeneric(other.typeSymbol)
+    def hasTypeParam(tpe: TypeRepr): Boolean =
+      tpe match
+        case a: AppliedType =>
+          a.args.exists(hasTypeParam)
+        case other =>
+          other.typeSymbol.isTypeParam
+    // A field such as `Nest[List[A]]` in `Nest[A]` needs ever larger types
+    def growsWithoutEnd(field: TypeRepr): Boolean =
+      field match
+        case a: AppliedType =>
+          a.args.exists(growsWithoutEnd) || (
+            a.typeSymbol == enumSymbol &&
+              a.args
+                .exists {
+                  case arg: AppliedType =>
+                    hasTypeParam(arg)
+                  case _ =>
+                    false
+                }
+          )
+        case _ =>
+          false
+    isScalaEnum(t) && isPublic(enumSymbol) && t.args.forall(isSimple) &&
+    enumSymbol.children.nonEmpty &&
+    // Enums can also grow through other types, which only the depth shows
+    expandingEnums.count(_ == enumSymbol) < 8 &&
+    enumSymbol
+      .children
+      .forall { c =>
+        c.isTerm || (
+          isPublic(c) && enumCaseTypeOf(t, c).isDefined &&
+            !c.caseFields.exists(f => growsWithoutEnd(c.typeRef.memberType(f)))
+        )
+      }
+
+  end isResolvableEnum
+
+  // The generic enums whose surfaces are being generated, innermost first
+  private var expandingEnums: List[Symbol] = Nil
+
+  private def genericEnumSurfaceOf(t: AppliedType): Expr[Surface] =
+    expandingEnums = t.typeSymbol :: expandingEnums
+    try enumSurfaceOf(t, t.args)
+    finally expandingEnums = expandingEnums.tail
+
+  private def enumSurfaceOf(t: TypeRepr, typeArgs: List[TypeRepr]): Expr[Surface] =
+    /**
+      * Build a code for finding Enum instance from an input string value: {{ (cl: Class[?], s:
+      * String) => Try(EnumType.valueOf(s)).toOption }}
+      */
+    val enumType   = t.typeSymbol.companionModule
+    lazy val newFn = Lambda(
+      owner = Symbol.spliceOwner,
+      tpe =
+        MethodType(List("cl", "s"))(
+          _ => List(TypeRepr.of[Class[?]], TypeRepr.of[String]),
+          _ => TypeRepr.of[Option[Any]]
+        ),
+      rhsFn =
+        (sym: Symbol, paramRefs: List[Tree]) =>
+          val strVarRef  = paramRefs(1).asExprOf[String].asTerm
+          val expr: Term = Select
+            .unique(
+              Apply(Select.unique(Ref(t.typeSymbol.companionModule), "valueOf"), List(strVarRef)),
+              "asInstanceOf"
+            )
+            .appliedToType(TypeRepr.of[Any])
+          val expr2 =
+            (
+              '{
+                scala
+                  .util
+                  .Try(
+                    ${
+                      expr.asExprOf[Any]
+                    }
+                  )
+                  .toOption
+              }
+            ).asExprOf[Option[Any]].asTerm
+          expr2.changeOwner(sym)
+    )
+    val hasValueOf      = enumType.methodMember("valueOf").nonEmpty
+    val stringExtractor =
+      if hasValueOf then
+        newFn.asExprOf[(Class[?], String) => Option[Any]]
+      else
+        // An enum with a parameterized case (e.g., `case Other(code: Int)`) gets no synthesized
+        // `valueOf`, so look up its singleton cases by name instead
+        val cases = t
+          .typeSymbol
+          .children
+          .filter(_.isTerm)
+          .map { c =>
+            '{
+              (
+                ${
+                  Expr(c.name)
+                },
+                ${
+                  Ref(c).asExprOf[Any]
+                }
+              )
+            }
+          }
+        '{
+          val m = Map[String, Any](
+            ${
+              Varargs(cases)
+            }*
+          )
+          (_: Class[?], s: String) => m.get(s)
+        }
+
+    // List every case of an enum with a parameterized case, so runtime codecs can encode the
+    // case fields. Enums whose cases are all singletons keep an empty list and encode as strings.
+    val cases: Expr[Seq[EnumCase]] =
+      if hasValueOf || (typeArgs.isEmpty && isGeneric(t.typeSymbol)) then
+        '{
+          Seq.empty
+        }
+      else
+        val entries = t
+          .typeSymbol
+          .children
+          .map { c =>
+            val name = Expr(c.name)
+            if c.isTerm then
+              '{
+                EnumCase.Singleton(
+                  $name,
+                  ${
+                    Ref(c).asExprOf[Any]
+                  }
+                )
+              }
+            else
+              '{
+                EnumCase.Parameterized(
+                  $name,
+                  ${
+                    surfaceOf(enumCaseTypeOf(t, c).get)
+                  }
+                )
+              }
+          }
+        '{
+          Seq(
+            ${
+              Varargs(entries)
+            }*
+          )
+        }
+
+    '{
+      EnumSurface(
+        ${
+          clsOf(t)
+        },
+        ${
+          stringExtractor
+        },
+        $cases,
+        ${
+          Expr.ofSeq(typeArgs.map(surfaceOf(_)))
+        }
+      )
+    }
+
+  end enumSurfaceOf
+
   private def genericTypeFactory: Factory = {
     case t if t =:= TypeRepr.of[Any] =>
       '{
         Alias("Any", "scala.Any", AnyRefSurface)
       }
+    case a: AppliedType if isResolvableEnum(a) =>
+      genericEnumSurfaceOf(a)
     case a: AppliedType =>
       val typeArgs = a.args.map(surfaceOf(_))
       '{
@@ -713,127 +929,8 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       }
     case r: Refinement =>
       newGenericSurfaceOf(r.info)
-    case t if t <:< TypeRepr.of[scala.reflect.Enum] && !(t =:= TypeRepr.of[Nothing]) =>
-      /**
-        * Build a code for finding Enum instance from an input string value: {{ (cl: Class[?], s:
-        * String) => Try(EnumType.valueOf(s)).toOption }}
-        */
-      val enumType   = t.typeSymbol.companionModule
-      lazy val newFn = Lambda(
-        owner = Symbol.spliceOwner,
-        tpe =
-          MethodType(List("cl", "s"))(
-            _ => List(TypeRepr.of[Class[?]], TypeRepr.of[String]),
-            _ => TypeRepr.of[Option[Any]]
-          ),
-        rhsFn =
-          (sym: Symbol, paramRefs: List[Tree]) =>
-            val strVarRef  = paramRefs(1).asExprOf[String].asTerm
-            val expr: Term = Select
-              .unique(
-                Apply(Select.unique(Ref(t.typeSymbol.companionModule), "valueOf"), List(strVarRef)),
-                "asInstanceOf"
-              )
-              .appliedToType(TypeRepr.of[Any])
-            val expr2 =
-              (
-                '{
-                  scala
-                    .util
-                    .Try(
-                      ${
-                        expr.asExprOf[Any]
-                      }
-                    )
-                    .toOption
-                }
-              ).asExprOf[Option[Any]].asTerm
-            expr2.changeOwner(sym)
-      )
-      val hasValueOf      = enumType.methodMember("valueOf").nonEmpty
-      val stringExtractor =
-        if hasValueOf then
-          newFn.asExprOf[(Class[?], String) => Option[Any]]
-        else
-          // An enum with a parameterized case (e.g., `case Other(code: Int)`) gets no synthesized
-          // `valueOf`, so look up its singleton cases by name instead
-          val cases = t
-            .typeSymbol
-            .children
-            .filter(_.isTerm)
-            .map { c =>
-              '{
-                (
-                  ${
-                    Expr(c.name)
-                  },
-                  ${
-                    Ref(c).asExprOf[Any]
-                  }
-                )
-              }
-            }
-          '{
-            val m = Map[String, Any](
-              ${
-                Varargs(cases)
-              }*
-            )
-            (_: Class[?], s: String) => m.get(s)
-          }
-
-      // List every case of an enum with a parameterized case, so runtime codecs can encode the
-      // case fields. Enums whose cases are all singletons keep an empty list and encode as strings.
-      // Generic enums are skipped: their case types would need the enum's type arguments.
-      val cases: Expr[Seq[EnumCase]] =
-        if hasValueOf || isGeneric(t.typeSymbol) then
-          '{
-            Seq.empty
-          }
-        else
-          val entries = t
-            .typeSymbol
-            .children
-            .map { c =>
-              val name = Expr(c.name)
-              if c.isTerm then
-                '{
-                  EnumCase.Singleton(
-                    $name,
-                    ${
-                      Ref(c).asExprOf[Any]
-                    }
-                  )
-                }
-              else
-                '{
-                  EnumCase.Parameterized(
-                    $name,
-                    ${
-                      surfaceOf(c.typeRef)
-                    }
-                  )
-                }
-            }
-          '{
-            Seq(
-              ${
-                Varargs(entries)
-              }*
-            )
-          }
-
-      '{
-        EnumSurface(
-          ${
-            clsOf(t)
-          },
-          ${
-            stringExtractor
-          },
-          $cases
-        )
-      }
+    case t if isScalaEnum(t) =>
+      enumSurfaceOf(t, Nil)
     case t if hasStringUnapply(t) =>
       // Build EnumSurface.apply code
       // EnumSurface(classOf[t], { (cl: Class[?], s: String) => (companion object).unapply(s).asInstanceOf[Option[Any]] }

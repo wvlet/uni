@@ -106,7 +106,7 @@ private[parquet] object SurfaceSchema:
           .decimalColumns
           .getOrElse(path.mkString("."), (options.decimalPrecision, options.decimalScale))
         decimal(precision, scale)
-      case e: EnumSurface if e.hasParameterizedCases =>
+      case e: EnumSurface if e.hasParameterizedCases && e.typeArgs.isEmpty =>
         throw unsupported(path, s, "enum with parameterized cases")
       case _: EnumSurface | _: JavaEnumSurface =>
         STRING
