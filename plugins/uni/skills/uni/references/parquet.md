@@ -313,8 +313,8 @@ def typedDataset(root: String) = Parquet.dataset(
   written files. One table per commit; blocking (JVM, Native, Node.js).
 - Tables that Unity Catalog governs (Databricks or open source) read through
   `wvlet.uni.cloud.unity.UnityCatalog(UnityCatalogConfig().withUri("https://<workspace>")
-  .withToken(pat))` (or `withOAuthM2M(clientId, secret)`; `withS3Region(r)`, since vended AWS keys
-  carry no region): `listCatalogs()`, `listSchemas(c)`, `listTables(c, s)`, `getTable("c.s.t")`,
+  .withToken(pat))` (or `withOAuthM2M(clientId, secret)`; `withS3Region(r)` is optional, since
+  the bucket's region is detected with one more request): `listCatalogs()`, `listSchemas(c)`, `listTables(c, s)`, `getTable("c.s.t")`,
   and `dataset("c.s.t")`. Delta tables read through the Delta log and Parquet tables as files, with
   temporary READ credentials (S3, GCS, Azure SAS) fetched again before they expire; Iceberg and
   UniForm tables read through `icebergCatalog(c)`, Unity Catalog's Iceberg REST endpoint.
