@@ -201,6 +201,13 @@ class NotFilterTest extends UniTest:
     ids(col("s").isIn((0 until 20000).map(i => s"x${i}") :+ "s2")) shouldBe ids(col("s") === "s2")
   }
 
+  test("combine a long negated list with other conjuncts") {
+    val long = !col("s").isIn((0 until 20000).map(i => s"x${i}") :+ "s2")
+    val want = ids(!(col("s") === "s2") && col("id") > 5 && col("i") < 4L)
+    want.isEmpty shouldBe false
+    ids(long && col("id") > 5 && col("i") < 4L) shouldBe want
+  }
+
   test("evaluate random filters as three-valued logic does") {
     val rnd                            = Random(5)
     def gen(depth: Int): ParquetFilter =

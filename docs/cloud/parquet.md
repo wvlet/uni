@@ -273,6 +273,7 @@ async variants. Put the most selective condition first in a chain of `&&`.
   whole filter is true. Use `col("x").isNull` or `isNotNull` to match nulls.
 - **Negation.** `!filter` keeps the rows for which the filter is false. A null value stays unknown,
   so `!(col("x") === 1)` drops the rows whose `x` is null. Add `|| col("x").isNull` to keep them.
+  NaN matches no comparison, so it matches every negated one.
 - **Literals** convert to the column's type only when no precision is lost. A filter that Uni
   can't evaluate exactly fails when the read starts and names the column. Examples are an unknown
   column, a list or map column, and a literal of the wrong type.
@@ -281,9 +282,11 @@ async variants. Put the most selective condition first in a chain of `&&`.
 - **Times.** A TIME column compares with a `LocalTime` or an ISO string such as `"09:30:00"`.
 - **Nested columns.** A dotted name such as `col("address.city")` names a field inside structs.
 - **Set membership.** `col("x").isIn(values)` keeps the rows whose value is one of the literals,
-  like SQL `IN`, and `!col("x").isIn(values)` is `NOT IN`. For INT32, INT64, and DATE columns, a
-  query engine can pass its own `ParquetFilter.IntegerSet`, such as the Bloom filter of a hash
-  join.
+  like SQL `IN`, and `!col("x").isIn(values)` is `NOT IN`. `Long` values test INT32, INT64, and
+  DATE columns; for whole numbers in another column, such as a DECIMAL, pass a `Seq[Any]`.
+- **Custom sets.** For INT32, INT64, and DATE columns, a query engine can pass its own
+  `ParquetFilter.IntegerSet`, such as the Bloom filter of a hash join. Negate only an exact set: a
+  false positive of a negated Bloom filter drops a row that matches.
 
 ```scala
 import wvlet.uni.cloud.parquet.ParquetFilter.*

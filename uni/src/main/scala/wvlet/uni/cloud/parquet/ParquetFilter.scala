@@ -122,7 +122,8 @@ object ParquetFilter:
     * A set of Long values for [[ParquetFilter.In]], tested against an INT32, INT64, or DATE (epoch
     * days) column. Implement it to hand over a predicate without copying it, such as a hash join's
     * bitmap or Bloom filter over its build keys. A set may accept values it doesn't hold (a Bloom
-    * filter's false positives); a filter then keeps the rows the set accepts.
+    * filter's false positives); a filter then keeps the rows the set accepts. Negate only an exact
+    * set: `!col("x").isIn(set)` drops the rows of a false positive.
     *
     * Scans call `contains` from several threads at once, so it must not change state.
     */
@@ -529,7 +530,7 @@ object ParquetFilter:
         Left(
           s"isIn tests INT32, INT64, and DATE columns, and ${p.name} is ${describe(
               p
-            )}. Combine === with || instead"
+            )}. Give the literals of other columns as isIn(Seq[Any](...))"
         )
 
   // ---- Literals and column orders ----
@@ -1240,14 +1241,6 @@ object ParquetFilter:
             keys.map(compareTest(Op.Eq, ord, _))
       (chain.map(_.name), tests)
 
-    /** Joins the nodes in a tree of logarithmic depth, so a long list can't overflow the stack */
-    private def balanced(nodes: Seq[Node], join: (Node, Node) => Node): Node =
-      if nodes.size == 1 then
-        nodes.head
-      else
-        val (a, b) = nodes.splitAt(nodes.size / 2)
-        join(balanced(a, join), balanced(b, join))
-
     private def leafOf(c: String): (Seq[ParquetField], ParquetField.Primitive) = leaf(schema, c)
       .fold(fail, identity)
 
@@ -1363,14 +1356,14 @@ object ParquetFilter:
       * the tests stays as given.
       */
     private[parquet] def allOf(a: Node, b: Node): Node =
-      def conjuncts(n: Node): List[Node] =
+      def conjuncts(n: Node, rest: List[Node]): List[Node] =
         n match
           case Node.AllOf(x, y) =>
-            conjuncts(x) ++ conjuncts(y)
+            conjuncts(x, conjuncts(y, rest))
           case other =>
-            List(other)
+            other :: rest
       val merged =
-        conjuncts(b).foldLeft(conjuncts(a).toVector) { (acc, c) =>
+        conjuncts(b, Nil).foldLeft(conjuncts(a, Nil).toVector) { (acc, c) =>
           c match
             case Node.Leaf(path, r: Test.Range) =>
               acc.indexWhere {
@@ -1390,7 +1383,15 @@ object ParquetFilter:
             case other =>
               acc :+ other
         }
-      merged.reduceLeft(Node.AllOf(_, _))
+      balanced(merged, Node.AllOf(_, _))
+
+    /** Joins the nodes in a tree of logarithmic depth, so a long list can't overflow the stack */
+    private def balanced(nodes: Seq[Node], join: (Node, Node) => Node): Node =
+      if nodes.size == 1 then
+        nodes.head
+      else
+        val (a, b) = nodes.splitAt(nodes.size / 2)
+        join(balanced(a, join), balanced(b, join))
 
     /** The first `n` entries of `rows` */
     private final class Selection(val rows: Array[Int], val n: Int)

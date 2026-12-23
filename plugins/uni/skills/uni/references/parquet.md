@@ -191,18 +191,21 @@ val since2026 = ParquetReadOptions.default
   row groups by statistics and dataset files by partition values. Columns only the filter needs
   are read, then dropped.
 - SQL nulls: a comparison with null is unknown, and only rows where the filter is true are kept.
-  Match nulls with `col("x").isNull` / `isNotNull`; `=== null` throws. `!f` negates:
-  null stays unknown, so `!(col("x") === 1)` also drops null rows. NaN matches no comparison
-  (IEEE 754, unlike Spark and DuckDB), and `-0.0` equals `0.0`.
+  Match nulls with `col("x").isNull` / `isNotNull`; `=== null` throws. `!f` negates: null
+  stays unknown, so `!(col("x") === 1)` also drops null rows. NaN matches no comparison, and so
+  every negated one (IEEE 754, unlike Spark and DuckDB), and `-0.0` equals `0.0`.
 - Literals convert only without loss: integers (or digit strings) to INT32/INT64, `LocalDate` or
   an ISO string to DATE, `LocalTime` or an ISO string to TIME (exact), `Instant` to
   TIMESTAMP/INT96 (exact), `String` to STRING/ENUM, numbers to FLOAT/DOUBLE (integers within
-  ±2^53), and `BigDecimal`, integers, or decimal strings to DECIMAL of any precision (exact; a `Double` throws). `col("a.b")` names a struct field.
+  ±2^53), and `BigDecimal`, integers, or decimal strings to DECIMAL of any precision (exact; a
+  `Double` throws). `col("a.b")` names a struct field.
 - `col("k").isIn(1L, 2L)` (or an `Iterable[Long]`) is SQL `IN` on INT32/INT64/DATE (epoch
   days) columns. `isIn("JP", "US")` and `isIn(values: Iterable[Any])` take the literals `===`
-  takes, for any comparable column. `!col("k").isIn(...)` is `NOT IN`. Nulls match neither. `isIn(set)` takes a custom `ParquetFilter.IntegerSet`
-  (`contains(v: Long)`, `min`, `max`, optional `mayIntersect(lo, hi)`), such as a join's bitmap or
-  Bloom filter, without copying it.
+  takes, for any comparable column (`isIn(Seq[Any](1, 2))` for a DECIMAL or DOUBLE).
+  `!col("k").isIn(...)` is `NOT IN`. Nulls match neither. `isIn(set)` takes a custom
+  `ParquetFilter.IntegerSet` (`contains(v: Long)`, `min`, `max`, optional `mayIntersect(lo, hi)`),
+  such as a join's bitmap or Bloom filter, without copying it. Negate only an exact set, not a
+  Bloom filter.
 - An unknown column, a list or map, UUID, or a wrong literal type throws
   `IllegalArgumentException` when the read starts.
 - `withRowGroupFilter(f)` only skips row groups and ignores what it can't check; rows inside are
