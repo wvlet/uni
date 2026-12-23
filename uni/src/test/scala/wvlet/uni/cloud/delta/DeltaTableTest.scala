@@ -135,9 +135,7 @@ class DeltaTableTest extends UniTest:
       finally ds.close()
     }
     // A table whose own folder looks like a partition
-    val regional = tableDir(
-      fixtureFiles("partitioned").map((p, b) => s"region=us/${p}" -> b)*
-    )
+    val regional = tableDir(fixtureFiles("partitioned").map((p, b) => s"region=us/${p}" -> b)*)
     intercept[ParquetException] {
       Parquet.dataset(regional.resolve("region=us/dt=2026-11-19").path)
     }.getMessage shouldContain "/region=us/, whose log"

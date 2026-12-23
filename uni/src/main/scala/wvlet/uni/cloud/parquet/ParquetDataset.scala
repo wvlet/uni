@@ -1784,9 +1784,10 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     * Fails for a partition folder of a Delta table: its files may hold rows that the table removed,
     * and only the log at the table's root tells
     */
-  private def refuseDeltaPartition(root: String, table: String): Nothing = throw ParquetException(
-    s"${root} is a partition folder of the Delta table ${table}, whose log tells which of the folder's files are live. Read ${table} with a filter on the partition columns, or read every file of the folder with withTableFormat(ParquetTableFormat.Files)"
-  )
+  private def refuseDeltaPartition(root: String, table: String): Nothing =
+    throw ParquetException(
+      s"${root} is a partition folder of the Delta table ${table}, whose log tells which of the folder's files are live. Read ${table} with a filter on the partition columns, or read every file of the folder with withTableFormat(ParquetTableFormat.Files)"
+    )
 
   /** Checks a local folder before it is read as Parquet files */
   private[parquet] def checkNotInDelta(path: IOPath, options: ParquetDatasetOptions): Unit =
