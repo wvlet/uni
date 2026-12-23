@@ -17,13 +17,19 @@ class AbstractClassWeaverTest extends UniTest:
     w shouldNotBe null
   }
 
-  test("non-abstract fields round-trip; abstract field is lossy (None on read)") {
+  test("an abstract field without a Weaver writes {} and fails to read back") {
     val owner = Owner("Alice", Some(Dog("Rex", "Labrador")))
     val json  = Weaver.toJson(owner)
     json shouldContain "\"name\":\"Alice\""
-    val restored = Weaver.fromJson[Owner](json)
-    restored.name shouldBe "Alice"
-    restored.pet shouldBe None
+    json shouldContain "\"pet\":{}"
+    intercept[IllegalArgumentException] {
+      Weaver.fromJson[Owner](json)
+    }.getMessage shouldContain "Animal, which has no Weaver"
+  }
+
+  test("a null or missing abstract field reads as None") {
+    Weaver.fromJson[Owner](Weaver.toJson(Owner("Alice"))) shouldBe Owner("Alice")
+    Weaver.fromJson[Owner]("""{"name":"Alice"}""") shouldBe Owner("Alice")
   }
 
   test("Weaver.fromSurface for abstract Surface returns the empty-object fallback") {

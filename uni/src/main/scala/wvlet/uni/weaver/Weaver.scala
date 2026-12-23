@@ -1,6 +1,6 @@
 package wvlet.uni.weaver
 
-import wvlet.uni.json.JSON.JSONValue
+import wvlet.uni.json.JSON.{JSONArray, JSONObject, JSONValue}
 import wvlet.uni.msgpack.impl.PureScalaBufferPacker
 import wvlet.uni.msgpack.spi.JsonByteWriter
 import wvlet.uni.msgpack.spi.MessagePack
@@ -15,6 +15,8 @@ import wvlet.uni.util.Utf8
 import wvlet.uni.weaver.codec.AnyWeaver
 import wvlet.uni.weaver.codec.CaseClassWeaver
 import wvlet.uni.weaver.codec.EnumWeaver
+import wvlet.uni.weaver.codec.JSONValueWeaver
+import wvlet.uni.weaver.codec.JSONValueWeavers
 import wvlet.uni.weaver.codec.JSONWeaver
 import wvlet.uni.weaver.codec.PrimitiveWeaver
 import wvlet.uni.weaver.codec.SealedTraitWeaver
@@ -266,6 +268,11 @@ object Weaver:
     tupleWeaver,
     anyWeaver
   }
+
+  given jsonValueWeaver: Weaver[JSONValue]   = JSONValueWeaver
+  given jsonObjectWeaver: Weaver[JSONObject] = JSONValueWeavers.jsonObjectWeaver
+  given jsonArrayWeaver: Weaver[JSONArray]   = JSONValueWeavers.jsonArrayWeaver
+
   export PrimitiveWeaver.TupleElementWeaver
   export PrimitiveWeaver.{emptyTupleElementWeaver, nonEmptyTupleElementWeaver}
 
@@ -317,7 +324,7 @@ object Weaver:
     def walk(x: Weaver[?]): Boolean =
       if !visited.add(x) then
         false
-      else if x eq emptyObjectWeaver then
+      else if x.isInstanceOf[EmptyObjectWeaver] then
         true
       else
         x.innerWeavers.exists(walk)
@@ -423,6 +430,12 @@ object Weaver:
         ulidWeaver
       case s if s.rawType == classOf[ElapsedTime] =>
         elapsedTimeWeaver
+      case s if s.rawType == classOf[JSONValue] =>
+        JSONValueWeaver
+      case s if s.rawType == classOf[JSONObject] =>
+        jsonObjectWeaver
+      case s if s.rawType == classOf[JSONArray] =>
+        jsonArrayWeaver
     }
 
   end primitiveFactory
@@ -502,27 +515,33 @@ object Weaver:
       AnyWeaver.default
   }
 
-  // Fallback for surfaces with no objectFactory (open abstract types). Lossy by design:
-  // a custom `given Weaver[A]` is required to preserve subtype data on round-trip.
-  private val emptyObjectWeaver: Weaver[Any] =
-    new Weaver[Any]:
-      override def pack(p: Packer, v: Any, config: WeaverConfig): Unit =
-        if v == null then
-          p.packNil
-        else
-          p.packMapHeader(0)
-      override def unpack(u: Unpacker, context: WeaverContext): Unit =
-        u.getNextValueType match
-          case ValueType.NIL =>
-            u.unpackNil
-            context.setNull
-          case _ =>
-            u.skipValue
-            context.setNull
+  // Fallback for surfaces with no objectFactory (open abstract types). Lossy on write by design: a
+  // custom `given Weaver[A]` is required to preserve subtype data. Reading a written value back is
+  // an error, since a null would hide the loss (an `Option` field would become None).
+  private final class EmptyObjectWeaver(surface: Surface) extends Weaver[Any]:
+    override def pack(p: Packer, v: Any, config: WeaverConfig): Unit =
+      if v == null then
+        p.packNil
+      else
+        p.packMapHeader(0)
+
+    override def unpack(u: Unpacker, context: WeaverContext): Unit =
+      u.getNextValueType match
+        case ValueType.NIL =>
+          u.unpackNil
+          context.setNull
+        case _ =>
+          u.skipValue
+          context.setError(
+            IllegalArgumentException(
+              s"Cannot read a value of ${surface
+                  .fullName}, which has no Weaver. Define a given Weaver for it"
+            )
+          )
 
   private val emptyObjectFallbackFactory: WeaverFactory = {
     case s if !s.isPrimitive && s.objectFactory.isEmpty =>
-      emptyObjectWeaver
+      EmptyObjectWeaver(s)
   }
 
   private val defaultFactories: Seq[WeaverFactory] = Seq(

@@ -43,6 +43,7 @@ import wvlet.uni.weaver.WeaverConfig
   *   - primitives → integer/number/boolean/string
   *   - Option[A] / defaulted params → schema of A, omitted from `required`
   *   - Seq/Set/Array → array with `items`; Map → object with `additionalProperties`
+  *   - JSONValue → any JSON; JSONObject and JSONArray → object and array with any content
   *   - case classes → nested object schemas from constructor params
   *   - enums → string (Surface does not expose enum case names at runtime, so values cannot be
   *     enumerated cross-platform; weavers decode the case name string)
@@ -135,6 +136,13 @@ private[uni] object JsonSchema:
           else
             JSONObject(Seq.empty)
         JSONObject(Seq("type" -> JSONString("object"), "additionalProperties" -> valueSchema))
+      case j if j.rawType == classOf[JSONValue] =>
+        // Any JSON
+        JSONObject.empty
+      case j if j.rawType == classOf[JSONObject] =>
+        JSONObject(Seq("type" -> JSONString("object")))
+      case j if j.rawType == classOf[JSONArray] =>
+        JSONObject(Seq("type" -> JSONString("array"), "items" -> JSONObject.empty))
       case c if c.params.nonEmpty =>
         options
           .refFor(c)

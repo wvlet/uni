@@ -82,15 +82,15 @@ object RawJSONWeaver extends Weaver[Json]:
   * Codec for JSONValue
   */
 object JSONValueWeaver extends Weaver[JSONValue]:
-  override def pack(p: Packer, v: JSONValue, config: WeaverConfig): Unit = JSONWeaver.packJsonValue(
-    p,
-    v,
-    config
-  )
+  override def pack(p: Packer, v: JSONValue, config: WeaverConfig): Unit =
+    if v == null then
+      p.packNil
+    else
+      JSONWeaver.packJsonValue(p, v, config)
 
   def unpackJson(u: Unpacker): JSONValue = unpackJson(u, 0)
 
-  private def unpackJson(u: Unpacker, depth: Int): JSONValue =
+  private[codec] def unpackJson(u: Unpacker, depth: Int): JSONValue =
     u.getNextValueType match
       case ValueType.NIL =>
         u.unpackNil
@@ -133,3 +133,37 @@ object JSONValueWeaver extends Weaver[JSONValue]:
     context.setObject(jsonValue)
 
 end JSONValueWeaver
+
+/**
+  * Codecs for fields declared as a JSON object or array rather than as any JSONValue
+  */
+private[weaver] object JSONValueWeavers:
+  val jsonObjectWeaver: Weaver[JSONObject] =
+    narrow("a JSON object") { case o: JSONObject =>
+      o
+    }
+
+  val jsonArrayWeaver: Weaver[JSONArray] =
+    narrow("a JSON array") { case a: JSONArray =>
+      a
+    }
+
+  private def narrow[A <: JSONValue](
+      expected: String
+  )(select: PartialFunction[JSONValue, A]): Weaver[A] =
+    new Weaver[A]:
+      override def pack(p: Packer, v: A, config: WeaverConfig): Unit = JSONValueWeaver.pack(
+        p,
+        v,
+        config
+      )
+      override def unpack(u: Unpacker, context: WeaverContext): Unit =
+        JSONValueWeaver.unpackJson(u, context.depth) match
+          case _: JSONNull =>
+            context.setNull
+          case v if select.isDefinedAt(v) =>
+            context.setObject(select(v))
+          case _ =>
+            context.setError(IllegalArgumentException(s"Expected ${expected}"))
+
+end JSONValueWeavers
