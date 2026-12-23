@@ -369,4 +369,60 @@ class DetachedWindowTest extends DomTestSupport:
     }
   }
 
+  test("stylesheets added, changed, and removed later reach a detached window") {
+    def sheet(css: String): dom.Element =
+      val e = dom.document.createElement("style")
+      e.textContent = css
+      e
+    detached(div(cls -> "dw-styled", "x")) { w =>
+      def color: String = w.getComputedStyle(find(w, ".dw-styled")).color
+      val first         = sheet(".dw-styled { color: rgb(1, 0, 0) }")
+      val second        = sheet(".dw-styled { color: rgb(2, 0, 0) }")
+      val loaded        = find(w, "head style")
+      dom.document.head.appendChild(second)
+      settle()
+        .flatMap { _ =>
+          color shouldBe "rgb(2, 0, 0)"
+          // Placed before the other, so that one still wins
+          dom.document.head.insertBefore(first, second)
+          settle()
+        }
+        .flatMap { _ =>
+          color shouldBe "rgb(2, 0, 0)"
+          // Moved to the end, so it wins; the one it passed keeps its element
+          val passed = w.document.head.querySelectorAll("style").last
+          dom.document.head.appendChild(first)
+          settle().map { _ =>
+            color shouldBe "rgb(1, 0, 0)"
+            w.document.head.contains(passed) shouldBe true
+            (passed.nextElementSibling.textContent == first.textContent) shouldBe true
+            dom.document.head.insertBefore(first, second)
+          }
+        }
+        .flatMap(_ => settle())
+        .flatMap { _ =>
+          color shouldBe "rgb(2, 0, 0)"
+          second.setAttribute("media", "print")
+          settle()
+        }
+        .flatMap { _ =>
+          color shouldBe "rgb(1, 0, 0)"
+          // As Vite's hot reload does
+          first.textContent = ".dw-styled { color: rgb(3, 0, 0) }"
+          settle()
+        }
+        .flatMap { _ =>
+          color shouldBe "rgb(3, 0, 0)"
+          first.remove()
+          second.remove()
+          settle()
+        }
+        .map { _ =>
+          (color == "rgb(3, 0, 0)") shouldBe false
+          // The sheets that didn't change stayed in place, so they weren't loaded again
+          (find(w, "head style") eq loaded) shouldBe true
+        }
+    }
+  }
+
 end DetachedWindowTest
