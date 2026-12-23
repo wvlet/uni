@@ -398,7 +398,11 @@ class RxRecoverWithTest extends UniTest:
       var cancelled    = false
       var subscription = Cancelable.empty
       val source       = Rx.variable(1)
-      val recovery     = Rx.variable(2).onCancel { cancelled = true }
+      val recovery     = Rx
+        .variable(2)
+        .onCancel {
+          cancelled = true
+        }
       subscription =
         RxRunner.runContinuously(
           source
