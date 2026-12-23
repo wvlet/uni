@@ -57,6 +57,28 @@ object HttpAccessLogRPCArgsTest:
       text: String
   ) extends Block
 
+  case class ImageBlock(url: String, size: Option[Int]) extends Block
+  case class GroupBlock(children: Seq[Block])           extends Block
+  case object Divider                                   extends Block
+
+  sealed trait MediaBlock extends Block
+  case class VideoBlock(
+      url: String,
+      @secret
+      key: String
+  ) extends MediaBlock
+
+  private[http] case class InternalBlock(note: String) extends Block
+
+  sealed trait Step
+  case class Done(id: Int) extends Step
+
+  // Step has no subtype list here, since it is reached through Any
+  case class Opaque(value: Any)
+
+  trait SealedValues:
+    def blocks(blocks: Seq[Block], byName: Map[String, Block], opaque: Opaque): Unit
+
   enum Color:
     case Red
 
@@ -191,7 +213,7 @@ class HttpAccessLogRPCArgsTest extends UniTest:
             Account(1, "hidden2") -> "b",
             Account(2, "hidden3") -> "c"
           ),
-          Map(TextBlock("hidden4") -> 1, TextBlock("hidden5") -> 2),
+          Map(TextBlock("hidden4") -> 1, TextBlock("hidden5") -> 2, Divider -> 3),
           Map(1                    -> "x", 2                  -> "y")
         )
       ),
@@ -202,8 +224,8 @@ class HttpAccessLogRPCArgsTest extends UniTest:
       Map("""{"cloud":"aws","zone":1}""" -> 10, """{"cloud":"gcp","zone":2}""" -> 20)
     args("byAccount") shouldBe
       Map("""{"id":1}""" -> "a", """{"id":1} #2""" -> "b", """{"id":2}""" -> "c")
-    val block = classOf[TextBlock].getName
-    args("byBlock") shouldBe Map(block -> 1, s"${block} #2" -> 2)
+    val block = """{"@type":"TextBlock"}"""
+    args("byBlock") shouldBe Map(block -> 1, s"${block} #2" -> 2, "Divider" -> 3)
     args("byId") shouldBe Map(1 -> "x", 2 -> "y")
     HttpAccessLogWriter.toJson(entry).contains("hidden") shouldBe false
   }
@@ -221,7 +243,48 @@ class HttpAccessLogRPCArgsTest extends UniTest:
     HttpAccessLogWriter.toJson(entry).contains("hidden") shouldBe false
   }
 
-  test("log values that can't be inspected as their class name") {
+  test("log the fields of sealed-trait values without @secret fields") {
+    val method = Surface.methodsOf[SealedValues].find(_.name == "blocks").get
+    val entry  = RPCArgsLog.entries(
+      HttpAccessLogFilter.RPCCall(
+        "api",
+        "impl",
+        method,
+        Seq(
+          Seq(
+            ImageBlock("a.png", Some(10)),
+            GroupBlock(Seq(TextBlock("hidden1"), GroupBlock(Seq(Divider)))),
+            VideoBlock("v.mp4", "hidden2"),
+            InternalBlock("hidden3")
+          ),
+          Map("x" -> TextBlock("hidden4")),
+          Opaque(Done(1))
+        )
+      ),
+      withArgs = true
+    )
+    val args = entry("rpc_args").asInstanceOf[Map[String, Any]]
+    args("blocks") shouldBe
+      Seq(
+        Map("@type" -> "ImageBlock", "url" -> "a.png", "size" -> Some(10)),
+        Map(
+          "@type"    -> "GroupBlock",
+          "children" ->
+            Seq(
+              Map("@type" -> "TextBlock"),
+              Map("@type" -> "GroupBlock", "children" -> Seq("Divider"))
+            )
+        ),
+        Map("@type" -> "VideoBlock", "url" -> "v.mp4"),
+        // Not public, so its fields are unknown
+        classOf[InternalBlock].getName
+      )
+    args("byName") shouldBe Map("x" -> Map("@type" -> "TextBlock"))
+    args("opaque") shouldBe Map("value" -> classOf[Done].getName)
+    HttpAccessLogWriter.toJson(entry).contains("hidden") shouldBe false
+  }
+
+  test("log values of enums, arrays, and bytes") {
     val method = Surface.methodsOf[Values].find(_.name == "values").get
     val id     = ULID.newULID
     val entry  = RPCArgsLog.entries(
@@ -243,9 +306,9 @@ class HttpAccessLogRPCArgsTest extends UniTest:
     )
     val args = entry("rpc_args").asInstanceOf[Map[String, Any]]
     args("id") shouldBe id
-    args("block") shouldBe classOf[TextBlock].getName
+    args("block") shouldBe Map("@type" -> "TextBlock")
     args("color") shouldBe Color.Red
-    args("credential") shouldBe Credential.Token("").getClass.getName
+    args("credential") shouldBe Map("@type" -> "Token")
     args("arr") shouldBe Seq(Map("role" -> "user"))
     args("bytes") shouldBe "[3 bytes]"
     args.contains("request") shouldBe false

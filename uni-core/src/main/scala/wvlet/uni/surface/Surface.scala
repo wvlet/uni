@@ -45,6 +45,16 @@ trait Surface extends Serializable:
   def objectFactory: Option[ObjectFactory] = None
 
   /**
+    * Surfaces of the subtypes that have fields: the public child classes of a non-generic sealed
+    * trait or sealed abstract class, or the parameterized cases of an enum. Children without fields
+    * (case objects) are not listed, and a child that is itself sealed lists its own subtypes.
+    *
+    * For a sealed type this is filled in only on surfaces reached from [[Surface.methodsOf]], and
+    * is empty on those of [[Surface.of]], to keep the code generated for each call small.
+    */
+  def subtypes: Seq[Surface] = Seq.empty
+
+  /**
     * Annotations on this type's class. Recorded for classes with a public constructor, and empty
     * for other surfaces
     */

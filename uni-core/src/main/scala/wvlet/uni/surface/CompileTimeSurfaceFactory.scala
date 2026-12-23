@@ -780,9 +780,8 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       // List every case of an enum with a parameterized case, so runtime codecs can encode the
       // case fields. Enums whose cases are all singletons keep an empty list and encode as strings.
       // Generic enums are skipped: their case types would need the enum's type arguments.
-      val isGeneric = t.typeSymbol.primaryConstructor.paramSymss.flatten.exists(_.isTypeParam)
       val cases: Expr[Seq[EnumCase]] =
-        if hasValueOf || isGeneric then
+        if hasValueOf || isGeneric(t.typeSymbol) then
           '{
             Seq.empty
           }
@@ -860,9 +859,40 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           }
         )
       }
+    case t if collectSubtypes && t.typeSymbol.flags.is(Flags.Sealed) =>
+      // Case objects are left out: they have no fields to describe
+      val subtypes = t
+        .typeSymbol
+        .children
+        .filter(c => c.isClassDef && !c.flags.is(Flags.Module) && !isGeneric(c) && isPublic(c))
+        .map(c => surfaceOf(c.typeRef))
+      '{
+        new SealedSurface(
+          ${
+            clsOf(t)
+          },
+          ${
+            Expr.ofSeq(subtypes)
+          }.toIndexedSeq
+        )
+      }
     case t =>
       newGenericSurfaceOf(t)
   }
+
+  private def isGeneric(s: Symbol): Boolean = s
+    .primaryConstructor
+    .paramSymss
+    .flatten
+    .exists(_.isTypeParam)
+
+  // The generated code must be able to refer to the class from any package
+  private def isPublic(s: Symbol): Boolean =
+    if s.isNoSymbol || s.flags.is(Flags.Package) then
+      true
+    else
+      !s.flags.is(Flags.Private) && !s.flags.is(Flags.Protected) && s.privateWithin.isEmpty &&
+      (s.isClassDef && isPublic(s.owner))
 
   private def hasOptionReturnType(d: DefDef, retElementType: TypeRepr): Boolean =
     if d.returnTpt.tpe <:< TypeRepr.of[Option[?]] then
@@ -1450,7 +1480,12 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
   // To reduce the byte code size, we need to memoize the generated surface bound to a variable
   private var surfaceToVar = ListMap.empty[TypeRepr, Symbol]
 
+  // Set in methodsOf only: it binds each surface to a variable, whereas surfaceOf repeats the code of
+  // a type at every use, so the subtypes of a large hierarchy could exceed the method size limit
+  private var collectSubtypes = false
+
   private def methodsOf(t: TypeRepr): Expr[Seq[MethodSurface]] =
+    collectSubtypes = true
     // Run just for collecting known surfaces. seen variable will be updated
     methodsOfInternal(t)
 
