@@ -33,6 +33,8 @@ private[io] class NodeFileInputStream(path: IOPath, fd: Int, isRegular: Boolean)
   private var pos    = 0
   private var limit  = 0
   private var closed = false
+  // The bytes read from the descriptor so far
+  private var consumed = 0L
 
   private def ensureOpen(): Unit =
     if closed then
@@ -44,6 +46,7 @@ private[io] class NodeFileInputStream(path: IOPath, fd: Int, isRegular: Boolean)
     limit = 0
     // No position, so that pipes work too
     limit = NodeErrors.wrap(NodeFSModule.readSync(fd, buffer, 0, buffer.length, null))
+    consumed += limit
     limit > 0
 
   override def read(): Int =
@@ -75,9 +78,15 @@ private[io] class NodeFileInputStream(path: IOPath, fd: Int, isRegular: Boolean)
     else
       n
 
+  /** The bytes left in a regular file, or the buffered ones of a pipe or a terminal */
   override def available(): Int =
     ensureOpen()
-    limit - pos
+    val unread =
+      if isRegular then
+        math.max(0L, NodeErrors.wrap(NodeFSModule.fstatSync(fd)).size.toLong - consumed)
+      else
+        0L
+    math.min(limit - pos + unread, Int.MaxValue.toLong).toInt
 
   override def close(): Unit =
     if !closed then

@@ -296,11 +296,14 @@ class FileSystemTest extends UniTest:
 
     val in = FileSystem.readStream(file)
     try
+      in.available() shouldBe data.length
       in.read() shouldBe (data(0) & 0xff)
+      in.available() shouldBe data.length - 1
       val rest = Array.ofDim[Byte](data.length + 10)
       in.read(rest, 1, 0) shouldBe 0
       in.read(rest, 1, rest.length - 1) shouldBe data.length - 1
       rest.slice(1, data.length).sameElements(data.drop(1)) shouldBe true
+      in.available() shouldBe 0
       in.read() shouldBe -1
       in.read(rest) shouldBe -1
     finally
