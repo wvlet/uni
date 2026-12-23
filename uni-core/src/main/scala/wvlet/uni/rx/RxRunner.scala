@@ -221,6 +221,18 @@ object RxRunner extends LogSupport:
   )
 
   /**
+    * Add the other errors to `first` as suppressed ones, and return it. The same exception may come
+    * twice or be reported again, but `addSuppressed` rejects the exception itself and keeps
+    * duplicates. Call this outside operator locks, since it locks the exception.
+    */
+  private[rx] def combineErrors(first: Throwable, others: Seq[Throwable]): Throwable =
+    others.foreach { e =>
+      if (e ne first) && !first.getSuppressed.exists(_ eq e) then
+        first.addSuppressed(e)
+    }
+    first
+
+  /**
     * Run `rx` and report the subscription to the active [[RxTracker]]s. The subscription ends on
     * cancel, on `OnCompletion` or `OnFailure`, or (for `run` and `runOnce`) on the first error.
     */
@@ -1614,10 +1626,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
           effect(OnNext(toTuple(values)))
         case JoinOutput.Errors(errors, failed) =>
           // If there are multiple exceptions, add them to the suppressed list
-          val ex = errors.reduce { (e1, e2) =>
-            e1.addSuppressed(e2)
-            e1
-          }
+          val ex = RxRunner.combineErrors(errors.head, errors.tail)
           if failed then
             effect(OnFailure(ex))
           else

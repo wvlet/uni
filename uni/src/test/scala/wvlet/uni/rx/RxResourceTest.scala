@@ -70,6 +70,35 @@ class RxResourceTest extends UniTest:
       error.getSuppressed.map(_.getMessage) shouldContain "close failed"
   }
 
+  test("a release that fails with the body's exception keeps that exception") {
+    val e = IllegalStateException("bad")
+    for error <- RxResource
+        .make(Rx.single("key"))(_ => Rx.exception(e))
+        .use { _ =>
+          Rx.single(throw e)
+        }
+        .recover { case e: IllegalStateException =>
+          e
+        }
+    yield
+      (error eq e) shouldBe true
+      error.getSuppressed.toList shouldBe Nil
+  }
+
+  test("a release and a finalizer that fail with the same exception report it") {
+    val e = IllegalStateException("bad")
+    for error <- RxResource
+        .make(Rx.single("key"))(_ => Rx.exception(e))
+        .onFinalize(Rx.exception(e))
+        .use { _ =>
+          Rx.single(IllegalStateException("released"))
+        }
+        .recover { case e: IllegalStateException =>
+          e
+        }
+    yield (error eq e) shouldBe true
+  }
+
   test("onFinalize runs in addition to the release") {
     var released  = false
     var finalized = false
