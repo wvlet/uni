@@ -142,6 +142,7 @@ class TerminalView(
   private var composing          = false
   private var mouseButton        = MouseButton.None
   private var selecting          = false
+  private var fitPending         = false
   private var renderedAlternate  = false
   private var renderedNumbering  = -1L
 
@@ -381,9 +382,13 @@ class TerminalView(
       renderedScrollback = -1L
       scheduleRender()
 
-  // Fit the terminal to the pane
+  // Fit the terminal to the pane. During a drag it waits for the mouseup, since a rewrap redraws
+  // the rows the selection is in
   private def fit(): Unit =
-    if container != null then
+    if selecting then
+      fitPending = true
+    else if container != null then
+      fitPending = false
       val width  = container.clientWidth - 2 * config.padding
       val height = container.clientHeight - 2 * config.padding
       if width > 0 && height > 0 then
@@ -519,9 +524,9 @@ class TerminalView(
   private def renderWhileSelecting(): Unit =
     val screen = terminal.screen
     val added  = screen.scrollbackTotal - renderedTotal
-    // What redraws everything waits for the mouseup, as does output that outran the scrollback
+    // What redraws everything waits for the mouseup, as does more output than the scrollback holds
     if screen.scrollbackVersion == renderedScrollback && screen.generation == renderedGeneration &&
-      added <= screen.scrollback.size
+      scrolledOff.size + added <= screen.scrollback.size
     then
       if added > 0 then
         scrollOff(screen, added.toInt)
@@ -1143,6 +1148,8 @@ class TerminalView(
       selecting = false
       pressedRow = None
       scheduleRender()
+      if fitPending then
+        fit()
 
   // A selection end, by line number (see rowNumber) and cell column, with the DOM node it was in
   private case class SelectionEnd(number: Long, col: Int, node: dom.Node)

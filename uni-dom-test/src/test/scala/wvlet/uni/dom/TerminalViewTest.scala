@@ -427,6 +427,50 @@ class TerminalViewTest extends DomTestSupport:
     }
   }
 
+  test("a pane resized during a drag refits on release and keeps the final selection") {
+    val (term, view, m, _) = setup()
+    val pane               = paneOf(m)
+    def wait               = Rx.delay(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+    settle()
+      .flatMap { _ =>
+        term.write("hello world and more")
+        view.renderNow()
+        fireEvent.mouseDown(m.container.querySelector(".uni-term-row"))
+        select(m.container.querySelector(".uni-term-row"), 0, 3)
+        pane.parentElement.asInstanceOf[dom.HTMLElement].style.width = "100px"
+        wait
+      }
+      .flatMap { _ =>
+        (term.cols > 20) shouldBe true
+        select(m.container.querySelector(".uni-term-row"), 0, 15)
+        fireEvent.mouseUp(dom.window)
+        wait
+      }
+      .map { _ =>
+        (term.cols < 20) shouldBe true
+        dom.window.getSelection().toString.replaceAll("\\s", "") shouldBe "helloworldand"
+      }
+  }
+
+  test("a burst of output during a drag draws at most a scrollback of rows") {
+    val term = TerminalEmulator(TerminalConfig(cols = 20, rows = 2, scrollbackLines = 8))
+    val view = TerminalView(term)
+    val m    = mount(div(styleAttr -> "width: 400px; height: 44px;", view))
+    settle().map { _ =>
+      term.write("a")
+      view.renderNow()
+      fireEvent.mouseDown(m.container.querySelector(".uni-term-row"))
+      (1 to 40).foreach { i =>
+        term.write(s"\r\nn${i}")
+        view.renderNow()
+      }
+      (rowTexts(m).size <= 10) shouldBe true
+      fireEvent.mouseUp(dom.window)
+      view.renderNow()
+      rowTexts(m) shouldBe (31 to 40).map(i => s"n${i}")
+    }
+  }
+
   test("bring the selection back when a program leaves the alternate screen") {
     val (term, view, m, _) = setup()
     val other              = mount(input(id -> "other-field"))

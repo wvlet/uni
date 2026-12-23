@@ -304,6 +304,15 @@ class TerminalEmulatorTest extends UniTest:
     between(t, from, until) shouldBe "defghij"
   }
 
+  test("a mark at the end of a wrapped row stays before a wide character") {
+    val t = TerminalEmulator(TerminalConfig(cols = 5, rows = 3))
+    // 漢 doesn't fit in the last column, which stays blank
+    t.write("abcd漢x")
+    val end = t.screen.addMark(0, 5)
+    t.resize(10, 3)
+    (end.lineNumber, end.column) shouldBe (0L, 4)
+  }
+
   test("a mark follows its text while the alternate screen shows, until a reset") {
     val t = TerminalEmulator(TerminalConfig(cols = 10, rows = 3))
     t.write("abcdefgh")

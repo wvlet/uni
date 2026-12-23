@@ -951,7 +951,13 @@ final class Screen private[term] (initialCols: Int, initialRows: Int, scrollback
           // A position past the copied cells of this row
           for k <- 0 until tracked do
             if trackRow(k) == r && trackCol(k) >= len then
-              place(k, col + trackCol(k) - len)
+              // The end of a wrapped row is where the next one starts
+              val past =
+                if k >= 2 && r < last then
+                  0
+                else
+                  trackCol(k) - len
+              place(k, col + past)
           r += 1
         end while
       end if
