@@ -26,6 +26,7 @@ import wvlet.uni.http.HttpStatus
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
 import wvlet.uni.surface.Surface
+import wvlet.uni.http.HttpMethod
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
@@ -204,6 +205,41 @@ class IcebergRestWriteTest extends UniTest:
       try
         ds.readRows().map(r => r("id") -> r("name")).toSeq.sortBy(_._1.asInstanceOf[Long]) shouldBe
           Seq(0L -> "e0", 1L -> "e1", 2L -> "two")
+      finally ds.close()
+    finally
+      catalog.close()
+      other.close()
+  }
+
+  test("row deletes, updates, and schema changes start from the table loaded for the target") {
+    val fake    = fakeWithNamespace()
+    val catalog = catalogOf(fake)
+    val other   = catalogOf(fake)
+    // Loads of the table by `body`
+    def loads(body: => Unit): Int =
+      val before = fake.catalogRequests.size
+      body
+      fake
+        .catalogRequests
+        .drop(before)
+        .count(r => r.method == HttpMethod.GET && r.path.endsWith("/events"))
+    def addColumn(name: String) = IcebergTableChange.AddColumn(
+      ParquetColumn(name, ParquetType.INT32, Repetition.OPTIONAL)
+    )
+    try
+      catalog.writeDataset(events, rows(1, 2, 3, 4), append)
+      // The second load finds the metadata file to read the rows from
+      loads(catalog.deleteRows(events, col("id") === 1L) shouldBe 1L) shouldBe 2
+      loads(
+        catalog.updateRows(events, col("id") === 2L)(_.updated("name", "two")) shouldBe 1L
+      ) shouldBe 2
+      loads(catalog.alterTable(events, addColumn("a"))) shouldBe 1
+      // A lost race loads the table again
+      fake.beforeCommit = List(() => other.alterTable(events, addColumn("b")))
+      catalog.alterTable(events, addColumn("c"))
+      fake.conflictCount shouldBe 1
+      val ds = catalog.dataset(events)
+      try ds.tableSchema.fields.map(_.name) shouldBe Seq("id", "name", "country", "a", "b", "c")
       finally ds.close()
     finally
       catalog.close()
