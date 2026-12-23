@@ -461,6 +461,53 @@ class NettyServerSecurityTest extends UniTest:
     }
   }
 
+  test("keep an answered connection open while its handler thread is busy with another one") {
+    NettyServerConfig()
+      .withPort(0)
+      .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 5)
+      .withHandlerExecutorThreads(1)
+      .withWriteTimeoutMillis(300)
+      .withHandler { request =>
+        request.path match
+          case "/first" =>
+            // Wait until the slow request is queued on this thread
+            Thread.sleep(500)
+          case "/slow" =>
+            Thread.sleep(1500)
+          case _ =>
+        Response.ok("done")
+      }
+      .start { server =>
+        def connect(): Socket =
+          val s = Socket("127.0.0.1", server.localPort)
+          s.setSoTimeout(10000)
+          s
+        def send(s: Socket, path: String): Unit =
+          s.getOutputStream
+            .write(
+              s"GET ${path} HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(
+                StandardCharsets.ISO_8859_1
+              )
+            )
+          s.getOutputStream.flush()
+
+        val answered = connect()
+        val slow     = connect()
+        try
+          send(answered, "/first")
+          Thread.sleep(100)
+          send(slow, "/slow")
+          readHead(answered.getInputStream) shouldContain " 200 "
+          answered.getInputStream.readNBytes(4)
+          readHead(slow.getInputStream) shouldContain " 200 "
+          send(answered, "/again")
+          readHead(answered.getInputStream) shouldContain " 200 "
+        finally
+          answered.close()
+          slow.close()
+      }
+  }
+
   test("close a connection whose client stops reading") {
     withLargeResponse(writeTimeoutMillis = 300) { in =>
       readHead(in) shouldContain " 200 "

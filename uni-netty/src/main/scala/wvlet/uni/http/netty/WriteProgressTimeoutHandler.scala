@@ -20,7 +20,7 @@ import io.netty.channel.{
   ChannelPromise
 }
 import io.netty.handler.timeout.WriteTimeoutException
-import io.netty.util.concurrent.ScheduledFuture
+import io.netty.util.concurrent.{PromiseNotifier, ScheduledFuture}
 
 import java.util.concurrent.TimeUnit
 
@@ -49,8 +49,10 @@ private[netty] class WriteProgressTimeoutHandler(timeoutMillis: Long)
       finishedWrites += 1
 
   override def write(ctx: ChannelHandlerContext, msg: Any, promise: ChannelPromise): Unit =
-    // A void promise takes no listener
-    val p = promise.unvoid()
+    // The caller's promise may notify on a handler thread, late or concurrently with the event
+    // loop, so count with a promise of this handler. A void promise takes no listener
+    val p = ctx.newPromise()
+    PromiseNotifier.cascade(p, promise.unvoid())
     pendingWrites += 1
     p.addListener(onWriteFinished)
     if tick == null then
