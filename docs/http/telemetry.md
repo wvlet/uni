@@ -241,6 +241,8 @@ The spans follow the OpenTelemetry
   `openai`, and `server.address` names it.
 - Attributes include the request and response model, `gen_ai.response.finish_reasons`
   (an array with the reason of each choice), and `gen_ai.usage.*` token counts.
+- A streaming call sets `gen_ai.response.time_to_first_chunk`, the seconds until the first
+  event with output. Events with only a role, an id, or usage don't count.
 - A streaming call's span ends when the stream ends, fails, or is cancelled.
 - A failed call sets `error.type` to the vendor's error type, e.g.
   `overloaded_error`, or else to the HTTP status.
@@ -263,6 +265,7 @@ conventions:
 | `mcp.server.operation.duration` | s | `mcp.method.name`, `gen_ai.operation.name`, `gen_ai.tool.name`, `network.transport`, `rpc.status_code`, `error.type` |
 | `mcp.client.operation.duration` | s | the same, plus `server.address` and `server.port` |
 | `gen_ai.client.inference.duration` | s | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `server.address`, `server.port`, `error.type` |
+| `gen_ai.client.inference.time_to_first_chunk` (streaming calls) | s | the same, without `error.type` |
 | `gen_ai.client.inference.operation.input_tokens` | {token} | the same, without `error.type` |
 | `gen_ai.client.inference.operation.output_tokens` | {token} | the same, without `error.type` |
 

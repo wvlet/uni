@@ -203,6 +203,7 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
             trace.setError(err.`type`)
           case _ =>
             ()
+        trace.streamEvent(LlmStreamOutput.hasOutput(event))
     }
 
   /**

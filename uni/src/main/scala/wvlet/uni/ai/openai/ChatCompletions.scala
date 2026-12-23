@@ -484,7 +484,8 @@ case class ChatDelta(
     content: Option[String] = None,
     reasoningContent: Option[String] = None,
     refusal: Option[String] = None,
-    toolCalls: Seq[ChatToolCallDelta] = Nil
+    toolCalls: Seq[ChatToolCallDelta] = Nil,
+    audio: Option[JSONObject] = None
 )
 
 object ChatDelta:
@@ -495,7 +496,8 @@ object ChatDelta:
         Json.opt("content", d.content),
         Json.opt("reasoning_content", d.reasoningContent),
         Json.opt("refusal", d.refusal),
-        Json.nonEmpty("tool_calls", d.toolCalls)
+        Json.nonEmpty("tool_calls", d.toolCalls),
+        "audio" -> d.audio
       ),
     o =>
       ChatDelta(
@@ -503,7 +505,8 @@ object ChatDelta:
         o.strOpt("content"),
         o.strOpt("reasoning_content").orElse(o.strOpt("reasoning")),
         o.strOpt("refusal"),
-        o.seq[ChatToolCallDelta]("tool_calls")
+        o.seq[ChatToolCallDelta]("tool_calls"),
+        o.objOpt("audio").map(_.value)
       )
   )
 

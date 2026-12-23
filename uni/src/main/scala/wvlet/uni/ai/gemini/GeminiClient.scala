@@ -150,7 +150,12 @@ class GeminiClient(
         .postSSE(http, req)
         .filter(_.data.nonEmpty)
         .map(GenerateContentResponse.fromServerSentEvent)
-    }(observe(mutable.TreeMap.empty))
+    } {
+      val observer = observe(mutable.TreeMap.empty)
+      (trace, r) =>
+        observer(trace, r)
+        trace.streamEvent(LlmStreamOutput.hasOutput(r))
+    }
 
   private def modelOf(r: LlmRequest): String =
     if r.model.nonEmpty then

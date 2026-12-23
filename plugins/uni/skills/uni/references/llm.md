@@ -63,7 +63,7 @@ gemini.streamGenerateContent("gemini-2.5-flash", GenerateContentRequest(Seq(Cont
 
 A client traces its calls when its HTTP client has telemetry: each call is a GenAI span
 (`chat <model>`) with the model, token usage, and finish reasons, plus the
-`gen_ai.client.inference.duration` and token histograms. Keep `noRetry`, as the default client
+`gen_ai.client.inference.duration`, `time_to_first_chunk` (streams), and token histograms. Keep `noRetry`, as the default client
 does. Prompts and completions are never recorded.
 
 ```scala reset

@@ -49,6 +49,11 @@ object HistogramInstrument:
     0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92
   )
 
+  /** The OpenTelemetry GenAI advice for the time to the first chunk in seconds. */
+  val FirstChunkSecondsBoundaries: IndexedSeq[Double] = IndexedSeq(
+    0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0
+  )
+
   /** The OpenTelemetry GenAI advice for token counts. */
   val TokenCountBoundaries: IndexedSeq[Double] = IndexedSeq(
     1.0, 4.0, 16.0, 64.0, 256.0, 1024.0, 4096.0, 16384.0, 65536.0, 262144.0, 1048576.0, 4194304.0,
@@ -65,6 +70,13 @@ object HistogramInstrument:
     "s",
     "GenAI client inference operation duration",
     GenAiDurationSecondsBoundaries
+  )
+
+  val GenAiClientInferenceTimeToFirstChunk: HistogramInstrument = HistogramInstrument(
+    "gen_ai.client.inference.time_to_first_chunk",
+    "s",
+    "Time from the start of a streamed GenAI client inference operation to its first chunk",
+    FirstChunkSecondsBoundaries
   )
 
   val GenAiClientInferenceInputTokens: HistogramInstrument = HistogramInstrument(
