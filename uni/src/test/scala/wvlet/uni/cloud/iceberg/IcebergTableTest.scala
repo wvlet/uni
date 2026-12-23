@@ -493,7 +493,8 @@ class IcebergTableTest extends UniTest:
 
   test("apply equality deletes keyed on struct fields") {
     // Deletes on s.x reach rows 1, 6, and 7, also in a file from before x was widened to long, and
-    // deletes on (id, s.inner.k) reach row 3, whose struct is null, and row 5
+    // row 3 by its null struct, but not row 4, whose struct has a null x. Deletes on (id, s.inner.k)
+    // reach row 5
     val ds = Parquet.dataset(fixture("nested_deletes"))
     try
       ds.readRows().map(r => r("id") -> r("s")).toSeq.sortBy(_._1.toString) shouldBe

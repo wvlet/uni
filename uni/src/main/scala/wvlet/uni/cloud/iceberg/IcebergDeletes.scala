@@ -261,13 +261,20 @@ private[cloud] object IcebergDeletes:
         None
     }
 
-  /** A key column's values, and the structs around them: a field of a null struct is null */
+  /**
+    * A key column's values, and the structs around them, outermost first. As in iceberg-java, a null
+    * struct is another key than a struct whose field is null.
+    */
   final class KeyColumn private (val values: ColumnVector, structs: Array[ColumnVector]):
-    def isNull(i: Int): Boolean =
+    /** The outermost struct that is null in row i, or null when none is */
+    def nullStruct(i: Int): NullStruct =
       var j = 0
       while j < structs.length && !structs(j).isNull(i) do
         j += 1
-      j < structs.length || values.isNull(i)
+      if j < structs.length then
+        NullStruct(j)
+      else
+        null
 
   object KeyColumn:
     /** The field at `path` below a top-level column, or the column itself for an empty path */
@@ -280,6 +287,9 @@ private[cloud] object IcebergDeletes:
             throw ParquetException(s"Column ${v.name} has no field ${name} for an equality delete")
         }
       new KeyColumn(chain.last, chain.init.toArray)
+
+  /** The key of a field whose struct, `depth` levels below the top-level column, is null */
+  case class NullStruct(depth: Int)
 
   /** A null in a single-column key, which a set can't hold as null */
   private case object NullKey
@@ -329,7 +339,10 @@ private[cloud] object IcebergDeletes:
 
     private def valueOf(j: Int, i: Int): Any =
       val v = columns(j)
-      if keyColumns(j).isNull(i) then
+      val nullStruct = keyColumns(j).nullStruct(i)
+      if nullStruct != null then
+        nullStruct
+      else if v.isNull(i) then
         null
       else
         v match

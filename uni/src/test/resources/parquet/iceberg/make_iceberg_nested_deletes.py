@@ -65,9 +65,10 @@ def delete_file(name, columns, rows):
 x = field("s", pa.struct([field("x", pa.int64(), 3)]), 2)
 id_k = [field("id", pa.int64(), 1), field("s", pa.struct([field("inner", pa.struct([field("k", pa.int64(), 6)]), 5)]), 2)]
 deletes = [
-    # Rows 1 and 7 by an int and a long 1, and row 6
-    (delete_file("eq-x.parquet", [x], [{"s": {"x": 1}}, {"s": {"x": 1 << 40}}]), [3]),
-    # Row 3, whose struct is null, and row 5; (2, 21) matches no row
+    # Rows 1 and 7 by an int and a long 1, row 6, and row 3 by its null struct, but not row 4, whose
+    # struct has a null x
+    (delete_file("eq-x.parquet", [x], [{"s": {"x": 1}}, {"s": {"x": 1 << 40}}, {"s": None}]), [3]),
+    # Row 3 again, and row 5; (2, 21) matches no row
     (delete_file("eq-id-k.parquet", id_k, [
         {"id": 3, "s": None}, {"id": 5, "s": {"inner": {"k": 50}}}, {"id": 2, "s": {"inner": {"k": 21}}},
     ]), [1, 6]),
@@ -95,7 +96,7 @@ manifest = listed[0] | {
     "manifest_path": f"{loc}/metadata/eq-m0.avro", "manifest_length": os.path.getsize(path), "content": 1,
     "added_snapshot_id": snapshot_id, "sequence_number": seq, "min_sequence_number": seq,
     "added_files_count": 2, "existing_files_count": 0, "deleted_files_count": 0,
-    "added_rows_count": 5, "existing_rows_count": 0, "deleted_rows_count": 0,
+    "added_rows_count": 6, "existing_rows_count": 0, "deleted_rows_count": 0,
 }
 with open(f"{root}/metadata/snap-eq.avro", "wb") as f:
     fastavro.writer(f, list_schema, listed + [manifest], codec="deflate")
