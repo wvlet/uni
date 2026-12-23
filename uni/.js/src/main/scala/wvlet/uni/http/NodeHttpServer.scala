@@ -409,6 +409,8 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     // Node sends no chunks to an HTTP/1.0 client, so closing the connection ends the body
     if res.req.httpVersion.asInstanceOf[String] == "1.0" then
       res.applyDynamic("setHeader")(HttpHeader.Connection, "close")
+      // Such as one copied from an upstream response
+      res.applyDynamic("removeHeader")(HttpHeader.TransferEncoding)
     res.updateDynamic("statusCode")(response.status.code)
 
     def endQuietly(): Unit =

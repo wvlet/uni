@@ -352,7 +352,12 @@ class NodeServerTest extends UniTest:
     import scala.scalajs.js
     val events = Seq(ServerSentEvent.data("hello"), ServerSentEvent.data("world"))
     NodeServerConfig()
-      .withRxHandler(_ => Rx.single(Response.eventStream(Rx.fromSeq(events))))
+      .withRxHandler { _ =>
+        // A handler may copy the headers of an upstream response
+        Rx.single(
+          Response.eventStream(Rx.fromSeq(events)).addHeader(HttpHeader.TransferEncoding, "chunked")
+        )
+      }
       .withPort(0)
       .startAndAwait { server =>
         val result = scala.concurrent.Promise[String]()

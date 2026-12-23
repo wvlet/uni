@@ -229,7 +229,7 @@ val response = Response.byteStream(
   failure and not a short body.
 - The body is not compressed, and it takes a `withMaxStreamingConnections` slot while it is sent.
 - An HTTP/1.0 client gets the body (and Server-Sent Events) without chunked encoding, and the closed
-  connection marks its end.
+  connection marks its end. Such a client can't tell a failed body from a complete one.
 - A filter that wraps the streamed body handles `response.chunks` when `response.isByteStream`, and
   `response.events` when `response.isEventStream`. Streaming RPC uses either, depending on the client.
 
