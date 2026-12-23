@@ -111,6 +111,15 @@ class JsDatasetTest extends UniTest:
     JsDataset.partitionValue(java.time.LocalTime.of(9, 30)) shouldBe "09:30:00.000000000"
   }
 
+  test("map the Hive partitioning and strict schema options") {
+    val default = JsDataset.datasetOptions(js.Dynamic.literal())
+    (default.hivePartitioning, default.strictSchema) shouldBe (true, false)
+    val options = JsDataset.datasetOptions(
+      js.Dynamic.literal(hivePartitioning = false, strictSchema = true)
+    )
+    (options.hivePartitioning, options.strictSchema) shouldBe (false, true)
+  }
+
   test("map storage options to store configs") {
     val s3 = JsStorage.s3Config(
       js.Dynamic

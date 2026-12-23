@@ -156,7 +156,9 @@ class ParquetDataset private[parquet] (
     /** For a Delta table: how files map to the table's columns */
     deltaColumns: Option[DeltaColumns] = None,
     /** The file statistics of a Delta table, which its files' [[DatasetFile.stats]] leave out */
-    deltaStats: Option[DeltaStats] = None
+    deltaStats: Option[DeltaStats] = None,
+    /** See [[ParquetDatasetOptions.strictSchema]] */
+    strictSchema: Boolean = false
 ) extends AutoCloseable:
   import ParquetDataset.*
 
@@ -218,7 +220,8 @@ class ParquetDataset private[parquet] (
       bucketCounts,
       footerReader,
       deltaColumns,
-      deltaStats
+      deltaStats,
+      strictSchema
     )
 
   /**
@@ -902,10 +905,24 @@ class ParquetDataset private[parquet] (
     val allNames                        = scala.collection.mutable.LinkedHashSet.empty[String]
     val tableByName                     = tableFields.map(_.map(f => f.name -> f).toMap)
     val tableNames: Option[Set[String]] = tableByName.map(_.keySet)
+    // The first file and its columns, which every other file must have in a strict read
+    var first = Option.empty[(DatasetFile, IndexedSeq[ParquetField])]
     selected
       .zip(metas)
       .foreach { (s, meta) =>
         val fileFields = ParquetSchema.fromElements(meta.schema).fields
+        if strictSchema then
+          first match
+            case None =>
+              first = Some((s.file, fileFields))
+            case Some((f, fields)) =>
+              schemaDifference(fields, fileFields).foreach { d =>
+                throw ParquetException(
+                  s"withStrictSchema(true) needs files with the same columns, but ${s
+                      .file
+                      .path} differs from ${f.path}: ${d}"
+                )
+              }
         requiredInFiles.foreach { name =>
           if !fileFields.exists(_.name == name) then
             throw ParquetException(
@@ -1743,9 +1760,22 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       }
       .distinctBy(_.path)
       .sortBy(_.path)
+    if !options.hivePartitioning && options.partitionTypes.nonEmpty then
+      throw IllegalArgumentException(
+        s"withPartitionType names ${options
+            .partitionTypes
+            .keys
+            .toSeq
+            .sorted
+            .mkString(", ")}, but withHivePartitioning(false) reads no partition columns"
+      )
     if kept.isEmpty && metadata.exists(!_.rootHasData) then
       // A write without rows leaves only the root files: an empty dataset with the recorded schema
-      val m       = metadata.get
+      val m =
+        if options.hivePartitioning then
+          metadata.get
+        else
+          metadata.get.copy(partitionTypes = VectorMap.empty)
       val unknown = options.partitionTypes.keySet -- m.partitionTypes.keySet
       if unknown.nonEmpty then
         throw IllegalArgumentException(
@@ -1772,7 +1802,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         store,
         ownsStore,
         options.prefetch,
-        m.fields
+        m.fields,
+        strictSchema = options.strictSchema
       )
     end if
     if kept.isEmpty then
@@ -1786,6 +1817,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       val parts = l
         .segments
         .init
+        .filter(_ => options.hivePartitioning)
         .flatMap { s =>
           val eq = s.indexOf('=')
           if eq <= 0 then
@@ -1816,7 +1848,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       )
     // Recorded types apply only when the recorded keys are the folder keys
     val recorded: Map[String, ParquetType.Primitive] =
-      metadata match
+      metadata.filter(_ => options.hivePartitioning) match
         case Some(m) if m.partitionTypes.keys.toSeq == keys =>
           m.partitionTypes
         case Some(m) =>
@@ -1864,7 +1896,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       store,
       ownsStore,
       options.prefetch,
-      footerReader = options.footerReader
+      footerReader = options.footerReader,
+      strictSchema = options.strictSchema
     )
 
   end build
@@ -1904,6 +1937,21 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   )
 
   // ---- Delta Lake tables ----
+
+  /** Fails for options that only a root of plain Parquet files takes */
+  private def checkTableOptions(root: String, options: ParquetDatasetOptions): Unit =
+    val option =
+      if !options.hivePartitioning then
+        Some("withHivePartitioning(false)")
+      else if options.strictSchema then
+        Some("withStrictSchema(true)")
+      else
+        None
+    option.foreach { o =>
+      throw IllegalArgumentException(
+        s"${o} reads plain Parquet files, but ${root} is a table, whose metadata gives its schema and partitions"
+      )
+    }
 
   /** Whether to read a plain root as a Delta table, from its listing */
   private[parquet] def isDelta(listed: Seq[Listed], options: ParquetDatasetOptions): Boolean =
@@ -2079,11 +2127,12 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       ownsStore: Boolean
   ): (IndexedSeq[String], IndexedSeq[Array[Byte]] => ParquetDataset) =
     val tableRoot = rootNameOf(root)
-    val snapshot  = DeltaLog.replay(tableRoot, log.plan, log.bytes)
-    val fields    = DeltaLog.fields(snapshot.schema)
-    val keys      = snapshot.partitionColumns
-    val mapped    = DeltaColumns.of(snapshot.schema, snapshot.columnMapping)
-    val unknown   = options.partitionTypes.keySet -- keys
+    checkTableOptions(tableRoot, options)
+    val snapshot = DeltaLog.replay(tableRoot, log.plan, log.bytes)
+    val fields   = DeltaLog.fields(snapshot.schema)
+    val keys     = snapshot.partitionColumns
+    val mapped   = DeltaColumns.of(snapshot.schema, snapshot.columnMapping)
+    val unknown  = options.partitionTypes.keySet -- keys
     if unknown.nonEmpty then
       throw IllegalArgumentException(
         s"withPartitionType names ${unknown
@@ -2380,6 +2429,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     )
 
   private def checkIcebergOptions(root: String, options: ParquetDatasetOptions): Unit =
+    checkTableOptions(root, options)
     if options.version.isDefined then
       throw IllegalArgumentException(
         s"withVersion reads a Delta table, but ${root} is an Iceberg table. Use withSnapshotId"
@@ -3511,10 +3561,84 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       case _ =>
         false
 
+  /**
+    * How a file's columns differ from the first file's, by name, type, or nullability. Layouts that
+    * read as the same type are equal: list and map wrapper names, how a file shreds a VARIANT, and
+    * an INT32 with or without its integer annotation.
+    */
+  private[parquet] def schemaDifference(
+      first: IndexedSeq[ParquetField],
+      file: IndexedSeq[ParquetField]
+  ): Option[String] =
+    def full(f: ParquetField): String = s"${f.repetition.toString.toLowerCase} ${describe(f)}"
+
+    def fields(
+        a: IndexedSeq[ParquetField],
+        b: IndexedSeq[ParquetField],
+        parent: String
+    ): Option[String] =
+      val byName = b.map(f => f.name -> f).toMap
+      a.iterator
+        .map(f =>
+          byName.get(f.name) match
+            case Some(g) =>
+              compare(f, g, s"${parent}${f.name}")
+            case None =>
+              Some(s"it has no column ${parent}${f.name}")
+        )
+        .collectFirst { case Some(d) =>
+          d
+        }
+        .orElse {
+          val names = a.map(_.name).toSet
+          b.find(f => !names.contains(f.name))
+            .map(f => s"it has another column, ${parent}${f.name}")
+        }
+
+    def compare(a: ParquetField, b: ParquetField, path: String): Option[String] =
+      (a, b) match
+        case _ if a.repetition != b.repetition =>
+          Some(s"column ${path} is ${full(b)}, not ${full(a)}")
+        case (g: ParquetField.Group, h: ParquetField.Group) if isVariant(g) && isVariant(h) =>
+          None
+        case (g: ParquetField.Group, h: ParquetField.Group)
+            if Assembly.isList(g) && Assembly.isList(h) =>
+          compare(
+            asElement(listElement(g), isThreeLevel(g)),
+            asElement(listElement(h), isThreeLevel(h)),
+            s"${path}.element"
+          )
+        case (g: ParquetField.Group, h: ParquetField.Group)
+            if Assembly.isMap(g) && Assembly.isMap(h) =>
+          def entry(m: ParquetField.Group) = m.children(0).asInstanceOf[ParquetField.Group].children
+          entry(g)
+            .zip(entry(h))
+            .zip(Seq("key", "value"))
+            .flatMap { case ((x, y), name) =>
+              compare(x, y, s"${path}.${name}")
+            }
+            .headOption
+        case (g: ParquetField.Group, h: ParquetField.Group)
+            if g.logicalType == h.logicalType && !isCollection(g) && !isCollection(h) =>
+          fields(g.children, h.children, s"${path}.")
+        case _ if sameShape(a, b) || numKind(a).exists(numKind(b).contains) =>
+          None
+        case _ =>
+          Some(s"column ${path} is ${full(b)}, not ${full(a)}")
+
+    fields(first, file, "")
+
+  end schemaDifference
+
   private def describe(f: ParquetField): String =
     f match
       case p: ParquetField.Primitive =>
-        s"${p.physicalType}${p.logicalType.map(t => s" ${t}").getOrElse("")}"
+        val length =
+          if p.physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY then
+            s"(${p.typeLength})"
+          else
+            ""
+        s"${p.physicalType}${length}${p.logicalType.map(t => s" ${t}").getOrElse("")}"
       case g: ParquetField.Group =>
         s"group${g.logicalType.map(t => s" ${t}").getOrElse("")} of ${g
             .children

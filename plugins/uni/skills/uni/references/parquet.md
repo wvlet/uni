@@ -244,8 +244,8 @@ def typedDataset(root: String) = Parquet.dataset(
 - A dataset `Parquet.writeDataset` wrote reads its partition types from `_common_metadata`, so
   typed partitions need no options. Otherwise partition values are STRING unless declared with
   `withPartitionType` (INT32, INT64, DATE, TIME_MILLIS/MICROS/NANOS), which also wins over
-  recorded types; `withReadCommonMetadata(false)` ignores them. `readAs` into a `LocalDate` field parses a string
-  either way.
+  recorded types; `withReadCommonMetadata(false)` ignores them. `readAs` into a `LocalDate`
+  field parses a string either way. `withHivePartitioning(false)` reads no partition columns.
   `__HIVE_DEFAULT_PARTITION__` reads as null.
 - A filter on partition columns skips whole files before they are opened (`ds.selectFiles(opts)`
   lists the files a read opens). A literal of the wrong type for a partition, or an unknown column
@@ -255,7 +255,9 @@ def typedDataset(root: String) = Parquet.dataset(
   to INT64 or DOUBLE and FLOAT to DOUBLE when files differ (never INT64 to DOUBLE). Nested columns
   merge too: struct fields match by name (a missing field reads as null), and struct fields, list
   elements, and map keys and values widen. Other type differences throw a `ParquetException`
-  naming the nested path (`user.age`) and both files.
+  naming the nested path (`user.age`) and both files. With
+  `ParquetDatasetOptions.default.withStrictSchema(true)`, any difference in a column's name, type,
+  or nullability between the files a read opens throws. Neither option applies to tables.
 - Files or folders starting with `_` or `.` are skipped. Files without an extension are kept;
   `withFileExtension(".parquet")` narrows the listing.
 - The root can be a glob (`s3://b/visits/dt=2026-11-{19,20}/country=JP`; `*`, `?`, `[a-z]`,

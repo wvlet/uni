@@ -348,9 +348,12 @@ finally ds.close()
   // Filters on dt now take LocalDate (or an ISO date string)
   ```
 
+- **Folders without partitions.** `ParquetDatasetOptions.default.withHivePartitioning(false)`
+  reads the files alone, and ignores `key=value` folder names.
 - **Columns across files.** The reader matches columns by name. A column added in newer files
   reads as null in older ones. Numeric types widen as in DuckDB's `union_by_name`, and
-  decimals of the same scale to the larger precision.
+  decimals of the same scale to the larger precision. `withStrictSchema(true)` makes a read fail
+  instead when the files it opens differ in a column's name, type, or nullability.
 - **Which files.** The reader reads every file below the root, except names that start with `_` or
   `.`, such as `_SUCCESS` and `_temporary/`. `withFileExtension(".parquet")` keeps only Parquet
   files in mixed folders.
@@ -661,6 +664,8 @@ ds.close();
 - A filter is a condition `[column, op, value]`, an array of conditions (AND), or an array of
   arrays of conditions (OR of ANDs), written as in PyArrow. The operators are `=`, `!=`, `<`,
   `<=`, `>`, `>=`, `in`, `not in`, `is null`, and `is not null`.
+- `openDataset` options `hivePartitioning: false` and `strictSchema: true` do what
+  `withHivePartitioning(false)` and `withStrictSchema(true)` do in Scala.
 - Write modes are `"error-if-exists"` (the default), `"overwrite"`, `"append"`, and
   `"overwrite-partitions"`.
 - `sortBy` sorts each partition's rows, as [`withSortBy`](#sorting-within-partitions) does: pass column names, or

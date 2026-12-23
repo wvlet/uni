@@ -25,6 +25,16 @@ import java.time.Instant
   * @param readCommonMetadata
   *   read `_common_metadata` at the root, which [[Parquet.writeDataset]] writes, for the partition
   *   types and for the schema of a dataset without files. Types set with [[withPartitionType]] win.
+  * @param hivePartitioning
+  *   read `key=value` folders as partition columns. False reads the files alone, whatever their
+  *   folders are called, as DuckDB's `hive_partitioning = false` does. Only for plain Parquet
+  *   files: a Delta or Iceberg table records its own partitions.
+  * @param strictSchema
+  *   fail a read when the files it opens don't have the same columns: the same names, types, and
+  *   nullability, in any order. By default, a column that a file lacks reads as null, and numeric
+  *   types widen. Different layouts of one type, such as list wrapper names, are not differences.
+  *   Files that a partition filter skips are not checked. Only for plain Parquet files: the schema
+  *   of a Delta or Iceberg table tells how its files evolved.
   * @param tableFormat
   *   how a root is read: [[ParquetTableFormat.Auto]] reads a root with a `_delta_log/` folder as a
   *   Delta Lake table, a root with a `metadata/` folder with `.metadata.json` files as an Apache
@@ -50,6 +60,8 @@ case class ParquetDatasetOptions(
     fileExtension: Option[String] = None,
     prefetch: Int = 4,
     readCommonMetadata: Boolean = true,
+    hivePartitioning: Boolean = true,
+    strictSchema: Boolean = false,
     tableFormat: ParquetTableFormat = ParquetTableFormat.Auto,
     version: Option[Long] = None,
     snapshotId: Option[Long] = None,
@@ -74,6 +86,14 @@ case class ParquetDatasetOptions(
   def withReadCommonMetadata(enabled: Boolean): ParquetDatasetOptions = copy(readCommonMetadata =
     enabled
   )
+
+  /** Whether `key=value` folders become partition columns; see `hivePartitioning` */
+  def withHivePartitioning(enabled: Boolean): ParquetDatasetOptions = copy(hivePartitioning =
+    enabled
+  )
+
+  /** Whether files with different columns are an error; see `strictSchema` */
+  def withStrictSchema(enabled: Boolean): ParquetDatasetOptions = copy(strictSchema = enabled)
 
   def withTableFormat(format: ParquetTableFormat): ParquetDatasetOptions = copy(tableFormat =
     format
