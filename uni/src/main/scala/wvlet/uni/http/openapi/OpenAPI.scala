@@ -21,6 +21,7 @@ import wvlet.uni.json.JsonSchema
 import wvlet.uni.surface.description
 import wvlet.uni.rx.Rx
 import wvlet.uni.surface.{MethodParameter, OptionSurface, Primitive, StaticMethodParameter, Surface}
+import wvlet.uni.weaver.WeaverConfig
 
 import scala.collection.mutable
 
@@ -32,18 +33,23 @@ import scala.collection.mutable
   *   `com.example.api.model.User` into `model.User`. Types outside it use their simple name
   * @param errorResponses
   *   Error statuses every operation lists, as shared `components/responses` entries
+  * @param discriminatorFieldName
+  *   The field that tags each case of an enum with parameterized cases. Set the name of the
+  *   `WeaverConfig` that the router uses.
   */
 case class OpenAPIConfig(
     title: String = "API",
     version: String = "0.0.1",
     schemaPackagePrefix: Option[String] = None,
-    errorResponses: Seq[Int] = Seq(400, 500)
+    errorResponses: Seq[Int] = Seq(400, 500),
+    discriminatorFieldName: String = WeaverConfig().discriminatorFieldName
 ):
-  def withTitle(t: String): OpenAPIConfig               = copy(title = t)
-  def withVersion(v: String): OpenAPIConfig             = copy(version = v)
-  def withSchemaPackagePrefix(p: String): OpenAPIConfig = copy(schemaPackagePrefix = Some(p))
-  def noSchemaPackagePrefix(): OpenAPIConfig            = copy(schemaPackagePrefix = None)
-  def withErrorResponses(codes: Int*): OpenAPIConfig    = copy(errorResponses = codes)
+  def withTitle(t: String): OpenAPIConfig                     = copy(title = t)
+  def withVersion(v: String): OpenAPIConfig                   = copy(version = v)
+  def withSchemaPackagePrefix(p: String): OpenAPIConfig       = copy(schemaPackagePrefix = Some(p))
+  def noSchemaPackagePrefix(): OpenAPIConfig                  = copy(schemaPackagePrefix = None)
+  def withErrorResponses(codes: Int*): OpenAPIConfig          = copy(errorResponses = codes)
+  def withDiscriminatorFieldName(name: String): OpenAPIConfig = copy(discriminatorFieldName = name)
 
 /**
   * Generate an OpenAPI 3.0.3 document from the routes of a [[wvlet.uni.http.router.Router]].
@@ -303,7 +309,8 @@ object OpenAPI:
       refFor = refFor,
       formats = true,
       defaults = true,
-      classDescriptions = true
+      classDescriptions = true,
+      discriminatorFieldName = config.discriminatorFieldName
     )
 
     private def schemaOf(s: Surface): JSONObject = JsonSchema.ofSurface(s, Set.empty, schemaOptions)

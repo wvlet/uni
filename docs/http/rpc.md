@@ -129,6 +129,23 @@ Http
 
 `withRPCHandler(router)` is a shortcut for `withRxHandler(RPCHandler(router))`. Use `RPCHandler` (`wvlet.uni.http.rpc`) directly to configure it or to combine it with other handlers. `RPCHandler` wraps `RPCDispatcher`, which also serves [Electron IPC](./electron).
 
+### JSON format options
+
+To change how arguments and results are written as JSON, give the router a [`WeaverConfig`](../core/weaver#configuration). For example, name the field that tells the cases of a sealed trait or an enum apart, or leave out `None` fields:
+
+```scala
+import wvlet.uni.weaver.WeaverConfig
+
+val config = WeaverConfig()
+  .withDiscriminatorFieldName("type")
+  .withOmitNoneFields(true)
+
+val router = RPCRouter.of[UserService](impl).withWeaverConfig(config)
+```
+
+- HTTP, Electron, and [MCP](../mcp/) tools of the router follow the config, including the MCP tool schemas.
+- A Uni client needs the same config: `RPCClient.of[UserService].withWeaverConfig(config)`. Generated clients use the default config.
+
 ## Generating a client
 
 Generate a typed client from the service trait with the `sbt-uni` plugin. The

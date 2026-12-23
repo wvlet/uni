@@ -46,14 +46,19 @@ private[rpc] object RPCFrame:
   final val ErrorKind = 2
   final val EndKind   = 3
 
-  private val weaverConfig = WeaverConfig(packBytesAsBinary = true)
-
-  def encodeValue(weaver: Weaver[Any], value: Any): Array[Byte] =
+  def encodeValue(
+      weaver: Weaver[Any],
+      value: Any,
+      config: WeaverConfig = WeaverConfig()
+  ): Array[Byte] =
     if value == null || value == () then
       // MessagePack nil
       encode(ValueKind, Array(0xc0.toByte))
     else
-      fillHeader(weaver.toMsgPackWithHeader(value, HeaderSize, weaverConfig), ValueKind)
+      fillHeader(
+        weaver.toMsgPackWithHeader(value, HeaderSize, config.withPackBytesAsBinary(true)),
+        ValueKind
+      )
 
   def encodeError(json: Array[Byte]): Array[Byte] = encode(ErrorKind, json)
 

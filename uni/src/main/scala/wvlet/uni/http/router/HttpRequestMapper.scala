@@ -19,7 +19,7 @@ import wvlet.uni.json.JSON.{JSONObject, JSONValue}
 import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.msgpack.spi.Value.{MapValue, StringValue}
 import wvlet.uni.surface.{MethodParameter, MethodSurface, Primitive, Surface}
-import wvlet.uni.weaver.Weaver
+import wvlet.uni.weaver.{Weaver, WeaverConfig}
 
 import scala.util.control.NonFatal
 
@@ -52,6 +52,10 @@ class HttpRequestMapper:
     *   Map of path parameter names to values
     * @param controllerOpt
     *   Optional controller instance for accessing method arg default values
+    * @param paramWeavers
+    *   Weavers of the parameters read from the body, by parameter name
+    * @param weaverConfig
+    *   WeaverConfig used when decoding the body
     * @return
     *   A sequence of argument values in the order expected by the method
     */
@@ -60,13 +64,14 @@ class HttpRequestMapper:
       methodSurface: MethodSurface,
       pathParams: Map[String, String],
       controllerOpt: Option[Any] = None,
-      paramWeavers: Map[String, Weaver[?]] = Map.empty
+      paramWeavers: Map[String, Weaver[?]] = Map.empty,
+      weaverConfig: WeaverConfig = WeaverConfig()
   ): Seq[Any] =
     val bodyParams = HttpRequestMapper.bodyParams(methodSurface, pathParams.keySet)
     // A method that takes the Request may read the body itself, so a body that does not fit the
     // other parameters is an error only when a required one is left without a value
     val readsRawBody = methodSurface.args.exists(_.surface.rawType == classOf[Request])
-    val body         = RequestBody(request, bodyParams, paramWeavers, strict = !readsRawBody)
+    val body = RequestBody(request, bodyParams, paramWeavers, weaverConfig, strict = !readsRawBody)
     methodSurface
       .args
       .map { param =>
@@ -228,6 +233,7 @@ private class RequestBody(
     request: Request,
     bodyParams: Seq[MethodParameter],
     paramWeavers: Map[String, Weaver[?]],
+    weaverConfig: WeaverConfig,
     strict: Boolean
 ):
   private enum Format:
@@ -308,9 +314,9 @@ private class RequestBody(
       val v =
         f match
           case Format.Json =>
-            weaverOf(p).fromJson(request.content.toContentString)
+            weaverOf(p).fromJson(request.content.toContentString, weaverConfig)
           case Format.MsgPack =>
-            weaverOf(p).unweave(request.content.toContentBytes)
+            weaverOf(p).unweave(request.content.toContentBytes, weaverConfig)
       Decoded(values = Map(p.name -> v))
     catch
       case NonFatal(_) if lenient =>
@@ -327,7 +333,12 @@ private class RequestBody(
           case Format.Json =>
             JSON.parse(request.content.toContentString) match
               case obj: JSONObject =>
-                Some(obj.v.toMap.map((k, v) => k -> ((w: Weaver[Any]) => w.fromJSONValue(v))))
+                Some(
+                  obj
+                    .v
+                    .toMap
+                    .map((k, v) => k -> ((w: Weaver[Any]) => w.fromJSONValue(v, weaverConfig)))
+                )
               case _ =>
                 None
           case Format.MsgPack =>
@@ -337,7 +348,7 @@ private class RequestBody(
                   m.entries
                     .collect { case (StringValue(k), v) =>
                       val bytes = MessagePack.newPacker().packValue(v).toByteArray
-                      k -> ((w: Weaver[Any]) => w.unweave(bytes))
+                      k -> ((w: Weaver[Any]) => w.unweave(bytes, weaverConfig))
                     }
                 )
               case _ =>

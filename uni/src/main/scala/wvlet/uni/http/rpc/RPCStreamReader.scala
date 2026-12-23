@@ -22,7 +22,6 @@ import wvlet.uni.http.{
 }
 import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.rx.Rx
-import wvlet.uni.weaver.Weaver
 
 import java.nio.charset.StandardCharsets
 import scala.util.control.NonFatal
@@ -68,26 +67,26 @@ private[rpc] object RPCStreamReader:
   /** The reader of the format that the server answered with */
   def apply(
       contentType: Option[ContentType],
-      weaver: Weaver[Any],
+      codec: MethodCodec,
       method: String,
       maxValueBytes: Int
   ): RPCStreamReader =
     contentType.map(_.fullType) match
       case Some(t) if t == ContentType.ApplicationRPCStream.value =>
-        FrameReader(weaver, maxValueBytes)
+        FrameReader(codec, maxValueBytes)
       case Some(t) if t == ContentType.TextEventStream.value =>
-        EventReader(weaver)
+        EventReader(codec)
       case _ =>
         NotStreamed(method)
 
-  private class FrameReader(weaver: Weaver[Any], maxValueBytes: Int) extends RPCStreamReader:
+  private class FrameReader(codec: MethodCodec, maxValueBytes: Int) extends RPCStreamReader:
     private val decoder = RPCFrameDecoder(maxValueBytes)
 
     override def feed(chunk: Array[Byte]): RPCStreamPart =
       RPCStreamPart.decode(decoder.feed(chunk).filter(_ != RPCFrame.End)) {
         case RPCFrame.Value(msgpack) =>
           MessagePack.checkNestingDepth(msgpack)
-          weaver.unweave(msgpack)
+          codec.returnWeaver.unweave(msgpack, codec.weaverConfig)
         case RPCFrame.Error(json) =>
           throw ServiceException.fromJson(String(json, StandardCharsets.UTF_8))
         case RPCFrame.Invalid(e) =>
@@ -103,7 +102,7 @@ private[rpc] object RPCStreamReader:
 
   end FrameReader
 
-  private class EventReader(weaver: Weaver[Any]) extends RPCStreamReader:
+  private class EventReader(codec: MethodCodec) extends RPCStreamReader:
     private val parser = ServerSentEventParser()
 
     override def feed(chunk: Array[Byte]): RPCStreamPart =
@@ -120,7 +119,7 @@ private[rpc] object RPCStreamReader:
         if event.event.contains(RPCDispatcher.ErrorEvent) then
           throw ServiceException.fromJson(event.data)
         else
-          weaver.fromJson(event.data)
+          codec.decodeResult(event.data)
       }
 
   /** A server without streaming RPC answers with plain JSON. Fail rather than emit nothing. */

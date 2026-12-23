@@ -59,9 +59,13 @@ private[uni] object JsonSchema:
     *   the service instance, needed to detect method-argument default values (compiled as instance
     *   methods) so defaulted parameters are not marked required
     */
-  def ofMethodArgs(params: Seq[MethodParameter], methodOwner: Option[Any] = None): JSONObject =
+  def ofMethodArgs(
+      params: Seq[MethodParameter],
+      methodOwner: Option[Any] = None,
+      options: Options = Options()
+  ): JSONObject =
     val properties = params.map { p =>
-      p.name -> withDescription(ofSurface(p.surface, Set.empty), descriptionOf(p))
+      p.name -> withDescription(ofSurface(p.surface, Set.empty, options), descriptionOf(p))
     }
     // A parameter is required when the decoder cannot fill it in: no default value and not
     // Option (mirrors MethodCodec.decodeFromMap)
@@ -76,8 +80,8 @@ private[uni] object JsonSchema:
     p.getDefaultValue.isEmpty && !p.surface.isOption
 
   /**
-    * Options for schemas outside MCP, e.g. OpenAPI. MCP uses the defaults, which keep its tool
-    * schemas unchanged.
+    * Options for JSON schemas. MCP tool schemas set only the discriminator name; OpenAPI sets the
+    * others too.
     *
     * @param refFor
     *   Returns a reference (e.g. an OpenAPI `$ref`) to use instead of inlining an object type, or
