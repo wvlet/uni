@@ -1,6 +1,7 @@
 package wvlet.uni.cloud.parquet.column
 
 import wvlet.uni.cloud.parquet.ColumnBatch
+import wvlet.uni.cloud.parquet.ColumnSelection
 import wvlet.uni.cloud.parquet.ColumnVector
 import wvlet.uni.cloud.parquet.ParquetDataset
 import wvlet.uni.cloud.parquet.ParquetException
@@ -132,8 +133,9 @@ private[parquet] final class FilteredBatches(
     ColumnBatch(
       n,
       output.map { f =>
-        val (v, level) = decoded(f.name)
-        val ix         = index(level)
+        val (all, level) = decoded(f.name)
+        val v            = ColumnSelection.prune(all, f)
+        val ix           = index(level)
         if ix == null then
           v
         else

@@ -719,7 +719,7 @@ class ParquetDataset private[parquet] (
     * @param output
     *   the columns of each batch, in order
     * @param fileColumns
-    *   the columns read from files (not partitions)
+    *   the names of the columns and struct fields read from files (not partitions)
     * @param eval
     *   the output columns, then the columns only the row filter or equality deletes need
     * @param rowFilter
@@ -735,7 +735,8 @@ class ParquetDataset private[parquet] (
       eval: IndexedSeq[ParquetField],
       rowFilter: Option[ParquetFilter.RowFilter],
       evalIndex: Map[String, Int] = Map.empty
-  )
+  ):
+    val evalIsOutput: Boolean = eval == output
 
   private def selectByPartition(options: ParquetReadOptions): IndexedSeq[Selected] =
     if options.rowGroupFilter.isEmpty && options.filter.isEmpty then
@@ -879,9 +880,9 @@ class ParquetDataset private[parquet] (
       selected: IndexedSeq[Selected],
       metas: IndexedSeq[FileMetaData]
   ): Plan =
-    // A dotted filter name may refer to a top-level column with that name or to a struct field
-    val filterNames = options.filter.toSeq.flatMap(_.columnNames)
-    val filterTops  = filterNames.flatMap(n => Seq(n, n.takeWhile(_ != '.'))).distinct
+    // A dotted name may refer to a top-level column with that name or to a struct field
+    val filterNames                  = options.filter.toSeq.flatMap(_.columnNames)
+    def withTops(names: Seq[String]) = names.flatMap(n => Seq(n, n.takeWhile(_ != '.'))).distinct
     // Equality deletes match rows by their key columns, which are read even when not selected
     val keyColumns =
       selected
@@ -891,7 +892,7 @@ class ParquetDataset private[parquet] (
         .distinct
     val wanted: Option[Set[String]] = options
       .columns
-      .map(c => (c ++ filterTops ++ keyColumns).toSet -- partitionKeys)
+      .map(c => (withTops(c ++ filterNames) ++ keyColumns).toSet -- partitionKeys)
     // Union of the files' top-level fields by name, in first-seen order
     val union   = scala.collection.mutable.LinkedHashMap.empty[String, ParquetField]
     val present = scala.collection.mutable.HashMap.empty[String, Int]
@@ -958,45 +959,43 @@ class ParquetDataset private[parquet] (
     if selected.nonEmpty then
       val known   = tableNames.getOrElse(allNames.toSet) ++ partitionKeys
       val missing =
-        // A dotted filter name may name a struct field, checked later against the schema
-        (
-          options.columns.getOrElse(Seq.empty).filterNot(known.contains) ++
-            options
-              .pruneFilter
-              .toSeq
-              .flatMap(_.columnNames)
-              .filterNot(n => known.contains(n) || known.contains(n.takeWhile(_ != '.')))
-        ).distinct
+        // A dotted name may name a struct field, checked later against the schema
+        (options.columns.getOrElse(Seq.empty) ++ options.pruneFilter.toSeq.flatMap(_.columnNames))
+          .filterNot(n => known.contains(n) || known.contains(n.takeWhile(_ != '.')))
+          .distinct
       if missing.nonEmpty then
         throw IllegalArgumentException(
           s"No column named ${missing.mkString(", ")} in ${root}. Columns: ${(
               tableFields.map(_.map(_.name)).getOrElse(allNames.toSeq) ++ partitionKeys
             ).mkString(", ")}"
         )
-    val output =
+    val outputNames =
       options.columns match
         case None =>
-          schema.fields
+          schema.fields.map(_.name)
+        case Some(names) if selected.isEmpty =>
+          names.filter(n => ParquetFilter.resolve(schema, n).isDefined)
         case Some(names) =>
-          names.flatMap(n => schema.field(n)).toIndexedSeq
+          names
+    val output = ColumnSelection.fields(schema, outputNames, root)
     // The exact filter is checked against the dataset schema, so a file without a column reads it
     // as nulls and a narrow column compares after widening
     val rowFilter = options
       .filter
       .filter(_ => selected.nonEmpty)
       .map(f => ParquetFilter.RowFilter(f, schema, options.binaryAsString))
-    val outputNames = output.map(_.name).toSet
-    val eval        = (
-      output ++
-        (rowFilter.toSeq.flatMap(_.topColumns) ++ keyColumns)
-          .distinct
-          .filterNot(outputNames.contains)
-          .flatMap(schema.field)
-    ).toIndexedSeq
+    val evalNames =
+      outputNames ++ (
+        if rowFilter.isDefined then
+          filterNames.map(ColumnSelection.filterColumn(schema, _))
+        else
+          Seq.empty
+      ).concat(keyColumns).distinct.filterNot(outputNames.contains)
+    val eval = ColumnSelection.fields(schema, evalNames, root)
     Plan(
       schema,
       output,
-      eval.map(_.name).filterNot(partitionKeys.contains),
+      evalNames.toIndexedSeq.filterNot(partitionKeys.contains),
       options,
       eval,
       rowFilter,
@@ -1225,7 +1224,7 @@ class ParquetDataset private[parquet] (
     plan
       .options
       .copy(
-        columns = Some(plan.fileColumns.filter(n => fileSchema.field(n).isDefined)),
+        columns = Some(ColumnSelection.namesInFile(fileSchema, plan.fileColumns)),
         rowGroupFilter = ParquetFilter.both(s.residual, s.rowResidual),
         filter = None
       )
@@ -1382,10 +1381,14 @@ class ParquetDataset private[parquet] (
         plan.rowFilter.fold(all)(_(all))
       else
         all
-    if plan.eval.size == plan.output.size then
+    if plan.evalIsOutput then
       kept
     else
-      ColumnBatch(kept.numRows, kept.columns.take(plan.output.size))
+      // The output fields come first
+      ColumnBatch(
+        kept.numRows,
+        plan.output.zip(kept.columns).map((f, v) => ColumnSelection.prune(v, f))
+      )
 
   /**
     * The batch without the rows whose key columns hold a key of one of the deletes. The batch has

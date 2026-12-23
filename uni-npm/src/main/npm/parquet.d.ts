@@ -46,7 +46,7 @@ export type FilterCondition =
 export type Filter = FilterCondition | FilterCondition[] | FilterCondition[][];
 
 export interface ReadOptions {
-  /** Read only these top-level columns */
+  /** Read only these columns. `"address.city"` reads one field of the struct `address` */
   columns?: string[];
   /** Return only the rows that match */
   filter?: Filter;
