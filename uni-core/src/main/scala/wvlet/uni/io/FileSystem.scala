@@ -528,7 +528,8 @@ trait FileSystemBase:
   def delete(path: String): Boolean = delete(IOPath.parse(path))
 
   /**
-    * Deletes a file or directory recursively. Returns false if the path doesn't exist.
+    * Deletes a file or directory recursively. Returns false if the path doesn't exist. Links are
+    * not followed: a link is deleted, and what it points to is kept.
     *
     * @throws IOOperationException
     *   if an entry can't be deleted

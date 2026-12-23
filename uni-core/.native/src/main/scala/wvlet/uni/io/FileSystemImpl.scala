@@ -459,10 +459,20 @@ private[io] object FileSystemNative extends FileSystemBase:
       deleteRecursivelyInternal(file)
       true
 
+  // File.isDirectory follows links, which would delete the files of the linked folder
   private def deleteRecursivelyInternal(file: File): Unit =
-    if file.isDirectory then
+    if isDirectoryNoFollow(file) then
       listFilesOrEmpty(file).foreach(deleteRecursivelyInternal)
     deleteFile(file)
+
+  private def isDirectoryNoFollow(file: File): Boolean =
+    if LinktimeInfo.isWindows then
+      windowsFileType(file) == FileType.Directory
+    else
+      Zone {
+        val buf = stackalloc[statMod.stat]()
+        statMod.lstat(toCString(file.getPath), buf) == 0 && posixFileType(buf) == FileType.Directory
+      }
 
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
     val sourceFile = toJavaFile(source)
