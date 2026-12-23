@@ -18,23 +18,44 @@ import wvlet.uni.test.UniTest
 class WindowsJunctionDeleteTest extends UniTest:
   FileSystemInit.init()
 
-  test("deleteRecursively deletes a junction, not the files of its target") {
+  private inline def requireWindows(): Unit =
     if !IOPath.isWindows then
       skip("Junctions exist only on Windows")
+
+  // tree/joined is a junction to target, which holds files in two levels
+  private def newTree(): (IOPath, IOPath) =
     val base   = FileSystem.createTempDirectory("junction-delete-test")
     val target = base / "target"
     val tree   = base / "tree"
-    FileSystem.createDirectory(target)
+    FileSystem.createDirectory(target / "nested")
     FileSystem.writeString(target / "keep.txt", "keep")
+    FileSystem.writeString(target / "nested" / "keep.txt", "keep")
     FileSystem.createDirectory(tree)
     FileSystem.writeString(tree / "file.txt", "text")
     // mklink reads / as an option
     def windowsPath(p: IOPath) = p.path.replace('/', '\\')
     IO.call("cmd", "/C", "mklink", "/J", windowsPath(tree / "joined"), windowsPath(target))
+    FileSystem.exists(tree / "joined" / "keep.txt") shouldBe true
+    (tree, target)
 
+  private def checkKept(target: IOPath): Unit =
+    FileSystem.readString(target / "keep.txt") shouldBe "keep"
+    FileSystem.readString(target / "nested" / "keep.txt") shouldBe "keep"
+
+  test("deleteRecursively deletes a junction, not the files of its target") {
+    requireWindows()
+    val (tree, target) = newTree()
     FileSystem.deleteRecursively(tree) shouldBe true
     FileSystem.exists(tree) shouldBe false
-    FileSystem.readString(target / "keep.txt") shouldBe "keep"
+    checkKept(target)
+  }
+
+  test("deleteRecursively of a junction itself keeps its target") {
+    requireWindows()
+    val (tree, target) = newTree()
+    FileSystem.deleteRecursively(tree / "joined") shouldBe true
+    FileSystem.listInfo(tree).map(_.fileName) shouldBe Seq("file.txt")
+    checkKept(target)
   }
 
 end WindowsJunctionDeleteTest

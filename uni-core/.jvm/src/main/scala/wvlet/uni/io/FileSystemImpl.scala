@@ -372,6 +372,14 @@ private[io] object FileSystemJvm extends FileSystemBase:
         Files.walkFileTree(
           nioPath,
           new SimpleFileVisitor[Path]:
+            // The walk goes into Windows junctions, and would delete the files of their targets
+            override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+              if nioFileType(attrs) == FileType.Directory then
+                FileVisitResult.CONTINUE
+              else
+                deleteEntry(dir)
+                FileVisitResult.SKIP_SUBTREE
+
             override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
               deleteEntry(file)
               FileVisitResult.CONTINUE
@@ -393,7 +401,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
         )
       else
         deleteEntry(nioPath)
+      end if
       true
+    end if
 
   end deleteRecursively
 

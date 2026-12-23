@@ -529,7 +529,8 @@ trait FileSystemBase:
 
   /**
     * Deletes a file or directory recursively. Returns false if the path doesn't exist. Symbolic
-    * links are not followed: a link is deleted, and what it points to is kept.
+    * links and Windows junctions are not followed: a link is deleted, and what it points to is
+    * kept.
     *
     * @throws IOOperationException
     *   if an entry can't be deleted
