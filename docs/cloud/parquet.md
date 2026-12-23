@@ -337,7 +337,8 @@ finally ds.close()
   partition columns skips the files that can't match without opening them.
 - **Columns without footers.** `ds.schema` reads the footer of every file. For an Iceberg or Delta
   table, `ds.declaredSchema` gives the columns from the table's metadata without opening a data
-  file; it is `None` for other datasets.
+  file. It is `None` for other datasets, and for a Delta table with a column type that Uni can't
+  write.
 - **Partition types.** A dataset that `Parquet.writeDataset` wrote reads its partitions back with
   their types. For other data, partition values are strings unless you declare a type:
 

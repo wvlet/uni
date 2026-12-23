@@ -177,11 +177,12 @@ class ParquetDataset private[parquet] (
   private[cloud] def tableSchema: ParquetSchema = declaredSchema.getOrElse(schema)
 
   /**
-    * The columns that an Iceberg or Delta table's metadata declares, in table order, without
-    * reading any file: for planning a read whose filters skip files, whose footers [[schema]] would
-    * read too. None for a dataset whose columns are known only from its files. The names and their
-    * order are those of [[schema]]; a column has the type the table declares, though a file may
-    * store it differently (an INT96 timestamp), and keeps the table's required flag
+    * The columns that an Iceberg or Delta table's metadata declares, without reading any file: for
+    * planning a read whose filters skip files, whose footers [[schema]] would read too. The names
+    * and their order are those of [[schema]]. A column has the type the table declares, though a
+    * file may store it differently (an INT96 timestamp); a Delta partition column has the type that
+    * [[partitionColumns]] gives. None for a dataset whose columns are known only from its files: a
+    * folder, or a Delta table with a column type that Uni can't write
     */
   def declaredSchema: Option[ParquetSchema] = tableFields.map(fs =>
     ParquetSchema(
