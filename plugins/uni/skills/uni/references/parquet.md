@@ -477,6 +477,7 @@ val derived: ParquetSchema = ParquetSchema.of[Event]
 
 ```scala
 import wvlet.uni.cloud.parquet.ParquetType
+import wvlet.uni.json.JSON
 
 val schema = ParquetSchema
   .builder("event")
@@ -490,8 +491,9 @@ def writeRecords(path: String): Unit =
   Control.withResource(Parquet.newRecordWriter(path, schema)) { w =>
     w.write(Map("id" -> 1, "name" -> "aina", "tags" -> Seq("a")))
     w.write("""{"id": 2, "ts": "2026-01-01T00:00:00Z"}""") // JSON object
-    w.write(Seq(3, "kai", Seq.empty, null))                 // values in schema order
-    w.write("""[4, null, ["x"], 1767225600000]""")          // JSON array
+    w.write(Seq(3, "kai", Seq.empty, null))                // values in schema order
+    w.write("""[4, null, ["x"], 1767225600000]""")         // JSON array
+    w.write(JSON.parse("""{"id": 5}"""))                   // parsed JSON
   }
 ```
 

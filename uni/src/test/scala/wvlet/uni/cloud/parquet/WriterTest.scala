@@ -6,6 +6,7 @@ import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.ParquetFilter.*
 import wvlet.uni.cloud.parquet.format.CompressionCodec
 import wvlet.uni.cloud.parquet.format.Encoding
+import wvlet.uni.json.JSON
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
@@ -525,6 +526,45 @@ class WriterTest extends UniTest:
     r(0)("tags") shouldBe Seq("a", "12", long, "true", "", "3.5")
     r(1)("name") shouldBe long
     r(1)("tags") shouldBe Seq("7", "b")
+  }
+
+  test("write parsed JSON as the same values as JSON strings") {
+    val records = Seq(
+      """{"id": 1, "name": "aina", "tags": ["a", "c"], "ts": "2026-02-03T04:05:06.789Z"}""",
+      """{"id": 2, "name": null, "addr": {"city": "kyoto", "zip": "1"}, "score": 1.5}""",
+      """[3, "kai", ["x"], null, 2, null]"""
+    )
+    val schema = ParquetSchema
+      .builder()
+      .optional("id", ParquetType.INT64)
+      .optional("name", ParquetType.STRING)
+      .optional("tags", ParquetType.list(ParquetType.STRING))
+      .optional("ts", ParquetType.TIMESTAMP_MICROS)
+      .optional("score", ParquetType.DOUBLE)
+      .optional(
+        "addr",
+        ParquetType.struct(
+          ParquetColumn.required("city", ParquetType.STRING),
+          ParquetColumn.optional("zip", ParquetType.STRING)
+        )
+      )
+      .build()
+    def write(rs: Seq[Any]): Seq[Map[String, Any]] =
+      val out = java.io.ByteArrayOutputStream()
+      val w   = Parquet.newRecordWriter(out, schema)
+      try w.writeAll(rs)
+      finally w.close()
+      rows(out.toByteArray)
+
+    val written = write(records.map(JSON.parseAny(_)))
+    written.map(_("id")) shouldBe Seq(1L, 2L, 3L)
+    written(1)("addr") shouldBe Map("city" -> "kyoto", "zip" -> "1")
+    written shouldBe write(records)
+    // JSON values in a map or sequence of Scala values
+    write(Seq(Map("id" -> JSON.parseAny("4"), "tags" -> Seq(JSON.parseAny("\"b\""))))).map(r =>
+      r("id") -> r("tags")
+    ) shouldBe Seq(4L -> Seq("b"))
+    intercept[ParquetException](write(Seq(JSON.parseAny("1"))))
   }
 
   test("match record keys loosely") {
