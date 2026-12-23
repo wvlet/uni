@@ -500,20 +500,20 @@ class UnityCatalogTest extends UniTest:
     finally uc.close()
   }
 
-  test("a Delta table with column mapping fails and names the feature") {
+  test("a Delta table with an unsupported feature fails and names it") {
     val fake = fakeWithTables()
-    fake.addTable("main.sales.mapped", Some("DELTA"), Some("s3://bucket/delta/mapped"))
+    fake.addTable("main.sales.v2", Some("DELTA"), Some("s3://bucket/delta/v2"))
     val log =
-      """{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["deletionVectors","columnMapping"],"writerFeatures":["deletionVectors","columnMapping"]}}
+      """{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["deletionVectors","v2Checkpoint"],"writerFeatures":["deletionVectors","v2Checkpoint"]}}
         |{"metaData":{"id":"x","format":{"provider":"parquet","options":{}},"schemaString":"{\"type\":\"struct\",\"fields\":[{\"name\":\"id\",\"type\":\"long\",\"nullable\":true,\"metadata\":{}}]}","partitionColumns":[],"configuration":{},"createdTime":0}}
         |""".stripMargin
     fake.extraObjects = Map(
-      "delta/mapped/_delta_log/00000000000000000000.json" -> log.getBytes("UTF-8")
+      "delta/v2/_delta_log/00000000000000000000.json" -> log.getBytes("UTF-8")
     )
     val uc = catalogOf(fake, _.withS3Region("us-west-2"))
     try
-      val e = intercept[ParquetException](uc.dataset("main.sales.mapped"))
-      e.getMessage shouldContain "doesn't support: columnMapping"
+      val e = intercept[ParquetException](uc.dataset("main.sales.v2"))
+      e.getMessage shouldContain "doesn't support: v2Checkpoint"
     finally
       uc.close()
   }

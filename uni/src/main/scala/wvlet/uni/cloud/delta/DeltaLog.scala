@@ -24,17 +24,21 @@ import scala.util.control.NonFatal
 private[cloud] object DeltaLog:
   val LogDir = "_delta_log"
 
+  private val ColumnMapping = "columnMapping"
+
   /**
     * A live data file: its path as the log records it, partition values (null for null), size, and
     * its deletion vector descriptor, which a `remove` of the file must repeat. `numRecords` is the
-    * file's row count, deleted rows included, read only for a file with a deletion vector.
+    * file's row count, deleted rows included, read only for a file with a deletion vector. `stats`
+    * is the statistics JSON, see [[DeltaStats]].
     */
   case class AddFile(
       path: String,
       partitionValues: Map[String, String],
       size: Long,
       deletionVector: Option[JSONObject] = None,
-      numRecords: Option[Long] = None
+      numRecords: Option[Long] = None,
+      stats: Option[String] = None
   )
 
   /** The table at one version, with its `protocol` and `metaData` actions */
@@ -45,7 +49,8 @@ private[cloud] object DeltaLog:
       partitionColumns: IndexedSeq[String],
       protocol: JSONObject,
       metaData: JSONObject,
-      state: Option[LogState] = None
+      state: Option[LogState] = None,
+      columnMapping: DeltaColumns.Mode = DeltaColumns.Mode.None
   )
 
   /**
@@ -101,7 +106,10 @@ private[cloud] object DeltaLog:
   case class LogPlan(version: Long, checkpoint: Seq[Listed], commits: Seq[Listed]):
     def files: Seq[Listed] = checkpoint ++ commits
 
-  /** Reader features that Uni applies, or that don't change which rows or columns a read returns */
+  /**
+    * Reader features that both reads and writes support: Uni applies them, or they don't change
+    * which rows or columns a read returns
+    */
   val SupportedReaderFeatures = Set(
     "deletionVectors",
     "timestampNtz",
@@ -212,7 +220,11 @@ private[cloud] object DeltaLog:
             partitionValues(a),
             long(a, "size"),
             dv,
-            dv.flatMap(_ => numRecords(a))
+            dv.flatMap(_ => numRecords(a)),
+            a.get("stats")
+              .collect { case JSONString(s) =>
+                s
+              }
           )
         // A checkpoint's removes are tombstones for VACUUM; its adds alone are the live files
         case ("remove", r: JSONObject) if !checkpoint =>
@@ -242,11 +254,16 @@ private[cloud] object DeltaLog:
     val p = protocol.getOrElse(
       throw ParquetException(s"${tableRoot}${LogDir}/ has no protocol action")
     )
-    if !forWrite then
-      checkProtocol(tableRoot, p)
     val m = metaData.getOrElse(
       throw ParquetException(s"${tableRoot}${LogDir}/ has no metaData action")
     )
+    // A writer refuses column mapping with the other features it doesn't write
+    val mapping =
+      if forWrite then
+        DeltaColumns.Mode.None
+      else
+        checkProtocol(tableRoot, p)
+        columnMapping(tableRoot, p, m)
     val schemaString = string(m, "schemaString", tableRoot)
     val schema       =
       JSON.parse(schemaString) match
@@ -262,7 +279,15 @@ private[cloud] object DeltaLog:
           }
         case _ =>
           IndexedSeq.empty
-    Snapshot(plan.version, live.values.toIndexedSeq, schema, partitionColumns, p, m)
+    Snapshot(
+      plan.version,
+      live.values.toIndexedSeq,
+      schema,
+      partitionColumns,
+      p,
+      m,
+      columnMapping = mapping
+    )
 
   end replay
 
@@ -346,25 +371,50 @@ private[cloud] object DeltaLog:
 
   private def checkProtocol(tableRoot: String, p: JSONObject): Unit =
     long(p, "minReaderVersion") match
-      case 1 =>
-      case 2 =>
-        unsupported(tableRoot, "columnMapping")
-      case 3 =>
-        val features =
-          p.get("readerFeatures") match
-            case Some(JSONArray(vs)) =>
-              vs.collect { case JSONString(s) =>
-                s
-              }
-            case _ =>
-              IndexedSeq.empty
-        val unknown = features.filterNot(SupportedReaderFeatures.contains)
+      case 1 | 2 =>
+      case 3     =>
+        val unknown = readerFeatures(p).filterNot(f =>
+          SupportedReaderFeatures.contains(f) || f == ColumnMapping
+        )
         if unknown.nonEmpty then
           unsupported(tableRoot, unknown.mkString(", "))
       case v =>
         throw ParquetException(
           s"${tableRoot} needs Delta reader version ${v}; Uni reads versions 1 to 3"
         )
+
+  private def readerFeatures(p: JSONObject): IndexedSeq[String] =
+    p.get("readerFeatures") match
+      case Some(JSONArray(vs)) =>
+        vs.collect { case JSONString(s) =>
+            s
+          }
+          .toIndexedSeq
+      case _ =>
+        IndexedSeq.empty
+
+  /** The table's column mapping, a property that counts only when the protocol has the feature */
+  private def columnMapping(tableRoot: String, p: JSONObject, m: JSONObject): DeltaColumns.Mode =
+    val supported = long(p, "minReaderVersion") == 2 || readerFeatures(p).contains(ColumnMapping)
+    val mode      = m
+      .get("configuration")
+      .collect { case o: JSONObject =>
+        o
+      }
+      .flatMap(_.get("delta.columnMapping.mode"))
+      .collect {
+        case JSONString(s) if supported =>
+          s
+      }
+    mode match
+      case None | Some("none") =>
+        DeltaColumns.Mode.None
+      case Some("name") =>
+        DeltaColumns.Mode.Name
+      case Some("id") =>
+        DeltaColumns.Mode.Id
+      case Some(other) =>
+        unsupported(tableRoot, s"columnMapping mode ${other}")
 
   private def unsupported(tableRoot: String, features: String): Nothing =
     throw ParquetException(

@@ -38,7 +38,8 @@ import scala.collection.immutable.VectorMap
   *   columns; null for `__HIVE_DEFAULT_PARTITION__`
   * @param stats
   *   whole-file statistics a table format records for the file (Iceberg manifests), used to skip
-  *   the file before it is opened; None when there are none
+  *   the file before it is opened; None when there are none. A Delta table's files have None here,
+  *   though filters skip them by the statistics in the table's log
   */
 case class DatasetFile(
     path: String,
@@ -117,8 +118,9 @@ class ParquetDataset private[parquet] (
     /** The columns `_common_metadata` records, the schema of a dataset without files */
     metadataFields: IndexedSeq[ParquetField] = IndexedSeq.empty,
     /**
-      * A table's columns, for a table format that records its schema (Iceberg): the schema lists
-      * these in this order, with types from the files, so columns that the table dropped are hidden
+      * A table's columns, for a table format that records its schema (Iceberg, Delta): the schema
+      * lists these in this order, with types from the files, so columns that the table dropped are
+      * hidden, and one that no file has reads as null
       */
     tableFields: Option[IndexedSeq[ParquetField]] = None,
     /** Columns each file must hold, since no partition value fills them */
@@ -148,7 +150,11 @@ class ParquetDataset private[parquet] (
       */
     val bucketCounts: Map[String, Int] = Map.empty,
     /** See [[ParquetDatasetOptions.footerReader]] */
-    footerReader: Option[DatasetFile => FileMetaData] = None
+    footerReader: Option[DatasetFile => FileMetaData] = None,
+    /** For a Delta table: how files map to the table's columns */
+    deltaColumns: Option[DeltaColumns] = None,
+    /** The file statistics of a Delta table, which its files' [[DatasetFile.stats]] leave out */
+    deltaStats: Option[DeltaStats] = None
 ) extends AutoCloseable:
   import ParquetDataset.*
 
@@ -208,7 +214,9 @@ class ParquetDataset private[parquet] (
       equalityDeletes,
       firstRowIds,
       bucketCounts,
-      footerReader
+      footerReader,
+      deltaColumns,
+      deltaStats
     )
 
   /**
@@ -274,15 +282,15 @@ class ParquetDataset private[parquet] (
     !rowDeletes.get(file.path).exists(_.nonEmpty) &&
     !equalityDeletes.get(file.path).exists(_.nonEmpty) && {
       val raw =
-        if fieldIds.known.isEmpty then
-          // No field ID mapping: the cached footer is the file's own
+        if fieldIds.known.isEmpty && deltaColumns.isEmpty then
+          // No mapping: the cached footer is the file's own
           footer(file)
         else
           // The cached footer has the table's names already: read the file's own
           val m = rawFooter(file)
           cache(file, m)
           m
-      val renamed = byFieldId(file, raw)
+      val renamed = withTableNames(file, raw)
       val names   = topLevel(raw).map(raw.schema(_).name)
       raw
         .schema
@@ -750,6 +758,9 @@ class ParquetDataset private[parquet] (
                 Some(None)
               case Right(r) =>
                 Some(Some(r))
+      val filterNames = (options.rowGroupFilter.toSeq ++ options.filter)
+        .flatMap(_.columnNames)
+        .toSet
       val pruner = StatsPruner.of(
         tableFields,
         options.rowGroupFilter.toSeq ++ options.filter,
@@ -759,13 +770,22 @@ class ParquetDataset private[parquet] (
         for
           r   <- residual(options.rowGroupFilter, file)
           row <- residual(options.filter, file)
-          if pruner.forall(_.mayMatch(ParquetFilter.both(r, row), file))
+          if pruner.forall(p =>
+            ParquetFilter
+              .both(r, row)
+              .forall { f =>
+                file
+                  .stats
+                  .orElse(deltaStats.flatMap(_.of(file.path, filterNames)))
+                  .forall(p.mayMatch(f, _))
+              }
+          )
         yield Selected(file, r, row)
       }
 
   /**
-    * Skips files by the statistics a table format records for them ([[DatasetFile.stats]]): each
-    * file is checked as one row group whose column chunks carry the file's statistics
+    * Skips files by the statistics a table format records for them: each file is checked as one row
+    * group whose column chunks carry the file's statistics
     */
   private final class StatsPruner(schema: ParquetSchema, binaryAsString: Boolean):
     // Column chunks in columnIndex order, which follows the schema's leaf order
@@ -796,32 +816,28 @@ class ParquetDataset private[parquet] (
       }
 
     /** False only when the file's statistics prove that no row matches `f` */
-    def mayMatch(f: Option[ParquetFilter], file: DatasetFile): Boolean =
-      (f, file.stats) match
-        case (Some(f), Some(stats)) =>
-          val columns = chunks.map { c =>
-            if c.path.size == 1 then
-              stats
-                .columns
-                .get(c.path.head)
-                .map(cs =>
-                  c.copy(
-                    numValues = stats.numRows,
-                    statistics = Some(Statistics(cs.min, cs.max, cs.nullCount, None))
-                  )
-                )
-                .getOrElse(c)
-            else
-              c
-          }
-          ParquetFilter.mayMatch(
-            f,
-            schema,
-            RowGroupMeta(columns, 0L, stats.numRows, None),
-            binaryAsString
-          )
-        case _ =>
-          true
+    def mayMatch(f: ParquetFilter, stats: DatasetFile.Stats): Boolean =
+      val columns = chunks.map { c =>
+        if c.path.size == 1 then
+          stats
+            .columns
+            .get(c.path.head)
+            .map(cs =>
+              c.copy(
+                numValues = stats.numRows,
+                statistics = Some(Statistics(cs.min, cs.max, cs.nullCount, None))
+              )
+            )
+            .getOrElse(c)
+        else
+          c
+      }
+      ParquetFilter.mayMatch(
+        f,
+        schema,
+        RowGroupMeta(columns, 0L, stats.numRows, None),
+        binaryAsString
+      )
 
   end StatsPruner
 
@@ -939,13 +955,7 @@ class ParquetDataset private[parquet] (
           metadataFields.filterNot(f => partitionKeys.contains(f.name)) ++ partitionColumns
         case None =>
           union.values.map(nullable).toIndexedSeq ++ partitionColumns
-    val schema = ParquetSchema.fromElements(
-      SchemaElements.of(
-        ParquetSchema(
-          ParquetField.Group("schema", Repetition.REQUIRED, None, Seq.empty, 0, 0, columns)
-        )
-      )
-    )
+    val schema = schemaOf(columns)
     // Unknown names fail here, before any rows are read. A filter may name columns the read
     // doesn't select. With no file selected there are no footers to check names against.
     if selected.nonEmpty then
@@ -1027,7 +1037,7 @@ class ParquetDataset private[parquet] (
 
   private def cache(file: DatasetFile, meta: FileMetaData): FileMetaData =
     checkRowDeletes(file, meta)
-    val m = byFieldId(file, meta)
+    val m = withTableNames(file, meta)
     synchronized {
       footers(file.path) = m
       m
@@ -1069,48 +1079,97 @@ class ParquetDataset private[parquet] (
           meta.schema(j).fieldId.exists(id => fieldIds.known.contains(id) || isReservedId(id))
         )
       then
-        val names = meta.schema.map(_.name).toArray
-        var pos   = 1
-        // Both walk the schema elements in order, with `pos` at the one of `f`
-        def visitField(f: ParquetField): Unit =
-          f.fieldId match
-            case Some(id) =>
-              names(pos) = fieldIds.current.getOrElse(id, IcebergTable.FieldIds.droppedName(id))
-            case None =>
-              failByName()
-          visitType(f)
-        def visitType(f: ParquetField): Unit =
-          pos += 1
-          f match
-            case g: ParquetField.Group if isVariant(g) =>
-              g.children.foreach(skip)
-            case g: ParquetField.Group if Assembly.isList(g) =>
-              if isThreeLevel(g) then
-                pos += 1
-              else if g.children(0).name == s"${g.name}_tuple" then
-                // Marks the 2-level layout by the list's name, which may change here
-                names(pos) = TwoLevelElement
-              visitType(listElement(g))
-            case g: ParquetField.Group if Assembly.isMap(g) =>
-              pos += 1
-              g.children(0).asInstanceOf[ParquetField.Group].children.foreach(visitType)
-            case g: ParquetField.Group =>
-              g.children.foreach(visitField)
-            case _ =>
-        def skip(f: ParquetField): Unit =
-          pos += 1
-          f match
-            case g: ParquetField.Group =>
-              g.children.foreach(skip)
-            case _ =>
-        ParquetSchema.fromElements(meta.schema).fields.foreach(visitField)
-        meta.copy(schema = meta.schema.zip(names).map((e, name) => e.copy(name = name)))
+        renamed(meta, ())(
+          (f, _) =>
+            f.fieldId match
+              case Some(id) =>
+                (fieldIds.current.getOrElse(id, IcebergTable.FieldIds.droppedName(id)), ())
+              case None =>
+                failByName()
+                (f.name, ()),
+          (_, _) => ()
+        )
       else
         failByName()
         meta
       end if
 
   end byFieldId
+
+  /** For a Delta table, the footer with its columns and struct fields named as the table does */
+  private def byDeltaColumns(
+      file: DatasetFile,
+      meta: FileMetaData,
+      columns: DeltaColumns
+  ): FileMetaData =
+    if meta.schema.isEmpty then
+      meta
+    else
+      if columns.mode == DeltaColumns.Mode.Id &&
+        topLevel(meta).forall(meta.schema(_).fieldId.isEmpty)
+      then
+        throw ParquetException(
+          s"${file
+              .path} has no field IDs, by which the Delta table ${root} maps its columns (delta.columnMapping.mode = id)"
+        )
+      renamed[DeltaColumns.Node](meta, columns.root)(columns.find, _.inner(_))
+
+  /** The footer with the names the table has for its columns and struct fields */
+  private def withTableNames(file: DatasetFile, meta: FileMetaData): FileMetaData =
+    deltaColumns match
+      case Some(columns) =>
+        byDeltaColumns(file, meta, columns)
+      case None =>
+        byFieldId(file, meta)
+
+  /**
+    * The footer with every column and struct field renamed. `T` is the table's type at a place in
+    * the schema: `rename` gives the name of a field of a type and the type below it, and `inner`
+    * the type below a list's `element` or a map's `key` or `value`.
+    */
+  private def renamed[T](meta: FileMetaData, root: T)(
+      rename: (ParquetField, T) => (String, T),
+      inner: (T, String) => T
+  ): FileMetaData =
+    val names = meta.schema.map(_.name).toArray
+    var pos   = 1
+    // Both walk the schema elements in order, with `pos` at the one of `f`
+    def visitField(f: ParquetField, parent: T): Unit =
+      val (name, t) = rename(f, parent)
+      names(pos) = name
+      visitType(f, t)
+    def visitType(f: ParquetField, t: T): Unit =
+      pos += 1
+      f match
+        case g: ParquetField.Group if isVariant(g) =>
+          g.children.foreach(skip)
+        case g: ParquetField.Group if Assembly.isList(g) =>
+          if isThreeLevel(g) then
+            pos += 1
+          else if g.children(0).name == s"${g.name}_tuple" then
+            // Marks the 2-level layout by the list's name, which may change here
+            names(pos) = TwoLevelElement
+          visitType(listElement(g), inner(t, "element"))
+        case g: ParquetField.Group if Assembly.isMap(g) =>
+          pos += 1
+          g.children(0)
+            .asInstanceOf[ParquetField.Group]
+            .children
+            .zip(Seq("key", "value"))
+            .foreach((c, part) => visitType(c, inner(t, part)))
+        case g: ParquetField.Group =>
+          g.children.foreach(visitField(_, t))
+        case _ =>
+    def skip(f: ParquetField): Unit =
+      pos += 1
+      f match
+        case g: ParquetField.Group =>
+          g.children.foreach(skip)
+        case _ =>
+    ParquetSchema.fromElements(meta.schema).fields.foreach(visitField(_, root))
+    meta.copy(schema = meta.schema.zip(names).map((e, name) => e.copy(name = name)))
+
+  end renamed
 
   /** The positions of a footer's top-level schema elements: each is followed by its subtree */
   private def topLevel(meta: FileMetaData): IndexedSeq[Int] =
@@ -1129,7 +1188,7 @@ class ParquetDataset private[parquet] (
     cache(file, rawFooter(file))
   )
 
-  /** The file's own footer, before [[byFieldId]] */
+  /** The file's own footer, before [[withTableNames]] */
   private def rawFooter(file: DatasetFile): FileMetaData =
     footerReader match
       case Some(read) =>
@@ -1968,6 +2027,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     val snapshot  = DeltaLog.replay(tableRoot, plan, fetched)
     val fields    = DeltaLog.fields(snapshot.schema)
     val keys      = snapshot.partitionColumns
+    val mapped    = DeltaColumns.of(snapshot.schema, snapshot.columnMapping)
     val unknown   = options.partitionTypes.keySet -- keys
     if unknown.nonEmpty then
       throw IllegalArgumentException(
@@ -2004,7 +2064,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           a.size,
           VectorMap.from(
             columns.map { c =>
-              val v = a.partitionValues.getOrElse(c.name, null)
+              val key = mapped.root.byName.get(c.name).fold(c.name)(_.physicalName)
+              val v   = a.partitionValues.getOrElse(key, null)
               c.name -> (
                 if v == null then
                   null
@@ -2016,13 +2077,26 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         )
       }
       .sortBy(_.path)
-    val schemaFields =
-      if files.isEmpty then
-        ParquetSchema
-          .fromColumns("schema", DeltaLog.columns(fields.filterNot(f => keys.contains(f._1))))
-          .fields
-      else
-        IndexedSeq.empty
+    // None for a type Uni has no Parquet type for: the columns are then those of the files, which
+    // only a table without column mapping names as the table does
+    val dataFields =
+      try
+        Some(
+          ParquetSchema
+            .fromColumns("schema", DeltaLog.columns(fields.filterNot(f => keys.contains(f._1))))
+            .fields
+        )
+      catch
+        // The conversion also refuses what Parquet files written by Uni can't hold, such as a map
+        // with struct keys
+        case _: ParquetException | _: IllegalArgumentException
+            if files.nonEmpty && snapshot.columnMapping == DeltaColumns.Mode.None =>
+          None
+        case e: IllegalArgumentException =>
+          throw ParquetException(s"Can't read the columns of ${tableRoot}: ${e.getMessage}", e)
+    val stats = dataFields.map { fs =>
+      DeltaStats(fs, mapped, resolved.flatMap((path, a) => a.stats.map(path -> _)).toMap)
+    }
     (
       deletes.paths,
       bytes =>
@@ -2033,13 +2107,25 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           store,
           ownsStore,
           options.prefetch,
-          schemaFields,
+          tableFields = dataFields.map(fs => schemaOf(fs ++ columns).fields),
           rowDeletes = deletes.positions(bytes),
-          footerReader = options.footerReader
+          footerReader = options.footerReader,
+          deltaColumns = Some(mapped),
+          deltaStats = stats
         )
     )
 
   end deltaTable
+
+  /** A schema of these fields, whose columns are numbered again in their order */
+  private def schemaOf(fields: IndexedSeq[ParquetField]): ParquetSchema = ParquetSchema
+    .fromElements(
+      SchemaElements.of(
+        ParquetSchema(
+          ParquetField.Group("schema", Repetition.REQUIRED, None, Seq.empty, 0, 0, fields)
+        )
+      )
+    )
 
   /** The deletion vectors of a Delta table's live files, given with their resolved paths */
   private def deltaDeletes(

@@ -314,7 +314,7 @@ features Uni doesn't write, throws `ParquetException` before any file is written
 
 ## Limitations
 
-- **Delta features.** The Delta reader applies deletion vectors, but rejects column mapping and v2
+- **Delta features.** The Delta reader applies deletion vectors and column mapping, but rejects v2
   checkpoints, and the error names the feature. To read such a table, turn on UniForm Iceberg,
   which Uni then reads through the Iceberg endpoint. See [Delta Lake tables](./delta#what-is-not-supported).
 - **Writes.** Managed Delta and UniForm tables aren't written, nor are external Delta tables whose

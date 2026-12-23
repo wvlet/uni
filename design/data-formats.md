@@ -21,6 +21,12 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - Iceberg reads match columns and struct fields by field ID in one place, `ParquetDataset.byFieldId`, which renames the footer's schema elements. `asTable` then gives each file's field the table's struct fields before files are merged, so a dropped field can't show, or fail the merge with an old type. A file whose IDs are all known never falls back to names: an unknown struct field ID is a dropped field.
 - Iceberg and Delta reads, Iceberg appends, and Delta writes run in browsers through the `...Async` methods; the other `Iceberg.*` operations and `IcebergRestCatalog` are synchronous and run on the JVM, Native, and Node.js. Searching `uni/.js` for "iceberg" finds nothing, because browser support comes through shared async code.
 
+### Delta reads
+
+- `DeltaColumns` maps a data file's footer to the table's names, at any depth: by name ignoring case, by physical name, or by field ID. `ParquetDataset.withTableNames` applies it before anything else reads the footer, as `byFieldId` does for Iceberg. Partition values and statistics are under physical names in both mapping modes.
+- `DeltaStats` leaves out any bound that isn't sure to hold. Writers cut timestamps to milliseconds, so a max gets 999 microseconds more. They cut strings to 32 characters, and the U+FFFD that Spark appends to a cut max sorts below characters beyond U+FFFF, so such a max is taken as every string with that prefix. Floats (NaN) and decimals (JSON numbers) have null counts only.
+- A dataset's `tableFields` need column indexes in schema order (`ParquetDataset.schemaOf`), since file skipping finds a column's statistics by index.
+
 ## Delta writes
 
 `DeltaWrite` (`cloud/delta`) is a third table mode of `DatasetWriterCore`, beside plain files and Iceberg, and commits through the same `IcebergWrite.Step` machine, so the sync and async writers share it.
@@ -84,6 +90,7 @@ Files from a bucket are input from whoever can write to it. A crafted file fails
 - CI reads Uni-written Parquet back with DuckDB and pyarrow (`uni/scripts/check-writer-with-*`). Known reader limits: pyarrow hides INTERVAL and geo min/max, DuckDB crashes on INTERVAL bounds and can't open BSON columns, and pyarrow reads FLBA(12) TIMESTAMP only when it fits 64 bits.
 - Variant and geometry fixtures come from `uni/src/test/resources/parquet/duckdb/make_variant_geometry.sql`. DuckDB writes the GEOMETRY annotation only with `GEOPARQUET_VERSION 'V2'`, has no GEOGRAPHY type (edit the Iceberg metadata instead), and shreds VARIANT by default.
 - Iceberg v3 fixtures come from `uni/src/test/resources/parquet/iceberg/make_iceberg_v3.py`: DuckDB writes Iceberg only through a REST catalog, so the script runs Iceberg's `RESTCatalogServer` test fixture on JDK 21 (JDK 25 fails in HadoopFileIO), and pre-creates each table's `metadata/` folder. pyiceberg can't write v3. Equality deletes are added by hand after DuckDB's commits.
+- The Delta fixtures with column mapping (`mapped_name`, `mapped_id`, and the rows Spark reads in `mapped_expected.jsonl`) come from `make_delta_mapping.py`, which needs JDK 17 or 21.
 - The Delta fixture with deletion vectors (`delta/dv`, and Spark's rows of each version in `dv_expected.jsonl`) comes from `uni/src/test/resources/parquet/delta/make_delta_dv.py`; its `all` mode also writes larger tables and a shallow clone, for comparing by hand. The protocol's JSON example of an inline vector holds an older bitmap format (magic 1681511376) that Uni refuses, so inline test vectors are built from the specified format.
 - The `nested` fixture (`make_iceberg_nested.py`) changes struct fields inside a struct, a list, and a map; `nested_expected.json` holds the rows pyiceberg reads.
 - Regenerating Iceberg fixtures rewrites every fixture's UUIDs; copy only the fixture you changed.
