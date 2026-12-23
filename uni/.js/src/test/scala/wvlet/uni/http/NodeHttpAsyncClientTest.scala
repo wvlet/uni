@@ -73,23 +73,27 @@ class NodeHttpAsyncClientTest extends UniTest:
   }
 
   test("send fails with HttpMaxRetryException after retrying a 5xx response") {
-    withServer { (url, hits) =>
-      Http
-        .client
-        .withBaseUri(url)
-        .withRetryContext(Retry.withBackOff(maxRetry = 2, initialIntervalMillis = 10))
-        .newAsyncClient
-        .send(Request.get("/unavailable"))
-        .map(_ => None)
-        .recover { case e: HttpMaxRetryException =>
-          Some(e)
-        }
-        .map { e =>
-          e.map(_.statusCode) shouldBe Some(503)
-          // maxRetry bounds the total number of attempts
-          e.map(_.retryContext.retryCount) shouldBe Some(2)
-          hits() shouldBe 2
-        }
+    captureLogsAsync {
+      withServer { (url, hits) =>
+        Http
+          .client
+          .withBaseUri(url)
+          .withRetryContext(Retry.withBackOff(maxRetry = 2, initialIntervalMillis = 10))
+          .newAsyncClient
+          .send(Request.get("/unavailable"))
+          .map(_ => None)
+          .recover { case e: HttpMaxRetryException =>
+            Some(e)
+          }
+          .map { e =>
+            e.map(_.statusCode) shouldBe Some(503)
+            // maxRetry bounds the total number of attempts
+            e.map(_.retryContext.retryCount) shouldBe Some(2)
+            hits() shouldBe 2
+          }
+      }
+    }.map { logs =>
+      logs.warnings shouldContain "[2/2] Execution failed"
     }
   }
 

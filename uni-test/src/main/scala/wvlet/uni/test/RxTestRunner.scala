@@ -32,7 +32,10 @@ private[test] object RxTestRunner:
     * Resolve with the first value of the Rx. Unlike Rx.await, an empty completion fails rather than
     * resolving to (), so a stream that ends early cannot pass a test vacuously.
     */
-  def firstValue(rx: RxOps[?])(using ExecutionContext): Future[Any] =
+  def firstValue(rx: RxOps[?])(using ExecutionContext): Future[Any] = subscribeFirst(rx)._1
+
+  /** The first value of the Rx, and the subscription that waits for it */
+  def subscribeFirst(rx: RxOps[?])(using ExecutionContext): (Future[Any], Cancelable) =
     val p          = Promise[Any]()
     val cancelable =
       RxRunner.runOnce(rx) {
@@ -43,6 +46,6 @@ private[test] object RxTestRunner:
         case OnCompletion =>
           p.tryFailure(RxCompletedWithoutValue())
       }
-    p.future.andThen(_ => cancelable.cancel)
+    (p.future.andThen(_ => cancelable.cancel), cancelable)
 
 end RxTestRunner

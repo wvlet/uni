@@ -14,6 +14,10 @@
 package wvlet.uni.test
 
 import wvlet.uni.log.{LogLevel, LogSupport}
+import wvlet.uni.rx.{Rx, RxRunner}
+
+import java.util.concurrent.TimeUnit
+import scala.concurrent.{ExecutionContext, Future, Promise}
 
 // Top-level, since Scala.js names the logger of a nested class after its outer class
 class CaptureNoisy extends LogSupport:
@@ -81,6 +85,85 @@ class OutputCaptureTest extends UniTest:
         wvlet.uni.rx.Rx.single(1)
       }
     }
+  }
+
+  private def later[A](body: => A): Rx[A] = Rx.delay(10, TimeUnit.MILLISECONDS).map(_ => body)
+
+  test("capture logs until an Rx emits") {
+    captureLogsAsync {
+      CaptureOther().report()
+      later(CaptureNoisy().fail())
+    }.map { logs =>
+      logs.errors shouldBe "other failed"
+      logs.warnings shouldContain "handler failed"
+    }
+  }
+
+  test("capture logs until a Future completes") {
+    given ExecutionContext = ExecutionContext.parasitic
+    val p                  = Promise[Unit]()
+    later(p.success(())).run()
+    captureLogsAsync[CaptureNoisy] {
+      p.future.map(_ => CaptureNoisy().fail())
+    }.map { logs =>
+      logs.warnings shouldContain "handler failed"
+    }
+  }
+
+  test("hand records of a failed asynchronous capture to the outer capture") {
+    def failing(body: => Future[?] | Rx[?]): Rx[Any] = captureLogsAsync {
+      captureLogsAsync(body)
+        .map(_ => "unexpected success")
+        .recover { case e: IllegalStateException =>
+          e.getMessage shouldBe "inner failure"
+        }
+        .map(_ shouldNotBe "unexpected success")
+    }.map { outer =>
+      outer.records.size shouldBe 1
+      outer.warnings shouldContain "handler failed"
+    }
+
+    def fail(): Nothing =
+      CaptureNoisy().fail()
+      throw IllegalStateException("inner failure")
+
+    failing(later(fail())).flatMap(_ => failing(fail()))
+  }
+
+  test("fail when a captured Rx ends without a value") {
+    captureLogsAsync(Rx.empty[Int])
+      .map(_ => false)
+      .recover { case _: RxCompletedWithoutValue =>
+        true
+      }
+      .map(_ shouldBe true)
+  }
+
+  test("end the capture when it is cancelled") {
+    var cancelled = false
+    val outer     = captureLogs {
+      val never = captureLogsAsync {
+        CaptureNoisy().fail()
+        Rx.future(Promise[Unit]().future)(using ExecutionContext.parasitic)
+          .onCancel {
+            cancelled = true
+          }
+      }
+      RxRunner.runContinuously(never)(_ => ()).cancel
+      // No longer captured by the cancelled one
+      CaptureOther().report()
+    }
+    cancelled shouldBe true
+    outer.warnings shouldContain "handler failed"
+    outer.errors shouldBe "other failed"
+  }
+
+  test("each subscription captures its own logs") {
+    val capture = captureLogsAsync {
+      CaptureNoisy().fail()
+      Rx.single(())
+    }
+    capture.flatMap(_ => capture).map(_.records.size shouldBe 1)
   }
 
   test("capture stdout and stderr") {

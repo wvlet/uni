@@ -45,17 +45,25 @@ private[test] object TestLogCapture:
   /**
     * Log records captured by `UniTest.captureLogs` while its block runs
     *
-    * @param owner
+    * @param opener
     *   the thread that opened the capture
     * @param loggerName
     *   capture only this logger and its children, or every logger when None
     */
   final class Capture(
-      private[TestLogCapture] val owner: Thread,
+      opener: Thread,
       loggerName: Option[String],
       private[TestLogCapture] val router: RoutingHandler,
       release: () => Unit
   ):
+    // An asynchronous capture may close on another thread, so keep what its opener's records need
+    private val openerLoggers   = currentLoggers.get()
+    private val openerRunsSuite = suiteThread.get() != null
+
+    // The thread whose records belong to this capture alone, or null
+    @volatile
+    private[TestLogCapture] var owner: Thread = opener
+
     private val buf    = scala.collection.mutable.ArrayBuffer.empty[jl.LogRecord]
     private var closed = false // guarded by buf
 
@@ -73,22 +81,42 @@ private[test] object TestLogCapture:
       !closed
     }
 
+    /** Add a replayed record, unless this capture took it when it was emitted */
+    private[TestLogCapture] def addReplayed(record: jl.LogRecord): Boolean = buf.synchronized {
+      if !closed && !buf.exists(_ eq record) then
+        buf += record
+      !closed
+    }
+
+    /**
+      * Keep capturing after the block returned. A pool thread goes back to its pool, where it may
+      * run code of other suites, so it no longer belongs to this capture.
+      */
+    def detach(): Unit =
+      if !openerRunsSuite then
+        owner = null
+
     /**
       * Stop capturing. With `replay`, the captured records are sent to the handlers they would have
-      * reached without the capture, so a failing test still shows them.
+      * reached without the capture, so a failing test still shows them. Closing again only returns
+      * the records.
       */
     def close(replay: Boolean): Seq[jl.LogRecord] =
       TestLogCapture.synchronized {
         captures = captures.filterNot(_ eq this)
       }
-      val captured = buf.synchronized {
+      val (captured, first) = buf.synchronized {
+        val first = !closed
         closed = true
-        buf.toSeq
+        (buf.toSeq, first)
       }
       try
-        // Through publish, so an enclosing capture still takes the records
-        if replay then
-          captured.foreach(router.publish)
+        // An enclosing capture still takes the records
+        if replay && first then
+          captured.foreach { r =>
+            if !offer(r, opener, openerRunsSuite)(_.addReplayed(r)) then
+              router.deliver(r, openerLoggers)
+          }
       finally release()
       captured
 
@@ -109,19 +137,29 @@ private[test] object TestLogCapture:
     * Hand `record` to the captures that own it. Returns false when no capture took it.
     */
   private def capture(record: jl.LogRecord): Boolean =
+    if captures.isEmpty then
+      false
+    else
+      offer(record, Thread.currentThread(), suiteThread.get() != null)(_.add(record))
+
+  /**
+    * Pass a record of thread `t` to the captures that own it
+    */
+  private def offer(record: jl.LogRecord, t: Thread, runsSuite: Boolean)(
+      add: Capture => Boolean
+  ): Boolean =
     val cs = captures
     if cs.isEmpty then
       false
     else
-      val t = Thread.currentThread()
       // The innermost capture opened on this thread takes the record
       cs.find(c => (c.owner eq t) && c.accepts(record)) match
         case Some(c) =>
-          c.add(record)
-        case None if suiteThread.get() != null =>
+          add(c)
+        case None if runsSuite =>
           false
         case None =>
-          cs.filter(c => (c.owner ne t) && c.accepts(record)).map(_.add(record)).contains(true)
+          cs.filter(c => (c.owner ne t) && c.accepts(record)).map(add).contains(true)
 
   /**
     * Wraps the root logger's handlers. Each runner's class loader has its own copy of this class,
@@ -150,7 +188,7 @@ private[test] object TestLogCapture:
     override def publish(record: jl.LogRecord): Unit =
       if removed || !capture(record) then
         // The wrapped handlers, other runners' routers among them, still see the record
-        deliver(record)
+        deliver(record, currentLoggers.get())
       else if fromPoolThread then
         // A capture of this copy took a record from a thread running no suite, so it is not
         // delivered. It may also belong to another runner's capture (a Netty worker's warning,
@@ -189,10 +227,9 @@ private[test] object TestLogCapture:
       }
 
     /**
-      * Send a record to the suite's sbt loggers, or to the original handlers
+      * Send a record to the sbt loggers of its suite, or to the original handlers when null
       */
-    def deliver(record: jl.LogRecord): Unit =
-      val loggers = currentLoggers.get()
+    def deliver(record: jl.LogRecord, loggers: Array[sbt.testing.Logger]): Unit =
       if removed || loggers == null then
         original.foreach(_.publish(record))
       else

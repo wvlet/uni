@@ -184,15 +184,19 @@ class ElectronRPCTest extends UniTest:
           ElectronChannelFactory(testbed.bridge(senderUrl = "https://evil.example/"))
         )
         .newAsyncClient
-    rpcClient
-      .callAsync[Greeting](client, "hello", Seq("world"))
-      .map(_ => "unexpected success")
-      .recover { case e: HttpException =>
-        e.getMessage
-      }
-      .map { result =>
-        result shouldContain ServiceStatus.PERMISSION_DENIED_U14.name
-      }
+    captureLogsAsync {
+      rpcClient
+        .callAsync[Greeting](client, "hello", Seq("world"))
+        .map(_ => "unexpected success")
+        .recover { case e: HttpException =>
+          e.getMessage
+        }
+        .map { result =>
+          result shouldContain ServiceStatus.PERMISSION_DENIED_U14.name
+        }
+    }.map { logs =>
+      logs.warnings shouldContain "https://evil.example/"
+    }
   }
 
   /** Every value of `rx`, and its failure, once it ends. */
@@ -249,12 +253,16 @@ class ElectronRPCTest extends UniTest:
       ElectronRPCServerConfig().withAllowedOrigins("app://trusted"),
       RPCRouter.of[GreetingService](GreetingServiceImpl())
     )
-    collect(streamClient(testbed, "https://evil.example/").stream[Int]("countTo", 3)).map {
-      (values, failure) =>
-        values shouldBe Seq.empty
-        failure shouldMatch { case Some(e: HttpException) =>
-          e.getMessage shouldContain ServiceStatus.PERMISSION_DENIED_U14.name
-        }
+    captureLogsAsync {
+      collect(streamClient(testbed, "https://evil.example/").stream[Int]("countTo", 3)).map {
+        (values, failure) =>
+          values shouldBe Seq.empty
+          failure shouldMatch { case Some(e: HttpException) =>
+            e.getMessage shouldContain ServiceStatus.PERMISSION_DENIED_U14.name
+          }
+      }
+    }.map { logs =>
+      logs.warnings shouldContain "https://evil.example/"
     }
   }
 
@@ -427,8 +435,12 @@ class ElectronRPCTest extends UniTest:
         if kind == "end" || kind == "error" then
           done.trySuccess(messages.result())
     // No payload object at all: reading the request throws
-    testbed.bridge().applyDynamic("stream")(null, onMessage)
-    done.future.map(kinds => kinds.last shouldBe "error")
+    captureLogsAsync {
+      testbed.bridge().applyDynamic("stream")(null, onMessage)
+      done.future.map(kinds => kinds.last shouldBe "error")
+    }.map { logs =>
+      logs.warnings shouldContain "Unexpected error in RPC stream"
+    }
   }
 
   test("streaming fails clearly when the preload bridge has no stream function") {
