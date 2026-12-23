@@ -68,6 +68,7 @@ jobs:
               - 'uni/src/main/scala/wvlet/uni/http/StaticFiles.scala'
               - 'uni/.jvm-native/src/main/scala/wvlet/uni/http/StaticFilesCompat.scala'
               - 'uni/src/test/scala/wvlet/uni/http/StaticFilesTest.scala'
+              - 'uni/.jvm-native/src/test/scala/wvlet/uni/io/WindowsLinkTest.scala'
             # The Lean spec and the Scala cases generated from it (see spec/lean/README.md)
             lean:
               - '.github/workflows/test.yml'
@@ -459,9 +460,9 @@ jobs:
         run: JVM_OPTS=-Xmx4g ./sbt "projectNative/test"
         shell: bash
       # The JVM reads links and file attributes on Windows with its own code
-      - name: StaticFilesTest on the JVM
+      - name: Link and StaticFiles tests on the JVM
         if: ${{ !cancelled() }}
-        run: JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest"
+        run: JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest *WindowsLinkTest"
         shell: bash
       - name: Publish Test Report
         uses: mikepenz/action-junit-report@v6

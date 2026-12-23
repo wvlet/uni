@@ -33,6 +33,11 @@ import scalanative.posix.sys.statOps.*
 import scalanative.posix.unistd
 import scalanative.unsafe.*
 import scalanative.unsigned.*
+import scalanative.windows.CWString
+import scalanative.windows.FileApi.*
+import scalanative.windows.FileApiExt.*
+import scalanative.windows.FileApiOps.*
+import scalanative.windows.HandleApiExt.INVALID_HANDLE_VALUE
 
 /**
   * Scala Native implementation of FileSystem. Uses java.io APIs which are well-supported in Scala
@@ -159,13 +164,45 @@ private[io] object FileSystemNative extends FileSystemBase:
         isHidden = file.isHidden
       )
 
-  private def windowsFileType(file: File): FileType =
-    if file.isFile then
-      FileType.File
-    else if file.isDirectory then
+  // Links and other reparse points first, as on the JVM: a junction also has the directory
+  // attribute, and must not pass as a plain directory
+  private def windowsFileType(file: File): FileType = Zone {
+    val path       = toCWideStringUTF16LE(windowsApiPath(file))
+    val attributes = GetFileAttributesW(path)
+
+    def has(attribute: UInt): Boolean = (attributes & attribute) != 0.toUInt
+
+    if attributes == INVALID_FILE_ATTRIBUTES then
+      FileType.NotFound
+    else if has(FILE_ATTRIBUTE_REPARSE_POINT) then
+      if reparseTag(path).contains(IO_REPARSE_TAG_SYMLINK) then
+        FileType.SymbolicLink
+      else
+        FileType.Other
+    else if has(FILE_ATTRIBUTE_DIRECTORY) then
       FileType.Directory
     else
-      FileType.Other
+      FileType.File
+  }
+
+  // The Windows API needs a prefix for paths near MAX_PATH (260), as java.io.File adds
+  private def windowsApiPath(file: File): String =
+    val path = file.getAbsoluteFile.toPath.normalize().toString
+    if path.length < 248 || path.startsWith("\\\\?\\") || path.startsWith("\\\\.\\") then
+      path
+    else if path.startsWith("\\\\") then
+      s"\\\\?\\UNC\\${path.substring(2)}"
+    else
+      s"\\\\?\\${path}"
+
+  private def reparseTag(path: CWString): Option[UInt] =
+    val data   = stackalloc[Win32FindDataW]()
+    val handle = FindFirstFileW(path, data)
+    if handle == INVALID_HANDLE_VALUE then
+      None
+    else
+      FindClose(handle)
+      Some(data.reserved0)
 
   override def readString(path: IOPath): String =
     new String(readBytes(path), StandardCharsets.UTF_8)
@@ -298,8 +335,8 @@ private[io] object FileSystemNative extends FileSystemBase:
         listFilesOrEmpty(toJavaFile(path))
           .toSeq
           .map(f => windowsListedInfo(path, f))
-          // java.io.File reads 0 for an entry deleted after the listing; leave it out
-          .filter(e => e.fileType != FileType.Other || toJavaFile(e.path).exists())
+          // Deleted after the listing
+          .filter(_.fileType != FileType.NotFound)
       else
         posixListInfo(path)
     entries.sortBy(_.fileName)
