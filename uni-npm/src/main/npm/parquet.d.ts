@@ -222,6 +222,13 @@ export interface DatasetOptions {
   fileExtension?: string;
   /** Apply partition types recorded in `_common_metadata` (default true) */
   readCommonMetadata?: boolean;
+  /** Read `key=value` folders as partition columns (default true) */
+  hivePartitioning?: boolean;
+  /**
+   * Fail a read when the files it opens don't have the same columns, types, and nullability
+   * (default false: missing columns read as null, and numeric types widen)
+   */
+  strictSchema?: boolean;
   /** How many file footers to fetch at once */
   prefetch?: number;
   storage?: StorageOptions;

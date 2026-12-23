@@ -348,9 +348,12 @@ finally ds.close()
   // Filters on dt now take LocalDate (or an ISO date string)
   ```
 
+- **Folders without partitions.** `ParquetDatasetOptions.default.withHivePartitioning(false)`
+  reads the files alone, and ignores `key=value` folder names.
 - **Columns across files.** The reader matches columns by name. A column added in newer files
   reads as null in older ones. Numeric types widen as in DuckDB's `union_by_name`, and
-  decimals of the same scale to the larger precision.
+  decimals of the same scale to the larger precision. `withStrictSchema(true)` makes a read fail
+  instead when the files it opens differ in a column's name, type, or nullability.
 - **Which files.** The reader reads every file below the root, except names that start with `_` or
   `.`, such as `_SUCCESS` and `_temporary/`. `withFileExtension(".parquet")` keeps only Parquet
   files in mixed folders.

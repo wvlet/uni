@@ -80,6 +80,8 @@ object JsDataset:
     if isSet(o.fileExtension) then
       opts = opts.withFileExtension(o.fileExtension.toString)
     boolOf(o, "readCommonMetadata").foreach(b => opts = opts.withReadCommonMetadata(b))
+    boolOf(o, "hivePartitioning").foreach(b => opts = opts.withHivePartitioning(b))
+    boolOf(o, "strictSchema").foreach(b => opts = opts.withStrictSchema(b))
     positiveInt(o, "prefetch").foreach(n => opts = opts.withPrefetch(n))
     opts
 
