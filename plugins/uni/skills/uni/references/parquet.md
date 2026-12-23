@@ -186,6 +186,8 @@ val since2026 = ParquetReadOptions.default
   .withFilter(col("ts") >= Instant.parse("2026-01-01T00:00:00Z") && col("address.city") === "Tokyo")
 ```
 
+- `withColumns("id", "address.city")` reads only those columns. A dotted name reads one field of a
+  struct, and the struct comes back with only the selected fields.
 - `withFilter` returns exactly the matching rows from `readAs`, `readRows`, `readJson`,
   `readBatches`, `readRowGroup`, and the async variants, for files and datasets. It also skips
   row groups by statistics and dataset files by partition values. Columns only the filter needs
