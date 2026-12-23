@@ -1623,8 +1623,11 @@ private[cloud] object IcebergWrite:
   private def mapType(keyId: Int, valueId: Int, value: String): String =
     s"""["null",{"type":"array","items":{"type":"record","name":"k${keyId}_v${valueId}","fields":[{"name":"key","type":"int","field-id":${keyId}},{"name":"value","type":"${value}","field-id":${valueId}}]},"logicalType":"map"}]"""
 
+  /** The Avro type of the `partition` record of a spec's manifests */
+  private def partitionRecordType(spec: IndexedSeq[PartitionField]): String =
+    s"""{"type":"record","name":"r102","fields":[${spec.map(partitionAvroType).mkString(",")}]}"""
+
   private def manifestSchema(spec: IndexedSeq[PartitionField], formatVersion: Int): String =
-    val partition                                     = spec.map(partitionAvroType).mkString(",")
     def opt(name: String, id: Int, t: String): String =
       s"""{"name":"${name}","type":${t},"default":null,"field-id":${id}}"""
     val dataFile =
@@ -1633,7 +1636,7 @@ private[cloud] object IcebergWrite:
           """{"name":"content","type":"int","field-id":134}""",
           """{"name":"file_path","type":"string","field-id":100}""",
           """{"name":"file_format","type":"string","field-id":101}""",
-          s"""{"name":"partition","type":{"type":"record","name":"r102","fields":[${partition}]},"field-id":102}""",
+          s"""{"name":"partition","type":${partitionRecordType(spec)},"field-id":102}""",
           """{"name":"record_count","type":"long","field-id":103}""",
           """{"name":"file_size_in_bytes","type":"long","field-id":104}""",
           opt("column_sizes", 108, mapType(117, 118, "long")),
@@ -3298,7 +3301,11 @@ private[cloud] object IcebergWrite:
       sequence: Long,
       /** The first row ID, written out or inherited from the manifest (format version 3) */
       firstRowId: Option[Long]
-  )
+  ):
+    def spec: FileSpec = FileSpec(specId, partitionType, metadata)
+
+  /** A partition spec as manifests hold it: see [[LiveData]] for the last two */
+  case class FileSpec(id: Int, partitionType: String, metadata: Seq[(String, String)])
 
   /** A live delete file of a snapshot */
   case class LiveDelete(
@@ -3514,11 +3521,13 @@ private[cloud] object IcebergWrite:
       live: LiveFiles,
       /** Data files to rewrite together: each group shares a spec and partition */
       groups: IndexedSeq[IndexedSeq[LiveData]],
+      /** Data files of older specs, whose rows move to the partitions of the current spec */
+      repartitioned: IndexedSeq[LiveData],
       /** Delete files no remaining data file needs */
       removedDeletes: IndexedSeq[LiveDelete]
   ):
-    def isEmpty: Boolean                = groups.isEmpty && removedDeletes.isEmpty
-    def rewritten: IndexedSeq[LiveData] = groups.flatten
+    def isEmpty: Boolean                = rewritten.isEmpty && removedDeletes.isEmpty
+    def rewritten: IndexedSeq[LiveData] = groups.flatten ++ repartitioned
 
   /** The table property that sets the target size of data files */
   val TargetFileSizeProperty = "write.target-file-size-bytes"
@@ -3541,11 +3550,20 @@ private[cloud] object IcebergWrite:
     )
     .getOrElse(DefaultTargetFileSize)
 
+  /** A column to sort by, and how its key comes from the column's values */
+  type SortKey = (ParquetSortKey, Option[DatasetSort.Derived])
+
+  def sortBy(schema: ParquetSchema, keys: Seq[SortKey]): DatasetSort = DatasetSort(
+    schema,
+    keys.map(_._1),
+    keys.map(_._2)
+  )
+
   /**
     * The table's default sort order for files of `schema`, and its ID; none for an unsorted table.
     * Left says why Uni can't sort by it.
     */
-  def sortOrder(t: Table, schema: ParquetSchema): Either[String, Option[(Int, DatasetSort)]] =
+  def sortOrder(t: Table, schema: ParquetSchema): Either[String, Option[(Int, Seq[SortKey])]] =
     val id     = long(t.metadata, "default-sort-order-id").getOrElse(0L)
     val fields = objects(t.metadata, "sort-orders")
       .filter(long(_, "order-id").contains(id))
@@ -3582,7 +3600,9 @@ private[cloud] object IcebergWrite:
             k
           }
           try
-            Right(Some(id.toInt -> DatasetSort(schema, ks.map(_._1), ks.map(_._2))))
+            // Fails for a type without an order
+            sortBy(schema, ks)
+            Right(Some(id.toInt -> ks))
           catch
             case e: IllegalArgumentException =>
               Left(e.getMessage)
@@ -3699,9 +3719,12 @@ private[cloud] object IcebergWrite:
         options.minDeleteRatio <= 0 ||
           f.records > 0 && ds.map(_.records).sum.toDouble / f.records >= options.minDeleteRatio
       )
-    val groups = live
+    val currentSpec      = long(live.table.metadata, "default-spec-id").getOrElse(0L)
+    val (outdated, kept) = live
       .data
       .filter(f => selected.forall(_.contains(f.key)))
+      .partition(f => options.repartitioning && f.specId != currentSpec)
+    val groups = kept
       .groupBy(f => (f.specId, f.partitionKey))
       .values
       .toIndexedSeq
@@ -3722,8 +3745,16 @@ private[cloud] object IcebergWrite:
         else
           None
       }
-    val rewritten = groups.flatten.map(_.key).toSet
-    CompactionPlan(live, groups, live.unneeded(live.data.filterNot(f => rewritten.contains(f.key))))
+    val rewritten =
+      (
+        groups.flatten ++ outdated
+      ).map(_.key).toSet
+    CompactionPlan(
+      live,
+      groups,
+      outdated.sortBy(_.key),
+      live.unneeded(live.data.filterNot(f => rewritten.contains(f.key)))
+    )
 
   end planCompaction
 
@@ -3732,7 +3763,9 @@ private[cloud] object IcebergWrite:
     * format version and schema are unchanged, the rewritten files are still live, no newer position
     * delete or deletion vector applies to them, and the removed delete files still apply to no
     * remaining file. Newer equality deletes don't matter: the new files keep the planned snapshot's
-    * sequence number, so those deletes still apply to them.
+    * sequence number, so those deletes still apply to them. They do matter for repartitioned files:
+    * a delete scoped to a partition of the old spec wouldn't reach the rows' new files, and one of
+    * the current spec would reach rows it didn't delete.
     */
   def canRebase(baseLayout: Layout, plan: CompactionPlan)(t: Table): Step[Boolean] =
     val base                       = plan.live.table.metadata
@@ -3741,13 +3774,19 @@ private[cloud] object IcebergWrite:
       Step.Done(false)
     else
       flatMap(liveFiles(baseLayout, t)) { now =>
-        val rewritten   = plan.rewritten.map(_.key).toSet
-        val baseKeys    = plan.live.deletes.map(_.key).toSet
-        val (old, kept) = now.data.partition(f => rewritten.contains(f.key))
-        val removed     = plan.removedDeletes.map(_.key).toSet
-        val newDeletes  = now.deletes.filter(d => d.content == 1 && !baseKeys.contains(d.key))
+        val rewritten                   = plan.rewritten.map(_.key).toSet
+        val baseKeys                    = plan.live.deletes.map(_.key).toSet
+        val (old, kept)                 = now.data.partition(f => rewritten.contains(f.key))
+        val removed                     = plan.removedDeletes.map(_.key).toSet
+        val (newDeletes, newEqualities) = now
+          .deletes
+          .filterNot(d => baseKeys.contains(d.key))
+          .partition(_.content == 1)
+        val canRepartition =
+          plan.repartitioned.isEmpty ||
+            same("default-spec-id") && newEqualities.forall(d => now.unpartitioned(d.specId))
         Step.Done(
-          old.size == rewritten.size &&
+          old.size == rewritten.size && canRepartition &&
             !newDeletes.exists(d => old.exists(now.applies(d, _))) &&
             now.unneeded(kept).map(_.key).toSet.intersect(removed) ==
             now.deletes.map(_.key).toSet.intersect(removed)
@@ -3831,8 +3870,79 @@ private[cloud] object IcebergWrite:
   /** A short random ID for the names of a write's files */
   def newWriteId(): String = f"${scala.util.Random.nextLong() & Long.MaxValue}%016x"
 
-  /** A compaction's new data file: the group it replaces and its `data_file` record */
-  case class CompactedFile(group: LiveData, record: Map[String, Any])
+  /** A compaction's new data file: its spec and its `data_file` record */
+  case class CompactedFile(spec: FileSpec, record: Map[String, Any])
+
+  /** The table's current partition spec, for the files of a compaction that moves rows to it */
+  class CurrentSpec(val spec: FileSpec, fields: IndexedSeq[PartitionField], val keys: Seq[SortKey]):
+    /** The manifest's partition record, given the values of [[keys]] */
+    def record(values: Array[Any]): Map[String, Any] =
+      fields
+        .indices
+        .map(i =>
+          fields(i).name -> (
+            values(i) match
+              case b: Array[Byte] =>
+                String(b, StandardCharsets.UTF_8)
+              case other =>
+                other
+          )
+        )
+        .toMap
+
+    /** The folder of a partition below `data/`, as a write names it */
+    def folder(values: Array[Any]): String =
+      val r = record(values)
+      fields
+        .map { p =>
+          val text =
+            r(p.name) match
+              case null =>
+                ParquetDataset.DefaultPartition
+              case d: Int if p.tpe == "date" =>
+                LocalDate.ofEpochDay(d.toLong).toString
+              case v =>
+                p.transform.text(v)
+          s"${DatasetWriterCore.escape(p.name)}=${DatasetWriterCore.escape(text)}/"
+        }
+        .mkString
+
+  end CurrentSpec
+
+  /** The current spec for files of `schema`; fails for a transform that Uni doesn't write */
+  def currentSpec(t: Table, schema: ParquetSchema): CurrentSpec =
+    val (schemaId, json) = currentSchema(t)
+    val (specId, fields) = defaultSpec(t, structFields(json))
+    val keys             = fields.map { p =>
+      schema
+        .field(p.source)
+        .collect { case f: ParquetField.Primitive =>
+          f
+        }
+        .flatMap(sortValue(_, p.transform))
+        .map(ParquetSortKey(p.source, nullsFirst = true) -> _)
+        .getOrElse(
+          throw ParquetException(
+            s"Uni can't partition ${t.path} by ${describeField(p.source, p.transform)}"
+          )
+        )
+    }
+    CurrentSpec(
+      FileSpec(
+        specId,
+        partitionRecordType(fields),
+        Seq(
+          "schema"            -> json.toJSON,
+          "schema-id"         -> schemaId.toString,
+          "partition-spec"    -> JSONArray(fields.map(specFieldJson)).toJSON,
+          "partition-spec-id" -> specId.toString
+        )
+      ),
+      fields,
+      keys
+    )
+
+  end currentSpec
 
   /** The commit of a compaction: a `replace` snapshot */
   def compactionCommit(
@@ -3846,13 +3956,13 @@ private[cloud] object IcebergWrite:
     val (schemaId, schema) = currentSchema(t)
     // The new files carry the current schema; the spec metadata stays the source manifest's
     val manifests = written
-      .groupBy(_.group.specId)
+      .groupBy(f => (f.spec.id, f.spec.partitionType))
       .toIndexedSeq
       .sortBy(_._1)
-      .map { (specId, fs) =>
-        val g = fs.head.group
+      .map { (_, fs) =>
+        val g = fs.head.spec
         AddedManifest(
-          specId,
+          g.id,
           g.partitionType,
           Seq("schema" -> schema.toJSON, "schema-id" -> schemaId.toString) ++
             g.metadata.filter((k, _) => k.startsWith("partition-spec")),
@@ -3861,7 +3971,7 @@ private[cloud] object IcebergWrite:
         )
       }
     val removal =
-      if plan.groups.isEmpty then
+      if plan.rewritten.isEmpty then
         Removal.Keep
       else
         Removal.Files(plan.rewritten.map(_.key).toSet)

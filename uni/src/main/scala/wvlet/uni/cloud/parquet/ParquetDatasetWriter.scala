@@ -2142,7 +2142,7 @@ private[cloud] object DatasetWriterCore:
     * and `|`, which Windows does not allow in file names. Other characters, including non-ASCII
     * text, are kept.
     */
-  private[parquet] def escape(s: String): String =
+  private[cloud] def escape(s: String): String =
     var i = 0
     while i < s.length && !needsEscape(s.charAt(i)) do
       i += 1

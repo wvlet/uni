@@ -31,6 +31,7 @@ object WriteSampleFiles:
     */
   private def writeIcebergTransforms(root: String => String): Unit =
     import wvlet.uni.cloud.iceberg.Iceberg
+    import wvlet.uni.cloud.iceberg.IcebergCompactionOptions
     import wvlet.uni.cloud.iceberg.IcebergTransform.*
     val rows = (0 until 240).map { i =>
       val epoch =
@@ -80,6 +81,33 @@ object WriteSampleFiles:
           day = r.day.plusDays(1000)
         )
       )
+
+    // Files of an unpartitioned spec, moved by a compaction to a spec added as other engines do
+    for (columnId, column, t) <- Seq((4, "at", Day), (3, "name", Truncate(2)), (1, "id", Bucket(4)))
+    do
+      val table = root(s"iceberg-${column}-${t.name.takeWhile(_ != '[')}-repartitioned")
+      wvlet.uni.io.FileSystem.deleteRecursively(IOPath.parse(table))
+      val options = ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)
+      Parquet.writeDataset(table, rows, options)
+      val metadata = IOPath.parse(s"${table}/metadata/v1.metadata.json")
+      val json     = wvlet.uni.io.FileSystem.readString(metadata)
+      val field    =
+        s"""{"name":"p","transform":"${t.name}","source-id":${columnId},"field-id":1000}"""
+      wvlet
+        .uni
+        .io
+        .FileSystem
+        .writeString(
+          metadata,
+          json
+            .replace("\"default-spec-id\":0", "\"default-spec-id\":1")
+            .replace(
+              "\"partition-specs\":[",
+              s""""partition-specs":[{"spec-id":1,"fields":[${field}]},"""
+            )
+            .replace("\"last-partition-id\":999", "\"last-partition-id\":1000")
+        )
+      Iceberg.compactTable(table, IcebergCompactionOptions.default.withRepartitioning(true))
 
   end writeIcebergTransforms
 
