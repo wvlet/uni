@@ -100,6 +100,8 @@ class DecimalFilterTest extends UniTest:
     ids(col("qty") < "-1e999999999") shouldBe Seq.empty
     ids(col("disc") > "1e-999999999") shouldBe expected(_.disc.exists(_ > 0))
     ids(col("disc") > "-1e-999999999") shouldBe expected(_.disc.isDefined)
+    ids(col("qty") < BigDecimal("1e2147483645")).size shouldBe rows.size
+    ids(col("qty") > BigDecimal("-1e2147483647")).size shouldBe rows.size
     ids(col("disc") === "0E-7") shouldBe expected(_.disc.contains(BigDecimal(0)))
   }
 
@@ -122,13 +124,6 @@ class DecimalFilterTest extends UniTest:
     val e = intercept[IllegalArgumentException](ids(col("qty") < 1.5))
     e.getMessage shouldContain "BigDecimal"
     intercept[IllegalArgumentException](ids(col("qty") === "1.5x"))
-    // DECIMAL stored as a fixed-length byte array still isn't compared
-    val big = Parquet.open(Parquet.writeBytes(Seq(FilterPrice(1, BigDecimal("1.5")))))
-    try
-      intercept[IllegalArgumentException](
-        big.readRows(ParquetReadOptions.default.withFilter(col("price") > 1)).toSeq
-      ).getMessage shouldContain "withRowGroupFilter"
-    finally big.close()
   }
 
 end DecimalFilterTest

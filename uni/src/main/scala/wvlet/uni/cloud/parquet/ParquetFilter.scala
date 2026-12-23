@@ -4,6 +4,7 @@ import wvlet.uni.io.codec.Bytes
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.format.*
 import wvlet.uni.cloud.parquet.io.ByteReader
+import wvlet.uni.cloud.parquet.writer.ColumnStats
 
 import java.time.Instant
 import java.time.LocalDate
@@ -428,6 +429,12 @@ object ParquetFilter:
     case Real(v: Double)
     case Bytes(v: Array[Byte])
 
+    /** [[Time]] for a DECIMAL stored as bytes: `floor` is a big-endian two's complement integer */
+    case Wide(floor: Array[Byte], rest: Int)
+
+    /** A literal above (1) or below (-1) every value of a DECIMAL stored as bytes */
+    case Beyond(signum: Int)
+
     /** An INT96 timestamp */
     case Moment(v: Instant)
 
@@ -625,66 +632,17 @@ object ParquetFilter:
     */
   private[parquet] final class DecimalOrder(val physical: PhysicalType, val scale: Int)
       extends ColumnOrder:
-    def key(v: Any): Either[String, Key] =
-      val d: Option[BigDecimal] =
-        v match
-          case d: BigDecimal =>
-            Some(d)
-          case d: java.math.BigDecimal =>
-            Some(BigDecimal(d))
-          case i: Int =>
-            Some(BigDecimal(i))
-          case l: Long =>
-            Some(BigDecimal(l))
-          case s: Short =>
-            Some(BigDecimal(s.toInt))
-          case b: Byte =>
-            Some(BigDecimal(b.toInt))
-          case b: BigInt =>
-            Some(BigDecimal(b))
-          case s: String =>
-            try
-              Some(BigDecimal(s))
-            catch
-              case _: NumberFormatException =>
-                None
-          case _ =>
-            None
-      d match
-        case Some(x) =>
-          Right(decimalKey(x))
-        case None =>
-          Left("a BigDecimal, an integer, or a decimal string such as \"0.05\"")
-
-    end key
+    def key(v: Any): Either[String, Key] = decimalLiteral(v).map(decimalKey)
 
     private def decimalKey(x: BigDecimal): Key =
-      val unscaled = x.bigDecimal.scaleByPowerOfTen(scale)
-      // The digits left of the point, found before setScale, which would build every digit of a
-      // literal such as 1e999999999 or divide by 10^999999999 for 1e-999999999
-      val intDigits = unscaled.precision() - unscaled.scale()
-      if unscaled.signum() == 0 then
-        Key.Time(0L, 0)
-      else if intDigits > 19 then
-        beyond(unscaled.signum())
-      else if intDigits <= 0 then
-        // Strictly between -1 and 1, and not 0
-        if unscaled.signum() > 0 then
-          Key.Time(0L, 1)
-        else
-          Key.Time(-1L, 1)
-      else
-        val floor = unscaled.setScale(0, java.math.RoundingMode.FLOOR)
-        val rest  =
-          if floor.compareTo(unscaled) != 0 then
-            1
-          else
-            0
-        val f = floor.toBigInteger
-        if f.bitLength() < 64 then
-          Key.Time(f.longValue(), rest)
-        else
-          beyond(f.signum())
+      // Every Long has at most 19 digits
+      unscaled(x, scale, maxDigits = 19) match
+        case Right((floor, rest)) if floor.bitLength() < 64 =>
+          Key.Time(floor.longValue(), rest)
+        case Right((floor, _)) =>
+          beyond(floor.signum())
+        case Left(signum) =>
+          beyond(signum)
 
     // Beyond every INT64 value: above or below all of them
     private def beyond(signum: Int): Key =
@@ -715,6 +673,121 @@ object ParquetFilter:
           throw IllegalStateException(s"Unexpected key ${k}")
 
   end DecimalOrder
+
+  private def decimalLiteral(v: Any): Either[String, BigDecimal] =
+    val d: Option[BigDecimal] =
+      v match
+        case d: BigDecimal =>
+          Some(d)
+        case d: java.math.BigDecimal =>
+          Some(BigDecimal(d))
+        case i: Int =>
+          Some(BigDecimal(i))
+        case l: Long =>
+          Some(BigDecimal(l))
+        case s: Short =>
+          Some(BigDecimal(s.toInt))
+        case b: Byte =>
+          Some(BigDecimal(b.toInt))
+        case b: BigInt =>
+          Some(BigDecimal(b))
+        case s: String =>
+          try
+            Some(BigDecimal(s))
+          catch
+            case _: NumberFormatException =>
+              None
+        case _ =>
+          None
+    d.toRight("a BigDecimal, an integer, or a decimal string such as \"0.05\"")
+
+  /**
+    * `x` as an unscaled value of a column with this scale: its floor, and 1 when `x` lies above the
+    * floor, else 0. Left is the sign of an `x` with more than `maxDigits` integer digits, whose
+    * digits (a billion for 1e999999999) are never built.
+    */
+  private def unscaled(
+      x: BigDecimal,
+      scale: Int,
+      maxDigits: Int
+  ): Either[Int, (java.math.BigInteger, Int)] =
+    val d         = x.bigDecimal
+    val intDigits = d.precision().toLong - d.scale() + scale
+    if d.signum() == 0 then
+      Right((java.math.BigInteger.ZERO, 0))
+    else if intDigits > maxDigits then
+      Left(d.signum())
+    else if intDigits <= 0 then
+      // Strictly between -1 and 1, and not 0
+      if d.signum() > 0 then
+        Right((java.math.BigInteger.ZERO, 1))
+      else
+        Right((java.math.BigInteger.ONE.negate(), 1))
+    else
+      val v     = d.scaleByPowerOfTen(scale)
+      val floor = v.setScale(0, java.math.RoundingMode.FLOOR)
+      val rest  =
+        if floor.compareTo(v) != 0 then
+          1
+        else
+          0
+      Right((floor.toBigInteger, rest))
+
+  end unscaled
+
+  /**
+    * DECIMAL stored as BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY: big-endian two's complement unscaled
+    * values, compared as [[DecimalOrder]] does
+    *
+    * @param typeLength
+    *   the bytes of a value, or 0 when values have any length
+    */
+  private[parquet] final class WideDecimalOrder(val scale: Int, val typeLength: Int)
+      extends ColumnOrder:
+    def key(v: Any): Either[String, Key] = decimalLiteral(v).map { x =>
+      unscaled(x, scale, maxDigits = 4096) match
+        case Right((floor, rest)) =>
+          Key.Wide(floor.toByteArray, rest)
+        case Left(signum) =>
+          Key.Beyond(signum)
+    }
+
+    def decode(b: Array[Byte]): Option[Any] =
+      Option.when(
+        if typeLength > 0 then
+          b.length == typeLength
+        else
+          b.length > 0
+      )(b)
+
+    def cmp(a: Any, b: Any): Int =
+      val x = a.asInstanceOf[Array[Byte]]
+      val y = b.asInstanceOf[Array[Byte]]
+      ColumnStats.signedCompare(x, 0, x.length, y, 0, y.length)
+
+    def cmpKey(a: Any, k: Key): Int =
+      k match
+        case Key.Wide(floor, rest) =>
+          val x = a.asInstanceOf[Array[Byte]]
+          compareWide(x, 0, x.length, floor, rest)
+        case Key.Beyond(signum) =>
+          -signum
+        case _ =>
+          throw IllegalStateException(s"Unexpected key ${k}")
+
+    // The deprecated min/max have no defined order for byte arrays, and a bound cut short is
+    // another number
+    override def trusts(s: Statistics): Boolean =
+      !s.isLegacyMinMax && !s.isMinExact.contains(false) && !s.isMaxExact.contains(false)
+
+  end WideDecimalOrder
+
+  private def compareWide(x: Array[Byte], off: Int, len: Int, floor: Array[Byte], rest: Int): Int =
+    val c = ColumnStats.signedCompare(x, off, len, floor, 0, floor.length)
+    if c != 0 then
+      c
+    else
+      -rest
 
   inline def compareTime(v: Long, floor: Long, rest: Int): Int =
     if v != floor then
@@ -837,8 +910,7 @@ object ParquetFilter:
     compareBytes(x, 0, x.length, b.getBytes(java.nio.charset.StandardCharsets.UTF_8))
 
   /**
-    * How a column compares, or None for types filters don't understand (such as TIME, or DECIMAL
-    * stored as binary)
+    * How a column compares, or None for types filters don't understand, such as TIME
     */
   private[parquet] def order(
       p: ParquetField.Primitive,
@@ -861,6 +933,19 @@ object ParquetFilter:
         Some(TimeOrder(unit))
       case (PhysicalType.INT32 | PhysicalType.INT64, Some(LogicalType.Decimal(scale, _))) =>
         Some(DecimalOrder(p.physicalType, scale))
+      case (
+            PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY,
+            Some(LogicalType.Decimal(scale, _))
+          ) =>
+        Some(
+          WideDecimalOrder(
+            scale,
+            if p.physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY then
+              p.typeLength
+            else
+              0
+          )
+        )
       case (PhysicalType.INT96, None) =>
         Some(Int96Order)
       case (PhysicalType.FLOAT, None) =>
@@ -1412,29 +1497,11 @@ object ParquetFilter:
           val a = c.values
           keep(rows, n, position, nulls)(i => realAccepts(mask, a(i).toDouble, k))
         case (c: BinaryColumn, Key.Bytes(k)) =>
-          // Dictionary-encoded values test each distinct entry once
-          val dict    = c.dictionary
-          val dictIdx = c.dictIndices
-          if dict != null && dictIdx != null then
-            val byEntry = new Array[Boolean](dict.size)
-            var d       = 0
-            while d < byEntry.length do
-              byEntry(d) = accepts(
-                mask,
-                compareBytes(dict.data, dict.offsets(d), dict.offsets(d + 1) - dict.offsets(d), k)
-              )
-              d += 1
-            keep(rows, n, position, nulls) { i =>
-              val e = dictIdx(i)
-              if e >= 0 then
-                byEntry(e)
-              else
-                accepts(mask, compareBytes(c.data, c.offsets(i), c.length(i), k))
-            }
-          else
-            keep(rows, n, position, nulls) { i =>
-              accepts(mask, compareBytes(c.data, c.offsets(i), c.length(i), k))
-            }
+          binaryRows(c, mask, position, nulls, rows, n)(compareBytes(_, _, _, k))
+        case (c: BinaryColumn, Key.Wide(floor, rest)) =>
+          binaryRows(c, mask, position, nulls, rows, n)(compareWide(_, _, _, floor, rest))
+        case (c: BinaryColumn, Key.Beyond(signum)) =>
+          keep(rows, n, position, nulls)(_ => accepts(mask, -signum))
         case (c: BinaryColumn, Key.Moment(k)) =>
           keep(rows, n, position, nulls) { i =>
             c.length(i) == 12 &&
@@ -1447,6 +1514,41 @@ object ParquetFilter:
       end match
 
     end compareRows
+
+    /** The rows whose bytes, given as an array, offset, and length, compare as `mask` accepts */
+    private inline def binaryRows(
+        c: BinaryColumn,
+        mask: Int,
+        position: Array[Int],
+        nulls: Array[Boolean],
+        rows: Array[Int],
+        n: Int
+    )(inline compare: (Array[Byte], Int, Int) => Int): Selection =
+      // Dictionary-encoded values test each distinct entry once
+      val dict    = c.dictionary
+      val dictIdx = c.dictIndices
+      if dict != null && dictIdx != null then
+        val byEntry = new Array[Boolean](dict.size)
+        var d       = 0
+        while d < byEntry.length do
+          byEntry(d) = accepts(
+            mask,
+            compare(dict.data, dict.offsets(d), dict.offsets(d + 1) - dict.offsets(d))
+          )
+          d += 1
+        keep(rows, n, position, nulls) { i =>
+          val e = dictIdx(i)
+          if e >= 0 then
+            byEntry(e)
+          else
+            accepts(mask, compare(c.data, c.offsets(i), c.length(i)))
+        }
+      else
+        keep(rows, n, position, nulls) { i =>
+          accepts(mask, compare(c.data, c.offsets(i), c.length(i)))
+        }
+
+    end binaryRows
 
     private inline def realAccepts(mask: Int, x: Double, k: Double): Boolean =
       (x < k && (mask & 1) != 0) ||

@@ -187,7 +187,7 @@ private[parquet] final class ColumnStats(field: ParquetField.Primitive):
 
 end ColumnStats
 
-private[writer] object ColumnStats:
+private[parquet] object ColumnStats:
   private final val MaxBinaryStat = 64
 
   private def isFloat16NaN(bits: Int): Boolean = (bits & 0x7fff) > 0x7c00
