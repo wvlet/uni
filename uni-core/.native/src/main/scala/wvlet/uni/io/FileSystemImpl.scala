@@ -97,7 +97,7 @@ private[io] object FileSystemNative extends FileSystemBase:
               if isLink then
                 None
               else
-                Some(Instant.ofEpochMilli(mtimeMillis(buf)))
+                Some(Instant.ofEpochSecond(buf.st_mtim._1.toLong, buf.st_mtim._2.toLong))
             ,
             isReadable = file.canRead,
             isWritable = file.canWrite,

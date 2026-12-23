@@ -32,7 +32,11 @@ private[http] object StaticFilesCompat:
 
   /** The type, size, and mtime of `path` without following a symbolic link (lstat). */
   def stat(path: IOPath): StaticFileStat =
-    val stats = fs.lstatSync(path.posixPath, js.Dynamic.literal(throwIfNoEntry = false))
+    // mtimeNs exists only with bigint
+    val stats = fs.lstatSync(
+      path.posixPath,
+      js.Dynamic.literal(throwIfNoEntry = false, bigint = true)
+    )
     if js.isUndefined(stats) then
       StaticFileStat(FileType.NotFound, 0L, 0L)
     else
@@ -45,11 +49,7 @@ private[http] object StaticFilesCompat:
           FileType.Directory
         else
           FileType.Other
-      StaticFileStat(
-        fileType,
-        stats.size.asInstanceOf[Double].toLong,
-        stats.mtimeMs.asInstanceOf[Double].toLong
-      )
+      StaticFileStat(fileType, stats.size.toString.toLong, stats.mtimeNs.toString.toLong)
 
   /** Whether the file can be opened for reading now. */
   def canRead(path: IOPath): Boolean =

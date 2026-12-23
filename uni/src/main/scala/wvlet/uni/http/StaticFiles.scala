@@ -212,8 +212,11 @@ case class StaticFiles(
 
 end StaticFiles
 
-/** What [[StaticFiles]] needs from lstat: the type, size, and mtime in epoch milliseconds. */
-private[http] case class StaticFileStat(fileType: FileType, size: Long, lastModifiedMillis: Long)
+/**
+  * What [[StaticFiles]] needs from lstat: the type, size, and mtime in epoch nanoseconds, as
+  * precise as the platform reports it.
+  */
+private[http] case class StaticFileStat(fileType: FileType, size: Long, lastModifiedNanos: Long)
 
 object StaticFiles:
 
@@ -222,7 +225,7 @@ object StaticFiles:
     * file, so a 304 stays cheap and the tag works for responses that stream the file.
     */
   private[http] def etag(stat: StaticFileStat): String =
-    s"\"${stat.size.toHexString}-${stat.lastModifiedMillis.toHexString}\""
+    s"\"${stat.size.toHexString}-${stat.lastModifiedNanos.toHexString}\""
 
   /**
     * Whether an `If-None-Match` value matches `etag`, by the weak comparison RFC 9110 specifies for
