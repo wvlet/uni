@@ -95,6 +95,19 @@ trait HttpServerConfigBase:
       filtered
 
   /**
+    * The WebSocket routes as the backends serve them. Server filters don't run on upgrades, except
+    * that a [[TelemetryFilter]] among them traces the handshake.
+    */
+  private[http] def effectiveWebSocketRoutes: Seq[WebSocketRoute] =
+    filters.collectFirst { case t: TelemetryFilter =>
+      t
+    } match
+      case Some(t) =>
+        webSocketRoutes.map(r => r.withFilter(t.forUpgrade(r.path).andThen(r.filter)))
+      case None =>
+        webSocketRoutes
+
+  /**
     * Start the server and return the running server instance. Backends override this with a
     * covariant return type (e.g. `NettyHttpServer`).
     */

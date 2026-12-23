@@ -15,8 +15,13 @@ package wvlet.uni.http
 
 /** Readable rejections and the relay on the built-in JVM server, with the JDK client. */
 class JvmWebSocketRelayTest extends WebSocketRelaySpec:
-  override protected def startServer(routes: Seq[WebSocketRoute]): HttpServer =
-    val server = routes.foldLeft(Http.server.withPort(0))(_.withWebSocketRoute(_)).start()
+  override protected def startServer(
+      routes: Seq[WebSocketRoute],
+      filters: Seq[RxHttpFilter] = Nil
+  ): HttpServer =
+    val server = routes
+      .foldLeft(Http.server.withPort(0).withFilters(filters))(_.withWebSocketRoute(_))
+      .start()
     server shouldMatch { case _: JvmHttpServer =>
     }
     server

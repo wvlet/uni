@@ -117,7 +117,8 @@ class NettyHttpServer(config: NettyServerConfig) extends HttpServer with LogSupp
         )
       }
 
-    val handler = config.effectiveHandler
+    val handler         = config.effectiveHandler
+    val webSocketRoutes = config.effectiveWebSocketRoutes
 
     val bootstrap = ServerBootstrap()
     bootstrap
@@ -184,7 +185,7 @@ class NettyHttpServer(config: NettyServerConfig) extends HttpServer with LogSupp
             val reqHandler = NettyRequestHandler(
               handler,
               sseExecutor,
-              config.webSocketRoutes,
+              webSocketRoutes,
               config.webSocketMaxFrameSize,
               config.webSocketPingIntervalMillis,
               handlerExecutorGroup,

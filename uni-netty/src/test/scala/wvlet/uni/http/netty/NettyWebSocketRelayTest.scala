@@ -13,14 +13,18 @@
  */
 package wvlet.uni.http.netty
 
-import wvlet.uni.http.{HttpServer, WebSocketRelaySpec, WebSocketRoute}
+import wvlet.uni.http.{HttpServer, RxHttpFilter, WebSocketRelaySpec, WebSocketRoute}
 
 /** Readable rejections and the relay on the Netty server, with the JDK client. */
 class NettyWebSocketRelayTest extends WebSocketRelaySpec:
-  override protected def startServer(routes: Seq[WebSocketRoute]): HttpServer = routes
+  override protected def startServer(
+      routes: Seq[WebSocketRoute],
+      filters: Seq[RxHttpFilter] = Nil
+  ): HttpServer = routes
     .foldLeft(
       NettyServerConfig()
         .withPort(0)
+        .withFilters(filters)
         .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 5)
     )(_.withWebSocketRoute(_))
     .start()

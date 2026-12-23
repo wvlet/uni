@@ -15,6 +15,9 @@ package wvlet.uni.http
 
 /** Readable rejections and the relay on the Native server, with the Native client. */
 class NativeWebSocketRelayTest extends WebSocketRelaySpec:
-  override protected def startServer(routes: Seq[WebSocketRoute]): HttpServer = routes
-    .foldLeft(NativeServerConfig().withPort(0))(_.withWebSocketRoute(_))
+  override protected def startServer(
+      routes: Seq[WebSocketRoute],
+      filters: Seq[RxHttpFilter] = Nil
+  ): HttpServer = routes
+    .foldLeft(NativeServerConfig().withPort(0).withFilters(filters))(_.withWebSocketRoute(_))
     .start()

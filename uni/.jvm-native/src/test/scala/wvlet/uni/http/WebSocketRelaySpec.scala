@@ -14,6 +14,7 @@
 package wvlet.uni.http
 
 import wvlet.uni.rx.{OnCompletion, OnFailure, OnNext, Rx, RxRunner}
+import wvlet.uni.telemetry.{SpanExporter, SpanKind, Telemetry}
 import wvlet.uni.test.UniTest
 
 import java.net.{ServerSocket, Socket}
@@ -27,8 +28,11 @@ import scala.concurrent.{ExecutionContext, Future}
   */
 abstract class WebSocketRelaySpec extends UniTest:
 
-  /** Start this backend's server on an ephemeral port with `routes`. */
-  protected def startServer(routes: Seq[WebSocketRoute]): HttpServer
+  /** Start this backend's server on an ephemeral port with `routes` and server `filters`. */
+  protected def startServer(
+      routes: Seq[WebSocketRoute],
+      filters: Seq[RxHttpFilter] = Nil
+  ): HttpServer
 
   private val Timeout = 10L
 
@@ -138,6 +142,42 @@ abstract class WebSocketRelaySpec extends UniTest:
       client.nextStatus() shouldBe (4401, "login required")
       // The route's handler is never created for a rejected upgrade.
       opened.get() shouldBe 0
+    finally
+      server.stop()
+  }
+
+  test("trace an upgrade as a server span without running the server's other filters") {
+    val spans      = SpanExporter.inMemory()
+    val otherCalls = AtomicInteger(0)
+    val other      = RxHttpFilter { (request, next) =>
+      otherCalls.incrementAndGet()
+      next.handle(request)
+    }
+    val server = startServer(
+      Seq(
+        WebSocketRoute("/ws", _ => new WebSocketHandler {}),
+        WebSocketRoute(
+          "/closed",
+          _ => new WebSocketHandler {},
+          rejectWith(Rx.single(Response.unauthorized))
+        ),
+        WebSocketRoute("/empty", _ => new WebSocketHandler {}, rejectWith(Rx.empty[Response]))
+          .withCloseOnRejection()
+      ),
+      Seq(TelemetryFilter(Telemetry().withExporter(spans)), other)
+    )
+    try
+      connect(Request.get(s"ws://localhost:${server.localPort}/ws"), Recorder()).close()
+      tryConnect(Request.get(s"ws://localhost:${server.localPort}/closed"), Recorder())
+        .isLeft shouldBe true
+      val empty = Recorder()
+      connect(Request.get(s"ws://localhost:${server.localPort}/empty"), empty)
+      empty.nextStatus()._1 shouldBe 4403
+      spans.spans.map(_.name) shouldBe Seq("GET /ws", "GET /closed", "GET /empty")
+      spans.spans.map(_.attributes("http.response.status_code")) shouldBe Seq(101L, 401L, 403L)
+      spans.spans.head.kind shouldBe SpanKind.Server
+      spans.spans.head.attributes("http.route") shouldBe "/ws"
+      otherCalls.get() shouldBe 0
     finally
       server.stop()
   }
