@@ -516,6 +516,13 @@ class CodeEditorTest extends DomTestSupport:
       count.textContent shouldBe "1 of 3"
       (ta.selectionStart, ta.selectionEnd) shouldBe (0, 3)
       matchStates(m) shouldBe Seq("current", "visible", "visible")
+      // Only the current match is outlined, so it stands out without the unpainted selection
+      def outlines: Seq[String] =
+        val all = m.container.querySelectorAll(".uni-code-find-match[data-state]")
+        (0 until all.length).map(i =>
+          dom.window.getComputedStyle(all(i).asInstanceOf[dom.HTMLElement]).outlineStyle
+        )
+      outlines shouldBe Seq("solid", "none", "none")
       // The first line moves below the bar
       val firstMatch = m.get(".uni-code-find-match[data-state='current']").getBoundingClientRect()
       (firstMatch.top >= findBar(m).getBoundingClientRect().bottom) shouldBe true

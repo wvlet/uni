@@ -2581,6 +2581,8 @@
   }
   .uni-code-find-match[data-state='current'] {
     background: var(--uni-code-find-match-current);
+    /* The text area's selection isn't painted while the find bar has focus */
+    outline: 1px solid var(--uni-fg);
   }
   /* While the find bar is open, the first line starts below it */
   .uni-code-editor[data-find='open'] .uni-code-overlay,
