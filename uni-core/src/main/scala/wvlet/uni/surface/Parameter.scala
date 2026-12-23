@@ -57,7 +57,8 @@ trait Parameter extends ParameterBase:
   def getDefaultValue: Option[Any]
 
   /**
-    * Whether this parameter has a default value, without evaluating it
+    * Whether this parameter has a default value. Override it when [[getDefaultValue]] evaluates an
+    * expression, so that asking doesn't evaluate it.
     */
   def hasDefaultValue: Boolean = getDefaultValue.isDefined
 
