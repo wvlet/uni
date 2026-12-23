@@ -60,10 +60,11 @@ private class ReadLogStore extends ObjectStore:
     reads += s"range ${uri.key} ${offset}+${length}"
     finishRead(bytesOf(uri).slice(offset.toInt, (offset + length).min(Int.MaxValue).toInt))
 
-  override def put(uri: ObjectUri, content: Array[Byte], contentType: String): Unit = replace(
-    uri,
-    content
-  )
+  var beforePut: () => Unit = () => ()
+
+  override def put(uri: ObjectUri, content: Array[Byte], contentType: String): Unit =
+    beforePut()
+    replace(uri, content)
 
   override def putIfAbsent(uri: ObjectUri, content: Array[Byte], contentType: String) =
     Option.when(!objects.contains(uri.toString)) {
@@ -395,8 +396,21 @@ class CachedObjectStoreTest extends UniTest:
       store.get(b).length shouldBe 100
       store.get(b).length shouldBe 1
 
-      // A smaller limit applies to the files that are already there
+      // A replaced object of another size leaves no file behind
+      store.clear()
+      store.get(a)
+      store.getRange(a, 0, 1)
+      filesIn(dir).size shouldBe 1
+
+      // Smaller limits apply to the files that are already there
+      store.clear()
+      Seq(c, b).foreach(store.get(_))
+      origin.replace(a, bytes(1000))
+      store.get(a)
       store.close()
+      val (_, noLarge) = newStore(config.withMaxEntryBytes(500))
+      (filesIn(dir).size, noLarge.stats.evictions) shouldBe (noLarge.stats.entries, 0L)
+      noLarge.close()
       val (_, smaller) = newStore(config.withMaxBytes(roomFor(1)))
       (smaller.stats.bytes <= roomFor(1)) shouldBe true
       filesIn(dir).size shouldBe smaller.stats.entries
@@ -407,7 +421,7 @@ class CachedObjectStoreTest extends UniTest:
     withDirectory { (dir, config) =>
       val id     = ObjectCacheDirectory.idOf(a)
       val temp   = s"${id}.00000000-0000-4000-8000-000000000000.tmp"
-      val others = Seq("notes.txt", s"${id}.txt", "x.object")
+      val others = Seq("notes.txt", s"${id}.txt", "1.object")
       FileSystem.createDirectory(dir)
       (temp +: others).foreach(name => FileSystem.writeString(dir / name, "x"))
       val (_, store) = newStore(config)
@@ -429,6 +443,13 @@ class CachedObjectStoreTest extends UniTest:
       store.get(a).toSeq shouldBe bytes(100).toSeq
       store.get(a).toSeq shouldBe bytes(100).toSeq
       origin.reads.size shouldBe 3
+
+      // Cut short while no cache is open
+      store.close()
+      FileSystem.writeBytes(file, bytes(10))
+      val (_, reopened) = newStore(config)
+      filesIn(dir) shouldBe Seq.empty
+      reopened.get(a).toSeq shouldBe bytes(100).toSeq
 
       FileSystem.deleteRecursively(dir)
       FileSystem.writeString(dir, "a file where the directory was")
@@ -454,15 +475,31 @@ class CachedObjectStoreTest extends UniTest:
     }
   }
 
+  test("drop the file of an object before it is written") {
+    withDirectory { (dir, config) =>
+      val (origin, store) = newStore(config)
+      store.get(a)
+      origin.beforePut = () => filesIn(dir) shouldBe Seq.empty
+      store.put(a, bytes(1))
+      origin.beforePut = () => ()
+      store.get(a).length shouldBe 1
+    }
+  }
+
   test("make the cache directory readable by its owner only") {
     withDirectory { (dir, config) =>
-      newStore(config)
-      val permissions =
+      def permissions: Option[String] =
         try
           Some(FileSystem.permissions(dir).toPermString)
         catch
           case _: UnsupportedOperationException =>
             None
+      val (_, store) = newStore(config)
+      permissions.foreach(_ shouldBe "rwx------")
+      // Also when it was removed, such as by a cleaner of temporary files
+      FileSystem.deleteRecursively(dir)
+      store.get(a)
+      filesIn(dir).size shouldBe 1
       permissions.foreach(_ shouldBe "rwx------")
     }
   }

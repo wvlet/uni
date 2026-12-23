@@ -181,12 +181,16 @@ final class CachedObjectStore private[storage] (
             }
     }
 
-  // A write that failed or was cancelled may still have landed, so the object is dropped either way
+  // Drops the object before the write, so that a crash can't leave its old file in a directory, and
+  // again after it, for the reads in between. A write that failed or was cancelled may have landed
   private def writing[A](uri: ObjectUri)(write: => A): A =
+    cache.invalidate(uri)
     try write
     finally cache.invalidate(uri)
 
-  private def writingAsync[A](uri: ObjectUri)(write: => Rx[A]): Rx[A] = write
+  private def writingAsync[A](uri: ObjectUri)(write: => Rx[A]): Rx[A] = Rx
+    .single(cache.invalidate(uri))
+    .flatMap(_ => write)
     .tapOn { case _ =>
       cache.invalidate(uri)
     }
@@ -288,7 +292,16 @@ private[storage] final class ObjectCache(config: ObjectCacheConfig):
   private var misses    = 0L
   private var evictions = 0L
 
-  directory.foreach(_.open().foreach((id, part, size) => add(Key(id, part), Entry.File(size))))
+  directory.foreach { dir =>
+    dir
+      .open()
+      .foreach { (id, part, size) =>
+        if fits(size) then
+          add(Key(id, part), Entry.File(size))
+        else
+          dir.delete(id, part, size)
+      }
+  }
 
   def stats: ObjectCacheStats = synchronized(
     ObjectCacheStats(hits, misses, evictions, entries.size(), usedBytes)
@@ -351,7 +364,7 @@ private[storage] final class ObjectCache(config: ObjectCacheConfig):
           case Entry.Bytes(b) =>
             Some(java.util.Arrays.copyOfRange(b, offset.toInt, offset.toInt + length))
           case _ =>
-            val bytes = directory.flatMap(_.read(id, key.part, offset, length))
+            val bytes = directory.flatMap(_.read(id, key.part, size, offset, length))
             if bytes.isEmpty then
               synchronized {
                 // Unless another read has already replaced the file
@@ -388,7 +401,7 @@ private[storage] final class ObjectCache(config: ObjectCacheConfig):
               synchronized {
                 if epochs(slot(id)) != epoch then
                   dir.discard(file)
-                else if dir.publish(file, id, part) then
+                else if dir.publish(file, id, part, bytes.length) then
                   add(key, Entry.File(bytes.length))
               }
             }
@@ -397,6 +410,9 @@ private[storage] final class ObjectCache(config: ObjectCacheConfig):
     size + EntryOverhead <= config.maxBytes && config.maxEntryBytes.forall(size <= _)
 
   private def add(key: Key, entry: Entry): Unit =
+    // A file of the same size has already been replaced
+    if entries.get(key) != entry then
+      remove(key)
     val old = entries.put(key, entry)
     if old != null then
       usedBytes -= old.size
@@ -411,8 +427,8 @@ private[storage] final class ObjectCache(config: ObjectCacheConfig):
     if old != null then
       usedBytes -= old.size
       old match
-        case Entry.File(_) =>
-          directory.foreach(_.delete(key.id, key.part))
+        case Entry.File(size) =>
+          directory.foreach(_.delete(key.id, key.part, size))
         case _ =>
       parts
         .get(key.id)

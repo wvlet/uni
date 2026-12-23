@@ -27,52 +27,68 @@ import java.time.Instant
 import scala.util.control.NonFatal
 
 /**
-  * The files of an [[ObjectCache]] with a directory. The name of a file is the SHA-256 of the
-  * object URI and the part of the object it holds, so a later process finds it again. Files with
-  * other names are never read or deleted.
+  * The files of an [[ObjectCache]] with a directory. The name of a file has the SHA-256 of the
+  * object URI, the part of the object it holds, and its size, so a later process finds it again and
+  * notices when it was cut short. Files with other names are never read or deleted.
   */
 private[storage] final class ObjectCacheDirectory(dir: IOPath) extends LogSupport:
   import ObjectCache.Part
   import ObjectCacheDirectory.*
 
-  if !FileSystem.exists(dir) then
-    FileSystem.createDirectory(dir)
-    // The objects may be private, while the directory may be in a shared place such as /tmp
-    try
-      FileSystem.setPermissions(dir, PermSet("rwx------"))
-    catch
-      case _: UnsupportedOperationException =>
-        ()
-
   private var warned = false
 
-  private def fileOf(id: String, part: Part): IOPath =
+  create()
+
+  // The objects may be private, while the directory may be in a shared place such as /tmp
+  private def create(): Unit =
+    if !FileSystem.exists(dir) then
+      FileSystem.createDirectory(dir)
+      try
+        FileSystem.setPermissions(dir, PermSet("rwx------"))
+      catch
+        case _: UnsupportedOperationException =>
+          ()
+        case NonFatal(e) =>
+          warn(s"Can't limit the object cache in ${dir} to its owner: ${e.getMessage}")
+
+  private def fileOf(id: String, part: Part, size: Long): IOPath =
     part match
       case Part.Range(offset, length) =>
-        dir / s"${id}.${offset}-${length}"
+        dir / s"${id}.${offset}-${length}.${size}.range"
       case _ =>
-        dir / s"${id}.object"
+        dir / s"${id}.${size}.object"
 
-  /** The files left by an earlier cache, the oldest first. Its unfinished writes are deleted */
-  def open(): Seq[(String, Part, Long)] =
-    val files = FileSystem.listInfo(dir).filter(_.isFile)
-    files
-      .filter(f => TempName.matches(f.path.fileName))
-      .foreach(f => quietly(FileSystem.deleteIfExists(f.path)))
-    files
-      .sortBy(_.lastModified.getOrElse(Instant.EPOCH))
-      .flatMap { f =>
+  /**
+    * The files left by an earlier cache, the oldest first. Its unfinished writes and the files that
+    * were cut short are deleted
+    */
+  def open(): Seq[(String, Part, Long)] = FileSystem
+    .listInfo(dir)
+    .filter(_.isFile)
+    .sortBy(_.lastModified.getOrElse(Instant.EPOCH))
+    .flatMap { f =>
+      val found: Option[(String, Part, String)] =
         f.path.fileName match
-          case ObjectName(id) =>
-            Some((id, Part.Whole, f.size))
-          case RangeName(id, offset, length) =>
+          case ObjectName(id, size) =>
+            Some((id, Part.Whole, size))
+          case RangeName(id, offset, length, size) =>
             for
               o <- offset.toLongOption
               n <- length.toLongOption
-            yield (id, Part.Range(o, n), f.size)
+            yield (id, Part.Range(o, n), size)
+          case TempName() =>
+            discard(f.path)
+            None
           case _ =>
             None
+      found.flatMap { (id, part, size) =>
+        if size == f.size.toString then
+          Some((id, part, f.size))
+        else
+          discard(f.path)
+          None
       }
+    }
 
   /**
     * Writes the bytes to a temporary file, or returns None when that fails. They are flushed to the
@@ -81,6 +97,7 @@ private[storage] final class ObjectCacheDirectory(dir: IOPath) extends LogSuppor
   def write(id: String, bytes: Array[Byte]): Option[IOPath] =
     val temp = dir / s"${id}.${UUIDv4.newUUID()}.tmp"
     try
+      create()
       FileSystem.writeBytes(temp, bytes, WriteOptions(WriteMode.CreateNew, sync = true))
       Some(temp)
     catch
@@ -89,9 +106,9 @@ private[storage] final class ObjectCacheDirectory(dir: IOPath) extends LogSuppor
         discard(temp)
         None
 
-  def publish(temp: IOPath, id: String, part: Part): Boolean =
+  def publish(temp: IOPath, id: String, part: Part, size: Long): Boolean =
     try
-      FileSystem.atomicReplace(temp, fileOf(id, part))
+      FileSystem.atomicReplace(temp, fileOf(id, part, size))
       true
     catch
       case NonFatal(e) =>
@@ -99,14 +116,19 @@ private[storage] final class ObjectCacheDirectory(dir: IOPath) extends LogSuppor
         discard(temp)
         false
 
-  def discard(temp: IOPath): Unit = quietly(FileSystem.deleteIfExists(temp))
-
-  def delete(id: String, part: Part): Unit = quietly(FileSystem.deleteIfExists(fileOf(id, part)))
-
-  /** `length` bytes from `offset` of the file, or None when they can't be read */
-  def read(id: String, part: Part, offset: Long, length: Int): Option[Array[Byte]] =
+  def discard(file: IOPath): Unit =
     try
-      val file  = FileSystem.openFile(fileOf(id, part), OpenOptions.readOnly)
+      FileSystem.deleteIfExists(file)
+    catch
+      case NonFatal(e) =>
+        debug(s"Can't delete ${file} of the object cache", e)
+
+  def delete(id: String, part: Part, size: Long): Unit = discard(fileOf(id, part, size))
+
+  /** `length` bytes from `offset` of the file of `size` bytes, or None when they can't be read */
+  def read(id: String, part: Part, size: Long, offset: Long, length: Int): Option[Array[Byte]] =
+    try
+      val file  = FileSystem.openFile(fileOf(id, part, size), OpenOptions.readOnly)
       val bytes =
         try file.read(offset, length)
         finally file.close()
@@ -115,13 +137,6 @@ private[storage] final class ObjectCacheDirectory(dir: IOPath) extends LogSuppor
       case NonFatal(e) =>
         debug(s"Can't read a cached object from ${dir}", e)
         None
-
-  private def quietly(body: => Any): Unit =
-    try
-      body
-    catch
-      case NonFatal(e) =>
-        debug(s"Can't delete a cached object in ${dir}", e)
 
   // A full disk would log one line for each object
   private def warnOnce(e: Throwable): Unit =
@@ -132,8 +147,8 @@ private[storage] final class ObjectCacheDirectory(dir: IOPath) extends LogSuppor
 end ObjectCacheDirectory
 
 private[storage] object ObjectCacheDirectory:
-  private val ObjectName = "([0-9a-f]{64})\\.object".r
-  private val RangeName  = "([0-9a-f]{64})\\.([0-9]+)-([0-9]+)".r
+  private val ObjectName = "([0-9a-f]{64})\\.([0-9]+)\\.object".r
+  private val RangeName  = "([0-9a-f]{64})\\.([0-9]+)-([0-9]+)\\.([0-9]+)\\.range".r
   private val TempName   = "[0-9a-f]{64}\\.[0-9a-f-]{36}\\.tmp".r
 
   def idOf(uri: ObjectUri): String = Sha256.hex(uri.toString)

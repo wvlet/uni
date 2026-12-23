@@ -375,7 +375,7 @@ val twoLevels = ObjectStore.cached(onDisk)
   URI can name different objects in two S3-compatible services.
 - The cache creates the directory if it is missing, readable only by its owner. In an existing
   directory, it leaves files it didn't write alone.
-- When the disk is full or a file is damaged or gone, the object is read from the store instead.
+- When the disk is full, or a file is gone or cut short, the object is read from the store instead.
 - Closing the store keeps the files. `clear()` deletes them.
 - It runs on the JVM, Scala Native, and Node.js.
 
