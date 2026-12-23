@@ -2,6 +2,7 @@ package wvlet.uni.cloud.parquet.column
 
 import wvlet.uni.cloud.parquet.ColumnBatch
 import wvlet.uni.cloud.parquet.ColumnVector
+import wvlet.uni.cloud.parquet.ParquetDataset
 import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.ParquetFilter
@@ -13,6 +14,15 @@ private[parquet] final class FilterStep(
 )
 
 /**
+  * The rows a table deleted from a file, by position in the file (sorted), for reading the row
+  * group whose first row is at `firstRow`
+  */
+private[parquet] final class RowDeletes(val positions: Array[Long], val firstRow: Long)
+
+private[parquet] object RowDeletes:
+  val none: RowDeletes = RowDeletes(Array.emptyLongArray, 0L)
+
+/**
   * The batches of one row group under a row filter, decoded filter-first (late materialization).
   *
   * Each batch decodes the `eager` fields for every row with [[ColumnChunkCursor]]s, as
@@ -21,8 +31,8 @@ private[parquet] final class FilterStep(
   * the rows its test rejects. A step tests the decoded columns in place, through a selection
   * vector, rather than gathering them for the rows that remain: each column is gathered once, for
   * the output. The `payload` fields are decoded last, for the rows that pass every step; when none
-  * does, later fields read no values. Batches come with the `output` fields only, in their order,
-  * and may have no rows.
+  * does, later fields read no values. Deleted rows are dropped before the first step. Batches come
+  * with the `output` fields only, in their order, and may have no rows.
   */
 private[parquet] final class FilteredBatches(
     output: IndexedSeq[ParquetField],
@@ -34,7 +44,8 @@ private[parquet] final class FilteredBatches(
     numRows: Long,
     batchSize: Int,
     binaryAsString: Boolean,
-    int32DecimalAsLong: Boolean
+    int32DecimalAsLong: Boolean,
+    deletes: RowDeletes = RowDeletes.none
 ) extends Iterator[ColumnBatch]:
   if numRows < 0 then
     throw ParquetException.corrupt(s"row group has ${numRows} rows")
@@ -59,6 +70,7 @@ private[parquet] final class FilteredBatches(
         s"a column ends ${remaining} rows before the row group's ${numRows} rows"
       )
     val columns = eager.map(c => c.field.columnIndex -> c.take(rows)).toMap
+    val start   = deletes.firstRow + (numRows - remaining)
     remaining -= rows
     // Each decoded column, with the level it was decoded at. A level's index map gives, for each
     // row still selected, the index of the row in the level's columns: null while they are equal,
@@ -75,6 +87,11 @@ private[parquet] final class FilteredBatches(
     // The rows still selected, as row numbers of the batch (null for all of them), and their count
     var selected: Array[Int] = null
     var n                    = rows
+    val live                 = ParquetDataset.liveRows(deletes.positions, start, rows)
+    if live != null then
+      selected = live
+      index(0) = live
+      n = live.length
     // Every row, until a step drops one
     lazy val all = Array.range(0, rows)
     def current  =

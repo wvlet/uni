@@ -292,6 +292,30 @@ object ParquetFilter:
       case leaf =>
         leaf
 
+  /** The filters whose conjunction `f` is, normalized, in order */
+  private[parquet] def conjuncts(f: ParquetFilter): Seq[ParquetFilter] =
+    val out                           = Vector.newBuilder[ParquetFilter]
+    def split(f: ParquetFilter): Unit =
+      f match
+        case And(a, b) =>
+          split(a)
+          split(b)
+        case other =>
+          out += other
+    split(normalize(f))
+    out.result()
+
+  /** The conjunction of the filters, None for none, as a tree of logarithmic depth */
+  private[parquet] def conjunction(fs: Seq[ParquetFilter]): Option[ParquetFilter] =
+    fs.size match
+      case 0 =>
+        None
+      case 1 =>
+        Some(fs.head)
+      case n =>
+        val (a, b) = fs.splitAt(n / 2)
+        both(conjunction(a), conjunction(b))
+
   /** The operator true exactly where `op` is false, for values in a total order; Eq has none */
   private def opposite(op: Op): Option[Op] =
     op match

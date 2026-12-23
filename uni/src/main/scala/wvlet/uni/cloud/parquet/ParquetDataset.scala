@@ -664,8 +664,9 @@ class ParquetDataset private[parquet] (
             val (s, meta) = files(nextFile)
             nextFile += 1
             current = track(ParquetFile(openAsyncSource(s.file), meta, s.file.size))
-            currentSel = s
-            opts = fileOptions(s, plan, current.schema)
+            val (o, rest) = filteredRead(s, plan, current.schema)
+            opts = o
+            currentSel = rest
             rowGroups = current.selectRowGroups(opts).toList
         !closed && rowGroups.nonEmpty
 
@@ -678,13 +679,7 @@ class ParquetDataset private[parquet] (
           val file = current
           val s    = currentSel
           rowGroups = rowGroups.tail
-          val read: Rx[Seq[ColumnBatch]] =
-            if opts.columns.exists(_.isEmpty) then
-              Rx.single(emptyBatches(file.rowGroups(i).numRows, opts).toSeq)
-            else
-              file.rowGroupBatchesAsync(i, opts).map(_.toSeq)
-          read
-            .map(bs => withoutDeleted(s.file, file, i, bs.iterator).toSeq)
+          liveBatchesAsync(s.file, file, i, opts)
             .map(bs => Some(bs.map(b => finish(b, s, plan)).filter(_.numRows > 0)))
             .recoverWith { case e: Throwable =>
               close()
@@ -1235,6 +1230,40 @@ class ParquetDataset private[parquet] (
         filter = None
       )
 
+  /**
+    * Whether to filter rows while a file is decoded. False filters each file's batches after they
+    * are decoded: kept for tests and benchmarks.
+    */
+  private[parquet] var pushDownFilters: Boolean = true
+
+  /**
+    * The options to read a selected file with its row filter, and what [[finish]] still has to
+    * check. A conjunct is tested while the file is decoded when the file holds each of its columns
+    * as the dataset types it. Others, such as one on a column that widens or that the file lacks,
+    * need the dataset's columns.
+    */
+  private def filteredRead(
+      s: Selected,
+      plan: Plan,
+      fileSchema: ParquetSchema
+  ): (ParquetReadOptions, Selected) =
+    def sameInFile(name: String): Boolean =
+      (ParquetFilter.resolve(fileSchema, name), ParquetFilter.resolve(plan.schema, name)) match
+        case (Some(a), Some(b)) =>
+          a.map(_.name) == b.map(_.name) && sameShape(a.last, b.last)
+        case _ =>
+          false
+    val opts           = fileOptions(s, plan, fileSchema)
+    val (pushed, rest) = s
+      .rowResidual
+      .toSeq
+      .flatMap(ParquetFilter.conjuncts)
+      .partition(c => pushDownFilters && c.columnNames.forall(sameInFile))
+    (
+      opts.copy(filter = ParquetFilter.conjunction(pushed)),
+      s.copy(rowResidual = ParquetFilter.conjunction(rest))
+    )
+
   private def fileBatches(s: Selected, meta: FileMetaData, plan: Plan): Iterator[ColumnBatch] =
     new Iterator[ColumnBatch]:
       private var file: ParquetFile         = null
@@ -1244,10 +1273,15 @@ class ParquetDataset private[parquet] (
       private def start(): Unit =
         if it == null && !done then
           file = track(ParquetFile(wrapErrors(s.file)(openSource(s.file)), meta, s.file.size))
-          val opts = fileOptions(s, plan, file.schema)
+          val (opts, rest) = filteredRead(s, plan, file.schema)
           it = wrapIterator(
             s.file,
-            batchesOf(s.file, file, opts).map(b => finish(b, s, plan)).filter(_.numRows > 0)
+            file
+              .selectRowGroups(opts)
+              .iterator
+              .flatMap(i => liveBatches(s.file, file, i, opts))
+              .map(b => finish(b, rest, plan))
+              .filter(_.numRows > 0)
           )
 
       override def hasNext: Boolean =
@@ -1269,23 +1303,16 @@ class ParquetDataset private[parquet] (
   private def fileBatchesAsync(s: Selected, meta: FileMetaData, plan: Plan): Rx[ColumnBatch] = Rx
     .single(track(ParquetFile(openAsyncSource(s.file), meta, s.file.size)))
     .flatMap { file =>
-      val opts                                 = fileOptions(s, plan, file.schema)
+      val (opts, rest)                         = filteredRead(s, plan, file.schema)
       val rowGroups: Seq[Rx[Seq[ColumnBatch]]] = file
         .selectRowGroups(opts)
-        .map { i =>
-          val read =
-            if opts.columns.exists(_.isEmpty) then
-              Rx.single(emptyBatches(file.rowGroups(i).numRows, opts).toSeq)
-            else
-              file.rowGroupBatchesAsync(i, opts).map(_.toSeq)
-          read.map(bs => withoutDeleted(s.file, file, i, bs.iterator).toSeq)
-        }
+        .map(i => liveBatchesAsync(s.file, file, i, opts))
       val closing: Rx[Seq[ColumnBatch]] = Rx.single {
         release(file)
         Seq.empty
       }
       Rx.concatRx(rowGroups :+ closing)
-        .flatMap(bs => Rx.fromSeq(bs.map(b => finish(b, s, plan)).filter(_.numRows > 0)))
+        .flatMap(bs => Rx.fromSeq(bs.map(b => finish(b, rest, plan)).filter(_.numRows > 0)))
         .recoverWith { case e: Throwable =>
           release(file)
           Rx.exception(fileError(s.file, e))
@@ -1293,53 +1320,44 @@ class ParquetDataset private[parquet] (
     }
 
   /**
-    * The file's batches, without its deleted rows; when only partition columns are selected,
-    * batches with no columns
+    * Row group `i`'s batches without the rows the table deleted; when only partition columns are
+    * selected, batches with no columns
     */
-  private def batchesOf(
-      df: DatasetFile,
-      file: ParquetFile,
-      opts: ParquetReadOptions
-  ): Iterator[ColumnBatch] =
-    if opts.columns.exists(_.isEmpty) then
-      file
-        .selectRowGroups(opts)
-        .iterator
-        .flatMap(i => withoutDeleted(df, file, i, emptyBatches(file.rowGroups(i).numRows, opts)))
-    else if rowDeletes.contains(df.path) then
-      file
-        .selectRowGroups(opts)
-        .iterator
-        .flatMap(i => withoutDeleted(df, file, i, file.rowGroupBatches(i, opts)))
-    else
-      file.readBatches(opts)
-
-  /**
-    * Row group `i`'s batches (all its rows, in order) without the rows the table deleted. Deletes
-    * name rows by their position in the file, so this runs before any row filter.
-    */
-  private def withoutDeleted(
+  private def liveBatches(
       df: DatasetFile,
       file: ParquetFile,
       i: Int,
-      batches: Iterator[ColumnBatch]
+      opts: ParquetReadOptions
   ): Iterator[ColumnBatch] =
-    rowDeletes.get(df.path) match
-      case None =>
-        batches
-      case Some(deleted) =>
-        var first = 0L
-        var g     = 0
-        while g < i do
-          first += file.rowGroups(g).numRows
-          g += 1
-        batches.map { b =>
-          val start = first
-          first += b.numRows
-          dropRows(b, deleted, start)
-        }
+    val deleted = rowDeletes.getOrElse(df.path, Array.emptyLongArray)
+    if opts.columns.exists(_.isEmpty) then
+      emptyLiveBatches(file, i, opts, deleted)
+    else
+      file.rowGroupBatches(i, opts, deleted)
 
-  end withoutDeleted
+  /** [[liveBatches]], decoded before they are emitted */
+  private def liveBatchesAsync(
+      df: DatasetFile,
+      file: ParquetFile,
+      i: Int,
+      opts: ParquetReadOptions
+  ): Rx[Seq[ColumnBatch]] =
+    val deleted = rowDeletes.getOrElse(df.path, Array.emptyLongArray)
+    if opts.columns.exists(_.isEmpty) then
+      Rx.single(emptyLiveBatches(file, i, opts, deleted).toSeq)
+    else
+      file.rowGroupBatchesAsync(i, opts, deleted).map(_.toSeq)
+
+  private def emptyLiveBatches(
+      file: ParquetFile,
+      i: Int,
+      opts: ParquetReadOptions,
+      deleted: Array[Long]
+  ): Iterator[ColumnBatch] = withoutDeleted(
+    emptyBatches(file.rowGroups(i).numRows, opts),
+    deleted,
+    file.firstRow(i)
+  )
 
   private def emptyBatches(numRows: Long, opts: ParquetReadOptions): Iterator[ColumnBatch] =
     val size = opts.batchSize.getOrElse(ValueBuffer.MaxArrayLength).toLong
@@ -1553,6 +1571,22 @@ class ParquetDataset private[parquet] (
 end ParquetDataset
 
 object ParquetDataset extends wvlet.uni.log.LogSupport:
+
+  /** Batches of all the rows from position `start` on, in order, without the deleted ones */
+  private[parquet] def withoutDeleted(
+      batches: Iterator[ColumnBatch],
+      deleted: Array[Long],
+      start: Long
+  ): Iterator[ColumnBatch] =
+    if deleted.isEmpty then
+      batches
+    else
+      var first = start
+      batches.map { b =>
+        val at = first
+        first += b.numRows
+        dropRows(b, deleted, at)
+      }
 
   /** Iceberg's reserved field ID of the `_row_id` metadata column (row lineage) */
   private[cloud] val RowIdFieldId = Int.MaxValue - 107
@@ -3511,26 +3545,35 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     out.result()
 
   /** The batch without the rows whose positions, `start` for its first row, are in `deleted` */
-  private def dropRows(b: ColumnBatch, deleted: Array[Long], start: Long): ColumnBatch =
-    val end = start + b.numRows
-    var lo  = java.util.Arrays.binarySearch(deleted, start)
+  private[parquet] def dropRows(b: ColumnBatch, deleted: Array[Long], start: Long): ColumnBatch =
+    val rows = liveRows(deleted, start, b.numRows)
+    if rows == null then
+      b
+    else
+      ColumnBatch(rows.length, b.columns.map(ColumnVector.take(_, rows)))
+
+  /**
+    * The numbers of the rows, of `n` from position `start`, that aren't in `deleted` (sorted): null
+    * when none is deleted
+    */
+  private[parquet] def liveRows(deleted: Array[Long], start: Long, n: Int): Array[Int] =
+    var lo = java.util.Arrays.binarySearch(deleted, start)
     if lo < 0 then
       lo = -lo - 1
-    if lo >= deleted.length || deleted(lo) >= end then
-      b
+    if lo >= deleted.length || deleted(lo) >= start + n then
+      null
     else
       val keep = scala.collection.mutable.ArrayBuilder.ofInt()
       var d    = lo
       var r    = 0
-      while r < b.numRows do
+      while r < n do
         val pos = start + r
         while d < deleted.length && deleted(d) < pos do
           d += 1
         if d >= deleted.length || deleted(d) != pos then
           keep += r
         r += 1
-      val rows = keep.result()
-      ColumnBatch(rows.length, b.columns.map(ColumnVector.take(_, rows)))
+      keep.result()
 
   /** A vector of n copies of a partition value */
   private[parquet] def constantVector(f: ParquetField.Primitive, v: Any, n: Int): ColumnVector =
