@@ -1,0 +1,8 @@
+{
+  "name": "sbt-uni-vite-test",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "vite": "8.4.5"
+  }
+}
