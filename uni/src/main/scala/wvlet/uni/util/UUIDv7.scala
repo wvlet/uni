@@ -183,7 +183,7 @@ end UUIDv7Generator
 
 object UUIDv7:
   // Default generator instance for backward compatibility
-  private val defaultGenerator = new UUIDv7Generator()
+  private lazy val defaultGenerator = new UUIDv7Generator()
 
   /**
     * Creates a new UUIDv7 instance. This method aims to ensure monotonicity when called rapidly.
