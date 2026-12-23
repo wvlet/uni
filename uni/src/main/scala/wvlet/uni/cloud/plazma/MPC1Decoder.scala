@@ -195,13 +195,25 @@ object MPC1Decoder:
           values = java.util.Arrays.copyOf(values, n * 2)
         if MessageFormat.of(cursor.peekByte).valueType == ValueType.EXTENSION && isTimestamp(cursor)
         then
-          val t = OffsetUnpacker.unpackTimestamp(cursor)
-          val s = t.getEpochSecond
-          // The first and last second of the range hold only a part of their fractions
-          if s <= -maxSeconds || s >= maxSeconds then
+          // Read without an Instant, whose range is smaller than the format's
+          var seconds = 0L
+          var nanos   = 0L
+          OffsetUnpacker.unpackExtTypeHeader(cursor).byteLength match
+            case 4 =>
+              seconds = cursor.readInt & 0xffffffffL
+            case 8 =>
+              val v = cursor.readLong
+              seconds = v & 0x3ffffffffL
+              nanos = v >>> 34
+            case _ =>
+              nanos = cursor.readInt & 0xffffffffL
+              seconds = cursor.readLong
+          // Leaves out the seconds at the ends of the range, which fit only in part, and has room
+          // for the few seconds that an oversized nanosecond field can hold
+          if seconds <= -maxSeconds || seconds >= maxSeconds - 4 then
             nulls.set(n)
           else
-            values(n) = s * perSecond + t.getNano / nanosPer
+            values(n) = seconds * perSecond + nanos / nanosPer
         else
           skip(name, cursor)
           nulls.set(n)
@@ -215,10 +227,12 @@ object MPC1Decoder:
 
   end decodeTimestamps
 
-  /** Whether the extension value at the cursor, which stays there, is a timestamp */
+  /** Whether the extension value at the cursor, which stays there, is a well-formed timestamp */
   private def isTimestamp(cursor: ReadCursor): Boolean =
-    val at = ReadCursor(cursor.buf, cursor.position)
-    OffsetUnpacker.unpackExtTypeHeader(at).extType == Code.EXT_TIMESTAMP
+    val at     = ReadCursor(cursor.buf, cursor.position)
+    val header = OffsetUnpacker.unpackExtTypeHeader(at)
+    header.extType == Code.EXT_TIMESTAMP &&
+    (header.byteLength == 4 || header.byteLength == 8 || header.byteLength == 12)
 
   /** Decodes floats and integers as doubles */
   def decodeDoubles(name: String, block: Array[Byte], columnIndex: Int = 0): DoubleColumn =

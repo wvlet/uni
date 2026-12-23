@@ -152,15 +152,22 @@ class MPC1Test extends UniTest:
     MPC1Decoder.columnType(
       block(_.packExtensionTypeHeader(5, 1).writePayload(new Array[Byte](1)))
     ) shouldBe MPC1ColumnType.ANY
-    // A timestamp of 5 bytes, and one cut short
-    for bytes <- Seq(
-        block(_.packExtensionTypeHeader(-1, 5).writePayload(new Array[Byte](5))),
-        block(_.packTimestamp(Instant.EPOCH)).dropRight(1)
-      )
-    do
-      intercept[MPC1Exception] {
-        MPC1Decoder.decodeTimestamps("t", bytes)
-      }
+    // One odd value doesn't fail the column: a timestamp of 5 bytes, and seconds past Instant's range
+    val odd = block(
+      _.packExtensionTypeHeader(-1, 5)
+        .writePayload(new Array[Byte](5))
+        .packExtensionTypeHeader(-1, 12)
+        .writePayload(Array.fill[Byte](4)(0) ++ (0x7f.toByte +: Array.fill[Byte](7)(-1)))
+        .packTimestamp(Instant.EPOCH)
+    )
+    MPC1Decoder.columnType(odd) shouldBe MPC1ColumnType.ANY
+    for unit <- TimeUnit.values do
+      val c = MPC1Decoder.decodeTimestamps("t", odd, unit)
+      (0 until 3).map(c.isNull(_)) shouldBe Seq(true, true, false)
+    // A truncated block does
+    intercept[MPC1Exception] {
+      MPC1Decoder.decodeTimestamps("t", block(_.packTimestamp(Instant.EPOCH)).dropRight(1))
+    }
   }
 
   test("decode nullable typed columns") {
