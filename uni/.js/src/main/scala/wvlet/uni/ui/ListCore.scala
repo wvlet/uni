@@ -203,6 +203,13 @@ private[ui] class ListCore[A, K](
   /** The index of row `k`, if the list has it. */
   private[ui] def indexOf(k: K): Option[Int] = index.get.get(k)
 
+  /** The keys of the rows from `a` to `b`, in either direction, if the list has both. */
+  private[ui] def rowsBetween(a: K, b: K): Option[Seq[K]] =
+    for
+      i <- indexOf(a)
+      j <- indexOf(b)
+    yield current.slice(math.min(i, j), math.max(i, j) + 1).map(key)
+
   /** The scroll container, while mounted. */
   private[ui] def container: Option[dom.HTMLElement] = root
 

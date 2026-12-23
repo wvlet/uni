@@ -621,7 +621,7 @@ class UiAgentTest extends DomTestSupport:
 
   test("an agent sees a range of cells by its corners and selects one cell") {
     val cells = Rx.variable(
-      CellRange.between(CellKey(1, "a"), CellKey(2, "b"), Seq(1, 2, 3), Seq("a", "b"))
+      Option(CellRange(CellKey(1, "a"), CellKey(2, "b"), Seq(1, 2), Seq("a", "b")))
     )
     mount(
       DataTable(

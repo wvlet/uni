@@ -399,14 +399,7 @@ class DataTable[A, K] private (
   // Extend the range to `to` from the active cell, or from the range's anchor
   private def extendRange(core: ListCore[A, K], to: CellKey[K], cause: ChangeCause): Unit = ranges
     .foreach(
-      _.extendTo(
-        to,
-        activeCell(core).getOrElse(to),
-        core.order,
-        columns.map(_.id),
-        cause,
-        changeHandler
-      )
+      _.extendTo(to, activeCell(core), core.rowsBetween, columns.map(_.id), cause, changeHandler)
     )
 
   // The keys of withSelectedCells: Shift with a move extends the range, Ctrl+A, and Escape

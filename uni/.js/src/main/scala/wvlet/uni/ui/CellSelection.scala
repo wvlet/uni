@@ -31,7 +31,7 @@ case class CellKey[K](row: K, column: String)
   *   the ids of the columns, from the first to the last
   */
 case class CellRange[K](anchor: CellKey[K], focus: CellKey[K], rows: Seq[K], columns: Seq[String]):
-  private lazy val rowSet: Set[K] = rows.toSet
+  private[ui] lazy val rowSet: Set[K] = rows.toSet
 
   def contains(c: CellKey[K]): Boolean = rowSet.contains(c.row) && columns.contains(c.column)
 
@@ -40,23 +40,23 @@ object CellRange:
   def cell[K](c: CellKey[K]): CellRange[K] = CellRange(c, c, Seq(c.row), Seq(c.column))
 
   /**
-    * The rectangle between two cells of a table showing `rows` and `columns`; None when the table
-    * doesn't show one of them.
+    * The rectangle between two cells; None when the table doesn't show one of them. `rowsBetween`
+    * gives the shown rows from one to another, in either direction.
     */
-  def between[K](
+  private[ui] def between[K](
       anchor: CellKey[K],
       focus: CellKey[K],
-      rows: Seq[K],
+      rowsBetween: (K, K) => Option[Seq[K]],
       columns: Seq[String]
   ): Option[CellRange[K]] =
-    def span[X](xs: Seq[X], a: X, b: X): Option[Seq[X]] =
-      val i = xs.indexOf(a)
-      val j = xs.indexOf(b)
-      Option.when(i >= 0 && j >= 0)(xs.slice(math.min(i, j), math.max(i, j) + 1))
-    for
-      r <- span(rows, anchor.row, focus.row)
-      c <- span(columns, anchor.column, focus.column)
-    yield CellRange(anchor, focus, r, c)
+    val i = columns.indexOf(anchor.column)
+    val j = columns.indexOf(focus.column)
+    if i < 0 || j < 0 then
+      None
+    else
+      rowsBetween(anchor.row, focus.row).map(
+        CellRange(anchor, focus, _, columns.slice(math.min(i, j), math.max(i, j) + 1))
+      )
 
 end CellRange
 
@@ -88,7 +88,7 @@ private[ui] class CellRanges[K](val variable: RxVar[Option[CellRange[K]]]) exten
   override def multiple: Boolean                      = true
   override def isSelected(c: CellKey[K]): Rx[Boolean] = variable.map(_.exists(_.contains(c)))
   override def focus: Option[CellKey[K]]              = variable.get.map(_.focus)
-  override def rows: Set[K]                           = variable.get.fold(Set.empty)(_.rows.toSet)
+  override def rows: Set[K]                           = variable.get.fold(Set.empty)(_.rowSet)
 
   override def select(c: CellKey[K], cause: ChangeCause, handler: ChangeHandler): Boolean = write(
     Some(CellRange.cell(c)),
@@ -96,24 +96,34 @@ private[ui] class CellRanges[K](val variable: RxVar[Option[CellRange[K]]]) exten
     handler
   )
 
+  // Where the last extension that onChange refused went, so that the next one keeps the anchor
+  private var refused: Option[CellKey[K]] = None
+
   /**
     * Extend the range to `to`. It keeps its anchor while `active`, the cell the user is on, is its
-    * moving corner; after a move without Shift, a new range starts at `active`.
+    * moving corner, or no cell is active; after a move without Shift, a new range starts at
+    * `active`.
     */
   def extendTo(
       to: CellKey[K],
-      active: CellKey[K],
-      rows: Seq[K],
+      active: Option[CellKey[K]],
+      rowsBetween: (K, K) => Option[Seq[K]],
       columns: Seq[String],
       cause: ChangeCause,
       handler: ChangeHandler
   ): Boolean =
-    val anchor = variable.get.filter(_.focus == active).fold(active)(_.anchor)
-    write(
-      CellRange.between(anchor, to, rows, columns).orElse(Some(CellRange.cell(to))),
-      cause,
-      handler
-    )
+    val anchor = variable
+      .get
+      .filter(r => active.forall(a => a == r.focus || refused.contains(a)))
+      .map(_.anchor)
+    // An anchor that a filter hides gives way to the active cell
+    val next = (anchor.toSeq ++ active)
+      .iterator
+      .flatMap(CellRange.between(_, to, rowsBetween, columns))
+      .nextOption()
+    val accepted = write(next.orElse(Some(CellRange.cell(to))), cause, handler)
+    refused = Option.when(!accepted)(to)
+    accepted
 
   def write(r: Option[CellRange[K]], cause: ChangeCause, handler: ChangeHandler): Boolean =
     ChangeGate.write(variable, "selectedCells", r, cause, handler)
