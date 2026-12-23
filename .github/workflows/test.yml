@@ -69,6 +69,7 @@ jobs:
               - 'uni/.jvm-native/src/main/scala/wvlet/uni/http/StaticFilesCompat.scala'
               - 'uni/src/test/scala/wvlet/uni/http/StaticFilesTest.scala'
               - 'uni/.jvm-native/src/test/scala/wvlet/uni/io/WindowsLinkTest.scala'
+              - 'uni-core/.jvm/src/main/scala/wvlet/uni/io/FileSystemImpl.scala'
             # The Lean spec and the Scala cases generated from it (see spec/lean/README.md)
             lean:
               - '.github/workflows/test.yml'

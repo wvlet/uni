@@ -33,7 +33,7 @@ import scalanative.posix.sys.statOps.*
 import scalanative.posix.unistd
 import scalanative.unsafe.*
 import scalanative.unsigned.*
-import scalanative.windows.CWString
+import scalanative.windows.{CWString, WChar}
 import scalanative.windows.FileApi.*
 import scalanative.windows.FileApiExt.*
 import scalanative.windows.FileApiOps.*
@@ -147,16 +147,18 @@ private[io] object FileSystemNative extends FileSystemBase:
         None
     (ownerName, groupName)
 
-  // MSVC's CRT has no lstat, getpwuid, or getgrgid, and Scala Native has no symlinks on Windows
+  // MSVC's CRT has no lstat, getpwuid, or getgrgid
   private def windowsInfo(path: IOPath): FileInfo =
-    val file = toJavaFile(path)
-    if !file.exists() then
+    val file     = toJavaFile(path)
+    val fileType = windowsFileType(file)
+    // File.exists follows links, and the JVM finds a junction whose target is gone
+    if fileType != FileType.Other && !file.exists() then
       FileInfo.notFound(path)
     else
       FileInfo(
         path = path,
-        fileType = windowsFileType(file),
-        size = file.length(),
+        fileType = fileType,
+        size = windowsSize(file, fileType),
         lastModified = Some(Instant.ofEpochMilli(file.lastModified())),
         isReadable = file.canRead,
         isWritable = file.canWrite,
@@ -167,7 +169,7 @@ private[io] object FileSystemNative extends FileSystemBase:
   // Links and other reparse points first, as on the JVM: a junction also has the directory
   // attribute, and must not pass as a plain directory
   private def windowsFileType(file: File): FileType = Zone {
-    val path       = toCWideStringUTF16LE(windowsApiPath(file))
+    val path       = windowsApiPath(file)
     val attributes = GetFileAttributesW(path)
 
     def has(attribute: UInt): Boolean = (attributes & attribute) != 0.toUInt
@@ -185,15 +187,32 @@ private[io] object FileSystemNative extends FileSystemBase:
       FileType.File
   }
 
-  // The Windows API needs a prefix for paths near MAX_PATH (260), as java.io.File adds
-  private def windowsApiPath(file: File): String =
-    val path = file.getAbsoluteFile.toPath.normalize().toString
-    if path.length < 248 || path.startsWith("\\\\?\\") || path.startsWith("\\\\.\\") then
-      path
-    else if path.startsWith("\\\\") then
-      s"\\\\?\\UNC\\${path.substring(2)}"
+  // File.length follows a link; the link itself has no size
+  private def windowsSize(file: File, fileType: FileType): Long =
+    if fileType == FileType.SymbolicLink then
+      0L
     else
-      s"\\\\?\\${path}"
+      file.length()
+
+  // The Windows API needs a prefix for paths near MAX_PATH (260), as java.io.File adds. Not through
+  // java.nio.file.Path, which rejects some names that exist on disk
+  private def windowsApiPath(file: File)(using Zone): CWString =
+    val path = toCWideStringUTF16LE(file.getAbsolutePath)
+    if file.getAbsolutePath.length < 248 then
+      path
+    else
+      val capacity = GetFullPathNameW(path, 0.toUInt, null, null)
+      val buffer   = alloc[WChar](capacity.toInt + 1)
+      GetFullPathNameW(path, capacity, buffer, null)
+      val fullPath = fromCWideString(buffer, StandardCharsets.UTF_16LE)
+      toCWideStringUTF16LE(
+        if fullPath.startsWith("\\\\?\\") || fullPath.startsWith("\\\\.\\") then
+          fullPath
+        else if fullPath.startsWith("\\\\") then
+          s"\\\\?\\UNC\\${fullPath.substring(2)}"
+        else
+          s"\\\\?\\${fullPath}"
+      )
 
   private def reparseTag(path: CWString): Option[UInt] =
     val data   = stackalloc[Win32FindDataW]()
@@ -341,13 +360,15 @@ private[io] object FileSystemNative extends FileSystemBase:
         posixListInfo(path)
     entries.sortBy(_.fileName)
 
-  private def windowsListedInfo(dir: IOPath, f: File): FileInfo = FileInfo.listed(
-    dir.resolve(f.getName),
-    windowsFileType(f),
-    f.length(),
-    f.lastModified(),
-    None
-  )
+  private def windowsListedInfo(dir: IOPath, f: File): FileInfo =
+    val fileType = windowsFileType(f)
+    FileInfo.listed(
+      dir.resolve(f.getName),
+      fileType,
+      windowsSize(f, fileType),
+      f.lastModified(),
+      None
+    )
 
   private def posixListInfo(path: IOPath): Seq[FileInfo] =
     import scalanative.posix.dirent

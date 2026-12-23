@@ -71,13 +71,14 @@ class WindowsLinkTest extends UniTest:
     listedTypes(dir) shouldBe Seq("file.txt" -> FileType.File)
   }
 
-  test("list a junction whose target is gone") {
+  test("find a junction whose target is gone") {
     requireWindows()
     val target = newDir("removed-target")
     val dir    = newDir("dangling-junction")
     mklink(Seq("/J"), dir / "joined", target).exitCode shouldBe 0
     FileSystem.delete(target) shouldBe true
 
+    FileSystem.info(dir / "joined").fileType shouldBe FileType.Other
     listedTypes(dir) shouldBe Seq("joined" -> FileType.Other)
   }
 
@@ -94,6 +95,9 @@ class WindowsLinkTest extends UniTest:
     FileSystem.info(dir / "to-file").fileType shouldBe FileType.SymbolicLink
     listedTypes(dir) shouldBe
       Seq("to-dir" -> FileType.SymbolicLink, "to-file" -> FileType.SymbolicLink)
+    // The size of the link itself, not of its target
+    FileSystem.info(dir / "to-file").size shouldBe 0L
+    FileSystem.listInfo(dir).map(_.size) shouldBe Seq(0L, 0L)
   }
 
 end WindowsLinkTest
