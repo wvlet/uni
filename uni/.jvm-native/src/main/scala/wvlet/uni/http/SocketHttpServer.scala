@@ -665,13 +665,17 @@ abstract class SocketHttpServer private[http] (
       // Wait for the stream to terminate, but probe the socket between waits so an idle client
       // disconnect is detected promptly (a disconnected peer reads as readable-then-EOF or a hangup).
       var alive       = true
+      var received    = false
       val probe       = new Array[Byte](64)
       val probeMillis = math.min(limits.idleTimeoutMillis, SocketHttpServer.DisconnectProbeMillis)
       try
         while alive && !done.await(probeMillis.toLong, TimeUnit.MILLISECONDS) do
           // SSE clients shouldn't send, so any bytes are discarded; -1 is a disconnect.
-          if conn.read(probe, 0, probe.length, 0) < 0 then
+          val n = conn.read(probe, 0, probe.length, 0)
+          if n < 0 then
             alive = false
+          else if n > 0 then
+            received = true
       catch
         case _: InterruptedException =>
           // stop() past its deadline: end the stream, and keep the flag for the worker
@@ -689,7 +693,9 @@ abstract class SocketHttpServer private[http] (
         }
         subscription.cancel
       // Terminate the chunked body if the client is still there.
-      ok.get() && alive && (!chunked || conn.write(HttpResponseWriter.finalChunk))
+      val ended = ok.get() && alive && (!chunked || conn.write(HttpResponseWriter.finalChunk))
+      // Discarded bytes may be the start of a next request, so don't read more requests
+      ended && !received
     end if
 
   end streamBody

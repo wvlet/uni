@@ -279,6 +279,29 @@ class SocketServerStabilityTest extends UniTest:
     }
   }
 
+  test("close the connection after a stream during which the client sent another request") {
+    val slow = Http
+      .server
+      .withRxHandler { (_: Request) =>
+        val events = Rx.timer(2500, TimeUnit.MILLISECONDS).map(_ => ServerSentEvent.data("hi"))
+        Rx.single(Response.eventStream(events))
+      }
+    withServer(slow) { server =>
+      val s = connect(server)
+      try
+        s.setSoTimeout(10000)
+        val request = "GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        send(s, request)
+        awaitLine(s.getInputStream)
+        send(s, request)
+        val rest = String(s.getInputStream.readAllBytes(), StandardCharsets.ISO_8859_1)
+        rest shouldContain "data: hi"
+        rest shouldNotContain "HTTP/1.1"
+      finally
+        s.close()
+    }
+  }
+
   test("answer a request that calls stop(), then stop") {
     withServer() { server =>
       get(server, "/shutdown") shouldBe (200, "stopping")

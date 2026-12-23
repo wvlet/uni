@@ -14,6 +14,7 @@
 - Lane: Express. A fix with a clear cause.
 - Check once per second, or per `idleTimeoutMillis` if that is shorter. A check is one read that doesn't wait, so an idle stream costs one system call per second.
 - As before, a client that closes only its sending side counts as gone, as it does on Netty. The server now notices this after a second as well.
+- The probe discards what the client sends during a stream. Those bytes may be the start of a pipelined request, so the server closes the connection after such a stream.
 
 ## Alternatives and Why Not?
 
