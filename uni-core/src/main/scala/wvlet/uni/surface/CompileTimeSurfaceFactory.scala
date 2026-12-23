@@ -713,9 +713,9 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     */
   private def isResolvableEnum(t: AppliedType): Boolean =
     val enumSymbol = t.typeSymbol
-    // A wildcard, or a type constructor such as `Option` for `F[_]`
+    // Not a wildcard, or a type constructor such as `Option` (or an alias of one) for `F[_]`
     def isSimple(arg: TypeRepr): Boolean =
-      arg match
+      arg.dealias match
         case _: TypeBounds | _: TypeLambda =>
           false
         case _: AppliedType =>

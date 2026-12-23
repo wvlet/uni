@@ -43,6 +43,8 @@ object GenericEnums:
 
   case class Wrap[A](grow: Grow[List[A]])
 
+  type Id[A] = A
+
   enum Free[F[_], A]:
     case Pure(a: A)
     case Suspend(fa: F[A])
@@ -182,6 +184,7 @@ class SurfaceEnumWeaverTest extends UniTest:
     isPlain(Surface.of[Same[Int, String]]) shouldBe true
     isPlain(Surface.of[Nest[Int]]) shouldBe true
     isPlain(Surface.of[Free[Option, Int]]) shouldBe true
+    isPlain(Surface.of[Free[Id, Int]]) shouldBe true
     // Compiles, though its types never end
     Surface.of[Grow[Int]].typeArgs.map(_.name) shouldBe Seq("Int")
   }
