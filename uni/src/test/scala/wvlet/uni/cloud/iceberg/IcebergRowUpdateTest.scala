@@ -348,4 +348,23 @@ class IcebergRowUpdateTest extends UniTest with IcebergTableFixtures:
     changed(root) shouldBe Some("3")
   }
 
+  test("compact files from before struct fields and decimals changed") {
+    Seq("nested", "decimals").foreach { name =>
+      val root                = hadoopCopy(name)
+      def rows(): Seq[String] =
+        val ds = Parquet.dataset(root)
+        try ds.readJson().map(_.toJSON).toSeq.sorted
+        finally ds.close()
+      val before = rows()
+      Iceberg.compactTable(root, IcebergCompactionOptions.default.withMinInputFiles(2))
+      val ds = Parquet.dataset(root)
+      try
+        ds.files.size shouldBe 1
+        ds.readsAsPlainFile(ds.files.head) shouldBe true
+      finally
+        ds.close()
+      rows() shouldBe before
+    }
+  }
+
 end IcebergRowUpdateTest

@@ -641,6 +641,41 @@ class DatasetTest extends UniTest:
     }
   }
 
+  test("widen decimals of the same scale across files") {
+    skipInBrowser()
+    def file(precision: Int, scale: Int, value: String): Array[Byte] =
+      val out    = java.io.ByteArrayOutputStream()
+      val writer = Parquet.newRecordWriter(
+        out,
+        ParquetSchema.builder().optional("d", ParquetType.decimal(precision, scale)).build()
+      )
+      writer.write(Map("d" -> BigDecimal(value)))
+      writer.write(Map("d" -> null))
+      writer.close()
+      out.toByteArray
+    val root = datasetDir(
+      "1.parquet" -> file(5, 2, "-1.25"),
+      "2.parquet" -> file(38, 2, "123456789012345678901234567890.12"),
+      "3.parquet" -> file(12, 2, "-9876543210.01"),
+      "4.parquet" -> file(20, 2, "-123456789012345678.90")
+    )
+    withDataset(root) { ds =>
+      ds.schema.field("d").get.logicalType shouldBe Some(format.LogicalType.Decimal(2, 38))
+      ds.readRows().map(_("d")).filter(_ != null).toSeq shouldBe
+        Seq(
+          "-1.25",
+          "123456789012345678901234567890.12",
+          "-9876543210.01",
+          "-123456789012345678.90"
+        ).map(BigDecimal(_))
+      ds.readRows().count(_("d") == null) shouldBe 4
+    }
+    withDataset(datasetDir("1.parquet" -> file(5, 2, "1.25"), "2.parquet" -> file(9, 3, "1.250"))) {
+      ds =>
+        intercept[ParquetException](ds.schema).getMessage.contains("different types") shouldBe true
+    }
+  }
+
   test("keep type errors for changes that can lose values") {
     skipInBrowser()
     // INT64 doesn't widen to DOUBLE: values above 2^53 would round

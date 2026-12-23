@@ -67,7 +67,8 @@ val catalogVersion = Parquet.dataset(
 - **Snapshots.** `withSnapshotId(id)` reads an older snapshot that the metadata still lists.
 - **Columns** and the fields of structs follow the table schema and match data files by Iceberg
   field ID. A renamed column or field reads under its new name from every file, a dropped one is
-  hidden, and one that a file lacks reads as null.
+  hidden, and one that a file lacks reads as null. A widened type, such as a decimal of a larger
+  precision, applies to older files too.
 - **Partitions.** An identity partition on a `string`, `int`, `long`, or `date` column becomes a
   partition column, so filters on it skip files. `ds.bucketCounts` and each file's `buckets` expose
   `bucket[N]` partitions, and `IcebergBucket.of(value, n)` computes the bucket of a value.

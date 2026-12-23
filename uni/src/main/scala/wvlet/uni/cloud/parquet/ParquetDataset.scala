@@ -2691,11 +2691,55 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       case (a, b) =>
         a == b
 
+  /** The precision and scale of a decimal column */
+  private def decimalOf(p: ParquetField.Primitive): Option[(Int, Int)] = p
+    .logicalType
+    .collect { case LogicalType.Decimal(scale, precision) =>
+      (precision, scale)
+    }
+
+  private def isInteger(t: PhysicalType): Boolean =
+    t == PhysicalType.INT32 || t == PhysicalType.INT64
+
+  /**
+    * `p` in the type that holds the values of both decimals: the larger precision, stored as an
+    * integer when both are and it fits. None when either isn't a decimal, or the scales differ
+    */
+  private def widerDecimal(
+      p: ParquetField.Primitive,
+      q: ParquetField.Primitive
+  ): Option[ParquetField.Primitive] =
+    (decimalOf(p), decimalOf(q)) match
+      case (Some((p1, s1)), Some((p2, s2))) if s1 == s2 =>
+        val precision     = math.max(p1, p2)
+        val stored        = Seq(p, q).map(_.physicalType)
+        val (tpe, length) =
+          if precision <= 18 && stored.forall(isInteger) then
+            if precision > 9 || stored.contains(PhysicalType.INT64) then
+              (PhysicalType.INT64, 0)
+            else
+              (PhysicalType.INT32, 0)
+          else
+            (
+              PhysicalType.FIXED_LEN_BYTE_ARRAY,
+              Seq(ParquetType.decimalBytes(precision), p.typeLength, q.typeLength).max
+            )
+        Some(
+          p.copy(
+            physicalType = tpe,
+            typeLength = length,
+            logicalType = Some(LogicalType.Decimal(s1, precision))
+          )
+        )
+      case _ =>
+        None
+
   /**
     * The dataset type of a column that two files store as `a` (the union so far) and `b` (the file
     * at `bFile`), as Spark's `mergeSchema` and DuckDB's `union_by_name` combine them:
     *
-    *   - Primitives must match or widen losslessly (see [[widensTo]]).
+    *   - Primitives must match or widen losslessly (see [[widensTo]]). Decimals of the same scale
+    *     widen to the larger precision.
     *   - Struct fields union by name in first-seen order. A field some files lack becomes OPTIONAL
     *     and reads as null there (or as an empty list when it is REPEATED).
     *   - Lists merge their elements and maps their keys and values, matched by position, so the
@@ -2764,7 +2808,10 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
             case (Some(x), Some(y)) if widensTo(y, x) =>
               p.copy(repetition = rep)
             case _ =>
-              fail()
+              val wide = widerDecimal(p, q).getOrElse(fail())
+              if wide.logicalType != p.logicalType then
+                origins(path) = bFile
+              wide.copy(repetition = rep)
       case (g: ParquetField.Group, h: ParquetField.Group)
           if Assembly.isList(g) && Assembly.isList(h) =>
         val (ga, gb) = (g.children(0), h.children(0))
@@ -2835,8 +2882,9 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   /**
     * A file's field as its table declares it: structs have exactly the table's fields, in the
     * table's order, so fields the table dropped are hidden and ones the file lacks read as null,
-    * and a primitive the table widened after the file was written (int to long, float to double)
-    * has the wide type, so a later write binds to it. Types that don't fit stay as the file's.
+    * and a primitive the table widened after the file was written (int to long, float to double, a
+    * decimal to a larger precision) has the wide type, so a later write binds to it. Types that
+    * don't fit stay as the file's.
     */
   private def asTable(f: ParquetField, t: ParquetField): ParquetField =
     (f, t) match
@@ -2848,6 +2896,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
               typeLength = q.typeLength,
               logicalType = q.logicalType
             )
+          case _ if decimalOf(q).exists((n, _) => decimalOf(p).exists(_._1 < n)) =>
+            widerDecimal(p, q).getOrElse(p)
           case _ =>
             p
       case (g: ParquetField.Group, h: ParquetField.Group) if isVariant(g) || isVariant(h) =>
@@ -3004,7 +3054,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   private def widenVector(v: ColumnVector, f: ParquetField): ColumnVector =
     (v.field, f) match
       case (p: ParquetField.Primitive, q: ParquetField.Primitive)
-          if p.physicalType != q.physicalType || p.logicalType != q.logicalType =>
+          if p.physicalType != q.physicalType || p.logicalType != q.logicalType ||
+            p.typeLength != q.typeLength =>
         v match
           case c: IntColumn if q.physicalType == PhysicalType.INT32 =>
             // INT(8) or INT(16) under a wider INT32: same values, the dataset's field
@@ -3015,10 +3066,68 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
             DoubleColumn(q, c.values.map(_.toDouble), c.nulls)
           case c: FloatColumn if q.physicalType == PhysicalType.DOUBLE =>
             DoubleColumn(q, c.values.map(_.toDouble), c.nulls)
+          case c: LongColumn if isInteger(q.physicalType) =>
+            // Also an INT32 decimal that was read as Long
+            LongColumn(q, c.values, c.nulls)
+          case _ if decimalOf(q).isDefined && q.physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY =>
+            fixedDecimals(v, q)
           case _ =>
             v
       case _ =>
         v
+
+  /** Unscaled decimal values as big-endian two's complement numbers of the type's fixed length */
+  private def fixedDecimals(v: ColumnVector, q: ParquetField.Primitive): ColumnVector =
+    val width   = q.typeLength
+    val n       = v.size
+    val offsets = new Array[Int](n + 1)
+    var i       = 0
+    while i < n do
+      offsets(i + 1) =
+        if v.isNull(i) then
+          offsets(i)
+        else
+          Math.addExact(offsets(i), width)
+      i += 1
+    val data                                = new Array[Byte](offsets(n))
+    def putLong(value: Long, at: Int): Unit =
+      var rest = value
+      var j    = at + width - 1
+      while j >= at do
+        data(j) = rest.toByte
+        rest = rest >> 8
+        j -= 1
+    def putBytes(b: Array[Byte], at: Int): Unit =
+      val sign: Byte =
+        if b.length > 0 && b(0) < 0 then
+          -1
+        else
+          0
+      val extra = b.length - width
+      if extra > 0 then
+        // Longer than the precision needs: only repeated sign bytes may go
+        if (0 until extra).exists(b(_) != sign) || (b(extra) < 0) != (sign < 0) then
+          throw ParquetException.corrupt(s"a value of ${q.name} doesn't fit its decimal precision")
+        System.arraycopy(b, extra, data, at, width)
+      else
+        java.util.Arrays.fill(data, at, at - extra, sign)
+        System.arraycopy(b, 0, data, at - extra, b.length)
+    i = 0
+    while i < n do
+      if !v.isNull(i) then
+        v match
+          case c: IntColumn =>
+            putLong(c.values(i), offsets(i))
+          case c: LongColumn =>
+            putLong(c.values(i), offsets(i))
+          case c: BinaryColumn =>
+            putBytes(c.getBytes(i), offsets(i))
+          case _ =>
+            throw IllegalStateException(s"Unexpected vector of decimal column ${q.name}")
+      i += 1
+    BinaryColumn(q, offsets, data, v.nulls)
+
+  end fixedDecimals
 
   // ---- Schemas ----
 
