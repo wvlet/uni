@@ -125,6 +125,23 @@ class CSVFormat(
   def withDelimiter(delimiter: Char): CSVFormat = copy(delimiter = delimiter)
 
   /**
+    * Use the delimiter that fits a sample of the input: a tab, `|`, `;`, or `,`. It is the one that
+    * splits the most lines into as many fields as the first line. The delimiter stays as it is when
+    * none fits, for example for a single column. The sample can be the whole text, of which the
+    * first 64 KiB count.
+    */
+  def withDetectedDelimiter(sample: String): CSVFormat =
+    DelimiterDetector.detect(this, sample).fold(this)(withDelimiter)
+
+  /**
+    * Use the delimiter that fits the start of a UTF-8 file
+    */
+  def withDetectedDelimiter(path: IOPath): CSVFormat =
+    val chunks = CSVReader.decodeUTF8(FileSystem.readChunks(path, CSVFormat.fileChunkSize))
+    try withDetectedDelimiter(chunks.nextOption().getOrElse(""))
+    finally chunks.close()
+
+  /**
     * Quote fields with the given character ([[CSVEscapeStyle.Quoted]])
     */
   def withQuote(quote: Char): CSVFormat = copy(quote = quote, escapeStyle = CSVEscapeStyle.Quoted)
