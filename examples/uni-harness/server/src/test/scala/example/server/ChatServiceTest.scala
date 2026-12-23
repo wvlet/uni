@@ -161,6 +161,29 @@ class ChatServiceTest extends UniTest:
     again.listConversations().map(_.size shouldBe 1)
   }
 
+  test("a deleted conversation stays deleted after a restart") {
+    val backend = InMemoryStoreBackend()
+    val s       = ChatService(respond = p => Rx.single(p), backend = backend)
+    s.createConversation()
+      .flatMap(c => send(s, c.id, "hello").map(_ => c.id))
+      .flatMap { id =>
+        s.deleteConversation(id)
+          .flatMap { deleted =>
+            deleted shouldBe true
+            s.deleteConversation(id)
+          }
+          .flatMap { again =>
+            again shouldBe false
+            s.listMessages(id)
+          }
+          .flatMap { ms =>
+            ms shouldBe Seq.empty
+            ChatService(backend = backend).listConversations()
+          }
+          .map(_.exists(_.id == id) shouldBe false)
+      }
+  }
+
   test("saves conversations to conversations.json in a directory") {
     val fs  = js.Dynamic.global.require("fs")
     val os  = js.Dynamic.global.require("os")

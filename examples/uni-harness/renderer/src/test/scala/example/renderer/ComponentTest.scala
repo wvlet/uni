@@ -398,7 +398,7 @@ class ComponentTest extends DomTestSupport:
     // Hold the whole stream back, as IPC or HTTP would, so the draft shows before `Started`
     val api =
       new ChatApi:
-        export service.{listConversations, createConversation, listMessages}
+        export service.{listConversations, createConversation, listMessages, deleteConversation}
         override def streamMessage(id: String, text: String) = RxStream(
           Rx.future(reply.future).flatMap(_ => service.streamMessage(id, text))
         )
@@ -479,7 +479,7 @@ class ComponentTest extends DomTestSupport:
 
   test("renaming a conversation keeps the other rows in the chat list") {
     val store = ChatStore(ChatService(respond = p => Rx.single(s"echo: ${p}")))
-    def rows  = dom.document.querySelectorAll("button.group").toSeq
+    def rows  = dom.document.querySelectorAll(".chat-row").toSeq
     Rx.future(store.load().flatMap(_ => store.newChat()))
       .flatMap { _ =>
         mount(ChatList(store, () => (), () => ()))
@@ -491,6 +491,48 @@ class ComponentTest extends DomTestSupport:
       .map { other =>
         rows.head.textContent shouldContain "Hello Uni"
         rows.exists(_ eq other) shouldBe true
+      }
+  }
+
+  test("a chat is deleted only after the dialog confirms it") {
+    val store                      = ChatStore(ChatService(respond = p => Rx.single(s"echo: ${p}")))
+    def rows                       = dom.document.querySelectorAll(".chat-row").toSeq
+    def press(label: String): Unit = fireEvent.click(
+      dom.document.querySelectorAll(".uni-dialog button").toSeq.find(_.textContent == label).get
+    )
+    Rx.future(
+        store
+          .load()
+          .flatMap(_ => store.send("Keep"))
+          .flatMap(_ => store.newChat())
+          .flatMap(_ => store.send("Drop"))
+      )
+      .flatMap { _ =>
+        mount(ChatList(store, () => (), () => ()))
+        settle()
+      }
+      .flatMap { _ =>
+        rows.size shouldBe 2
+        fireEvent.click(rows.head.querySelector("button[aria-label='Delete Drop']"))
+        settle()
+      }
+      .flatMap { _ =>
+        dom.document.querySelector(".uni-dialog").textContent shouldContain "Delete “Drop”?"
+        press("Cancel")
+        settle()
+      }
+      .flatMap { _ =>
+        rows.size shouldBe 2
+        fireEvent.click(rows.head.querySelector("button[aria-label='Delete Drop']"))
+        settle()
+      }
+      .flatMap { _ =>
+        press("Delete")
+        settle()
+      }
+      .map { _ =>
+        rows.map(_.textContent).size shouldBe 1
+        rows.head.textContent shouldContain "Keep"
       }
   }
 

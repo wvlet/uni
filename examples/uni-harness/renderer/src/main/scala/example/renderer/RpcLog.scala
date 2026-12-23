@@ -74,6 +74,9 @@ class TrackedChatApi(api: ChatApi, log: RpcLog) extends ChatApi:
   override def listMessages(conversationId: String): Rx[Seq[ChatMessage]] =
     log.track("listMessages")(api.listMessages(conversationId))
 
+  override def deleteConversation(conversationId: String): Rx[Boolean] =
+    log.track("deleteConversation")(api.deleteConversation(conversationId))
+
   override def streamMessage(conversationId: String, text: String): RxStream[ChatEvent] = RxStream(
     log.trackStream("streamMessage")(api.streamMessage(conversationId, text))
   )
