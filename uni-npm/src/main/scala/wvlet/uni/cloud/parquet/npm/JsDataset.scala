@@ -20,6 +20,7 @@ object JsDataset:
 
   private def fail(msg: String): Nothing = throw IllegalArgumentException(msg)
 
+  import ParquetNpm.boolOf
   import ParquetNpm.isSet
   import ParquetNpm.optionsOf
 
@@ -48,15 +49,6 @@ object JsDataset:
       if !d.isWhole || d < 1 then
         fail(s"${key} must be a positive integer: ${v.toString}")
       Some(d.toLong)
-
-  private def boolOf(o: js.Dynamic, key: String): Option[Boolean] =
-    val v = o.selectDynamic(key)
-    if !isSet(v) then
-      None
-    else if js.typeOf(v) != "boolean" then
-      fail(s"${key} must be a boolean")
-    else
-      Some(v.asInstanceOf[Boolean])
 
   private val partitionTypeNames: Map[String, ParquetType.Primitive] = Map(
     "string" -> ParquetType.STRING,

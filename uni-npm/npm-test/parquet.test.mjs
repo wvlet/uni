@@ -96,6 +96,35 @@ test("reads selected columns", async () => {
   assert.deepEqual(Object.keys(a), ["id", "price"]);
 });
 
+// The first "apple" in the file is in a page; the footer's statistics come last
+function damaged(file) {
+  const copy = Uint8Array.from(file);
+  copy[Buffer.from(copy.buffer).indexOf("apple")] = "A".charCodeAt(0);
+  return copy;
+}
+
+test("verifies page checksums when asked to", async () => {
+  const bad = await openParquet(damaged(writeParquet(rows, schema, { compression: "none" })));
+  assert.equal((await bad.readRows())[0].name, "Apple");
+  assert.equal((await bad.readRows({ verifyChecksums: false }))[0].name, "Apple");
+  await assert.rejects(bad.readRows({ verifyChecksums: true }), /name.*CRC/);
+  await assert.rejects(async () => {
+    for await (const _ of bad.batches({ verifyChecksums: true }));
+  }, /name.*CRC/);
+  // Columns that are not read are not checked
+  assert.equal((await bad.readRows({ columns: ["id"], verifyChecksums: true }))[0].id, 1n);
+  const good = await openParquet(bytes);
+  assert.equal((await good.readRows({ verifyChecksums: true })).length, 2);
+});
+
+test("leaves page checksums out when asked to", async () => {
+  const file = writeParquet(rows, schema, { compression: "none", writeChecksums: false });
+  const bad = await openParquet(damaged(file));
+  assert.equal((await bad.readRows({ verifyChecksums: true }))[0].name, "Apple");
+  assert.throws(() => writeParquet(rows, schema, { writeChecksums: "no" }), /writeChecksums must be a boolean/);
+  await assert.rejects(bad.readRows({ verifyChecksums: 1 }), /verifyChecksums must be a boolean/);
+});
+
 test("reads batches with typed arrays and null masks", async () => {
   const f = await openParquet(bytes);
   const batches = [];
@@ -308,6 +337,18 @@ test("reads a glob and a list of files", async () => {
   assert.ok((await typed.readRows())[0].dt instanceof Date);
   assert.ok((await typed.files())[0].size > 0);
   typed.close();
+});
+
+test("verifies page checksums of dataset files when asked to", async () => {
+  const root = path.join(tempRoot(), "fruits");
+  const fruits = [{ id: 1n, name: "apple" }];
+  const columns = [{ name: "id", type: "int64" }, { name: "name", type: "string" }];
+  const [file] = await writeDataset(root, fruits, columns, { compression: "none" });
+  fs.writeFileSync(file.path, damaged(fs.readFileSync(file.path)));
+  const ds = await openDataset(root);
+  assert.equal((await ds.readRows())[0].name, "Apple");
+  await assert.rejects(ds.readRows({ verifyChecksums: true }), /name.*CRC/);
+  ds.close();
 });
 
 test("streams rows with a dataset writer and appends", async () => {

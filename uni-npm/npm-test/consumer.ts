@@ -24,12 +24,13 @@ const schema: ColumnSpec[] = [
 
 const bytes: Uint8Array = writeParquet([{ id: 1n, at: new Date() }], schema, {
   compression: "lz4",
+  writeChecksums: false,
 });
 
 async function main(): Promise<void> {
   const file: ParquetFile = await openParquet(bytes);
   const n: number = file.numRows;
-  const rows: ParquetRow[] = await file.readRows({ columns: ["id"], timestamps: "bigint" });
+  const rows: ParquetRow[] = await file.readRows({ columns: ["id"], timestamps: "bigint", verifyChecksums: true });
   for await (const batch of file.batches()) {
     const col = batch.column("id");
     if (col.values instanceof BigInt64Array) {
@@ -66,7 +67,7 @@ async function main(): Promise<void> {
   });
   const files: DatasetFileInfo[] = await ds.files({ filter });
   const size: number | null = files[0].size;
-  const dsRows: ParquetRow[] = await ds.readRows({ filter: ["dt", "=", "2026-11-20"], columns: ["id"] });
+  const dsRows: ParquetRow[] = await ds.readRows({ filter: ["dt", "=", "2026-11-20"], columns: ["id"], verifyChecksums: true });
   for await (const b of ds.batches({ filter })) console.log(b.numRows);
   console.log(written, more, size, dsRows, ds.schema[0].partition, ds.partitionColumns);
   ds.close();

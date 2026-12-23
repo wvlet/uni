@@ -125,6 +125,15 @@ object ParquetNpm:
     else
       options.get
 
+  private[npm] def boolOf(o: js.Dynamic, key: String): Option[Boolean] =
+    val v = o.selectDynamic(key)
+    if !isSet(v) then
+      None
+    else if js.typeOf(v) != "boolean" then
+      throw IllegalArgumentException(s"${key} must be a boolean")
+    else
+      Some(v.asInstanceOf[Boolean])
+
   /** Parses `ReadOptions`; the schema resolves what a `Date` in the filter means */
   private[npm] def readOptions(
       options: js.UndefOr[js.Dynamic],
@@ -136,6 +145,7 @@ object ParquetNpm:
       opts = opts.withColumns(o.columns.asInstanceOf[js.Array[String]].toSeq*)
     if isSet(o.filter) then
       opts = opts.withFilter(JsFilter.parse(o.filter.asInstanceOf[js.Any], schema))
+    boolOf(o, "verifyChecksums").foreach(b => opts = opts.withVerifyChecksums(b))
     val ts = !js.isUndefined(o.timestamps) && o.timestamps.asInstanceOf[String] == "bigint"
     (opts, JsValues.Mapping(timestampsAsBigInt = ts))
 

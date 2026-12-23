@@ -234,6 +234,10 @@ private[npm] object JsWriter:
       if js.typeOf(level) != "number" || !level.asInstanceOf[Double].isWhole then
         fail(s"compressionLevel must be an integer: ${js.JSON.stringify(level)}")
       opts = opts.withCompressionLevel(level.asInstanceOf[Double].toInt)
+    if hasOptions then
+      ParquetNpm
+        .boolOf(options, "writeChecksums")
+        .foreach(b => opts = opts.withWriteChecksums(b))
     opts
 
   /** Writes rows to a Parquet file in memory */

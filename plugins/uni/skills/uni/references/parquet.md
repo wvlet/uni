@@ -661,6 +661,8 @@ const out = writeParquet(rows, [{ name: "id", type: "int64", optional: false }])
 ```
 
 INT64 is `bigint`, decimals are strings, timestamps are `Date` unless `timestamps: "bigint"`.
+`readRows` and `batches` take `verifyChecksums: true` (files and datasets) to check page CRCs;
+writers store them unless `writeChecksums: false`.
 
 Datasets (root, glob, or file list; local in Node, or `s3://`/`gs://`/`az://`; async I/O, so browsers work):
 

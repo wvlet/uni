@@ -51,6 +51,11 @@ export interface ReadOptions {
   filter?: Filter;
   /** How to return timestamps: `"date"` (default) or `"bigint"` epoch values without loss */
   timestamps?: "date" | "bigint";
+  /**
+   * Check the CRC of every page read that has one, and fail with an Error that names the column
+   * when the bytes don't match. False by default.
+   */
+  verifyChecksums?: boolean;
 }
 
 /** A field of the file schema */
@@ -142,6 +147,8 @@ export interface WriteOptions {
   compression?: "snappy" | "none" | "lz4" | "zstd" | "gzip";
   /** The ZSTD level, 1 (fastest) to 22 (smallest); 3 by default. Other codecs take no level. */
   compressionLevel?: number;
+  /** Store a CRC of each page, so that readers can detect damage. True by default. */
+  writeChecksums?: boolean;
 }
 
 /**
