@@ -8,6 +8,7 @@ import wvlet.uni.io.IOPath
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
 import wvlet.uni.cloud.parquet.ParquetFilter.*
+import wvlet.uni.cloud.parquet.format.Repetition
 import wvlet.uni.cloud.parquet.format.TimeUnit
 import wvlet.uni.rx.Rx
 import wvlet.uni.cloud.storage.ObjectUri
@@ -230,6 +231,37 @@ class IcebergWriteTest extends UniTest:
         second
     finally
       ds.close()
+  }
+
+  test("declare the columns and select files without reading a footer") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg)
+    Iceberg.alterTable(
+      root,
+      IcebergTableChange.AddColumn(ParquetColumn("qty", ParquetType.INT32, Repetition.OPTIONAL)),
+      IcebergTableChange.WidenColumn("qty", ParquetType.INT64)
+    )
+    val noFooters = ParquetDatasetOptions
+      .default
+      .withFooterReader(f => throw IllegalStateException(s"read the footer of ${f.path}"))
+    val ds       = Parquet.dataset(root, noFooters)
+    val declared =
+      try
+        ds.selectFiles(ParquetReadOptions.default.withFilter(col("dt") === d2)).size shouldBe 1
+        ds.declaredSchema.get
+      finally
+        ds.close()
+    def columnsOf(s: ParquetSchema) = s
+      .fields
+      .collect { case p: ParquetField.Primitive =>
+        (p.name, p.physicalType, p.logicalType)
+      }
+    val fromFiles = Parquet.dataset(root)
+    try
+      columnsOf(declared) shouldBe columnsOf(fromFiles.schema)
+      declared.fields.map(_.name) shouldBe Seq("id", "item", "dt", "country", "qty")
+    finally
+      fromFiles.close()
   }
 
   test("skip data files by bounds written before an int column became long") {

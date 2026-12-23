@@ -325,6 +325,7 @@ class DeltaTableTest extends UniTest:
       try
         ds.schema.fields.map(_.name) shouldBe
           IndexedSeq("id", "name", "s", "items", "attrs", "gone", "old", "part")
+        ds.declaredSchema.get.fields.map(_.name) shouldBe ds.schema.fields.map(_.name)
         ds.readJson().map(withoutNulls).toSeq shouldBeInAnyOrder expected
         // Statistics and partition values are under physical names
         def files(f: ParquetFilter) = ds.selectFiles(ParquetReadOptions.default.withFilter(f)).size
@@ -364,7 +365,9 @@ class DeltaTableTest extends UniTest:
     try
       ds.readRows(ParquetReadOptions.default.withColumns("id", "v")).toSeq shouldBe
         Seq(Map("id" -> 1, "v" -> 1.5))
-    finally ds.close()
+      ds.declaredSchema shouldBe None
+    finally
+      ds.close()
   }
 
   test("physical names match a file that has them in another case") {

@@ -572,6 +572,8 @@ class DatasetTest extends UniTest:
         parsed(f.path)
       }
     withDataset(root, options) { ds =>
+      // Only the files know the columns of a folder
+      ds.declaredSchema shouldBe None
       ds.schema.fields.map(_.name) shouldBe Seq("id", "user", "durationMs")
       ds.readAs[VisitV2]().toSeq shouldBe
         Seq(VisitV2(0, "a-0", None), VisitV2(1, "a-1", None), VisitV2(2, "b", Some(150L)))
