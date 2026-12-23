@@ -1644,6 +1644,21 @@ private[cloud] object IcebergWrite:
       case (other, _) =>
         other
 
+  /**
+    * The snapshot log once only the `kept` snapshots remain. The history before a removed one goes
+    * too: with a gap, reads as of a time would take the snapshot before the gap.
+    */
+  private def snapshotLogOf(m: JSONObject, kept: Set[Long]): IndexedSeq[JSONValue] =
+    val log = array(m, "snapshot-log").toIndexedSeq
+    log.drop(
+      1 + log.lastIndexWhere {
+        case o: JSONObject =>
+          !long(o, "snapshot-id").exists(kept.contains)
+        case _ =>
+          true
+      }
+    )
+
   /** Iceberg's single-value serialization of a partition value */
   private def boundBytes(v: Any): Array[Byte] =
     def le(x: Long, n: Int): Array[Byte] =
@@ -4143,14 +4158,7 @@ private[cloud] object IcebergWrite:
       "last-updated-ms" -> JSONLong(now),
       "snapshots"       -> JSONArray(kept),
       "snapshot-log"    ->
-        JSONArray(
-          array(m, "snapshot-log").filter {
-            case o: JSONObject =>
-              long(o, "snapshot-id").exists(keptIds.contains)
-            case _ =>
-              false
-          }
-        ),
+        JSONArray(snapshotLogOf(m, keptIds)),
       "metadata-log" ->
         JSONArray(
           keptLog :+
@@ -4480,14 +4488,7 @@ private[cloud] object IcebergWrite:
       "last-updated-ms" -> JSONLong(now),
       "snapshots"       -> JSONArray(current.toIndexedSeq),
       "snapshot-log"    ->
-        JSONArray(
-          array(m, "snapshot-log").filter {
-            case o: JSONObject =>
-              liveId.exists(id => long(o, "snapshot-id").contains(id))
-            case _ =>
-              false
-          }
-        ),
+        JSONArray(snapshotLogOf(m, liveId.toSet)),
       "metadata-log" -> JSONArray(IndexedSeq.empty),
       // Statistics files name the old folder; engines compute them again
       "statistics"           -> JSONArray(IndexedSeq.empty),
