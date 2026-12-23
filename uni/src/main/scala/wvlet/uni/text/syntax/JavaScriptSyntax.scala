@@ -19,9 +19,10 @@ import wvlet.uni.text.syntax.TokenKind.*
   * JavaScript and TypeScript, with JSX. Template literals span lines and color `${...}` as code.
   *
   * Without the previous token, two constructs are guessed from what comes right before them: a
-  * regular expression literal follows an operator, an opening bracket, a comma, or `return`; a JSX
-  * tag starts a line or follows whitespace, an opening bracket, or an operator. A JSX tag's
-  * attributes color only on the tag's first line.
+  * regular expression literal follows an operator, an opening bracket, a comma, `return`, or the
+  * `)` that ends the condition of `if`, `while`, `for`, or `with`; after any other `)`, and after
+  * `]`, a slash divides. A JSX tag starts a line or follows whitespace, an opening bracket, or an
+  * operator. A JSX tag's attributes color only on the tag's first line.
   */
 private[syntax] object JavaScriptSyntax:
   private val keywords: Set[String] =
@@ -63,6 +64,20 @@ private[syntax] object JavaScriptSyntax:
     SyntaxRule.groups(s"([(\\[{,;])(\\s*)${body}", Seq(Punctuation, Text) ++ kinds*)
   )
 
+  // The `(` of a condition, whose `)` a statement follows and not an operator
+  private val conditions: Seq[SyntaxRule] =
+    val open = "(if|while|with|for(?:\\s+await)?)(\\s*)(\\()"
+    Seq(
+      SyntaxRule.groups(s"${open}(\\s*)${regex}", Keyword, Text, Punctuation, Text, String),
+      SyntaxRule.groups(open, Keyword, Text, Punctuation)
+    ).map(_.push("condition"))
+
+  // A `(` inside a condition, so that its `)` doesn't end the condition
+  private val nested: Seq[SyntaxRule] = Seq(
+    SyntaxRule.groups(s"(\\()(\\s*)${regex}", Punctuation, Text, String).push("nested"),
+    SyntaxRule("\\(", Punctuation).push("nested")
+  )
+
   private val code: Seq[SyntaxRule] =
     Seq(
       SyntaxRule("//.*", Comment),
@@ -70,7 +85,7 @@ private[syntax] object JavaScriptSyntax:
       SyntaxRule("\"(?:[^\"\\\\]|\\\\.)*\"?", String),
       SyntaxRule("'(?:[^'\\\\]|\\\\.)*'?", String),
       SyntaxRule("`", String).push("template")
-    ) ++ afterPrefix(regex, String) ++
+    ) ++ conditions ++ afterPrefix(regex, String) ++
       afterPrefix(s"(<)(${jsxName})", Tag, Tag).map(_.push("jsxtag")) ++ afterPrefix("(<>)", Tag) ++
       Seq(
         SyntaxRule.groups(s"(\\s+)(<)(${jsxName})", Text, Tag, Tag).push("jsxtag"),
@@ -94,6 +109,14 @@ private[syntax] object JavaScriptSyntax:
   private val rules: Tokenizer = LineScopedTokenizer(
     RuleTokenizer(
       SyntaxState("root", code),
+      SyntaxState(
+        "condition",
+        Seq(
+          SyntaxRule.groups(s"(\\))(\\s*)${regex}", Punctuation, Text, String).pop,
+          SyntaxRule("\\)", Punctuation).pop
+        ) ++ nested ++ code
+      ),
+      SyntaxState("nested", Seq(SyntaxRule("\\)", Punctuation).pop) ++ nested ++ code),
       SyntaxState(
         "splice",
         Seq(SyntaxRule("\\{", Punctuation).push("splice"), SyntaxRule("\\}", Punctuation).pop) ++

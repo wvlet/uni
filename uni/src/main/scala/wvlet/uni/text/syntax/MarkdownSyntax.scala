@@ -21,7 +21,8 @@ import wvlet.uni.text.syntax.TokenKind.*
   *
   * A fence whose info string names a built-in language colors its code with that language. Its
   * state is the inner language's stack followed by `embed:<fence>:<language>` and `root`, as in
-  * `List("comment", "root", "embed:```:scala", "root")`.
+  * `List("comment", "root", "embed:```:scala", "root")`. The fence keeps its indentation, which the
+  * code lines drop.
   */
 private[syntax] object MarkdownSyntax:
   // A backtick fence's info string has no backticks, so ```x``` on a line is inline code
@@ -119,7 +120,8 @@ private[syntax] object MarkdownSyntax:
         .map(lang => (frame.substring(0, sep), lang, LineState(stack.dropRight(2))))
 
   // CommonMark: up to 3 spaces, then at least as many of the opening fence's character
-  private def closes(line: String, fence: String): Boolean =
+  private def closes(line: String, indentedFence: String): Boolean =
+    val fence = indentedFence.trim
     val body  = line.dropWhile(_ == ' ')
     val marks = body.takeWhile(_ == fence.head)
     line.length - body.length <= 3 && marks.length >= fence.length &&
@@ -130,9 +132,17 @@ private[syntax] object MarkdownSyntax:
       embedded(state) match
         case Some((fence, _, _)) if closes(line, fence) =>
           LineTokens(IndexedSeq(Token(0, line.length, Punctuation)), LineState.initial)
-        case Some((_, lang, inner)) =>
-          val lt = lang.tokenizer.tokenizeLine(line, inner)
-          lt.copy(endState = LineState(lt.endState.stack ++ state.stack.takeRight(2)))
+        case Some((fence, lang, inner)) =>
+          // CommonMark: a code line drops as many spaces as its fence is indented by
+          val indent = fence.takeWhile(_ == ' ').length.min(line.takeWhile(_ == ' ').length)
+          val lt     = lang.tokenizer.tokenizeLine(line.substring(indent), inner)
+          val tokens =
+            if indent == 0 then
+              lt.tokens
+            else
+              Token(0, indent, Text) +:
+                lt.tokens.map(t => t.copy(start = t.start + indent, end = t.end + indent))
+          LineTokens(tokens, LineState(lt.endState.stack ++ state.stack.takeRight(2)))
         case None =>
           val lt = rules.tokenizeLine(line, state)
           if fenceStates(state.top) || !fenceStates(lt.endState.top) then
@@ -143,7 +153,11 @@ private[syntax] object MarkdownSyntax:
               .tokens
               .find(_.kind == kind)
               .map(t => line.substring(t.start, t.end))
-            (part(Punctuation), part(Type).flatMap(w => Language.builtIn.get(w.toLowerCase))) match
+            val indent = line.takeWhile(_ == ' ')
+            (
+              part(Punctuation).map(indent + _),
+              part(Type).flatMap(w => Language.builtIn.get(w.toLowerCase))
+            ) match
               case (Some(fence), Some(lang)) =>
                 lt.copy(endState =
                   LineState(
