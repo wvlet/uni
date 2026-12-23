@@ -348,6 +348,11 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
       checked(call, resp)
 
   override def list(uri: ObjectUri, recursive: Boolean): Seq[ObjectInfo] =
+    listUntil(uri, recursive)(_ => false).entries
+
+  override private[cloud] def listUntil(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): ListPage =
     val result = Seq.newBuilder[ObjectInfo]
     var token  = Option.empty[String]
     var more   = true
@@ -356,20 +361,27 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
       val page = parseListing(uri, bodyOf(checked(call, send(call))))
       result ++= page.entries
       token = page.nextToken
-      more = token.isDefined
-    result.result()
+      more = token.isDefined && !page.entries.exists(found)
+    ListPage(result.result(), token)
 
-  override def listAsync(uri: ObjectUri, recursive: Boolean): Rx[Seq[ObjectInfo]] =
-    def loop(token: Option[String], acc: Vector[ObjectInfo]): Rx[Seq[ObjectInfo]] =
+  override def listAsync(uri: ObjectUri, recursive: Boolean): Rx[Seq[ObjectInfo]] = listUntilAsync(
+    uri,
+    recursive
+  )(_ => false).map(_.entries)
+
+  override private[cloud] def listUntilAsync(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): Rx[ListPage] =
+    def loop(token: Option[String], acc: Vector[ObjectInfo]): Rx[ListPage] =
       val call = listCall(uri, recursive, token)
       sendAsync(call).flatMap { resp =>
         val page = parseListing(uri, bodyOf(checked(call, resp)))
         val all  = acc ++ page.entries
         page.nextToken match
-          case Some(t) =>
+          case Some(t) if !page.entries.exists(found) =>
             loop(Some(t), all)
-          case None =>
-            Rx.single(all)
+          case _ =>
+            Rx.single(ListPage(all, page.nextToken))
       }
     loop(None, Vector.empty)
 
@@ -492,8 +504,6 @@ object S3ObjectStore:
       body: Array[Byte] = Array.emptyByteArray,
       contentType: Option[String] = None
   )
-
-  private[storage] case class ListPage(entries: Seq[ObjectInfo], nextToken: Option[String])
 
   private[storage] def parseListing(prefix: ObjectUri, body: Array[Byte]): ListPage =
     val xml     = XmlReader.parse(utf8(body))

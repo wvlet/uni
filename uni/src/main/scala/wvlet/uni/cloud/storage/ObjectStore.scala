@@ -129,6 +129,14 @@ trait ObjectStore extends AutoCloseable:
     */
   def list(uri: ObjectUri, recursive: Boolean = true): Seq[ObjectInfo]
 
+  /**
+    * The listing up to the first page that has a matching object, with the token of the next page
+    * when there is one. A store that doesn't list in pages returns everything.
+    */
+  private[cloud] def listUntil(uri: ObjectUri, recursive: Boolean = true)(
+      found: ObjectInfo => Boolean
+  ): ListPage = ListPage(list(uri, recursive), None)
+
   /** Deletes the object. Deleting a missing object succeeds. */
   def delete(uri: ObjectUri): Unit
 
@@ -173,6 +181,12 @@ trait ObjectStore extends AutoCloseable:
   ): Rx[Option[String]]
 
   def listAsync(uri: ObjectUri, recursive: Boolean = true): Rx[Seq[ObjectInfo]]
+
+  /** The async form of [[listUntil]] */
+  private[cloud] def listUntilAsync(uri: ObjectUri, recursive: Boolean = true)(
+      found: ObjectInfo => Boolean
+  ): Rx[ListPage] = listAsync(uri, recursive).map(ListPage(_, None))
+
   def deleteAsync(uri: ObjectUri): Rx[Unit]
 
   // String overloads for `s3://bucket/key` or `gs://bucket/key`
@@ -194,6 +208,9 @@ trait ObjectStore extends AutoCloseable:
   override def close(): Unit = ()
 
 end ObjectStore
+
+/** Listed objects, and the token (a marker in Azure) of the next page when there is one */
+private[cloud] case class ListPage(entries: Seq[ObjectInfo], nextToken: Option[String])
 
 object ObjectStore:
   val Binary: String = "application/octet-stream"

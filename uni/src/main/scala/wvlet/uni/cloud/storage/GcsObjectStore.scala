@@ -256,6 +256,11 @@ class GcsObjectStore(val config: GcsConfig) extends ObjectStore with LogSupport:
     Request.get(bucketUrl(uri, upload = false, query))
 
   override def list(uri: ObjectUri, recursive: Boolean): Seq[ObjectInfo] =
+    listUntil(uri, recursive)(_ => false).entries
+
+  override private[cloud] def listUntil(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): ListPage =
     val result = Seq.newBuilder[ObjectInfo]
     var token  = Option.empty[String]
     var more   = true
@@ -263,20 +268,27 @@ class GcsObjectStore(val config: GcsConfig) extends ObjectStore with LogSupport:
       val page = parseListing(uri, json(checked(uri, send(listRequest(uri, recursive, token)))))
       result ++= page.entries
       token = page.nextToken
-      more = token.isDefined
-    result.result()
+      more = token.isDefined && !page.entries.exists(found)
+    ListPage(result.result(), token)
 
-  override def listAsync(uri: ObjectUri, recursive: Boolean): Rx[Seq[ObjectInfo]] =
-    def loop(token: Option[String], acc: Vector[ObjectInfo]): Rx[Seq[ObjectInfo]] = sendAsync(
+  override def listAsync(uri: ObjectUri, recursive: Boolean): Rx[Seq[ObjectInfo]] = listUntilAsync(
+    uri,
+    recursive
+  )(_ => false).map(_.entries)
+
+  override private[cloud] def listUntilAsync(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): Rx[ListPage] =
+    def loop(token: Option[String], acc: Vector[ObjectInfo]): Rx[ListPage] = sendAsync(
       listRequest(uri, recursive, token)
     ).flatMap { resp =>
       val page = parseListing(uri, json(checked(uri, resp)))
       val all  = acc ++ page.entries
       page.nextToken match
-        case Some(t) =>
+        case Some(t) if !page.entries.exists(found) =>
           loop(Some(t), all)
-        case None =>
-          Rx.single(all)
+        case _ =>
+          Rx.single(ListPage(all, page.nextToken))
     }
     loop(None, Vector.empty)
 
@@ -397,8 +409,6 @@ class GcsObjectStore(val config: GcsConfig) extends ObjectStore with LogSupport:
 end GcsObjectStore
 
 object GcsObjectStore:
-  private[storage] case class ListPage(entries: Seq[ObjectInfo], nextToken: Option[String])
-
   private def withQuery(url: String, query: Seq[(String, String)]): String =
     if query.isEmpty then
       url

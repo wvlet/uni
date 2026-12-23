@@ -321,6 +321,11 @@ class AzureObjectStore(val config: AzureConfig) extends ObjectStore with LogSupp
       checked(call, resp)
 
   override def list(uri: ObjectUri, recursive: Boolean): Seq[ObjectInfo] =
+    listUntil(uri, recursive)(_ => false).entries
+
+  override private[cloud] def listUntil(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): ListPage =
     val result = Seq.newBuilder[ObjectInfo]
     var marker = Option.empty[String]
     var more   = true
@@ -329,20 +334,27 @@ class AzureObjectStore(val config: AzureConfig) extends ObjectStore with LogSupp
       val page = parseListing(uri, bodyOf(checked(call, send(call))))
       result ++= page.entries
       marker = page.nextToken
-      more = marker.isDefined
-    result.result()
+      more = marker.isDefined && !page.entries.exists(found)
+    ListPage(result.result(), marker)
 
-  override def listAsync(uri: ObjectUri, recursive: Boolean): Rx[Seq[ObjectInfo]] =
-    def loop(marker: Option[String], acc: Vector[ObjectInfo]): Rx[Seq[ObjectInfo]] =
+  override def listAsync(uri: ObjectUri, recursive: Boolean): Rx[Seq[ObjectInfo]] = listUntilAsync(
+    uri,
+    recursive
+  )(_ => false).map(_.entries)
+
+  override private[cloud] def listUntilAsync(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): Rx[ListPage] =
+    def loop(marker: Option[String], acc: Vector[ObjectInfo]): Rx[ListPage] =
       val call = listCall(uri, recursive, marker)
       sendAsync(call).flatMap { resp =>
         val page = parseListing(uri, bodyOf(checked(call, resp)))
         val all  = acc ++ page.entries
         page.nextToken match
-          case Some(t) =>
+          case Some(t) if !page.entries.exists(found) =>
             loop(Some(t), all)
-          case None =>
-            Rx.single(all)
+          case _ =>
+            Rx.single(ListPage(all, page.nextToken))
       }
     loop(None, Vector.empty)
 
@@ -513,9 +525,6 @@ object AzureObjectStore:
       body: Array[Byte] = Array.emptyByteArray,
       contentType: Option[String] = None
   )
-
-  /** One page of a listing, and the marker for the next page */
-  private[storage] case class ListPage(entries: Seq[ObjectInfo], nextToken: Option[String])
 
   // How long a user delegation key is requested for: Azure's 7-day limit, less a minute of skew
   private val MaxKeyMillis: Long = AzureAuth.MaxPresignSeconds * 1000L - 60 * 1000L
