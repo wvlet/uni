@@ -90,5 +90,5 @@ Uni has these limits:
   apply deletion vectors, and Uni writes none. Tables with column mapping or other features Uni
   doesn't support fail, and the error names the feature.
 - **Encrypted** Iceberg tables and Parquet files aren't read.
-- **Arrow** reads cover the types that Uni writes. Date64, duration, dictionary-encoded, and view
+- **Arrow** reads cover the types that Uni writes. Date64, large_list, and dictionary-encoded
   columns fail, and the error names the column.

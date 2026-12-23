@@ -153,6 +153,7 @@ class ArrowReaderTest extends UniTest:
       "large.arrows",
       "views.arrows",
       "views-zstd.arrow",
+      "views-unused-zstd.arrows",
       "durations.arrows",
       "decimals.arrow",
       "gpu-result.arrows"
@@ -216,6 +217,29 @@ class ArrowReaderTest extends UniTest:
         )
       b(at) = v
       intercept[ArrowException](readStreamBytes(b))
+  }
+
+  test("limit the memory of views that share a value") {
+    val s       = ArrowSchema(IndexedSeq(ArrowField("v", ArrowType.BinaryView, nullable = false)))
+    val rows    = 600
+    val value   = Array.fill[Byte](1 << 20)(7)
+    val offsets = Array.fill(rows + 1)(value.length)
+    offsets(0) = 0
+    val bytes = Arrow.toStreamBytes(
+      s,
+      Seq(ColumnBatch(rows, IndexedSeq(BinaryColumn(s.toParquet.fields(0), offsets, value, null))))
+    )
+    val view = bytes.indexOfSlice(Array[Byte](0, 0, 16, 0, 7, 7, 7, 7))
+    // Point the first n rows to the one value
+    def share(n: Int): Array[Byte] =
+      val b = bytes.clone()
+      (1 until n).foreach(i => System.arraycopy(bytes, view, b, view + 16 * i, 16))
+      b
+    val shared = readStreamBytes(share(3)).batches.head.column("v")
+    shared.getValue(2).asInstanceOf[Array[Byte]].length shouldBe value.length
+    intercept[ArrowException] {
+      readStreamBytes(share(rows))
+    }.getMessage shouldContain "column v"
   }
 
   test("read large strings and binaries") {

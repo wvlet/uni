@@ -128,6 +128,14 @@ views = pa.table(
 write("views.arrows", views)
 write("views-zstd.arrow", views, file=True, options=ipc.IpcWriteOptions(compression="zstd"))
 
+# 2.3 MB of data that ZSTD compresses over 1000 times, of which the slice uses 5 values
+constant = pa.array(["a constant 23-byte text"] * 100_000, pa.string()).cast(pa.string_view())
+write(
+    "views-unused-zstd.arrows",
+    pa.table({"v": constant}).slice(10, 5),
+    options=ipc.IpcWriteOptions(compression="zstd"),
+)
+
 durations = pa.table({u: pa.array([1, None, -5], pa.duration(u)) for u in ["s", "ms", "us", "ns"]})
 write("durations.arrows", durations)
 

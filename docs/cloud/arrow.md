@@ -147,7 +147,8 @@ def totalRows(in: java.io.InputStream): Long =
 - The reader supports the types that the writer writes. A column of another type, such as date64,
   large_list, or a dictionary-encoded column, throws `ArrowException` when the reader opens.
 - One batch can hold up to 2 GB of values per string or binary column, also for large_utf8 and view
-  columns.
+  columns. Views that share a value are copied per row. A batch that needs over 512 MB for such
+  copies or for unused compressed data throws `ArrowException`.
 - Corrupt data throws `ArrowException`. A stream that ends between batches reads as the batches it
   holds. When you need a complete result, check `sawEndOfStream`.
 - cuDF exports decimals at a fixed precision of 18 or 38. Reapply your precision after reading.

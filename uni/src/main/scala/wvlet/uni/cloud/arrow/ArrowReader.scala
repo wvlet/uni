@@ -238,8 +238,9 @@ private[arrow] object ArrowReading:
   final val MaxFields         = 1 << 16
   // Writers may pad a buffer past what its rows need
   final val BufferSlack = 4096L
-  // How far data that no view uses may expand, per compressed byte
-  final val MaxUnusedRatio = 1024L
+  // Views can share a value, and compressed data can hold values that no view uses, so neither is
+  // bounded by the size of the input
+  final val MaxExtraViewBytes = 512L * 1024 * 1024
 
   val Magic: Array[Byte] = "ARROW1".getBytes(java.nio.charset.StandardCharsets.US_ASCII)
 
@@ -443,10 +444,11 @@ private[arrow] final class BatchDecoder(
             c
           case other =>
             throw ArrowException(s"Arrow compression codec ${other} is not supported")
-    var node     = 0
-    var buf      = 0
-    var nullRows = 0L
-    var viewCols = 0
+    var node           = 0
+    var buf            = 0
+    var nullRows       = 0L
+    var viewCols       = 0
+    var extraViewBytes = ArrowReading.MaxExtraViewBytes
 
     def nextNode(): (Int, Int) =
       if node >= numNodes then
@@ -460,7 +462,7 @@ private[arrow] final class BatchDecoder(
       (n.toInt, nulls.toInt)
 
     /** The next buffer; a compressed one must not claim more than `limit` bytes (plus padding) */
-    def nextBuffer(limit: Long): Buf =
+    def nextBuffer(limit: Long, path: String = ""): Buf =
       if buf >= numBufs then
         corrupt("the record batch has too few buffers")
       val p = bufStart + 16 * buf
@@ -481,7 +483,12 @@ private[arrow] final class BatchDecoder(
         else if size < 0 || size > ArrowReading.MaxBodyLength ||
           size > limit + ArrowReading.BufferSlack
         then
-          corrupt(s"a buffer that decompresses to ${size} bytes, over the ${limit} it needs")
+          val of =
+            if path.isEmpty then
+              ""
+            else
+              s" of ${path}"
+          corrupt(s"a buffer${of} that decompresses to ${size} bytes, over the limit of ${limit}")
         else
           val out =
             try
@@ -497,6 +504,7 @@ private[arrow] final class BatchDecoder(
           if out.length != size then
             corrupt(s"a buffer decompressed to ${out.length} bytes, not ${size}")
           Buf(out, 0, out.length)
+      end if
     end nextBuffer
 
     /** The number of data buffers of the next view column */
@@ -508,13 +516,6 @@ private[arrow] final class BatchDecoder(
       if c < 0 || c > numBufs - buf then
         corrupt(s"column ${path} has ${c} data buffers, but ${numBufs - buf} are left")
       c.toInt
-
-    /** The stored length of the next buffer */
-    def nextBufferLength: Long =
-      if buf < numBufs then
-        rb.readLong(bufStart + 16 * buf + 8)
-      else
-        0L
 
     def need(b: Buf, bytes: Long, what: String): Unit =
       if b.len < bytes then
@@ -603,10 +604,19 @@ private[arrow] final class BatchDecoder(
       val buffers =
         Array.tabulate(count) { x =>
           // Writers may send data that no view uses, such as the rest of a sliced array
-          val b = nextBuffer(math.max(used(x), nextBufferLength * ArrowReading.MaxUnusedRatio))
+          val b = nextBuffer(used(x) + extraViewBytes, path)
           need(b, used(x), s"data buffer ${x} of ${path}")
+          if b.a ne body then
+            extraViewBytes -= math.max(0L, b.len - used(x))
           b
         }
+      val stored = buffers.foldLeft(n * BatchEncoder.InlineView.toLong)(_ + _.len)
+      extraViewBytes -= math.max(0L, total - stored)
+      if extraViewBytes < 0 then
+        throw ArrowException(
+          s"Cannot read Arrow column ${path}: its batch has over ${ArrowReading
+              .MaxExtraViewBytes} bytes of shared or unused view data"
+        )
       val data = new Array[Byte](total.toInt)
       i = 0
       while i < n do
