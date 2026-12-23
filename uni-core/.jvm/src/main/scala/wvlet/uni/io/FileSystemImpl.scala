@@ -372,12 +372,24 @@ private[io] object FileSystemJvm extends FileSystemBase:
         Files.walkFileTree(
           nioPath,
           new SimpleFileVisitor[Path]:
+            // The walk goes into Windows junctions, and would delete the files of their targets
+            override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+              if nioFileType(attrs) == FileType.Directory then
+                FileVisitResult.CONTINUE
+              else
+                deleteEntry(dir)
+                FileVisitResult.SKIP_SUBTREE
+
             override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
               deleteEntry(file)
               FileVisitResult.CONTINUE
 
             override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
               exc match
+                // The walk opens a junction first, which fails when its target is gone or unreadable
+                case _ if isJunction(file) =>
+                  deleteEntry(file)
+                  FileVisitResult.CONTINUE
                 case _: java.nio.file.NoSuchFileException =>
                   FileVisitResult.CONTINUE
                 case _ =>
@@ -393,9 +405,19 @@ private[io] object FileSystemJvm extends FileSystemBase:
         )
       else
         deleteEntry(nioPath)
+      end if
       true
+    end if
 
   end deleteRecursively
+
+  /** Whether the path is a Windows junction or another reparse point that isn't a symbolic link. */
+  private def isJunction(p: Path): Boolean =
+    try
+      Files.readAttributes(p, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS).isOther
+    catch
+      case _: java.io.IOException =>
+        false
 
   /** Deletes one entry; one deleted concurrently is no error. */
   private def deleteEntry(p: Path): Unit =
