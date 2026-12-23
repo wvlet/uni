@@ -15,6 +15,8 @@ import wvlet.uni.http.Response
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
+import java.util.concurrent.TimeUnit
+
 /** How much of a root a dataset write lists */
 class DatasetListingTest extends UniTest:
 
@@ -88,9 +90,10 @@ class DatasetListingTest extends UniTest:
 
         override def newAsyncChannel: HttpAsyncChannel =
           new HttpAsyncChannel:
-            override def send(req: Request, config: HttpClientConfig): Rx[Response] = Rx.single(
-              answer(req)
-            )
+            // Answers from another stack, as a real client does; immediate answers would nest
+            override def send(req: Request, config: HttpClientConfig): Rx[Response] = Rx
+              .delay(1, TimeUnit.MILLISECONDS)
+              .map(_ => answer(req))
 
             override def sendStreaming(req: Request, config: HttpClientConfig): Rx[Array[Byte]] =
               throw UnsupportedOperationException("sendStreaming")
