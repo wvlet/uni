@@ -223,6 +223,10 @@ assert(allocator.allocatedMemorySize == 0L)
 val heap = Canvas.wrap(Array.ofDim[Byte](8)) // heap canvas over an existing array
 ```
 
+`Canvas.wrap(byteBuffer)` also shares the memory of direct and memory-mapped buffers on the JVM,
+and of `ArrayBuffer`-backed ones on Scala.js. The buffer keeps owning the memory, so `close()`
+doesn't free or unmap it.
+
 ## Retry
 
 ```scala

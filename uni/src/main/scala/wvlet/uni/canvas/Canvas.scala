@@ -311,15 +311,28 @@ object Canvas:
     HeapCanvas(arr, offset, length)
 
   /**
-    * Create a canvas over the remaining bytes of an array-backed ByteBuffer, without copying
+    * Create a canvas over the remaining bytes of a ByteBuffer, without copying. The memory stays
+    * with the buffer, so `close()` doesn't free or unmap it.
+    *
+    *   - Array-backed buffers work on every platform.
+    *   - The JVM also takes direct, memory-mapped, and read-only buffers. Writing to a canvas over
+    *     a read-only buffer throws `IllegalArgumentException`.
+    *   - Scala.js also takes writable buffers over an `ArrayBuffer`, such as direct buffers.
+    *
+    * @throws IllegalArgumentException
+    *   if this platform cannot access the memory of the buffer
     */
   def wrap(buf: ByteBuffer): Canvas =
     if buf.hasArray then
       wrap(buf.array(), buf.arrayOffset() + buf.position(), buf.remaining())
     else
-      throw IllegalArgumentException(
-        s"Canvas.wrap supports only array-backed ByteBuffers: ${buf.getClass.getName}"
-      )
+      CanvasCompat
+        .wrap(buf)
+        .getOrElse {
+          throw IllegalArgumentException(
+            s"Canvas.wrap cannot access the memory of this ByteBuffer: ${buf.getClass.getName}"
+          )
+        }
 
   private[canvas] val copyChunkSize = 8192
 

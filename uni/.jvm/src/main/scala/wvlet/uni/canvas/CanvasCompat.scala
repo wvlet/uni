@@ -13,8 +13,12 @@
  */
 package wvlet.uni.canvas
 
+import java.nio.ByteBuffer
+
 private[canvas] object CanvasCompat:
   def allocate(allocator: OffHeapMemoryAllocator, size: Long): Canvas = FfmCanvas.allocate(
     allocator,
     size
   )
+
+  def wrap(buf: ByteBuffer): Option[Canvas] = Some(FfmCanvas.wrap(buf))

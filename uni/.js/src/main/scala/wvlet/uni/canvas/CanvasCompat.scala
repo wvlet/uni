@@ -13,8 +13,10 @@
  */
 package wvlet.uni.canvas
 
+import java.nio.ByteBuffer
 import scala.scalajs.js
 import scala.scalajs.js.annotation.JSGlobal
+import scala.scalajs.js.typedarray.TypedArrayBufferOps.*
 
 private[canvas] object CanvasCompat:
   // Frees the memory of canvases that become unreachable without close()
@@ -29,6 +31,19 @@ private[canvas] object CanvasCompat:
     val owner      = MemoryOwner(allocation)
     registry.register(owner, allocation)
     JSCanvas(buffer, 0, size, owner)
+
+  def wrap(buf: ByteBuffer): Option[Canvas] =
+    if buf.hasArrayBuffer() then
+      Some(
+        JSCanvas(
+          buf.arrayBuffer().asInstanceOf[JSArrayBuffer],
+          buf.arrayBufferOffset() + buf.position(),
+          buf.remaining(),
+          MemoryOwner(Allocation.borrowed)
+        )
+      )
+    else
+      None
 
 /**
   * A canvas over a JavaScript `ArrayBuffer`, outside the Scala heap. Offsets are JS numbers, so a
