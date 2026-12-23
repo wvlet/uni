@@ -133,7 +133,10 @@ class ChatService(
         conversationId,
         Conversation(conversationId, ChatService.untitled, 0)
       )
-      val updated = prev.copy(title = ChatService.titleFor(prev.title, text), updatedAt = at)
+      val updated = prev.copy(
+        title = ChatService.titleFor(prev.title, text),
+        updatedAt = prev.updatedAt.max(at)
+      )
       // A chat deleted while its reply was on the way stays deleted
       if messages.get(conversationId).exists(_ eq thread) then
         conversations(conversationId) = updated
