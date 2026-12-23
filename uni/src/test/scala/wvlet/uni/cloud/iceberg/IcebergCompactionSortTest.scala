@@ -153,6 +153,14 @@ class IcebergCompactionSortTest extends UniTest with IcebergTableFixtures:
     filesOf(inRuns).toSet.diff(before).size shouldBe c.addedDataFiles
   }
 
+  test("rows sorted in runs keep their lineage") {
+    val root   = table(field(1, direction = "desc"), properties = v3)
+    val before = IcebergLineage.of(root)
+    before.size shouldBe 600
+    Iceberg.compactTable(root, IcebergCompactionOptions.default.withMaxSortBytes(2000))
+    IcebergLineage.of(root) shouldBe before
+  }
+
   test("sort by transforms of columns") {
     val root = table(
       s"${field(4, "day", "desc")},${field(2, "truncate[2]")},${field(1, "bucket[4]")},${field(1)}"

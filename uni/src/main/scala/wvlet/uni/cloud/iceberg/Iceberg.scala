@@ -807,17 +807,19 @@ object Iceberg extends LogSupport:
   )(written: scala.collection.mutable.ArrayBuffer[String], emit: ColumnBatch => Unit)
       extends AutoCloseable:
     private val paths  = scala.collection.mutable.ArrayBuffer.empty[String]
-    private val opened = scala.collection.mutable.ArrayBuffer.empty[ParquetFile]
+    private var count  = 0
+    private val opened = scala.collection.mutable.LinkedHashMap.empty[String, ParquetFile]
     // A merge holds one row group of every run
     private val runOptions = options
       .writeOptions
       .withRowGroupSize(math.max(options.maxSortBytes / 32, 64L * 1024))
       .withWriteChecksums(true)
 
-    val runs = SortedRuns[String](sort, options.maxSortBytes, write, read, emit)
+    val runs = SortedRuns[String](sort, options.maxSortBytes, write, read, delete, emit)
 
     private def write(batches: Iterator[ColumnBatch]): String =
-      val path = s"${pathPrefix}-${paths.size}.parquet"
+      val path = s"${pathPrefix}-${count}.parquet"
+      count += 1
       paths += path
       written += path
       val w = FileWriter(schema, runOptions, () => DatasetWriterCore.openOutputSync(target, path))
@@ -840,14 +842,19 @@ object Iceberg extends LogSupport:
             ParquetFile.open(ByteSource.ofFile(IOPath.parse(path)))
           case DatasetTarget.Objects(store, _, _, _) =>
             ParquetFile.open(ByteSource.ofObject(store, ObjectUri.parse(path)))
-      opened += file
-      file.readBatches(ParquetReadOptions.default.withVerifyChecksums(true))
+      opened(path) = file
+      file.readBatches(
+        ParquetReadOptions.default.withVerifyChecksums(true).withBatchSize(SortedRuns.BatchRows)
+      )
 
-    /** Deletes the runs */
-    override def close(): Unit =
-      opened.foreach(_.close())
-      cleanUpFiles(target, paths.toSeq)
-      written --= paths
+    private def delete(path: String): Unit =
+      opened.remove(path).foreach(_.close())
+      cleanUpFiles(target, Seq(path))
+      paths -= path
+      written -= path
+
+    /** Deletes the runs that are left */
+    override def close(): Unit = paths.toSeq.foreach(delete)
 
   end CompactionRuns
 

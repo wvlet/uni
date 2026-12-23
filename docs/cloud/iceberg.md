@@ -292,8 +292,8 @@ files are sorted and cover consecutive key ranges, so filters on the sort column
 and row groups, and each file records the ID of the sort order. Up to 256 MiB of rows are sorted in
 memory (`withMaxSortBytes`). A partition with more rows is sorted in parts, which are written as
 temporary files next to the data files, merged, and deleted. `noSorting()` keeps the rows in the
-order of the files read. Appends don't sort by the table's order. When Uni can't compute a sort order, such as
-one on a nested field, compaction logs a warning and doesn't sort.
+order of the files read. Appends don't sort by the table's order. When Uni can't compute a sort
+order, such as one on a nested field, compaction logs a warning and doesn't sort.
 
 Compaction checks the page checksums (CRCs) of the data files it rewrites. When one doesn't match,
 the call fails with a `ParquetException` and commits nothing. Without this check, the damaged values

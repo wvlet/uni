@@ -139,3 +139,38 @@ trait IcebergTableFixtures:
   override protected def afterAll: Unit = dirs.foreach(FileSystem.deleteRecursively)
 
 end IcebergTableFixtures
+
+/** The live files and the row lineage of a local Iceberg table */
+object IcebergLineage:
+  def live(root: String): IcebergWrite.LiveFiles =
+    val target = DatasetTarget.Local(IOPath.parse(root))
+    val layout = DatasetWriterCore.icebergLayout(target)
+    val t      = DatasetWriterCore.runStepsSync(target, IcebergWrite.load(layout)).get
+    DatasetWriterCore.runStepsSync(target, IcebergWrite.liveFiles(layout, t))
+
+  /** Each row's `_row_id` and `_last_updated_sequence_number`, by its `id` */
+  def of(root: String): Map[Long, (Long, Long)] =
+    val files = live(root).data.map(f => f.key -> f).toMap
+    val ds    = Parquet.dataset(root)
+    try
+      ds.files
+        .flatMap { file =>
+          val f   = files(file.path)
+          val out = Seq.newBuilder[(Long, (Long, Long))]
+          ds.foreachLiveBatch(
+            file,
+            Some(ParquetDataset.Inherited(f.firstRowId, Some(f.sequence)))
+          ) { (b, lineage) =>
+            val l        = lineage.get
+            val idColumn = b.column("id")
+            (0 until b.numRows).foreach { r =>
+              assert(!l.rowIdNulls(r), s"Row ${r} has no ID")
+              out += idColumn.getValue(r).asInstanceOf[Long] -> (l.rowIds(r), l.lastUpdated(r))
+            }
+          }
+          out.result()
+        }
+        .toMap
+    finally ds.close()
+
+end IcebergLineage

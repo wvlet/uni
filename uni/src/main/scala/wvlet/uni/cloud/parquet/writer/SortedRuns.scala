@@ -6,12 +6,15 @@ import scala.collection.mutable
 
 /**
   * Sorts column batches of any total size: rows are held in memory up to `maxBytes`, and past that,
-  * written as sorted runs that are merged at the end. `Run` is where a run was written.
+  * written as sorted runs that are merged at the end, at most [[SortedRuns.MaxFanIn]] at a time.
+  * `Run` is where a run was written.
   *
   * @param writeRun
   *   writes sorted batches as one run
   * @param readRun
-  *   reads a run's batches back in order, with the same columns
+  *   reads a run's batches back in order, with the same columns, in small batches
+  * @param deleteRun
+  *   deletes a run that was read to its end
   * @param emit
   *   takes the sorted rows, in batches
   */
@@ -20,10 +23,13 @@ private[cloud] final class SortedRuns[Run](
     maxBytes: Long,
     writeRun: Iterator[ColumnBatch] => Run,
     readRun: Run => Iterator[ColumnBatch],
+    deleteRun: Run => Unit,
     emit: ColumnBatch => Unit
 ):
   import SortedRuns.*
 
+  // Held rows are joined into arrays with Int offsets
+  private val budget    = math.min(maxBytes, MaxHeldBytes)
   private val held      = mutable.ArrayBuffer.empty[ColumnBatch]
   private var heldBytes = 0L
   private val runs      = mutable.ArrayBuffer.empty[Run]
@@ -38,7 +44,7 @@ private[cloud] final class SortedRuns[Run](
       held += slice
       heldBytes += DatasetSort.estimatedBytes(slice)
       from += n
-      if heldBytes >= maxBytes then
+      if heldBytes >= budget then
         runs += writeRun(takeHeld())
 
   /** Passes every added row to `emit` in sort order */
@@ -48,7 +54,12 @@ private[cloud] final class SortedRuns[Run](
     else
       if held.nonEmpty then
         runs += writeRun(takeHeld())
-      merge(runs.toSeq.map(readRun))
+      while runs.size > MaxFanIn do
+        val group = runs.take(MaxFanIn).toSeq
+        runs.remove(0, MaxFanIn)
+        runs += writeRun(Merge(group.map(readRun)))
+        group.foreach(deleteRun)
+      Merge(runs.toSeq.map(readRun)).foreach(emit)
 
   /** The held rows in sort order, which are no longer held */
   private def takeHeld(): Iterator[ColumnBatch] =
@@ -63,10 +74,10 @@ private[cloud] final class SortedRuns[Run](
         .grouped(BatchRows)
         .map(rows => VectorGather.take(all, rows, rows.length))
 
-  private def merge(inputs: Seq[Iterator[ColumnBatch]]): Unit =
-    val cursors = inputs.zipWithIndex.map((batches, i) => Cursor(i, batches)).filter(_.advance())
+  /** The rows of sorted inputs in sort order */
+  private final class Merge(inputs: Seq[Iterator[ColumnBatch]]) extends Iterator[ColumnBatch]:
     // The least row first; equal rows in the order of their runs
-    val queue = mutable
+    private val queue = mutable
       .PriorityQueue
       .empty[Cursor](using
         (a, b) =>
@@ -76,36 +87,37 @@ private[cloud] final class SortedRuns[Run](
           else
             Integer.compare(b.index, a.index)
       )
-    queue ++= cursors
-    // The next output batch: the rows picked from each input batch, and the order they came in
-    val parts         = mutable.ArrayBuffer.empty[Part]
-    val order         = mutable.ArrayBuffer.empty[(Part, Int)]
-    def flush(): Unit =
-      if order.nonEmpty then
-        val starts = parts.scanLeft(0)(_ + _.rows.size)
-        parts.zip(starts).foreach((p, s) => p.start = s)
-        val all = VectorGather.concat(
-          parts.toSeq.map(p => VectorGather.take(p.batch, p.rows.toArray, p.rows.size))
-        )
-        val rows = order.map((p, i) => p.start + i).toArray
-        cursors.foreach(_.part = null)
-        parts.clear()
-        order.clear()
-        emit(VectorGather.take(all, rows, rows.length))
-    while queue.nonEmpty do
-      val c = queue.dequeue()
-      if c.part == null then
-        c.part = Part(c.batch)
-        parts += c.part
-      order += c.part -> c.part.rows.size
-      c.part.rows += c.row
-      if c.advance() then
-        queue += c
-      if order.size >= BatchRows then
-        flush()
-    flush()
 
-  end merge
+    queue ++= inputs.zipWithIndex.map((batches, i) => Cursor(i, batches)).filter(_.advance())
+
+    def hasNext: Boolean = queue.nonEmpty
+
+    def next(): ColumnBatch =
+      // The rows picked from each input batch, and the order they came in
+      val parts = mutable.ArrayBuffer.empty[Part]
+      val order = mutable.ArrayBuffer.empty[(Part, Int)]
+      while queue.nonEmpty && order.size < BatchRows do
+        val c = queue.dequeue()
+        if c.part == null then
+          c.part = Part(c.batch)
+          parts += c.part
+        order += c.part -> c.part.rows.size
+        c.part.rows += c.row
+        if c.advance() then
+          queue += c
+      var start = 0
+      parts.foreach { p =>
+        p.start = start
+        start += p.rows.size
+      }
+      queue.foreach(_.part = null)
+      val all = VectorGather.concat(
+        parts.toSeq.map(p => VectorGather.take(p.batch, p.rows.toArray, p.rows.size))
+      )
+      val rows = order.map((p, i) => p.start + i).toArray
+      VectorGather.take(all, rows, rows.length)
+
+  end Merge
 
   /** A run's next row */
   private final class Cursor(val index: Int, batches: Iterator[ColumnBatch]):
@@ -130,7 +142,13 @@ private[cloud] final class SortedRuns[Run](
 end SortedRuns
 
 private[cloud] object SortedRuns:
-  private val BatchRows = 8192
+  /** The rows in a batch of sorted rows */
+  val BatchRows = 8192
+
+  /** The runs merged at a time: each holds a batch and the compressed bytes of its row group */
+  val MaxFanIn = 32
+
+  private val MaxHeldBytes = 1L << 30
 
   private final class Part(val batch: ColumnBatch):
     val rows  = mutable.ArrayBuffer.empty[Int]
