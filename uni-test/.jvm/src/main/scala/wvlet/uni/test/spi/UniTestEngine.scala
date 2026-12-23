@@ -248,18 +248,17 @@ class UniTestEngine extends TestEngine:
 
           // Report the selected tests that the class or their parents did not register, or whose
           // parents failed before running
-          def reportMissing(): Unit =
-            classDesc
-              .getChildren
-              .asScala
-              .collect {
-                case m: UniTestMethodDescriptor
-                    if selectedNested.contains(m.testName) && !executedTests.contains(m.testName) =>
-                  m
-              }
-              .foreach(m =>
-                listener.executionSkipped(m, "It is no longer defined, or its parent failed")
-              )
+          def reportMissing(): Unit = classDesc
+            .getChildren
+            .asScala
+            .collect {
+              case m: UniTestMethodDescriptor
+                  if selectedNested.contains(m.testName) && !executedTests.contains(m.testName) =>
+                m
+            }
+            .foreach(m =>
+              listener.executionSkipped(m, "It is no longer defined, or its parent failed")
+            )
 
           // Same lifecycle as the sbt runner: `afterAll` runs even when `beforeAll` fails, and a
           // suite with no selected test acquires no resources
