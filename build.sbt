@@ -465,6 +465,10 @@ lazy val exampleRestServer = project
   )
   .dependsOn(uni.jvm, netty, test.jvm % Test)
 
+// LLVM 20 to 23 break valid IR in load PRE, which crashes a full-LTO link on Linux. Remove this once
+// CI's clang has llvm/llvm-project#211169 (see design/platforms.md)
+val disableLoadPRE = "-Wl,-plugin-opt=-enable-load-pre=false"
+
 // One RPC server, the same code on the JVM (Netty) and as a Scala Native binary (NativeServer, no JVM).
 // Benchmark scripts: examples/rpc-native/bench
 lazy val exampleRpcNative = crossProject(JVMPlatform, NativePlatform)
@@ -504,7 +508,10 @@ lazy val exampleRpcNative = crossProject(JVMPlatform, NativePlatform)
         // server-only binary needs only zlib (request decompression and response compression):
         // dead-code elimination drops the HTTP client, so leave libcurl out to build what a user's
         // own project gets.
-        .withLinkingOptions(c.linkingOptions.filterNot(Set("-lcurl")))
+        .withLinkingOptions(
+          c.linkingOptions.filterNot(Set("-lcurl")) ++
+            Option.when(!fastLink && scala.util.Properties.isLinux)(disableLoadPRE)
+        )
     },
     // Build the test binary in debug mode so it links quickly. It links Boehm, so CI still covers
     // uni_gc_shim.c (BoehmMarkersTest, BoehmHeapTest) for apps that choose Boehm, except on
@@ -513,6 +520,8 @@ lazy val exampleRpcNative = crossProject(JVMPlatform, NativePlatform)
       val debug = c
         .withMode(scala.scalanative.build.Mode.debug)
         .withLTO(scala.scalanative.build.LTO.none)
+        // GNU ld rejects a plugin option in a link without LTO
+        .withLinkingOptions(c.linkingOptions.filterNot(Set(disableLoadPRE)))
       if scala.util.Properties.isWin then
         debug.withGC(scala.scalanative.build.GC.immix)
       else
