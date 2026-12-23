@@ -86,14 +86,15 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     server.applyDynamic("on")("error", onError)
 
     // Node's http server has no built-in WebSocket; handle the raw `upgrade` event ourselves.
-    if config.webSocketRoutes.nonEmpty then
+    val webSocketRoutes = config.effectiveWebSocketRoutes
+    if webSocketRoutes.nonEmpty then
       val onUpgrade: js.Function3[js.Dynamic, js.Dynamic, js.Dynamic, Unit] =
         (req: js.Dynamic, socket: js.Dynamic, head: js.Dynamic) =>
           NodeWebSocket.handleUpgrade(
             req,
             socket,
             head,
-            config.webSocketRoutes,
+            webSocketRoutes,
             config.webSocketMaxFrameSize,
             config.webSocketPingIntervalMillis,
             config.allowedOrigins,

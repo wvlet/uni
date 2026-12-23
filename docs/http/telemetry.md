@@ -309,8 +309,11 @@ does the request's `TelemetryFilter.CurrentSpan` attribute.
   value. Work that continues in an `Rx` callback on another thread doesn't see it.
   Pass the span on explicitly there, or wrap the code in
   `Telemetry.withSpan(span) { ... }`.
-- **WebSocket upgrades don't run server filters**, so WebSocket sessions get no
-  span.
+- **A WebSocket span covers only the upgrade.** It is named by the route's path,
+  includes the route's own filter, and ends with status 101 or the rejection's
+  status. Messages get no spans. The upgrade is traced only when the
+  `TelemetryFilter` is itself one of the server's filters, not when it is part of
+  a filter composed with `andThen`.
 - **A JVM agent and Uni share trace ids, not parent links.** They don't see each
   other's current span. The `traceparent` header still keeps both sets of spans
   in one trace, but some spans may show as siblings instead of parent and child.

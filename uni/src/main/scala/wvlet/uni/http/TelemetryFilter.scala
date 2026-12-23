@@ -42,7 +42,10 @@ import scala.util.{Failure, Success}
   *
   * Add it as the outermost filter, next to [[HttpAccessLogFilter]], so the span covers the other
   * filters. With a disabled [[wvlet.uni.telemetry.Telemetry]] it passes requests through untouched.
-  * WebSocket upgrades don't run filters and get no span.
+  *
+  * WebSocket upgrades don't run server filters, but a server with this filter still traces them:
+  * the span covers the handshake, including the route's own filter, and ends with status 101 or the
+  * rejection's status.
   */
 class TelemetryFilter(telemetry: Telemetry) extends RxHttpFilter:
 
@@ -50,9 +53,23 @@ class TelemetryFilter(telemetry: Telemetry) extends RxHttpFilter:
     if !telemetry.isEnabled then
       next.handle(request)
     else
-      traced(request, next)
+      traced(request, next, upgradePath = None)
 
-  private def traced(request: Request, next: RxHttpHandler): Rx[Response] =
+  /**
+    * Traces the upgrade handshake of the WebSocket route at `path`, around the route's own filter.
+    */
+  private[http] def forUpgrade(path: String): RxHttpFilter =
+    (request, next) =>
+      if !telemetry.isEnabled then
+        next.handle(request)
+      else
+        traced(request, next, upgradePath = Some(path))
+
+  private def traced(
+      request: Request,
+      next: RxHttpHandler,
+      upgradePath: Option[String]
+  ): Rx[Response] =
     val span = telemetry.startSpan(
       request.method.name,
       SpanKind.Server,
@@ -67,6 +84,7 @@ class TelemetryFilter(telemetry: Telemetry) extends RxHttpFilter:
       .attribute(RequestAttribute.RemoteAddress)
       .foreach(a => span.setAttribute("client.address", a))
     val call = TelemetryFilter.ServerCall(telemetry, span, request.method.name)
+    upgradePath.foreach(call.recordRoutePath)
 
     val rx =
       try
@@ -86,7 +104,13 @@ class TelemetryFilter(telemetry: Telemetry) extends RxHttpFilter:
     val responses = rx.transformTry {
       case Success(response) =>
         if answered.compareAndSet(false, true) then
-          call.setStatus(response.status)
+          call.setStatus(
+            // The success of an upgrade filter only allows the handshake
+            if upgradePath.isDefined && response.isSuccessful then
+              HttpStatus.SwitchingProtocols_101
+            else
+              response.status
+          )
           if response.isEventStream then
             Success(response.withEvents(TelemetryFilter.endWithStream(response.events)(call.end)))
           else if response.isByteStream then
@@ -149,10 +173,11 @@ object TelemetryFilter:
       metric("rpc.method", methodName)
 
     def recordRoute(pathPattern: String, controllerName: String, methodName: String): Unit =
-      span
-        .updateName(s"${method} ${pathPattern}")
-        .setAttribute("http.route", pathPattern)
-        .setAttribute("code.function.name", s"${controllerName}.${methodName}")
+      recordRoutePath(pathPattern)
+      span.setAttribute("code.function.name", s"${controllerName}.${methodName}")
+
+    def recordRoutePath(pathPattern: String): Unit =
+      span.updateName(s"${method} ${pathPattern}").setAttribute("http.route", pathPattern)
       metric("http.route", pathPattern)
 
     def setStatus(status: HttpStatus): Unit =

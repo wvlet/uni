@@ -115,8 +115,9 @@ abstract class SocketHttpServer private[http] (
   @volatile
   private var idlePoller: IdlePoller = null
 
-  private val allowedHosts  = config.effectiveAllowedHosts
-  private val streamLimiter = ConnectionLimiter(limits.maxStreamingConnections)
+  private val allowedHosts    = config.effectiveAllowedHosts
+  private val webSocketRoutes = config.effectiveWebSocketRoutes
+  private val streamLimiter   = ConnectionLimiter(limits.maxStreamingConnections)
 
   // Which requests the handler reads as a stream; a predicate that throws streams nothing
   private val streamingPredicate: Request => Boolean =
@@ -783,10 +784,10 @@ abstract class SocketHttpServer private[http] (
   end awaitRxAsync
 
   private def webSocketRouteFor(request: Request): Option[WebSocketRoute] =
-    if config.webSocketRoutes.isEmpty || !isWebSocketUpgrade(request) then
+    if webSocketRoutes.isEmpty || !isWebSocketUpgrade(request) then
       None
     else
-      config.webSocketRoutes.find(_.path == request.path)
+      webSocketRoutes.find(_.path == request.path)
 
   private def isWebSocketUpgrade(request: Request): Boolean =
     request.header(HttpHeader.Connection).exists(_.toLowerCase.contains("upgrade")) &&

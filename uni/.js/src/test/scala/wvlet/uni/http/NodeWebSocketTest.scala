@@ -205,6 +205,24 @@ class NodeWebSocketTest extends UniTest:
       }
   }
 
+  test("trace an upgrade as a server span") {
+    val spans = wvlet.uni.telemetry.SpanExporter.inMemory()
+    NodeServerConfig()
+      .withPort(0)
+      .withFilter(TelemetryFilter(wvlet.uni.telemetry.Telemetry().withExporter(spans)))
+      .withWebSocketRoute("/ws")(_ => new WebSocketHandler {})
+      .startAndAwait { server =>
+        val client = NodeWsClient(server.localPort)
+        Rx.future(client.connect("/ws"))
+          .map { hs =>
+            client.close()
+            hs.status shouldBe 101
+            spans.spans.map(_.name) shouldBe Seq("GET /ws")
+            spans.spans.head.attributes("http.response.status_code") shouldBe 101L
+          }
+      }
+  }
+
   test("WebSocket echoes binary messages") {
     NodeServerConfig()
       .withPort(0)
