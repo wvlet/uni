@@ -314,6 +314,45 @@ can't sign URLs.
 val shared: String = gcs.presign("gs://my-bucket/report.pdf")
 ```
 
+## Caching immutable objects
+
+Data files, index segments, and snapshots don't change once they are written, so a process can keep
+what it has read. `ObjectStore.cached` wraps any store with a cache in memory, and works on every
+platform:
+
+```scala
+import wvlet.uni.cloud.storage.ObjectCacheConfig
+
+// Objects that are replaced, so they must not be cached
+val replaced = Seq("current.json", "version-hint.text", "_last_checkpoint")
+
+val cachedStore = ObjectStore.cached(
+  store,
+  ObjectCacheConfig()
+    .withMaxBytes(512L * 1024 * 1024)
+    .withMaxEntryBytes(64L * 1024 * 1024)
+    .withFilter(uri => !replaced.exists(uri.key.endsWith))
+)
+val segment: Array[Byte] = cachedStore.get("s3://my-bucket/segments/0001.seg") // one request
+val sameBytes: Array[Byte] = cachedStore.get("s3://my-bucket/segments/0001.seg") // no request
+val hits: Long = cachedStore.stats.hits
+```
+
+- `get`, `getRange`, and `head` answer from the cache. A range is cached as it was asked for, and is
+  also read out of a cached whole object. A missing object is never cached.
+- `withMaxBytes` limits the memory (256 MiB by default). The least recently used entries are dropped
+  first. `withMaxEntryBytes` keeps large reads out of the cache.
+- `withFilter` chooses what to cache. Leave out every object that is replaced, such as a pointer to
+  the current snapshot, because the cache doesn't notice changes made by other processes.
+- Writing or deleting an object through the cached store drops it from the cache. `list` and
+  `presign` always go to the underlying store.
+- `stats` counts hits, misses, and evictions. Closing the cached store closes the underlying one.
+
+The result is an `ObjectStore`, so [Parquet](./parquet) and table readers that take a store use the
+cache too. For tables, leave out the files that each commit may replace, as above:
+`version-hint.text` in Iceberg tables and `_last_checkpoint` in Delta tables. Otherwise a reader can
+miss the commits of other processes.
+
 ## Async API and browsers
 
 Each method has an `...Async` variant that returns an [Rx](../rx/) stream and works on every

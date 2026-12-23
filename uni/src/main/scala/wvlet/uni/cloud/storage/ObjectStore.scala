@@ -213,6 +213,15 @@ object ObjectStore:
     */
   def azure(config: AzureConfig = AzureConfig.default): AzureObjectStore = AzureObjectStore(config)
 
+  /**
+    * A store that keeps what it reads from `store` in memory, for objects that don't change once
+    * they are written. See [[CachedObjectStore]].
+    */
+  def cached(
+      store: ObjectStore,
+      config: ObjectCacheConfig = ObjectCacheConfig.default
+  ): CachedObjectStore = CachedObjectStore(store, config)
+
 /**
   * An upload stream. `close()` publishes the object; `abort()` discards everything written so far,
   * and no object appears.

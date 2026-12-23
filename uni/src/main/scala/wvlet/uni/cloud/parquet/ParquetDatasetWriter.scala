@@ -16,6 +16,7 @@ import wvlet.uni.cloud.parquet.writer.FileWriter
 import wvlet.uni.cloud.parquet.writer.MsgReader
 import wvlet.uni.cloud.parquet.writer.ValueConverter
 import wvlet.uni.cloud.parquet.writer.VectorGather
+import wvlet.uni.cloud.storage.CachedObjectStore
 import wvlet.uni.cloud.storage.ObjectStore
 import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.cloud.storage.S3ObjectStore
@@ -1852,9 +1853,14 @@ private[cloud] object DatasetWriterCore:
     * services at a custom endpoint may ignore `If-None-Match`, so they opt in.
     */
   def checkConditionalWrites(target: DatasetTarget): Unit =
-    target match
-      case DatasetTarget.Objects(s: S3ObjectStore, _, _, _)
-          if s.config.endpoint.isDefined && !s.config.conditionalWrites =>
+    val origin =
+      target match
+        case DatasetTarget.Objects(store, _, _, _) =>
+          Some(CachedObjectStore.originOf(store))
+        case _ =>
+          None
+    origin match
+      case Some(s: S3ObjectStore) if s.config.endpoint.isDefined && !s.config.conditionalWrites =>
         throw ParquetException(
           s"Uni commits to the Delta table ${target
               .rootName} by creating a log file only if it is absent, which the S3 endpoint ${s

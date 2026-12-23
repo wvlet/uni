@@ -90,6 +90,29 @@ val url: String = store.presign(ObjectUri.parse("s3://my-bucket/a.txt"), HttpMet
 In browsers, pass explicit (ideally temporary STS) credentials or use presigned
 URLs; never ship long-lived keys. The bucket needs CORS.
 
+## Caching immutable objects
+
+```scala
+import wvlet.uni.cloud.storage.ObjectCacheConfig
+
+// In-memory LRU cache in front of any store, all platforms. Only for objects that never change:
+// the cache doesn't see writes by other processes, so filter out what is replaced: your own
+// pointers, and version-hint.text (Iceberg) and _last_checkpoint (Delta) for table readers.
+val replaced    = Seq("current.json", "version-hint.text", "_last_checkpoint")
+val cachedStore = ObjectStore.cached(
+  store,
+  ObjectCacheConfig()
+    .withMaxBytes(512L * 1024 * 1024) // default 256 MiB
+    .withFilter(uri => !replaced.exists(uri.key.endsWith))
+)
+val segment: Array[Byte] = cachedStore.get("s3://my-bucket/segments/0001.seg")
+val cacheHits: Long      = cachedStore.stats.hits
+```
+
+`get`, `getRange`, and `head` answer from the cache; `list` and `presign` always go to the
+store. Writes through the cached store drop the object from the cache. Closing it closes
+the underlying store.
+
 ## Google Cloud Storage
 
 ```scala
