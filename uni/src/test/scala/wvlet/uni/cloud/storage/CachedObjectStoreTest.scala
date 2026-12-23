@@ -488,13 +488,9 @@ class CachedObjectStoreTest extends UniTest:
 
   test("make the cache directory readable by its owner only") {
     withDirectory { (dir, config) =>
-      def permissions: Option[String] =
-        try
-          Some(FileSystem.permissions(dir).toPermString)
-        catch
-          case _: UnsupportedOperationException =>
-            None
-      val (_, store) = newStore(config)
+      // None on Windows
+      def permissions: Option[String] = FileSystem.info(dir).permissions.map(_.toPermString)
+      val (_, store)                  = newStore(config)
       permissions.foreach(_ shouldBe "rwx------")
       // Also when it was removed, such as by a cleaner of temporary files
       FileSystem.deleteRecursively(dir)
