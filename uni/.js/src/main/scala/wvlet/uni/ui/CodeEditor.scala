@@ -892,9 +892,8 @@ class CodeEditor(
       case "ArrowUp" | "ArrowDown" if e.altKey && !e.ctrlKey && !e.metaKey =>
         moveLines(start, end, up = e.key == "ArrowUp", copy = e.shiftKey)
         true
-      case "/" if (e.metaKey || e.ctrlKey) && !e.altKey && lang.lineComment.nonEmpty =>
-        toggleComment(start, end, lang.lineComment.get)
-        true
+      case "/" if (e.metaKey || e.ctrlKey) && !e.altKey =>
+        toggleComment(start, end)
       case k if k.length == 1 && plain =>
         val c       = k.head
         val closing = lang.closingPairs.find(_.close == c)
@@ -1000,7 +999,26 @@ class CodeEditor(
         l.dropWhile(_ == ' ')
     }
 
-  private def toggleComment(start: Int, end: Int, prefix: String): Unit =
+  /** Comment the lines of `[start, end)` out or back in; false when the language has no comments */
+  private def toggleComment(start: Int, end: Int): Boolean =
+    val (from, to) = lineRange(start, end)
+    val state      = startStates(geometry.positionOf(from).line - 1)
+    val lang       = currentLanguage.tokenizer.embeddedLanguage(state).getOrElse(currentLanguage)
+    (lang.lineComment, lang.blockComment) match
+      case (Some(prefix), _) =>
+        toggleLineComment(start, end, prefix)
+        true
+      case (None, Some(comment)) =>
+        BlockCommentToggle
+          .toggle(input.value, (start, end), from, to, comment)(i =>
+            insideToken(i + 1, TokenKind.Comment)
+          )
+          .foreach(b => replace(b.start, b.end, b.text, b.selection._1, b.selection._2))
+        true
+      case _ =>
+        false
+
+  private def toggleLineComment(start: Int, end: Int, prefix: String): Unit =
     val (from, to) = lineRange(start, end)
     val ls         = input.value.substring(from, to).split("\n", -1).toSeq
     val code       = ls.filter(_.trim.nonEmpty)

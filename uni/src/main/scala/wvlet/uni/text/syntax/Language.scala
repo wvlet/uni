@@ -19,6 +19,9 @@ package wvlet.uni.text.syntax
   */
 case class ClosingPair(open: Char, close: Char, notIn: Set[TokenKind] = Set.empty)
 
+/** The marks around a block comment, such as `<!--` and `-->` */
+case class BlockComment(open: String, close: String)
+
 /**
   * What an editor needs to know about a language: how to color it, how to comment a line out, which
   * characters to close in pairs, and where completion and hover come from.
@@ -34,12 +37,21 @@ case class Language(
     tokenizer: Tokenizer = Tokenizer.plain,
     lineComment: Option[String] = None,
     closingPairs: Seq[ClosingPair] = Seq.empty,
-    support: LanguageSupport = LanguageSupport.empty
+    support: LanguageSupport = LanguageSupport.empty,
+    blockComment: Option[BlockComment] = None
 ):
-  def withName(n: String): Language                   = copy(name = n)
-  def withTokenizer(t: Tokenizer): Language           = copy(tokenizer = t)
-  def withLineComment(prefix: String): Language       = copy(lineComment = Some(prefix))
-  def noLineComment(): Language                       = copy(lineComment = None)
+  def withName(n: String): Language             = copy(name = n)
+  def withTokenizer(t: Tokenizer): Language     = copy(tokenizer = t)
+  def withLineComment(prefix: String): Language = copy(lineComment = Some(prefix))
+  def noLineComment(): Language                 = copy(lineComment = None)
+
+  /** The marks an editor comments lines out with when the language has no line comment */
+  def withBlockComment(open: String, close: String): Language = copy(blockComment =
+    Some(BlockComment(open, close))
+  )
+
+  def noBlockComment(): Language = copy(blockComment = None)
+
   def withClosingPairs(pairs: ClosingPair*): Language = copy(closingPairs = pairs)
   def noClosingPairs(): Language                      = copy(closingPairs = Seq.empty)
 

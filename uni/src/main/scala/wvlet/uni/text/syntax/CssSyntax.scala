@@ -115,7 +115,8 @@ private[syntax] object CssSyntax:
         Comment
       )
     ),
-    closingPairs = Language.defaultClosingPairs('"', '\'')
+    closingPairs = Language.defaultClosingPairs('"', '\''),
+    blockComment = Some(BlockComment("/*", "*/"))
   )
 
 end CssSyntax
