@@ -1,6 +1,9 @@
 package wvlet.uni.cloud.parquet
 
+import wvlet.uni.cloud.iceberg.IcebergTable.SnapshotChoice
 import wvlet.uni.cloud.parquet.format.FileMetaData
+
+import java.time.Instant
 
 /**
   * How [[Parquet.dataset]] finds files and reads partition folders. Per-read settings (columns,
@@ -27,13 +30,18 @@ import wvlet.uni.cloud.parquet.format.FileMetaData
   * @param version
   *   the Delta table version to read, instead of the latest
   * @param snapshotId
-  *   the Iceberg snapshot to read, instead of the table's current snapshot
+  *   the Iceberg snapshot to read, instead of the table's current snapshot. Set at most one of
+  *   `snapshotId`, `snapshotAsOf`, and `snapshotRef`
   * @param footerReader
   *   returns a data file's footer, in place of the dataset opening the file to parse it: for a
   *   caller that keeps parsed footers across datasets, such as a cache keyed by each file's size
   *   and last-modified time. It must return the footer of the file as listed (not of a newer
   *   version), is called from several threads at once, and blocks the read that calls it, also in
   *   the `...Async` reads
+  * @param snapshotAsOf
+  *   read the Iceberg snapshot that was current at this time
+  * @param snapshotRef
+  *   read the Iceberg snapshot that this branch or tag names
   */
 case class ParquetDatasetOptions(
     partitionTypes: Map[String, ParquetType.Primitive] = Map.empty,
@@ -43,7 +51,9 @@ case class ParquetDatasetOptions(
     tableFormat: ParquetTableFormat = ParquetTableFormat.Auto,
     version: Option[Long] = None,
     snapshotId: Option[Long] = None,
-    footerReader: Option[DatasetFile => FileMetaData] = None
+    footerReader: Option[DatasetFile => FileMetaData] = None,
+    snapshotAsOf: Option[Instant] = None,
+    snapshotRef: Option[String] = None
 ):
   def withPartitionType(key: String, tpe: ParquetType.Primitive): ParquetDatasetOptions =
     require(
@@ -78,6 +88,38 @@ case class ParquetDatasetOptions(
   def withSnapshotId(id: Long): ParquetDatasetOptions = copy(snapshotId = Some(id))
 
   def noSnapshotId(): ParquetDatasetOptions = copy(snapshotId = None)
+
+  /**
+    * Reads the snapshot that was current in an Iceberg table at this time, by the table's snapshot
+    * log, with the schema the snapshot was written with
+    */
+  def withSnapshotAsOf(time: Instant): ParquetDatasetOptions = copy(snapshotAsOf = Some(time))
+
+  def noSnapshotAsOf(): ParquetDatasetOptions = copy(snapshotAsOf = None)
+
+  /**
+    * Reads the snapshot that a branch or tag of an Iceberg table names. A branch reads with the
+    * table's current schema, and a tag with its snapshot's.
+    */
+  def withSnapshotRef(name: String): ParquetDatasetOptions = copy(snapshotRef = Some(name))
+
+  def noSnapshotRef(): ParquetDatasetOptions = copy(snapshotRef = None)
+
+  private[parquet] def choosesSnapshot: Boolean =
+    snapshotId.isDefined || snapshotAsOf.isDefined || snapshotRef.isDefined
+
+  private[parquet] def snapshotChoice: SnapshotChoice =
+    snapshotId.map(SnapshotChoice.Id(_)).toSeq ++ snapshotAsOf.map(SnapshotChoice.AsOf(_)) ++
+      snapshotRef.map(SnapshotChoice.Ref(_)) match
+      case Seq() =>
+        SnapshotChoice.Current
+      case Seq(one) =>
+        one
+      case several =>
+        throw IllegalArgumentException(
+          s"Set only one of withSnapshotId, withSnapshotAsOf, and withSnapshotRef: ${several
+              .mkString(", ")}"
+        )
 
   /** Reads each data file's footer with `read` instead of parsing the file; see `footerReader` */
   def withFooterReader(read: DatasetFile => FileMetaData): ParquetDatasetOptions = copy(

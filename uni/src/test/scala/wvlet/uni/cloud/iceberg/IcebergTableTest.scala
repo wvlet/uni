@@ -15,7 +15,7 @@ import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
 import java.nio.charset.StandardCharsets
-import java.time.LocalDate
+import java.time.{Instant, LocalDate}
 
 case class IcebergEvent(id: Long, name: String, dt: Option[LocalDate], country: String)
     derives Weaver
@@ -92,6 +92,17 @@ class IcebergTableTest extends UniTest:
       case _ =>
         fail("not an object")
 
+  /** `json` with `added` after the first `mark` of a key's value, or before it for a closing one */
+  private def addTo(json: String, key: String, mark: String, added: String): String =
+    val at = json.indexOf(mark, json.indexOf(s"\"${key}\""))
+    (at > 0) shouldBe true
+    val split =
+      if mark == "]" then
+        at
+      else
+        at + 1
+    s"${json.substring(0, split)}${added}${json.substring(split)}"
+
   private def firstSnapshot  = snapshots(0)
   private def secondSnapshot = snapshots(1)
 
@@ -148,6 +159,93 @@ class IcebergTableTest extends UniTest:
     }
     e.getMessage shouldContain "has no snapshot 42"
     e.getMessage shouldContain firstSnapshot.toString
+  }
+
+  test("time travel with withSnapshotAsOf") {
+    def asOf(ms: Long) = Parquet.dataset(
+      fixture("events"),
+      ParquetDatasetOptions.default.withSnapshotAsOf(Instant.ofEpochMilli(ms))
+    )
+    // The log has the first two snapshots at ...203 and ...219
+    ids(asOf(1795299747203L)) shouldBe Seq(1L, 2L, 3L)
+    ids(asOf(1795299747218L)) shouldBe Seq(1L, 2L, 3L)
+    ids(asOf(1795299747219L)) shouldBe Seq(1L, 2L, 3L, 4L, 5L)
+    ids(asOf(1795299747252L + 86400000L)) shouldBe ids(Parquet.dataset(fixture("events")))
+    val message = intercept[ParquetException](asOf(1795299747202L)).getMessage
+    message shouldContain "has no snapshot at or before"
+    message shouldContain Instant.ofEpochMilli(1795299747203L).toString
+    // Columns as they were then, also while the snapshot is still the current one
+    val evolved = metadataFiles("evolved")
+    Seq(fixture("evolved"), s"${fixture("evolved")}/${evolved(2)}").foreach { root =>
+      val ds = Parquet.dataset(
+        root,
+        ParquetDatasetOptions.default.withSnapshotAsOf(Instant.ofEpochMilli(1795299747265L))
+      )
+      try ds.schema.fields.map(_.name) shouldBe IndexedSeq("id", "n", "gone")
+      finally ds.close()
+    }
+  }
+
+  test("a rollback in the snapshot log decides the snapshot of a time") {
+    val newest = metadataFiles("events").last
+    val root   =
+      copyOf("events") { (rel, b) =>
+        if rel == newest then
+          val entry = s"""{"snapshot-id":${firstSnapshot},"timestamp-ms":1795299747300}"""
+          Some(utf8(addTo(text(b), "snapshot-log", "]", s",${entry}")))
+        else
+          Some(b)
+      }()
+    ids(
+      Parquet.dataset(
+        root,
+        ParquetDatasetOptions.default.withSnapshotAsOf(Instant.ofEpochMilli(1795299747301L))
+      )
+    ) shouldBe Seq(1L, 2L, 3L)
+  }
+
+  test("read branches and tags with withSnapshotRef") {
+    val newest = metadataFiles("evolved").last
+    val first  = 6286175217331837658L
+    val root   =
+      copyOf("evolved") { (rel, b) =>
+        if rel == newest then
+          val refs =
+            s""""audit":{"snapshot-id":${first},"type":"branch"},"v1":{"snapshot-id":${first},"type":"tag"},"""
+          Some(utf8(addTo(text(b), "refs", "{", refs)))
+        else
+          Some(b)
+      }()
+    def ref(name: String, at: String = root) = Parquet.dataset(
+      at,
+      ParquetDatasetOptions.default.withSnapshotRef(name)
+    )
+    def columns(ds: ParquetDataset): Seq[String] =
+      try ds.schema.fields.map(_.name)
+      finally ds.close()
+
+    val firstIds = ids(Parquet.dataset(root, ParquetDatasetOptions.default.withSnapshotId(first)))
+    ids(ref("audit")) shouldBe firstIds
+    ids(ref("v1")) shouldBe firstIds
+    ids(ref("main")) shouldBe ids(Parquet.dataset(root))
+    firstIds shouldNotBe ids(Parquet.dataset(root))
+    // iceberg-java's rule: a branch has the table's columns, a tag its snapshot's
+    columns(ref("audit")) shouldBe Seq("id", "n", "added")
+    columns(ref("v1")) shouldBe Seq("id", "n", "gone")
+
+    intercept[ParquetException](ref("v2")).getMessage shouldContain
+      "has no branch or tag v2. Refs: audit (branch), main (branch), v1 (tag)"
+    // A table without snapshots
+    val empty = s"${fixture("events")}/${metadataFiles("events").head}"
+    ids(ref("main", empty)) shouldBe Seq.empty
+  }
+
+  test("set only one of the snapshot options") {
+    val both = ParquetDatasetOptions.default.withSnapshotRef("main").withSnapshotId(firstSnapshot)
+    intercept[IllegalArgumentException] {
+      Parquet.dataset(fixture("events"), both)
+    }.getMessage shouldContain "Set only one of"
+    ids(Parquet.dataset(fixture("events"), both.noSnapshotRef())) shouldBe Seq(1L, 2L, 3L)
   }
 
   test("read one metadata file as the root") {

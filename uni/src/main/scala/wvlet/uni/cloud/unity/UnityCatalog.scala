@@ -194,8 +194,8 @@ class UnityCatalog private[uni] (val config: UnityCatalogConfig, clock: () => Lo
   /**
     * Opens a table with Uni's readers. Delta and Parquet tables are read with temporary READ
     * credentials from Unity Catalog, through a store the dataset closes when it closes; Iceberg and
-    * UniForm tables through [[icebergCatalog]]. `options.version` reads an older Delta version,
-    * `options.snapshotId` an older Iceberg snapshot.
+    * UniForm tables through [[icebergCatalog]]. `options.version` reads an older Delta version, and
+    * `options.snapshotId`, `snapshotAsOf`, or `snapshotRef` another Iceberg snapshot.
     */
   def dataset(fullName: String, options: ParquetDatasetOptions): ParquetDataset = dataset(
     getTable(fullName),

@@ -29,6 +29,17 @@ private[cloud] object IcebergTable:
   val MetadataDir = "metadata"
   val VersionHint = "version-hint.text"
 
+  /** Which snapshot of the table to read */
+  enum SnapshotChoice:
+    case Current
+    case Id(id: Long)
+
+    /** The snapshot that was current at a time, by the table's snapshot log */
+    case AsOf(time: java.time.Instant)
+
+    /** The snapshot a branch or tag names */
+    case Ref(name: String)
+
   /** A step of the read: fetch `paths`, then continue with their bytes in the same order */
   enum Step:
     case Fetch(paths: IndexedSeq[String], next: IndexedSeq[Array[Byte]] => Step)
@@ -108,6 +119,7 @@ private[cloud] object IcebergTable:
   /** A catalog table's metadata file name, `NNNNN-<uuid>.metadata.json`, compressed or not */
   val CatalogMetadata          = """(\d+)-.+\.metadata\.json(?:\.gz)?""".r
   private val MaxFormatVersion = 3
+  private val MainBranch       = "main"
 
   def isMetadataFile(path: String): Boolean =
     path.endsWith(".metadata.json") || path.endsWith(".metadata.json.gz")
@@ -147,7 +159,7 @@ private[cloud] object IcebergTable:
   def fromListing(
       tableRoot: String,
       listed: Seq[Listed],
-      snapshotId: Option[Long],
+      choice: SnapshotChoice,
       objects: Boolean
   ): Step =
     val meta = listed.filter(l => l.segments.size == 2 && l.segments.head == MetadataDir)
@@ -182,7 +194,7 @@ private[cloud] object IcebergTable:
                 newer.orElse(hadoopMetadataNames(v).flatMap(byName).headOption)
             file match
               case Some(f) =>
-                fromMetadataFile(tableRoot, f.path, snapshotId, objects)
+                fromMetadataFile(tableRoot, f.path, choice, objects)
               case None =>
                 throw ParquetException(
                   s"${tableRoot}${MetadataDir}/${VersionHint} names version ${v}, but its metadata file isn't in ${tableRoot}${MetadataDir}/"
@@ -205,7 +217,7 @@ private[cloud] object IcebergTable:
         val newest = versioned.map(_._1).max
         versioned.filter(_._1 == newest).map(_._2) match
           case Seq(f) =>
-            fromMetadataFile(tableRoot, f.path, snapshotId, objects)
+            fromMetadataFile(tableRoot, f.path, choice, objects)
           case several =>
             throw ParquetException(
               s"${tableRoot}${MetadataDir}/ has several metadata files for version ${newest}: ${several
@@ -225,14 +237,14 @@ private[cloud] object IcebergTable:
   def fromMetadataFile(
       tableRoot: String,
       metadataPath: String,
-      snapshotId: Option[Long],
+      choice: SnapshotChoice,
       objects: Boolean
   ): Step = Step.Fetch(
     IndexedSeq(metadataPath),
     bytes =>
       JSON.parse(metadataText(metadataPath, bytes.head)) match
         case m: JSONObject =>
-          fromMetadata(tableRoot, metadataPath, m, snapshotId, objects)
+          fromMetadata(tableRoot, metadataPath, m, choice, objects)
         case _ =>
           throw ParquetException(s"${metadataPath} is not a JSON object")
   )
@@ -257,7 +269,7 @@ private[cloud] object IcebergTable:
       givenRoot: String,
       source: String,
       m: JSONObject,
-      snapshotId: Option[Long],
+      choice: SnapshotChoice,
       objects: Boolean
   ): Step =
     val formatVersion = long(m, "format-version").getOrElse(1L)
@@ -298,7 +310,16 @@ private[cloud] object IcebergTable:
           }
         case _ =>
           IndexedSeq.empty
-    val wanted          = snapshotId.orElse(current)
+    val (wanted, usesTableSchema) =
+      choice match
+        case SnapshotChoice.Current =>
+          (current, true)
+        case SnapshotChoice.Id(id) =>
+          (Some(id), current.contains(id))
+        case SnapshotChoice.AsOf(time) =>
+          (Some(snapshotAsOf(m, time, paths.root)), false)
+        case SnapshotChoice.Ref(name) =>
+          snapshotOfRef(m, name, current, paths.root)
     val currentSchemaId = long(m, "current-schema-id")
       .map(_.toInt)
       .getOrElse(schemas.keys.headOption.getOrElse(0))
@@ -340,10 +361,10 @@ private[cloud] object IcebergTable:
                 }"
             )
           }
-        // The current snapshot reads with the current schema, which a schema change without a new
-        // snapshot updates; time travel reads with the snapshot's own schema
+        // The current snapshot and branches read with the current schema, which a schema change
+        // without a new snapshot updates; time travel reads with the snapshot's own schema
         val fields = schemaFields(
-          if current.contains(id) then
+          if usesTableSchema then
             currentSchemaId
           else
             long(snapshot, "schema-id").map(_.toInt).getOrElse(currentSchemaId)
@@ -477,6 +498,69 @@ private[cloud] object IcebergTable:
     end match
 
   end fromMetadata
+
+  /** The snapshot that was current at `time`: a rollback counts, and snapshots off main don't */
+  private def snapshotAsOf(m: JSONObject, time: java.time.Instant, root: String): Long =
+    val log =
+      m.get("snapshot-log") match
+        case Some(JSONArray(vs)) =>
+          vs.collect { case o: JSONObject =>
+              long(o, "timestamp-ms").zip(long(o, "snapshot-id"))
+            }
+            .flatten
+        case _ =>
+          IndexedSeq.empty
+    log
+      .filter((at, _) => at <= time.toEpochMilli)
+      .lastOption
+      .map(_._2)
+      .getOrElse {
+        val first = log
+          .headOption
+          .map((at, _) => s"its log starts at ${java.time.Instant.ofEpochMilli(at)}")
+          .getOrElse("its log is empty")
+        throw ParquetException(s"${root} has no snapshot at or before ${time}: ${first}")
+      }
+
+  /** The snapshot of a branch or tag, and whether to read it with the table's current schema */
+  private def snapshotOfRef(
+      m: JSONObject,
+      name: String,
+      current: Option[Long],
+      root: String
+  ): (Option[Long], Boolean) =
+    val refs =
+      m.get("refs") match
+        case Some(o: JSONObject) =>
+          o.v
+            .collect { case (k, r: JSONObject) =>
+              k -> r
+            }
+            .toMap
+        case _ =>
+          Map.empty
+    refs.get(name) match
+      case Some(r) =>
+        val id = long(r, "snapshot-id").getOrElse(
+          throw ParquetException(s"The ref ${name} of ${root} has no snapshot-id")
+        )
+        (Some(id), !string(r, "type").contains("tag"))
+      case None if name == MainBranch =>
+        // Format v1 metadata, or a table without snapshots
+        (current, true)
+      case None =>
+        val known =
+          if refs.isEmpty then
+            MainBranch
+          else
+            refs
+              .toSeq
+              .sortBy(_._1)
+              .map((k, r) => s"${k} (${string(r, "type").getOrElse("?")})")
+              .mkString(", ")
+        throw ParquetException(s"${root} has no branch or tag ${name}. Refs: ${known}")
+
+  end snapshotOfRef
 
   // ---- Manifests ----
 

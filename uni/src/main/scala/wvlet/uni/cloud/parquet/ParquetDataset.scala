@@ -1794,9 +1794,9 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         s"withTableFormat(Delta) and withVersion read a Delta table, so they need the table's root folder with a ${DeltaLog
             .LogDir}/ folder: ${root}"
       )
-    if options.tableFormat == ParquetTableFormat.Iceberg || options.snapshotId.isDefined then
+    if options.tableFormat == ParquetTableFormat.Iceberg || options.choosesSnapshot then
       throw IllegalArgumentException(
-        s"withTableFormat(Iceberg) and withSnapshotId read an Iceberg table, so they need the table's root folder with a ${IcebergTable
+        s"withTableFormat(Iceberg), withSnapshotId, withSnapshotAsOf, and withSnapshotRef read an Iceberg table, so they need the table's root folder with a ${IcebergTable
             .MetadataDir}/ folder, or a metadata file: ${root}"
       )
 
@@ -1810,9 +1810,9 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       throw ParquetException(
         s"${rootNameOf(root)} is not a Delta table: it has no ${DeltaLog.LogDir}/ folder"
       )
-    if options.snapshotId.isDefined then
+    if options.choosesSnapshot then
       throw IllegalArgumentException(
-        s"withSnapshotId reads an Iceberg table, but ${rootNameOf(
+        s"withSnapshotId, withSnapshotAsOf, and withSnapshotRef read an Iceberg table, but ${rootNameOf(
             root
           )} is a Delta table. Use withVersion"
       )
@@ -2112,7 +2112,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         s"${tableRoot} is not an Iceberg table: it has no ${IcebergTable
             .MetadataDir}/*.metadata.json"
       )
-    IcebergTable.fromListing(tableRoot, listed, options.snapshotId, objects)
+    IcebergTable.fromListing(tableRoot, listed, options.snapshotChoice, objects)
 
   /** The steps that read an Iceberg table from one of its metadata files */
   private[parquet] def icebergFromMetadataFile(
@@ -2124,7 +2124,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       .rootOfMetadataFile(path)
       .getOrElse(path.substring(0, IcebergTable.lastSeparator(path) + 1))
     checkIcebergOptions(tableRoot, options)
-    IcebergTable.fromMetadataFile(tableRoot, path, options.snapshotId, objects)
+    IcebergTable.fromMetadataFile(tableRoot, path, options.snapshotChoice, objects)
 
   /** Runs the steps of an Iceberg read, fetching several files at a time where threads exist */
   private[parquet] def runIceberg(
