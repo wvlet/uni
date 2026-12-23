@@ -13,7 +13,10 @@
  */
 package wvlet.uni.cli.term
 
+import wvlet.uni.log.LogSupport
 import wvlet.uni.rx.Cancelable
+
+import java.io.IOException
 
 /**
   * A program running in a pseudo-terminal (PTY): what a [[TerminalEmulator]] talks to.
@@ -57,15 +60,31 @@ trait PtyProcess:
 
 end PtyProcess
 
-object PtyProcess:
+object PtyProcess extends LogSupport:
   /**
     * Connect a terminal and a program both ways: program output goes to the terminal, and the
     * terminal's replies and user input go to the program. Cancelling stops sending terminal input
     * to the program.
+    *
+    * When the program doesn't read its input and the backend refuses more, user input such as
+    * `terminal.paste` throws the backend's `IOException`. A reply is dropped with a warning, so
+    * that the output that asked for it still reaches the terminal.
     */
   def connect(terminal: TerminalEmulator, process: PtyProcess): Cancelable =
     // Replies first: output the process already buffered reaches the terminal at once, and the
     // terminal's answers to queries in it (DSR, DA) must reach the process
-    val input = terminal.onData(process.write)
-    process.onData(terminal.write)
+    @volatile
+    var outputThread: Thread | Null = null
+    val input                       = terminal.onData { data =>
+      try
+        process.write(data)
+      catch
+        case e: IOException if outputThread eq Thread.currentThread() =>
+          warn(s"Dropped a reply of the terminal: ${e.getMessage}")
+    }
+    process.onData { data =>
+      outputThread = Thread.currentThread()
+      try terminal.write(data)
+      finally outputThread = null
+    }
     input

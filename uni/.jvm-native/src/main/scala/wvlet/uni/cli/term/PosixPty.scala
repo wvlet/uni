@@ -225,6 +225,7 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
               queuedBytes.addAndGet(-n)
     catch
       case e: Throwable =>
+        stopWriting = true
         warn(s"Writing to the PTY of ${name} (pid ${processId}) failed", e)
 
   private def waitLoop(): Unit =
