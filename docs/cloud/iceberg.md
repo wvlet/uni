@@ -74,9 +74,8 @@ val catalogVersion = Parquet.dataset(
 - **Format version 3** columns `variant`, `geometry`, and `geography` read as described in
   [Variant and geospatial columns](./parquet#variant-and-geospatial-columns).
 - **Properties.** `ds.tableProperties` holds the table's properties.
-- **Not supported.** Encrypted tables, data files that aren't Parquet, and equality deletes keyed on
-  nested columns fail when the dataset opens. Read encrypted tables with an engine built on
-  iceberg-java, such as Spark, Trino, or Flink.
+- **Not supported.** Encrypted tables and data files that aren't Parquet fail when the dataset
+  opens. Read encrypted tables with an engine built on iceberg-java, such as Spark, Trino, or Flink.
 
 ## Writing Iceberg tables
 

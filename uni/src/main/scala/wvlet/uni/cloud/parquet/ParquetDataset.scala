@@ -869,6 +869,7 @@ class ParquetDataset private[parquet] (
       selected
         .flatMap(s => equalityDeletes.getOrElse(s.file.path, IndexedSeq.empty))
         .flatMap(_.columns)
+        .map(_.head)
         .distinct
     val wanted: Option[Set[String]] = options
       .columns
@@ -1329,7 +1330,12 @@ class ParquetDataset private[parquet] (
       .groupBy(_.columns)
       .toArray
       .map { (columns, ds) =>
-        (IcebergDeletes.KeyReader(columns.map(c => b.columns(plan.evalIndex(c)))), ds.toArray)
+        (
+          IcebergDeletes.KeyReader(
+            columns.map(p => IcebergDeletes.KeyColumn(b.columns(plan.evalIndex(p.head)), p.tail))
+          ),
+          ds.toArray
+        )
       }
     val keep = scala.collection.mutable.ArrayBuilder.ofInt()
     var r    = 0
