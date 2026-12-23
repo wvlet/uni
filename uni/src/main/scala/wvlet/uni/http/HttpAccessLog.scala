@@ -78,9 +78,10 @@ object HttpAccessLogConfig:
   * When the request reaches an `@Endpoint` or RPC method, the entry also has `rpc_interface`,
   * `rpc_class`, `rpc_method`, and `rpc_args`, the decoded method arguments. Arguments and fields
   * annotated with `@secret` are left out of `rpc_args`, at any depth inside case classes, `Seq`,
-  * `Option`, `Map`, and arrays. A value whose fields can't be inspected (e.g. one typed as a sealed
-  * trait) is logged as its class name. The arguments are logged even when the method throws.
-  * Disable `rpc_args` with [[HttpAccessLogConfig.noRpcArgs]].
+  * `Option`, `Map`, arrays, sealed traits, and enums. A value of a sealed trait or an enum also has
+  * its class name in `@type`. A value whose fields can't be inspected (e.g. one typed as `Any`) is
+  * logged as its class name. The arguments are logged even when the method throws. Disable
+  * `rpc_args` with [[HttpAccessLogConfig.noRpcArgs]].
   *
   * Add it as the outermost filter so it sees the final response; inner filters and controllers add
   * fields to the entry with [[HttpAccessLogFilter.addEntry]]. A handler exception is logged with

@@ -27,8 +27,9 @@ import scala.util.control.NonFatal
   * `HttpLogs.extractRpcArgLog` does.
   *
   * The log writer encodes values it doesn't know with `toString`, which would print secret fields,
-  * so only scalars and values this walk can inspect are logged as they are. Anything else (e.g. a
-  * value typed as a sealed trait, or a case class inside `Any`) is logged as its class name.
+  * so only scalars and values this walk can inspect are logged as they are. A value typed as a
+  * sealed trait or an enum is logged with the fields of its concrete class and its name in `@type`.
+  * Anything else (e.g. a case class inside `Any`) is logged as its class name.
   */
 private[http] object RPCArgsLog:
   // Guards against deeply nested or cyclic values
@@ -94,8 +95,33 @@ private[http] object RPCArgsLog:
         arr.toSeq.map(value(elem, _, depth + 1))
       case _ if s != null && s.params.nonEmpty && s.rawType.isInstance(v) =>
         params(s.params.map(p => p -> p.get(v)), depth)
+      case p: Product if p.productArity == 0 =>
+        p.productPrefix
       case _ =>
-        className(v)
+        subtypeOf(s, v) match
+          case Some(subtype) =>
+            ListMap("@type" -> subtype.name) ++
+              params(subtype.params.map(p => p -> p.get(v)), depth)
+          case None =>
+            className(v)
+
+  /**
+    * The Surface of the value's own class, searched in the subtypes of its declared type
+    */
+  private def subtypeOf(s: Surface, v: Any): Option[Surface] =
+    if s == null then
+      None
+    else
+      s.dealias
+        .subtypes
+        .iterator
+        .flatMap { c =>
+          if c.rawType == v.getClass then
+            Some(c)
+          else
+            subtypeOf(c, v)
+        }
+        .nextOption()
 
   /**
     * The keys to log for a map. A key that isn't a scalar is logged as the JSON of its inspected

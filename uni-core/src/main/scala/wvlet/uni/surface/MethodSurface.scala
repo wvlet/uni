@@ -84,7 +84,7 @@ case class StaticMethodParameter(
     isRequired: Boolean,
     isSecret: Boolean,
     surface: Surface,
-    private val defaultValue: Option[Any] = None,
+    private val defaultValue: Option[() => Any] = None,
     accessor: Option[Any => Any] = None,
     methodArgAccessor: Option[Any => Any] = None,
     annotations: Seq[Annotation] = Seq.empty
@@ -98,7 +98,10 @@ case class StaticMethodParameter(
       case None =>
         null
 
-  override def getDefaultValue: Option[Any]                            = defaultValue
+  // Evaluated on the first use, as a default argument can fail or have side effects
+  private lazy val evaluatedDefault: Option[Any] = defaultValue.map(_())
+
+  override def getDefaultValue: Option[Any]                            = evaluatedDefault
   override def getMethodArgDefaultValue(methodOwner: Any): Option[Any] = methodArgAccessor.map {
     acc =>
       acc(methodOwner)

@@ -151,8 +151,13 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
             else
               fullTypeNameOf(t)
           val key = Literal(StringConstant(cacheKey)).asExprOf[String]
+          // methodsOf replaces a surface that Surface.of cached without its subtypes
+          val replace = Expr(collectSubtypes)
           '{
-            if !Surface
+            if ${
+                replace
+              } ||
+              !Surface
                 .surfaceCache
                 .contains(
                   ${
@@ -780,9 +785,8 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       // List every case of an enum with a parameterized case, so runtime codecs can encode the
       // case fields. Enums whose cases are all singletons keep an empty list and encode as strings.
       // Generic enums are skipped: their case types would need the enum's type arguments.
-      val isGeneric = t.typeSymbol.primaryConstructor.paramSymss.flatten.exists(_.isTypeParam)
       val cases: Expr[Seq[EnumCase]] =
-        if hasValueOf || isGeneric then
+        if hasValueOf || isGeneric(t.typeSymbol) then
           '{
             Seq.empty
           }
@@ -860,9 +864,42 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           }
         )
       }
+    case t if collectSubtypes && t.typeSymbol.flags.is(Flags.Sealed) =>
+      // Case objects are left out: they have no fields to describe
+      val subtypes = t
+        .typeSymbol
+        .children
+        .filter(c => c.isClassDef && !c.flags.is(Flags.Module) && !isGeneric(c) && isPublic(c))
+        .map(c => surfaceOf(c.typeRef))
+      '{
+        new SealedSurface(
+          ${
+            clsOf(t)
+          },
+          ${
+            Expr.ofSeq(subtypes)
+          }.toIndexedSeq
+        )
+      }
     case t =>
       newGenericSurfaceOf(t)
   }
+
+  private def isGeneric(s: Symbol): Boolean = s
+    .primaryConstructor
+    .paramSymss
+    .flatten
+    .exists(_.isTypeParam)
+
+  // The generated code must be able to refer to the class from any package. A class nested in another
+  // class or a trait needs an instance of it, so only objects and packages may enclose it
+  private def isPublic(s: Symbol): Boolean =
+    s.isClassDef && !s.flags.is(Flags.Private) && !s.flags.is(Flags.Protected) &&
+      s.privateWithin.isEmpty && {
+        val owner = s.owner
+        owner.isNoSymbol || owner.flags.is(Flags.Package) ||
+        (owner.flags.is(Flags.Module) && isPublic(owner))
+      }
 
   private def hasOptionReturnType(d: DefDef, retElementType: TypeRepr): Boolean =
     if d.returnTpt.tpe <:< TypeRepr.of[Option[?]] then
@@ -966,7 +1003,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
 
           val resolved = resolveType(v, typeArgTable)
 
-          val isSecret           = hasSecretAnnotation(s)
+          val isSecret           = hasSecretAnnotation(s) || isSecretMember(t, method, s.name)
           val isRequired         = hasRequiredAnnotation(s)
           val isImplicit         = s.flags.is(Flags.Implicit)
           val annotations        = extractAnnotations(s)
@@ -998,6 +1035,16 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
   private def hasSecretAnnotation(s: Symbol): Boolean =
     val t = TypeRepr.of[wvlet.uni.surface.secret]
     s.hasAnnotation(t.typeSymbol)
+
+  // A case class field can implement a @secret member of a parent, such as a sealed trait
+  private def isSecretMember(t: TypeRepr, method: Symbol, name: String): Boolean =
+    method.isClassConstructor &&
+      t.baseClasses
+        .exists { c =>
+          (c.declaredField(name) :: c.declaredMethod(name)).exists(m =>
+            !m.isNoSymbol && hasSecretAnnotation(m)
+          )
+        }
 
   private def hasRequiredAnnotation(s: Symbol): Boolean =
     val t = TypeRepr.of[wvlet.uni.surface.required]
@@ -1275,7 +1322,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
 
         // Related example:
         // https://github.com/lampepfl/dotty-macro-examples/blob/aed51833db652f67741089721765ad5a349f7383/defaultParamsInference/src/macro.scala
-        val defaultValue: Expr[Option[Any]] =
+        val defaultValue: Expr[Option[() => Any]] =
           field.defaultValueGetter match
             case Some(m) =>
               val companion = Ref(t.typeSymbol.companionModule)
@@ -1289,7 +1336,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
                   .toList
               val dv: Term = companion.select(m).appliedToTypes(dummyTypeList)
               '{
-                Some(
+                Some(() =>
                   ${
                     dv.asExprOf[Any]
                   }
@@ -1450,7 +1497,12 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
   // To reduce the byte code size, we need to memoize the generated surface bound to a variable
   private var surfaceToVar = ListMap.empty[TypeRepr, Symbol]
 
+  // Set in methodsOf only: it binds each surface to a variable, whereas surfaceOf repeats the code of
+  // a type at every use, so the subtypes of a large hierarchy could exceed the method size limit
+  private var collectSubtypes = false
+
   private def methodsOf(t: TypeRepr): Expr[Seq[MethodSurface]] =
+    collectSubtypes = true
     // Run just for collecting known surfaces. seen variable will be updated
     methodsOfInternal(t)
 
