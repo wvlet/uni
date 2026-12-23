@@ -13,7 +13,7 @@
  */
 package wvlet.uni.http.netty
 
-import wvlet.uni.http.Response
+import wvlet.uni.http.{Response, ServerSentEvent}
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
@@ -354,6 +354,23 @@ class NettyMalformedRequestTest extends UniTest:
       statuses(response) shouldBe Seq("200")
       response shouldContain "body=hello"
     }
+  }
+
+  test("stream to an HTTP/1.0 client without chunks and close the connection") {
+    val events = Seq(ServerSentEvent.data("hello"), ServerSentEvent.data("world"))
+    server
+      .withRxHandler(_ => Rx.single(Response.eventStream(Rx.fromSeq(events))))
+      .start { s =>
+        val text = exchange(
+          s.localPort,
+          ascii("GET / HTTP/1.0\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
+        )
+        val split = text.indexOf("\r\n\r\n")
+        val head  = text.substring(0, split).toLowerCase
+        head shouldNotContain "transfer-encoding"
+        head shouldContain "connection: close"
+        text.substring(split + 4) shouldBe "data: hello\n\ndata: world\n\n"
+      }
   }
 
 end NettyMalformedRequestTest

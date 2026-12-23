@@ -93,6 +93,11 @@ private[http] class HttpConnectionReader(
   // The streamed body of the current request, until the server finishes it
   private var body: BodyStream = null
 
+  private var lastHttp10 = false
+
+  /** Whether the last request came from an HTTP/1.0 client, which can't read a chunked response. */
+  def isHttp10: Boolean = lastHttp10
+
   /** The read buffer's current size, for tests. */
   private[http] def bufferCapacity: Int = buf.length
 
@@ -412,6 +417,7 @@ private[http] class HttpConnectionReader(
           )
       else
         return bad("Invalid HTTP version")
+    lastHttp10 = http10
     k = 0
     while k < sp do
       if !isTokenChar(at(k)) then
@@ -1203,9 +1209,14 @@ private[http] object HttpResponseWriter:
   /**
     * Serialize the status line + headers for a streamed response (SSE or `Response.byteStream`):
     * `Transfer-Encoding: chunked` and no `Content-Length`. The body is then written as chunks via
-    * [[chunk]] / [[finalChunk]]. Mirrors the Netty/Node SSE response.
+    * [[chunk]] / [[finalChunk]]. Mirrors the Netty/Node SSE response. Without `chunked`, for an
+    * HTTP/1.0 client, the body is written as it is and ends when the connection closes.
     */
-  def serializeStreamHeaders(response: Response, keepAlive: Boolean): Array[Byte] =
+  def serializeStreamHeaders(
+      response: Response,
+      keepAlive: Boolean,
+      chunked: Boolean = true
+  ): Array[Byte] =
     val sb = StringBuilder()
     // SSE is never cached; another stream may choose its own policy
     val ownCacheControl = response.isByteStream && response.hasHeader(HttpHeader.CacheControl)
@@ -1229,7 +1240,8 @@ private[http] object HttpResponseWriter:
       .append("\r\n")
     if !ownCacheControl then
       sb.append(HttpHeader.CacheControl).append(": no-cache\r\n")
-    sb.append(HttpHeader.TransferEncoding).append(": chunked\r\n")
+    if chunked then
+      sb.append(HttpHeader.TransferEncoding).append(": chunked\r\n")
     sb.append(HttpHeader.Connection)
       .append(": ")
       .append(

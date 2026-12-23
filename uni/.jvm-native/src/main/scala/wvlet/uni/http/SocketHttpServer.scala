@@ -450,16 +450,19 @@ abstract class SocketHttpServer private[http] (
       else
         (runHandler(request), true)
     // Once stop() begins, answer with Connection: close so the client opens no new request here
-    val keepAlive = requestKeepAlive && bodyReusable && running.get()
-    val isHead    = request.method == HttpMethod.HEAD
-    val sent      =
+    // An HTTP/1.0 client can't read chunks, so a streamed body ends when the connection closes
+    val chunked   = !state.reader.isHttp10
+    val keepAlive =
+      requestKeepAlive && bodyReusable && running.get() && (chunked || !response.isStreamed)
+    val isHead = request.method == HttpMethod.HEAD
+    val sent   =
       if response.isStreamed then
         if isHead then
           // HEAD: send the streaming response headers but no event body.
-          conn.write(HttpResponseWriter.serializeStreamHeaders(response, keepAlive))
+          conn.write(HttpResponseWriter.serializeStreamHeaders(response, keepAlive, chunked))
         else
           withStreamingSlot(state) {
-            streamBody(state, response, keepAlive)
+            streamBody(state, response, keepAlive, chunked)
           }.getOrElse(false)
       else
         response.content match
@@ -587,19 +590,24 @@ abstract class SocketHttpServer private[http] (
         streamLimiter.release()
 
   /**
-    * Stream a response body with chunked transfer encoding. Each `ServerSentEvent`, or element of
-    * `Response.chunks`, is written as one chunk; the worker thread blocks until the stream
-    * terminates (it is long-lived by design, so no handler-await timeout is applied here). A failed
-    * chunk write cancels the subscription. Returns whether the connection is still usable for
-    * keep-alive.
+    * Stream a response body, with chunked transfer encoding if `chunked`. Each `ServerSentEvent`,
+    * or element of `Response.chunks`, is written as one chunk; the worker thread blocks until the
+    * stream terminates (it is long-lived by design, so no handler-await timeout is applied here). A
+    * failed chunk write cancels the subscription. Returns whether the connection is still usable
+    * for keep-alive.
     *
     * The worker is parked until the stream terminates, but it periodically probes the socket (every
     * idleTimeoutMillis) so a client that disconnects while the stream is *idle* is detected and the
     * subscription cancelled, rather than leaking the worker until the next event fails to write.
     */
-  private def streamBody(state: ConnectionState, response: Response, keepAlive: Boolean): Boolean =
+  private def streamBody(
+      state: ConnectionState,
+      response: Response,
+      keepAlive: Boolean,
+      chunked: Boolean
+  ): Boolean =
     val conn = state.conn
-    if !conn.write(HttpResponseWriter.serializeStreamHeaders(response, keepAlive)) then
+    if !conn.write(HttpResponseWriter.serializeStreamHeaders(response, keepAlive, chunked)) then
       false
     else
       val done = CountDownLatch(1)
@@ -633,7 +641,12 @@ abstract class SocketHttpServer private[http] (
               writeLock.synchronized {
                 if !cancelled.get() then
                   val data = event.asInstanceOf[Array[Byte]]
-                  if !conn.write(HttpResponseWriter.chunk(data)) then
+                  val out  =
+                    if chunked then
+                      HttpResponseWriter.chunk(data)
+                    else
+                      data
+                  if !conn.write(out) then
                     ok.set(false)
                     cancelled.set(true)
                     subscription.cancel
@@ -674,7 +687,7 @@ abstract class SocketHttpServer private[http] (
         }
         subscription.cancel
       // Terminate the chunked body if the client is still there.
-      ok.get() && alive && conn.write(HttpResponseWriter.finalChunk)
+      ok.get() && alive && (!chunked || conn.write(HttpResponseWriter.finalChunk))
     end if
 
   end streamBody

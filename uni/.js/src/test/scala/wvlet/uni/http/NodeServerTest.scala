@@ -348,6 +348,38 @@ class NodeServerTest extends UniTest:
       }
   }
 
+  test("stream to an HTTP/1.0 client without chunks and close the connection") {
+    import scala.scalajs.js
+    val events = Seq(ServerSentEvent.data("hello"), ServerSentEvent.data("world"))
+    NodeServerConfig()
+      .withRxHandler { _ =>
+        // A handler may copy the headers of an upstream response
+        Rx.single(
+          Response.eventStream(Rx.fromSeq(events)).addHeader(HttpHeader.TransferEncoding, "chunked")
+        )
+      }
+      .withPort(0)
+      .startAndAwait { server =>
+        val result = scala.concurrent.Promise[String]()
+        val socket = NodeModules.builtin("net").connect(server.localPort, "127.0.0.1")
+        var text   = ""
+        socket.setEncoding("latin1")
+        val onData: js.Function1[String, Unit] = chunk => text += chunk
+        val onEnd: js.Function0[Unit]          = () => result.trySuccess(text)
+        socket.on("data", onData)
+        socket.on("end", onEnd)
+        socket.write("GET / HTTP/1.0\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
+        Rx.future(result.future)
+          .map { text =>
+            val split = text.indexOf("\r\n\r\n")
+            val head  = text.substring(0, split).toLowerCase
+            head shouldNotContain "transfer-encoding"
+            head shouldContain "connection: close"
+            text.substring(split + 4) shouldBe "data: hello\n\ndata: world\n\n"
+          }
+      }
+  }
+
   test("stop the server stream when the client refuses an SSE line over its limit") {
     import scala.concurrent.Promise
 
