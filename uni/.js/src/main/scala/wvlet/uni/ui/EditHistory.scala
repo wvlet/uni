@@ -164,7 +164,15 @@ private[ui] class EditHistory(
     else
       false
 
-  def undo(): Unit = undoSteps
+  def undo(): Unit =
+    undoStep()
+    offerRedo()
+
+  def redo(): Unit =
+    redoStep()
+    offerRedo()
+
+  private def undoStep(): Unit = undoSteps
     .lastOption
     .foreach { s =>
       undoSteps.remove(undoSteps.size - 1)
@@ -173,10 +181,10 @@ private[ui] class EditHistory(
         redoSteps += s
         input.setSelectionRange(s.selBefore._1, s.selBefore._2)
         if s.withPrevious then
-          undo()
+          undoStep()
     }
 
-  def redo(): Unit = redoSteps
+  private def redoStep(): Unit = redoSteps
     .lastOption
     .foreach { s =>
       redoSteps.remove(redoSteps.size - 1)
@@ -185,8 +193,29 @@ private[ui] class EditHistory(
         undoSteps += s
         input.setSelectionRange(s.selAfter._1, s.selAfter._2)
         if redoSteps.lastOption.exists(_.withPrevious) then
-          redo()
+          redoStep()
     }
+
+  /**
+    * Enable the browser's Redo menu item while there is a step to redo. An undo here is an edit to
+    * the browser, which clears its redo steps, so give it one: type a character and have the
+    * browser undo it, unseen by the app. The menu item then sends `historyRedo` to this history.
+    */
+  private def offerRedo(): Unit =
+    if redoSteps.nonEmpty && dom.document.activeElement == input && input.value.length <= maxOffer
+    then
+      val value                               = input.value
+      val selection                           = (input.selectionStart, input.selectionEnd)
+      val hide: js.Function1[dom.Event, Unit] = _.stopImmediatePropagation()
+      val events                              = Seq("beforeinput", "input")
+      events.foreach(dom.window.addEventListener(_, hide, true))
+      try
+        if dom.document.execCommand("insertText", false, " ") then
+          dom.document.execCommand("undo")
+      finally events.foreach(dom.window.removeEventListener(_, hide, true))
+      if input.value != value then
+        input.value = value
+      input.setSelectionRange(selection._1, selection._2)
 
   private def clear(): Unit =
     undoSteps.clear()
@@ -321,6 +350,8 @@ private[ui] object EditHistory:
   // Characters kept in all steps together
   private val maxChars    = 10_000_000
   private val groupMillis = 1000.0
+  // In a longer text, two more editing commands would slow down undo
+  private val maxOffer = 500_000
 
   private class Step(
       var start: Int,

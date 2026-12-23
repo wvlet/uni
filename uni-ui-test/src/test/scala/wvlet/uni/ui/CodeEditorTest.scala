@@ -481,6 +481,57 @@ class CodeEditorTest extends DomTestSupport:
       }
   }
 
+  test("the browser's Redo stays enabled while the editor has a step to redo") {
+    val text   = Rx.variable("a")
+    var writes = Seq.empty[String]
+    val m      = mount(CodeEditor(text))
+    settle().map { _ =>
+      val ta                                 = editorOf(m)
+      def enabled(command: String): Boolean  = dom.document.queryCommandEnabled(command)
+      def modZ(shift: Boolean = false): Unit = typeKey(
+        ta,
+        "z",
+        shift = shift,
+        ctrl = !mac,
+        meta = mac
+      )
+      ta.focus()
+      ta.setSelectionRange(1, 1)
+      " b c".foreach(c => typeKey(ta, c.toString))
+      enabled("redo") shouldBe false
+      val run = text.run(t => writes :+= t)
+      modZ()
+      text.get shouldBe "a b "
+      enabled("redo") shouldBe true
+      (ta.selectionStart, ta.selectionEnd) shouldBe (4, 4)
+      modZ()
+      text.get shouldBe "a"
+      enabled("redo") shouldBe true
+      // The menu item sends beforeinput, which the editor's history answers
+      def menuRedo(): Unit = ta.dispatchEvent(
+        new dom.InputEvent(
+          "beforeinput",
+          js.Dynamic
+            .literal(inputType = "historyRedo", bubbles = true, cancelable = true)
+            .asInstanceOf[dom.InputEventInit]
+        )
+      )
+      menuRedo()
+      text.get shouldBe "a b "
+      enabled("redo") shouldBe true
+      menuRedo()
+      text.get shouldBe "a b c"
+      enabled("redo") shouldBe false
+      // The app saw only the editor's own steps
+      writes shouldBe Seq("a b c", "a b ", "a", "a b ", "a b c")
+      // Typing drops the steps to redo
+      modZ()
+      typeKey(ta, "x")
+      enabled("redo") shouldBe false
+      run.cancel
+    }
+  }
+
   test("a closing bracket typed on a blank line lines up with its opening line") {
     val text                      = Rx.variable("")
     val m                         = mount(CodeEditor(text).withLanguage(Language.sql))
