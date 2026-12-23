@@ -7,6 +7,7 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - A typed reader of a schema-on-read format (MPC1) returns null for a value of another type, as it does for nil; only corrupt bytes throw. One stray value must not abort a whole query.
 - `ColumnOrder` is the one definition of value order, for statistics and sort keys alike.
 - `LocalDate` and `LocalTime` have shared Weavers on every platform. Other `java.time` types exist only in the JVM-only `JvmWeaver` and otherwise fall back to `{}`. A new shared one follows the `LocalDate` pattern and checks what Scala.js's `java.time` provides ([Platforms](platforms.md#scalajs)).
+- An operation that rewrites or deletes rows based on what it read (`Iceberg.compactTable`, `updateRows`, `deleteRows`) reads with `verifyChecksums`, since the new files get valid CRCs and hide the damage. Parquet delete files are always verified, as deletion vectors are. A new operation that rewrites data files does the same.
 - The Parquet reader treats every count in the footer and page headers as hostile:
   - Before a value count sizes a buffer, it checks the count against the bytes that can hold it, for example 8 bytes per PLAIN INT64 or 4 per BYTE_ARRAY length.
   - Encodings that legally expand (RLE levels, dictionary indices, DELTA, codec output) count against `ParquetReadOptions.maxDecodedBytes`, which defaults to 2 GiB per column. The reader checks a page's level, value, scratch, and decompressed bytes against it before it allocates them.
