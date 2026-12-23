@@ -49,6 +49,19 @@ object WriteArrowSamples:
       ),
       file = false
     )
+    write(
+      "more-types.arrows",
+      Arrow.toStreamBytes(
+        ArrowSchemaSamples.moreSchema,
+        Seq(ArrowSchemaSamples.moreBatch(), ArrowSchemaSamples.moreBatch())
+      ),
+      file = false
+    )
+    write(
+      "more-types-zstd.arrow",
+      Arrow.toFileBytes(ArrowSchemaSamples.moreSchema, Seq(ArrowSchemaSamples.moreBatch()), zstd),
+      file = true
+    )
     write("empty.arrows", Arrow.toStreamBytes(parquet.schema, Seq.empty), file = false)
     println(s"Wrote Arrow samples to ${dir}")
 

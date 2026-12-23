@@ -216,7 +216,10 @@ object ArrowTestReader:
     "Duration",
     "LargeBinary",
     "LargeUtf8",
-    "LargeList"
+    "LargeList",
+    "RunEndEncoded",
+    "BinaryView",
+    "Utf8View"
   )
 
   private def field(t: Table): RField =
@@ -249,7 +252,7 @@ object ArrowTestReader:
           Map("listSize" -> tt.int(0, 0))
         case "Map" =>
           Map("keysSorted" -> tt.bool(0, false))
-        case "Union" | "LargeBinary" | "LargeUtf8" | "LargeList" | "NONE" =>
+        case "Union" | "LargeList" | "RunEndEncoded" | "NONE" =>
           fail(s"type ${typeName} is not supported")
         case _ =>
           Map.empty[String, Any]
@@ -342,17 +345,19 @@ object ArrowTestReader:
   end readFile
 
   private def recordBatch(fields: IndexedSeq[RField], rb: Table, b: Array[Byte], body: Int): Batch =
-    val length          = rb.long(0, 0L).toInt
-    val (nodeStart, nn) = rb.vector(1)
-    val (bufStart, nb)  = rb.vector(2)
-    val comp            = rb.table(3)
-    val codec           =
+    val length           = rb.long(0, 0L).toInt
+    val (nodeStart, nn)  = rb.vector(1)
+    val (bufStart, nb)   = rb.vector(2)
+    val (countStart, nc) = rb.vector(4)
+    val comp             = rb.table(3)
+    val codec            =
       if comp == null then
         -1
       else
         comp.byte(0, 0)
     var node                   = 0
     var buf                    = 0
+    var viewCol                = 0
     val starts                 = IndexedSeq.newBuilder[Int]
     def nextNode(): (Int, Int) =
       if node >= nn then
@@ -456,6 +461,53 @@ object ArrowTestReader:
               leaf(fixed(4)((db, o) => java.lang.Float.intBitsToFloat(int32(db, o))))
             case _ =>
               leaf(fixed(8)((db, o) => java.lang.Double.longBitsToDouble(int64(db, o))))
+        case "Utf8View" | "BinaryView" =>
+          val views = fixed(16)((db, o) => db.slice(o, o + 16))
+          if viewCol >= nc then
+            fail(s"${f.name} has no variadic buffer count")
+          val data = IndexedSeq.fill(int64(b, countStart + 8 * viewCol).toInt)(nextBuffer())
+          viewCol += 1
+          leaf(
+            views
+              .zipWithIndex
+              .map { (x, i) =>
+                val v   = x.asInstanceOf[Array[Byte]]
+                val len = int32(v, 0)
+                if validity != null && !validity(i) then
+                  null
+                else
+                  val value =
+                    if len <= 12 then
+                      if v.drop(4 + len).exists(_ != 0) then
+                        fail(s"${f.name} row ${i} is not padded with zeros")
+                      v.slice(4, 4 + len)
+                    else
+                      val at    = int32(v, 12)
+                      val bytes = data(int32(v, 8)).slice(at, at + len)
+                      if !bytes.take(4).sameElements(v.slice(4, 8)) then
+                        fail(s"${f.name} row ${i} has the wrong prefix")
+                      bytes
+                  if value.length != len then
+                    fail(s"${f.name} row ${i} has ${value.length} bytes of ${len}")
+                  if f.typeName == "Utf8View" then
+                    String(value, "UTF-8")
+                  else
+                    Hex.of(value, 0, len)
+              }
+          )
+        case "LargeUtf8" | "LargeBinary" =>
+          val ob      = nextBuffer()
+          val offsets = (0 to n).map(i => int64(ob, 8 * i).toInt)
+          val db      = nextBuffer()
+          leaf(
+            (0 until n).map { i =>
+              val len = offsets(i + 1) - offsets(i)
+              if f.typeName == "LargeUtf8" then
+                String(db, offsets(i), len, "UTF-8")
+              else
+                Hex.of(db, offsets(i), len)
+            }
+          )
         case "Utf8" | "Binary" =>
           val offsets = offsetsOf(nextBuffer())
           val db      = nextBuffer()
@@ -508,6 +560,8 @@ object ArrowTestReader:
     val columns = fields.map(col)
     if node != nn || buf != nb then
       fail(s"used ${node} of ${nn} field nodes and ${buf} of ${nb} buffers")
+    if viewCol != nc then
+      fail(s"used ${viewCol} of ${nc} variadic buffer counts")
     Batch(length, columns, starts.result())
 
   end recordBatch

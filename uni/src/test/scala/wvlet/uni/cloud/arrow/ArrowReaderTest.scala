@@ -151,6 +151,9 @@ class ArrowReaderTest extends UniTest:
       "nested-lz4.arrow",
       "sliced.arrows",
       "large.arrows",
+      "views.arrows",
+      "views-zstd.arrow",
+      "durations.arrows",
       "decimals.arrow",
       "gpu-result.arrows"
     )
@@ -167,10 +170,58 @@ class ArrowReaderTest extends UniTest:
       actual shouldBe expected
     }
 
-  test("read large strings and binaries as utf8 and binary") {
+  for (name, opts) <- options do
+    test(s"read back large, view, and duration columns of a ${name} stream byte for byte") {
+      import ArrowSchemaSamples.*
+      val bytes = Arrow.toStreamBytes(moreSchema, Seq(moreBatch(), moreBatch()), opts)
+      val r     = readStreamBytes(bytes)
+      r.schema shouldBe moreSchema
+      Arrow.toStreamBytes(r.schema, r.batches, opts).toSeq shouldBe bytes.toSeq
+      r.batches.head.column("sv").getValue(4) shouldBe svValues(4)
+      r.batches.head.column("sv").isNull(3) shouldBe true
+    }
+
+  test("reject views that point outside their data") {
+    val s     = ArrowSchema(IndexedSeq(ArrowField("v", ArrowType.Utf8View, nullable = false)))
+    val value = "a value over 12 bytes"
+    val batch = ColumnBatch(
+      1,
+      IndexedSeq(
+        BinaryColumn(s.toParquet.fields(0), Array(0, value.length), value.getBytes("UTF-8"), null)
+      )
+    )
+    val bytes = Arrow.toStreamBytes(s, Seq(batch))
+    // The view starts with the length and the first 4 bytes of the value
+    val view = bytes.indexOfSlice(
+      Array[Byte](value.length.toByte, 0, 0, 0) ++ value.take(4).getBytes
+    )
+    readStreamBytes(bytes).batches.head.column("v").getValue(0) shouldBe value
+    // Its length, buffer index, and offset
+    for
+      at <- Seq(view, view + 8, view + 12)
+      v  <- Seq(100.toByte, -1.toByte)
+    do
+      val b = bytes.clone()
+      java
+        .util
+        .Arrays
+        .fill(
+          b,
+          at,
+          at + 4,
+          if v < 0 then
+            v
+          else
+            0.toByte
+        )
+      b(at) = v
+      intercept[ArrowException](readStreamBytes(b))
+  }
+
+  test("read large strings and binaries") {
     val r = readStreamBytes(ArrowTestFiles.bytes("pyarrow/large.arrows"))
-    r.schema.field("ls").get.tpe shouldBe ArrowType.Utf8
-    r.schema.field("lb").get.tpe shouldBe ArrowType.Binary
+    r.schema.field("ls").get.tpe shouldBe ArrowType.LargeUtf8
+    r.schema.field("lb").get.tpe shouldBe ArrowType.LargeBinary
     r.batches.head.column("ls").getValue(2) shouldBe "ccc"
   }
 
@@ -282,15 +333,16 @@ class ArrowReaderTest extends UniTest:
     import ArrowSchemaSamples.*
     val rnd = scala.util.Random(42)
     for
-      file  <- Seq(false, true)
-      codec <- ArrowCompression.values
+      file   <- Seq(false, true)
+      codec  <- ArrowCompression.values
+      (s, b) <- Seq((schema, batch()), (moreSchema, moreBatch()))
     do
       val opts  = ArrowWriteOptions.default.withCompression(codec)
       val bytes =
         if file then
-          Arrow.toFileBytes(schema, Seq(batch(), batch()), opts)
+          Arrow.toFileBytes(s, Seq(b, b), opts)
         else
-          Arrow.toStreamBytes(schema, Seq(batch(), batch()), opts)
+          Arrow.toStreamBytes(s, Seq(b, b), opts)
       for _ <- 0 until 300 do
         val b = bytes.clone()
         for _ <- 0 to rnd.nextInt(3) do

@@ -42,6 +42,11 @@ private[arrow] object ArrowMessages:
   private final val TypeStruct          = 13
   private final val TypeFixedSizeBinary = 15
   private final val TypeMap             = 17
+  private final val TypeDuration        = 18
+  private final val TypeLargeBinary     = 19
+  private final val TypeLargeUtf8       = 20
+  private final val TypeBinaryView      = 23
+  private final val TypeUtf8View        = 24
 
   /** CompressionType values of BodyCompression */
   final val CodecLz4Frame = 0
@@ -53,11 +58,15 @@ private[arrow] object ArrowMessages:
     val header = writeSchema(b, schema)
     b.finish(message(b, HeaderSchema, header, 0L))
 
-  /** A Message holding a RecordBatch; `codec` is -1 for an uncompressed body */
+  /**
+    * A Message holding a RecordBatch; `codec` is -1 for an uncompressed body, and
+    * `variadicBufferCounts` has the number of data buffers of each view column
+    */
   def recordBatchMessage(
       length: Long,
       nodes: collection.IndexedSeq[FieldNode],
       buffers: collection.IndexedSeq[BufferRef],
+      variadicBufferCounts: collection.IndexedSeq[Long],
       codec: Int,
       bodyLength: Long
   ): Array[Byte] =
@@ -77,6 +86,16 @@ private[arrow] object ArrowMessages:
       b.addLong(buffers(i).offset)
       i -= 1
     val buffersVec  = b.endVector()
+    val variadicVec =
+      if variadicBufferCounts.isEmpty then
+        0
+      else
+        b.startVector(8, variadicBufferCounts.size, 8)
+        i = variadicBufferCounts.size - 1
+        while i >= 0 do
+          b.addLong(variadicBufferCounts(i))
+          i -= 1
+        b.endVector()
     val compression =
       if codec < 0 then
         0
@@ -90,6 +109,8 @@ private[arrow] object ArrowMessages:
     b.addOffsetField(2, buffersVec)
     if compression != 0 then
       b.addOffsetField(3, compression)
+    if variadicVec != 0 then
+      b.addOffsetField(4, variadicVec)
     val batch = b.endTable()
     b.finish(message(b, HeaderRecordBatch, batch, bodyLength))
 
@@ -184,6 +205,14 @@ private[arrow] object ArrowMessages:
         empty(TypeUtf8)
       case ArrowType.Binary =>
         empty(TypeBinary)
+      case ArrowType.LargeUtf8 =>
+        empty(TypeLargeUtf8)
+      case ArrowType.LargeBinary =>
+        empty(TypeLargeBinary)
+      case ArrowType.Utf8View =>
+        empty(TypeUtf8View)
+      case ArrowType.BinaryView =>
+        empty(TypeBinaryView)
       case ArrowType.List =>
         empty(TypeList)
       case ArrowType.Struct =>
@@ -231,6 +260,11 @@ private[arrow] object ArrowMessages:
           b.addOffsetField(1, tzOff)
         b.addShortField(0, timeUnit(u))
         (TypeTimestamp, b.endTable())
+      case ArrowType.Duration(u) =>
+        b.startTable(1)
+        // The unit defaults to MILLISECOND (1)
+        b.addShortField(0, timeUnit(u))
+        (TypeDuration, b.endTable())
       case ArrowType.IntervalMonthDayNano =>
         b.startTable(1)
         b.addShortField(0, 2)

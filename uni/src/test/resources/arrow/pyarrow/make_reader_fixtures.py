@@ -19,13 +19,13 @@ def norm(v, t):
         return {str(k): norm(x, t.item_type) for k, x in v}
     if pa.types.is_struct(t):
         return {f.name: norm(v[f.name], f.type) for f in t}
-    if pa.types.is_boolean(t) or pa.types.is_string(t) or pa.types.is_large_string(t):
+    if pa.types.is_boolean(t) or pa.types.is_string(t) or pa.types.is_large_string(t) or pa.types.is_string_view(t):
         return v
     if pa.types.is_integer(t):
         return str(v)
     if pa.types.is_floating(t):
         return float(v)
-    if pa.types.is_binary(t) or pa.types.is_large_binary(t) or pa.types.is_fixed_size_binary(t):
+    if pa.types.is_binary(t) or pa.types.is_large_binary(t) or pa.types.is_fixed_size_binary(t) or pa.types.is_binary_view(t):
         return "0x" + bytes(v).hex().upper()
     if pa.types.is_decimal(t):
         return str(int(v.scaleb(t.scale, decimal.Context(prec=100))))
@@ -36,7 +36,7 @@ def storage(col):
     t = col.type
     if pa.types.is_date32(t) or pa.types.is_time32(t):
         return col.cast(pa.int32())
-    if pa.types.is_time64(t) or pa.types.is_timestamp(t):
+    if pa.types.is_time64(t) or pa.types.is_timestamp(t) or pa.types.is_duration(t):
         return col.cast(pa.int64())
     return col
 
@@ -114,6 +114,22 @@ large = pa.table(
     }
 )
 write("large.arrows", large)
+
+# Two chunks joined into arrays of two data buffers; pyarrow writes slices of 4 rows with whole buffers
+texts = [None if i % 5 == 4 else f"value {i} " * (i % 4) for i in range(9)]
+views = pa.table(
+    {
+        "sv": pa.concat_arrays([pa.array(texts, pa.string_view()), pa.array(texts[::-1], pa.string_view())]),
+        "bv": pa.array([(t or "").encode() for t in texts + texts], pa.binary_view()),
+        "l": pa.array([[t, "x"] for t in texts + texts], pa.list_(pa.string_view())),
+        "short": pa.array(["a", "bc"] * 9, pa.string_view()),
+    }
+)
+write("views.arrows", views)
+write("views-zstd.arrow", views, file=True, options=ipc.IpcWriteOptions(compression="zstd"))
+
+durations = pa.table({u: pa.array([1, None, -5], pa.duration(u)) for u in ["s", "ms", "us", "ns"]})
+write("durations.arrows", durations)
 
 D = decimal.Decimal
 decimals = pa.table(

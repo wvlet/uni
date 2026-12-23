@@ -28,6 +28,18 @@ enum ArrowType:
   case FloatingPoint(bitWidth: scala.Int)
   case Utf8
   case Binary
+
+  /** UTF-8 strings with 64-bit offsets, which may hold over 2 GB in one array */
+  case LargeUtf8
+
+  /** Binaries with 64-bit offsets */
+  case LargeBinary
+
+  /** UTF-8 strings of which values up to 12 bytes are stored in place, as polars and Velox do */
+  case Utf8View
+
+  /** Binaries stored as [[Utf8View]] stores strings */
+  case BinaryView
   case FixedSizeBinary(byteWidth: scala.Int)
 
   /** Days since the epoch, in 32 bits */
@@ -41,6 +53,9 @@ enum ArrowType:
     * one, they are wall-clock times with no zone.
     */
   case Timestamp(unit: ArrowTimeUnit, timezone: Option[String])
+
+  /** An elapsed time, as a 64-bit count of the unit */
+  case Duration(unit: ArrowTimeUnit)
 
   /** Months, days, and nanoseconds, each counted separately */
   case IntervalMonthDayNano
@@ -72,6 +87,14 @@ enum ArrowType:
         "utf8"
       case Binary =>
         "binary"
+      case LargeUtf8 =>
+        "large_utf8"
+      case LargeBinary =>
+        "large_binary"
+      case Utf8View =>
+        "utf8_view"
+      case BinaryView =>
+        "binary_view"
       case FixedSizeBinary(w) =>
         s"fixed_size_binary(${w})"
       case Date32 =>
@@ -85,6 +108,8 @@ enum ArrowType:
         s"time${w}(${u.toString.toLowerCase})"
       case Timestamp(u, tz) =>
         s"timestamp(${u.toString.toLowerCase}${tz.map(z => s", ${z}").getOrElse("")})"
+      case Duration(u) =>
+        s"duration(${u.toString.toLowerCase})"
       case IntervalMonthDayNano =>
         "interval(month_day_nano)"
       case Decimal(p, s, w) =>
@@ -141,10 +166,12 @@ case class ArrowSchema(fields: IndexedSeq[ArrowField], metadata: Map[String, Str
     * | int8 to int32, uint8 to uint32, date32 | IntColumn                                  |
     * | int64, uint64, timestamp (any unit)    | LongColumn                                 |
     * | time32 (s, ms)                         | IntColumn                                  |
-    * | time64 (us, ns)                        | LongColumn                                 |
+    * | time64 (us, ns), duration (any unit)   | LongColumn                                 |
     * | float32, float64                       | FloatColumn, DoubleColumn                  |
     * | float16                                | BinaryColumn of 2-byte values              |
     * | utf8, binary, fixed_size_binary(n)     | BinaryColumn                               |
+    * | large_utf8, large_binary               | BinaryColumn                               |
+    * | utf8_view, binary_view                 | BinaryColumn                               |
     * | decimal of precision up to 18          | LongColumn of unscaled values              |
     * | decimal of precision above 18          | BinaryColumn of big-endian unscaled values |
     * | null                                   | IntColumn with every row null              |
@@ -262,9 +289,9 @@ object ArrowSchema:
         DOUBLE
       case T.FloatingPoint(w) =>
         fail(path, s"float bit width ${w} is not 16, 32, or 64")
-      case T.Utf8 =>
+      case T.Utf8 | T.LargeUtf8 | T.Utf8View =>
         STRING
-      case T.Binary =>
+      case T.Binary | T.LargeBinary | T.BinaryView =>
         BINARY
       case T.FixedSizeBinary(w) =>
         if w <= 0 then
@@ -292,6 +319,8 @@ object ArrowSchema:
             case _ =>
               TimeUnit.NANOS
         prim(PhysicalType.INT64, LogicalType.Timestamp(tz.isDefined, unit))
+      case T.Duration(_) =>
+        INT64
       case T.IntervalMonthDayNano =>
         fail(path, "interval(month_day_nano) is not supported")
       case T.Decimal(p, s, w) =>
@@ -373,6 +402,12 @@ private[arrow] object ArrowPlan:
     /** BinaryColumn values with int32 offsets */
     case VarBinary
 
+    /** BinaryColumn values with int64 offsets */
+    case LargeVarBinary
+
+    /** BinaryColumn values as 16-byte views, with those over 12 bytes in a data buffer */
+    case BinaryView
+
     /** BinaryColumn values of `width` bytes each, copied as is */
     case Fixed(width: scala.Int)
 
@@ -419,6 +454,10 @@ private[arrow] object ArrowPlan:
               Leaf.DecimalFromLong(w / 8)
             case (Leaf.DecimalFromBinary(_), T.Decimal(_, _, w)) =>
               Leaf.DecimalFromBinary(w / 8)
+            case (Leaf.VarBinary, T.LargeUtf8 | T.LargeBinary) =>
+              Leaf.LargeVarBinary
+            case (Leaf.VarBinary, T.Utf8View | T.BinaryView) =>
+              Leaf.BinaryView
             case (other, _) =>
               other
         LeafPlan(l.parquet.asInstanceOf[ParquetField.Primitive], a, leaf)

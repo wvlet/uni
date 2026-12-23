@@ -111,6 +111,50 @@ object ArrowSchemaSamples:
 
   end batch
 
+  /** Types that no Parquet schema maps to, also inside a list */
+  val moreSchema = ArrowSchema(
+    IndexedSeq(
+      field("ls", T.LargeUtf8, nullable = true),
+      field("lb", T.LargeBinary),
+      field("sv", T.Utf8View, nullable = true),
+      field("bv", T.BinaryView),
+      field("short", T.Utf8View),
+      field("svs", T.List, children = IndexedSeq(field("item", T.Utf8View, nullable = true))),
+      field("d_s", T.Duration(ArrowTimeUnit.SECOND)),
+      field("d_ms", T.Duration(ArrowTimeUnit.MILLISECOND), nullable = true),
+      field("d_us", T.Duration(ArrowTimeUnit.MICROSECOND)),
+      field("d_ns", T.Duration(ArrowTimeUnit.NANOSECOND))
+    )
+  )
+
+  // 12 bytes fit in a view, 13 don't
+  val svValues = Seq("", "twelve bytes", "thirteen byte", "a null row's value", "日本語のテキスト")
+  val svNulls  = Array(false, false, false, true, false)
+
+  def moreBatch(): ColumnBatch =
+    val pq              = moreSchema.toParquet
+    def f(name: String) = pq.field(name).get
+    val item            = f("svs")
+      .asInstanceOf[ParquetField.Group]
+      .children(0)
+      .asInstanceOf[ParquetField.Group]
+      .children(0)
+    ColumnBatch(
+      5,
+      IndexedSeq(
+        strings(f("ls"), svValues, svNulls),
+        strings(f("lb"), svValues),
+        strings(f("sv"), svValues, svNulls),
+        strings(f("bv"), svValues),
+        strings(f("short"), Seq("a", "", "b", "c", "d")),
+        ListColumn(f("svs"), Array(0, 2, 2, 3, 5, 5), strings(item, svValues, svNulls), null),
+        LongColumn(f("d_s"), Array(1L, -1L, 0L, 5L, 6L), null),
+        LongColumn(f("d_ms"), Array(1L, 0L, 3L, 4L, 5L), Array(false, true, false, false, false)),
+        LongColumn(f("d_us"), Array(1L, 2L, 3L, 4L, Long.MaxValue), null),
+        LongColumn(f("d_ns"), Array(Long.MinValue, 2L, 3L, 4L, 5L), null)
+      )
+    )
+
 end ArrowSchemaSamples
 
 class ArrowSchemaWriterTest extends UniTest:
@@ -190,6 +234,44 @@ class ArrowSchemaWriterTest extends UniTest:
     val r = readFile(Arrow.toFileBytes(schema, Seq(batch())))
     r.rows shouldBe expectedRows
   }
+
+  for codec <- ArrowCompression.values.toSeq do
+    test(s"write large, view, and duration columns with ${codec}") {
+      val r = readStream(
+        Arrow.toStreamBytes(
+          moreSchema,
+          Seq(moreBatch(), moreBatch()),
+          ArrowWriteOptions.default.withCompression(codec)
+        )
+      )
+      r.field("ls").typeName shouldBe "LargeUtf8"
+      r.field("lb").typeName shouldBe "LargeBinary"
+      r.field("sv").typeName shouldBe "Utf8View"
+      r.field("bv").typeName shouldBe "BinaryView"
+      Seq("d_s", "d_ms", "d_us", "d_ns").map(r.field(_).params("unit")) shouldBe Seq(0, 1, 2, 3)
+      val expected = svValues
+        .zip(svNulls)
+        .map((s, isNull) =>
+          if isNull then
+            null
+          else
+            s
+        )
+      val hex = svValues.map(s =>
+        val b = s.getBytes(UTF_8)
+        Hex.of(b, 0, b.length)
+      )
+      for b <- r.batches do
+        b.rows.map(_("ls")) shouldBe expected
+        b.rows.map(_("sv")) shouldBe expected
+        b.rows.map(_("lb")) shouldBe hex
+        b.rows.map(_("bv")) shouldBe hex
+        b.rows.map(_("svs")) shouldBe
+          Seq(expected.take(2), Seq.empty, Seq(expected(2)), expected.drop(3), Seq.empty)
+        b.rows.map(_("d_ms")) shouldBe Seq(BigInt(1), null, BigInt(3), BigInt(4), BigInt(5))
+    }
+
+  end for
 
   test("merge schema metadata with the metadata option") {
     val bytes = Arrow.toStreamBytes(
