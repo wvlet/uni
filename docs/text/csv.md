@@ -76,6 +76,7 @@ Every setting has a `withXXX` method, and an optional one has a `noXXX` method t
 | Setting | Default | Notes |
 |---------|---------|-------|
 | `withDelimiter(';')` | `,` | The field separator |
+| `withDetectedDelimiter(sample)` | | Picks the delimiter from the input. See [Unknown delimiters](#unknown-delimiters) |
 | `withQuote('\'')` / `noQuote()` | `"` | `noQuote()` reads and writes fields as they are, with no escaping |
 | `withEscapeStyle(...)` | `Quoted` | `Quoted` (RFC 4180), `Backslash` (TSV), or `Plain` |
 | `withHeader()` / `noHeader()` | header | Without a header, a case class's fields map to columns by position |
@@ -86,6 +87,20 @@ Every setting has a `withXXX` method, and an optional one has a `noXXX` method t
 | `withFormulaEscape()` | off | Escapes spreadsheet formulas on write |
 
 The reader also accepts CRLF line endings, a leading byte order mark, and a file with no final line break, and it skips blank lines. In a one-column file, an empty line is a missing value instead. When the first field itself starts with a byte order mark, the writer adds another before it, so the field reads back unchanged.
+
+## Unknown delimiters
+
+When users upload files, the delimiter may be a comma, a semicolon, a tab, or `|`. `withDetectedDelimiter` picks the one that fits the start of a text or a file:
+
+```scala
+import wvlet.uni.text.csv.CSV
+
+val text = "name;price\nTea;1,50\nCoffee;2,75\n"
+CSV.withDetectedDelimiter(text).parse(text)
+// Seq(Vector(name, price), Vector(Tea, 1,50), Vector(Coffee, 2,75))
+```
+
+For a file, pass its `IOPath`, then call `readFile` on the result. The delimiter is the one that splits the most of the first 100 records into as many fields as the first record. If none fits, as in a file with one column, the format keeps its own delimiter.
 
 ## Errors
 

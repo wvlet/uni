@@ -13,6 +13,7 @@
  */
 package wvlet.uni.text.csv
 
+import wvlet.uni.io.FileSystem
 import wvlet.uni.json.JSON.JSONValue
 import wvlet.uni.test.UniTest
 import wvlet.uni.text.parser.TextParseException
@@ -392,6 +393,66 @@ class CSVTest extends UniTest:
     r.close()
     early.closed shouldBe true
     r.hasNext shouldBe false
+  }
+
+  test("detect the delimiter") {
+    def detect(sample: String): Char = CSV.withDetectedDelimiter(sample).delimiter
+    detect("a,b\n1,2\n") shouldBe ','
+    detect("a;b\r\n1;2\r\n") shouldBe ';'
+    detect("a\tb\n1\t2\n") shouldBe '\t'
+    detect("a|b\n1|2\n") shouldBe '|'
+    // Decimal commas, with and without a header
+    detect("name;price\nTea;1,50\n") shouldBe ';'
+    detect("1,5;2,5\n3,1;4,2\n") shouldBe ';'
+    // Other delimiters inside values
+    detect("a,b\n\"x;y\",1\nz,\"1|2\"\n") shouldBe ','
+    detect("\"a,b\";\"c,d\"\n\"1,2\";\"3,4\"\n") shouldBe ';'
+    detect("id,tags\n1,a;b\n2,c;d;e\n") shouldBe ','
+    // A line break inside a field, and a sample cut in the middle of a record
+    detect("a;b\n\"x\ny, z\";1\n\"p") shouldBe ';'
+    detect("a;b;c\n1;2;3\n4") shouldBe ';'
+  }
+
+  test("detect the delimiter by the number of records it splits") {
+    // A `;` or a comma in the header, and quoted fields that end the parse with the wrong delimiter
+    CSV
+      .withDetectedDelimiter("Name,Price (USD; excl. tax)\n\"Smith, John\",10\n\"Doe, Jane\",20\n")
+      .delimiter shouldBe ','
+    CSV
+      .withDetectedDelimiter("Name;Price, EUR\n\"Tea\";1,50\n\"Coffee\";2,75\n\"Total: 2 rows\"\n")
+      .delimiter shouldBe ';'
+    CSV
+      .withLenient()
+      .noHeader()
+      .withDetectedDelimiter("5\" pipe;10\n6\" pipe;12\n")
+      .delimiter shouldBe ';'
+    CSV
+      .noHeader()
+      .withColumns("id", "tags", "qty")
+      .withDetectedDelimiter("1,red;blue,5\n2,green;black,3\n")
+      .delimiter shouldBe ','
+  }
+
+  test("keep the delimiter when the input doesn't show one") {
+    CSV.withDetectedDelimiter("").delimiter shouldBe ','
+    CSV.withDetectedDelimiter("name\nSmith, John\n").delimiter shouldBe ','
+    TSV.withDetectedDelimiter("name\nAlice\n").delimiter shouldBe '\t'
+    CSV.withDelimiter(':').withDetectedDelimiter("a:b\n1:2\n").delimiter shouldBe ':'
+    CSV.withQuote('|').withDetectedDelimiter("a|b\n").quote shouldBe '|'
+  }
+
+  test("detect the delimiter of a file") {
+    if FileSystem.isBrowser then
+      skip("Browsers can't read files")
+    val dir  = FileSystem.createTempDirectory("csv-detect")
+    val file = dir / "data.csv"
+    try
+      FileSystem.writeString(file, "name;age\n" + "Alice;30\n" * 20000)
+      val r = CSV.withDetectedDelimiter(file).readFileRecords(file)
+      try r.toSeq.size shouldBe 20001
+      finally r.close()
+    finally
+      FileSystem.deleteRecursively(dir)
   }
 
 end CSVTest
