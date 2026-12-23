@@ -11,8 +11,8 @@ This page owns the contract of `UnityCatalog` (`uni/src/main/scala/wvlet/uni/clo
 
 ## Format routing
 
-- `ICEBERG` (Databricks managed Iceberg), and `DELTA` whose `delta.universalFormat.enabledFormats` contains `iceberg`: `icebergCatalog(catalog)`, an `IcebergRestCatalog` at `{api}/{icebergPath}` with the catalog name as warehouse and vended credentials on. UniForm requires column mapping, which Uni's Delta reader rejects, so the Delta log is never the path for these tables. `icebergPath` defaults to `iceberg-rest` (Databricks); open-source serves `iceberg`.
-- Other `DELTA`: `ParquetTableFormat.Delta` on `storage_location`. Deletion vectors and column mapping are applied. V2 checkpoints fail with the feature named; the docs point to UniForm.
+- `ICEBERG` (Databricks managed Iceberg), and `DELTA` whose `delta.universalFormat.enabledFormats` contains `iceberg`: `icebergCatalog(catalog)`, an `IcebergRestCatalog` at `{api}/{icebergPath}` with the catalog name as warehouse and vended credentials on. UniForm requires column mapping, which Uni's Delta writer refuses, so these tables always take the Iceberg path, for reads and writes alike. `icebergPath` defaults to `iceberg-rest` (Databricks); open-source serves `iceberg`.
+- Other `DELTA`: `ParquetTableFormat.Delta` on `storage_location`. Deletion vectors and column mapping are applied, and v2 checkpoints are read. Unknown reader features fail by name; the docs point to UniForm.
 - `PARQUET`: `ParquetTableFormat.Files`, so a stray `_delta_log/` or `metadata/` folder doesn't change the read.
 - Anything else, including views (no format), throws `CloudErrorCode.Unsupported`. Open-source Unity Catalog's format enum has no `ICEBERG`.
 - `file:` locations (open-source local tables) are read from the local file system without asking for credentials.

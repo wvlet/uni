@@ -504,7 +504,7 @@ class UnityCatalogTest extends UniTest:
     val fake = fakeWithTables()
     fake.addTable("main.sales.v2", Some("DELTA"), Some("s3://bucket/delta/v2"))
     val log =
-      """{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["deletionVectors","v2Checkpoint"],"writerFeatures":["deletionVectors","v2Checkpoint"]}}
+      """{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["deletionVectors","catalogManaged"],"writerFeatures":["deletionVectors","catalogManaged"]}}
         |{"metaData":{"id":"x","format":{"provider":"parquet","options":{}},"schemaString":"{\"type\":\"struct\",\"fields\":[{\"name\":\"id\",\"type\":\"long\",\"nullable\":true,\"metadata\":{}}]}","partitionColumns":[],"configuration":{},"createdTime":0}}
         |""".stripMargin
     fake.extraObjects = Map(
@@ -513,7 +513,7 @@ class UnityCatalogTest extends UniTest:
     val uc = catalogOf(fake, _.withS3Region("us-west-2"))
     try
       val e = intercept[ParquetException](uc.dataset("main.sales.v2"))
-      e.getMessage shouldContain "doesn't support: v2Checkpoint"
+      e.getMessage shouldContain "doesn't support: catalogManaged"
     finally
       uc.close()
   }

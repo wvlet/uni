@@ -266,7 +266,7 @@ def typedDataset(root: String) = Parquet.dataset(
   latest version (`withVersion(n)` for time travel), with partition columns typed by the table
   schema (string, byte/short/integer, long, date; others need `withPartitionType(key,
   ParquetType.STRING)`). Deletion vectors are applied, so deleted rows are left out, and column
-  mapping (by name or ID) reads under the current names; v2 checkpoints fail by name. Filters skip
+  mapping (by name or ID) reads under the current names. V2 checkpoints read too. Filters skip
   files by the log's `add.stats`.
   `withTableFormat(ParquetTableFormat.Files)` reads the raw files; `ParquetTableFormat.Delta`
   requires a log.

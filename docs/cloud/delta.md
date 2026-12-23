@@ -119,9 +119,8 @@ Parquet.writeDataset(
 
 ## What is not supported
 
-- **V2 checkpoints** fail when the dataset opens, and the error names the feature. Spark, delta-rs,
-  and DuckDB read these tables.
-- **Writing to a table with column mapping** fails before any file is written.
+- **Writing to a table with column mapping or v2 checkpoints** fails before any file is written, and
+  the error names the feature. Reads support both, including checkpoints with sidecar files.
 - **More than 268 million deleted rows** in one table's deletion vectors fail when the dataset
   opens. Rewrite the files with Spark's `OPTIMIZE` or `REORG TABLE ... APPLY (PURGE)` first. The
   positions of a table's deleted rows take 8 bytes of memory each.

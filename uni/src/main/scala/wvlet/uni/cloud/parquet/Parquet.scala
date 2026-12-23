@@ -209,7 +209,6 @@ object Parquet:
             val plan = ParquetDataset.deltaPlan(path.path, listed, options)
             ParquetDataset.deltaDataset(
               path.path,
-              plan,
               ParquetDataset.fetchLog(plan, None, options.prefetch),
               options,
               None,
@@ -291,7 +290,6 @@ object Parquet:
       val plan = ParquetDataset.deltaPlan(uri.toString, listed, options)
       ParquetDataset.deltaDataset(
         uri.toString,
-        plan,
         ParquetDataset.fetchLog(plan, Some(store), options.prefetch),
         options,
         Some(store),
@@ -476,14 +474,7 @@ object Parquet:
           ParquetDataset
             .fetchLogAsync(plan, store, options.prefetch)
             .flatMap(fetched =>
-              ParquetDataset.deltaDatasetAsync(
-                uri.toString,
-                plan,
-                fetched,
-                options,
-                store,
-                ownsStore
-              )
+              ParquetDataset.deltaDatasetAsync(uri.toString, fetched, options, store, ownsStore)
             )
         else
           ParquetDataset.requireFiles(options, root)
