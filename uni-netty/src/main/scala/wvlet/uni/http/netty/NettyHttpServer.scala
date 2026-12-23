@@ -40,7 +40,6 @@ import io.netty.handler.codec.http.{
   HttpUtil
 }
 import io.netty.handler.stream.ChunkedWriteHandler
-import io.netty.handler.timeout.WriteTimeoutHandler
 import io.netty.util.concurrent.{DefaultEventExecutorGroup, EventExecutorGroup, GlobalEventExecutor}
 import wvlet.uni.http.{ConnectionLimiter, HttpServer}
 import wvlet.uni.log.LogSupport
@@ -139,11 +138,11 @@ class NettyHttpServer(config: NettyServerConfig) extends HttpServer with LogSupp
               config.maxHeaderSize,
               config.maxContentLength
             )
-            // Times each write of encoded bytes, so a client that stops reading can't hold it
+            // Watches the encoded bytes, so a client that stops reading can't hold the connection
             if config.writeTimeoutMillis > 0 then
               pipeline.addLast(
                 "writeTimeout",
-                WriteTimeoutHandler(config.writeTimeoutMillis.toLong, TimeUnit.MILLISECONDS)
+                WriteProgressTimeoutHandler(config.writeTimeoutMillis.toLong)
               )
             val idleTimeoutMillis = config.idleTimeoutMillis.getOrElse(0)
             val readTimeout       =

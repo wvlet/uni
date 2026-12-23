@@ -203,9 +203,8 @@ case class NettyServerConfig(
     copy(idleTimeoutMillis = Some(millis))
 
   /**
-    * Close a connection when a single write of response bytes takes longer than this, e.g. a client
-    * that stopped reading. A large body is written in pieces only when sent as a file. 0 disables
-    * it (the default).
+    * Close a connection whose response write makes no progress for this long, e.g. a client that
+    * stopped reading. A client that reads slowly keeps its connection. 0 disables it (the default).
     */
   def withWriteTimeoutMillis(millis: Int): NettyServerConfig =
     require(millis >= 0, "writeTimeoutMillis must be >= 0")

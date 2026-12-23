@@ -16,6 +16,7 @@ package wvlet.uni.http.netty
 import wvlet.uni.http.rpc.RPCHandler
 
 import wvlet.uni.http.{
+  HttpContent,
   HttpMultiMap,
   HttpStatus,
   Request,
@@ -29,7 +30,7 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
 import java.io.{ByteArrayOutputStream, InputStream}
-import java.net.{Socket, SocketTimeoutException}
+import java.net.{InetSocketAddress, Socket, SocketTimeoutException}
 import java.nio.charset.StandardCharsets
 
 trait SecurityTestApi:
@@ -404,6 +405,115 @@ class NettyServerSecurityTest extends UniTest:
         }
     }
     logs.warnings shouldContain "Too many concurrent streams (limit 1)"
+  }
+
+  private val largeBodySize = 32 * 1024 * 1024
+
+  /** Ask for a large body over a connection with a small receive buffer. */
+  private def withLargeResponse[A](writeTimeoutMillis: Int)(body: InputStream => A): A =
+    NettyServerConfig()
+      .withPort(0)
+      .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 5)
+      .withWriteTimeoutMillis(writeTimeoutMillis)
+      .withHandler(_ => Response.ok.withContent(HttpContent.bytes(new Array[Byte](largeBodySize))))
+      .start { server =>
+        val socket = Socket()
+        try
+          socket.setReceiveBufferSize(64 * 1024)
+          socket.connect(InetSocketAddress("127.0.0.1", server.localPort))
+          socket.setSoTimeout(10000)
+          socket
+            .getOutputStream
+            .write(
+              "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1)
+            )
+          socket.getOutputStream.flush()
+          body(socket.getInputStream)
+        finally
+          socket.close()
+      }
+
+  /** Read to the end or to `limit`, waiting after each piece, and return the bytes read. */
+  private def readSlowly(in: InputStream, limit: Long, pieceSize: Int, pauseMillis: Long): Long =
+    val buf   = new Array[Byte](pieceSize)
+    var total = 0L
+    try
+      var n = 0
+      while n >= 0 && total < limit do
+        n = in.readNBytes(buf, 0, math.min(buf.length.toLong, limit - total).toInt)
+        if n == 0 then
+          n = -1
+        else
+          total += n
+          Thread.sleep(pauseMillis)
+    catch
+      case _: java.io.IOException =>
+        ()
+    total
+
+  test("send a large body to a client that reads slowly for longer than the write timeout") {
+    withLargeResponse(writeTimeoutMillis = 500) { in =>
+      val started = System.nanoTime()
+      val head    = readHead(in)
+      head shouldContain " 200 "
+      readSlowly(in, largeBodySize, pieceSize = 256 * 1024, pauseMillis = 20) shouldBe largeBodySize
+      ((System.nanoTime() - started) / 1000000 > 1500) shouldBe true
+    }
+  }
+
+  test("keep an answered connection open while its handler thread is busy with another one") {
+    NettyServerConfig()
+      .withPort(0)
+      .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 5)
+      .withHandlerExecutorThreads(1)
+      .withWriteTimeoutMillis(300)
+      .withHandler { request =>
+        request.path match
+          case "/first" =>
+            // Wait until the slow request is queued on this thread
+            Thread.sleep(500)
+          case "/slow" =>
+            Thread.sleep(1500)
+          case _ =>
+        Response.ok("done")
+      }
+      .start { server =>
+        def connect(): Socket =
+          val s = Socket("127.0.0.1", server.localPort)
+          s.setSoTimeout(10000)
+          s
+        def send(s: Socket, path: String): Unit =
+          s.getOutputStream
+            .write(
+              s"GET ${path} HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(
+                StandardCharsets.ISO_8859_1
+              )
+            )
+          s.getOutputStream.flush()
+
+        val answered = connect()
+        val slow     = connect()
+        try
+          send(answered, "/first")
+          Thread.sleep(100)
+          send(slow, "/slow")
+          readHead(answered.getInputStream) shouldContain " 200 "
+          answered.getInputStream.readNBytes(4)
+          readHead(slow.getInputStream) shouldContain " 200 "
+          send(answered, "/again")
+          readHead(answered.getInputStream) shouldContain " 200 "
+        finally
+          answered.close()
+          slow.close()
+      }
+  }
+
+  test("close a connection whose client stops reading") {
+    withLargeResponse(writeTimeoutMillis = 300) { in =>
+      readHead(in) shouldContain " 200 "
+      Thread.sleep(2000)
+      (readSlowly(in, largeBodySize, 256 * 1024, 0) < largeBodySize) shouldBe true
+    }
   }
 
 end NettyServerSecurityTest
