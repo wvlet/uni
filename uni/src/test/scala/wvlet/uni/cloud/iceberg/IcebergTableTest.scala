@@ -328,6 +328,36 @@ class IcebergTableTest extends UniTest:
       ds.close()
   }
 
+  test("read decimals whose precision was widened") {
+    val expected = JSON.parse(
+      text(FileSystem.readBytes(TestFiles.path("iceberg/decimals_expected.json")))
+    )
+    val ds = Parquet.dataset(fixture("decimals"))
+    try
+      def precisions(d: ParquetDataset): IndexedSeq[Int] = d
+        .schema
+        .columns
+        .flatMap(_.logicalType)
+        .collect { case LogicalType.Decimal(2, precision) =>
+          precision
+        }
+      precisions(ds) shouldBe IndexedSeq(9, 18, 38, 38, 38, 38)
+      Seq(false, true).foreach { asLong =>
+        val rows = ds
+          .readJson(ParquetReadOptions.default.withInt32DecimalAsLong(asLong))
+          .toSeq
+          .sortBy(_.get("id").map(_.toJSON))
+        // Rows as pyiceberg reads them
+        JSONArray(rows.toIndexedSeq).toJSON shouldBe expected.toJSON
+      }
+      // The type is the table's even when only files from before the change are read
+      ds.files.foreach(f => precisions(ds.withFiles(Seq(f))) shouldBe precisions(ds))
+      val filtered = ds.readRows(ParquetReadOptions.default.withFilter(col("b") > BigDecimal(0)))
+      filtered.map(_("id")).toSet shouldBe Set(1L, 4L)
+    finally
+      ds.close()
+  }
+
   test("read nested columns when no file has the current struct fields") {
     // Every struct field of the file that remains was widened, renamed, or dropped
     val ds = Parquet.dataset(fixture("nested"))

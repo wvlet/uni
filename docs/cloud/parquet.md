@@ -336,7 +336,8 @@ finally ds.close()
   ```
 
 - **Columns across files.** The reader matches columns by name. A column added in newer files
-  reads as null in older ones. Numeric types widen as in DuckDB's `union_by_name`.
+  reads as null in older ones. Numeric types widen as in DuckDB's `union_by_name`, and
+  decimals of the same scale to the larger precision.
 - **Which files.** The reader reads every file below the root, except names that start with `_` or
   `.`, such as `_SUCCESS` and `_temporary/`. `withFileExtension(".parquet")` keeps only Parquet
   files in mixed folders.
