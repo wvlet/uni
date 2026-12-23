@@ -17,6 +17,7 @@ import org.scalajs.dom
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
+import wvlet.uni.rx.Rx
 
 import scala.language.implicitConversions
 
@@ -70,6 +71,61 @@ class ScrollAreaTest extends DomTestSupport:
     settle().map { _ =>
       m.get(".uni-scroll-area__thumb").asInstanceOf[dom.HTMLElement].style.display shouldBe "none"
       m.get(".uni-scroll-area").asInstanceOf[dom.HTMLElement].offsetWidth shouldBe 120
+    }
+  }
+
+  private case class Item(id: Int)
+
+  // Six 100px columns in a 200px wide area
+  private def wideTable(direction: String) = mount(
+    div(
+      dir       -> direction,
+      styleAttr -> "width: 200px",
+      ScrollArea(
+        DataTable(
+          Rx.const(Seq(Item(1), Item(2))),
+          key = _.id,
+          columns = (1 to 6).map(i =>
+            Column[Item](s"c${i}", s"C${i}", cell = r => span(s"${r.id}-${i}")).withWidth("100px")
+          )
+        )(styleAttr += "width: max-content")
+      )
+    )
+  )
+
+  test("keyboard column moves in a table scroll the area around it") {
+    val m     = wideTable("ltr")
+    val view  = m.get(".uni-scroll-area__view").asInstanceOf[dom.HTMLElement]
+    val table = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
+    settle().map { _ =>
+      table.offsetWidth shouldBe 600
+      table.focus()
+      fireEvent.keyDown(table, "ArrowRight")
+      view.scrollLeft shouldBe 0
+      fireEvent.keyDown(table, "ArrowRight")
+      view.scrollLeft shouldBe 100
+      fireEvent.keyDown(table, "End")
+      view.scrollLeft shouldBe 400
+      // The header row too
+      fireEvent.keyDown(table, "ArrowUp")
+      fireEvent.keyDown(table, "Home")
+      view.scrollLeft shouldBe 0
+    }
+  }
+
+  test("keyboard column moves scroll the area in a right-to-left table") {
+    val m     = wideTable("rtl")
+    val view  = m.get(".uni-scroll-area__view").asInstanceOf[dom.HTMLElement]
+    val table = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
+    settle().map { _ =>
+      table.focus()
+      // The last column is at the left edge, where scrollLeft is negative
+      fireEvent.keyDown(table, "End")
+      view.scrollLeft shouldBe -400
+      (1 to 2).foreach(_ => fireEvent.keyDown(table, "ArrowRight"))
+      view.scrollLeft shouldBe -300
+      fireEvent.keyDown(table, "Home")
+      view.scrollLeft shouldBe 0
     }
   }
 

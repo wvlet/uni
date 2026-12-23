@@ -225,7 +225,6 @@ private[ui] class ListCore[A, K](
   private var heightPending = false
 
   // The height withAutoHeight asks for: the header, the rows up to the count, the footer, and the
-  // rest of the box (borders and a horizontal scrollbar)
   // rest of the box (borders and a horizontal scrollbar). The header and footer come from their
   // boxes, which keep the fraction a subtitle's line height gives and offsetTop rounds away; divided
   // by the box's scale, as under a transformed ancestor they are in screen pixels.
@@ -444,6 +443,9 @@ private[ui] class ListCore[A, K](
             fitHeight()
         )
         ro.observe(el)
+        // The header and the footer take room from the rows, also when only their own height
+        // changes, as when a web font loads late
+        el.children.toSeq.filterNot(c => spacer.exists(_ eq c)).foreach(ro.observe)
         resize = Some(ro)
       case _ =>
 

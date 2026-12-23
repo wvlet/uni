@@ -637,15 +637,22 @@ class DataTable[A, K] private (
         case None =>
           false
 
-  // Scroll a table wider than its box so that column `c` is in view. The header cell has the same
-  // track as the column's cells and is always rendered.
+  // Scroll a table wider than its box, and then a ScrollArea around the table, so that column `c`
+  // is in view. The header cell has the same track as the column's cells and is always rendered.
   private def revealColumn(el: dom.HTMLElement, c: Int): Unit = Option(
     el.querySelector(s":scope > .uni-table__header > .uni-table__header-row > :nth-child(${c + 1})")
   ).foreach { cell =>
-    val left = cell.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft
-    Windowing
-      .revealSpan(left, cell.getBoundingClientRect().width, el.scrollLeft, el.clientWidth)
-      .foreach(x => el.scrollLeft = x)
+    def reveal(box: dom.HTMLElement): Unit =
+      val rect = cell.getBoundingClientRect()
+      val left = rect.left - box.getBoundingClientRect().left + box.scrollLeft
+      Windowing
+        .revealSpan(left, rect.width, box.scrollLeft, box.clientWidth)
+        .foreach(x => box.scrollLeft = x)
+    reveal(el)
+    el.closest(".uni-scroll-area__view") match
+      case AnyRealm.HTMLElement(view) =>
+        reveal(view)
+      case _ =>
   }
 
   private def cellClass(c: Column[A]): String =
@@ -654,27 +661,28 @@ class DataTable[A, K] private (
     else
       "uni-table__cell"
 
-  // All rows sorted, then the preview's first rows unless the user expanded them
-  // Reads `sort.get`, as the joined sort is one step behind rows derived from it. `rows` must stay
-  // the first input, so it is delivered before the sort.
-  private val shown: Rx[Seq[A]] = Rx
-    .join(rows, sort, toggled)
-    .map { (xs, _, _) =>
-      val open = expandedRows.exists(DataTable.sameRows(_, xs))
-      // Other rows start folded, and the expanded ones are let go
-      if !open then
-        expandedRows = None
-      val p = DataTable.Preview(xs, previewRows, open)
-      preview := p
-      // The footer went away under the active cell
-      if !p.hasFooter && onFooter.get then
-        onFooter := false
-      val all = DataTable.sortRows(xs, columns, sort.get)
-      if p.expanded then
-        all
-      else
-        previewRows.fold(all)(all.take)
-    }
+  // All rows sorted, then the preview's first rows unless the user expanded them.
+  // `flatMap`, not `join`: it subscribes to the sort anew after each `rows` value, so rows derived
+  // from the sort always come before the sort itself, and are never ordered by the wrong one.
+  private val shown: Rx[Seq[A]] = rows.flatMap { xs =>
+    Rx.join(sort, toggled)
+      .map { (by, _) =>
+        val open = expandedRows.exists(DataTable.sameRows(_, xs))
+        // Other rows start folded, and the expanded ones are let go
+        if !open then
+          expandedRows = None
+        val p = DataTable.Preview(xs, previewRows, open)
+        preview := p
+        // The footer went away under the active cell
+        if !p.hasFooter && onFooter.get then
+          onFooter := false
+        val all = DataTable.sortRows(xs, columns, by)
+        if p.expanded then
+          all
+        else
+          previewRows.fold(all)(all.take)
+      }
+  }
 
   // The footer row below the rows, hidden while every row shows without a preview
   private def footer(core: => ListCore[A, K]): RxElement = div(

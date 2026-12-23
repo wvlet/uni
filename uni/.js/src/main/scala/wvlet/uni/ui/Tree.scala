@@ -186,13 +186,11 @@ class Tree[A, K] private (
       cause
     )
 
-  // Reads `expanded.get`, as the joined set is one step behind roots derived from it. `roots` must
-  // stay the first input.
-  private val rows: Rx[Seq[TreeRow[A, K]]] = Rx
-    .join(roots, expanded)
-    .map { (rs, _) =>
-      TreeModel.flatten(rs, children, key, expanded.get)
-    }
+  // `flatMap`, not `join`: it subscribes to the open rows anew after each `roots` value, so roots
+  // derived from the open rows always come before them
+  private val rows: Rx[Seq[TreeRow[A, K]]] = roots.flatMap { rs =>
+    expanded.map(open => TreeModel.flatten(rs, children, key, open))
+  }
 
   // The latest rows, for Left and Right; the list keeps them in step
   private var current: Seq[TreeRow[A, K]] = Seq.empty
