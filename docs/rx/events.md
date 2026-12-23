@@ -149,6 +149,10 @@ Each entry point decides what your code sees:
 | `rx.run(f)` | Values | Thrown, and the run stops | Stops, and an `OnFailure` is thrown |
 | `rx.toSeq`, `rx.await` (JVM and Native) | All values, or the first one | Thrown | Returns |
 
+`rx.await` cancels the stream once it has its value. `RxRunner.runOnce` leaves the stream running, so
+that cleanup after a `concat` still happens. To stop a stream that doesn't end by itself, cancel the
+`Cancelable` that `runOnce` returns.
+
 `RxRunner.run` suits one-shot work such as a request, where the first error is the answer. Its
 handler type, `RxRunEvent`, has no `OnError` case, so the compiler checks three cases:
 
