@@ -431,8 +431,9 @@ val gone = Opfs.deleteRecursively("notes")
   parent folders. Missing files behave as in `IO`.
 - Appends and `WriteMode.CreateNew` from several tabs and workers don't lose data if all writers use
   `Opfs`.
-- A failed write keeps the old content. If the page closes during the first write of a file, the
-  file can be empty. Check the content before you use it.
+- A failed write keeps the old content. A new file appears once its first write completes, so closing
+  the page midway leaves no partial file. The content is kept in a hidden `.<name>.uni-new` file until
+  then. `list` leaves files with such names out, so don't use them for your own files.
 - Browsers may evict the files when space runs low. Request `navigator.storage.persist()` to keep them.
 - `Opfs.isSupported` is false outside secure contexts (HTTPS or localhost), in Node.js, and in browsers
   without `createWritable`, such as older versions of Safari.
