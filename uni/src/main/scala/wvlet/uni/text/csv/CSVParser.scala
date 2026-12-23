@@ -16,7 +16,7 @@ package wvlet.uni.text.csv
 import wvlet.uni.text.Span
 import wvlet.uni.text.parser.TextParseException
 
-import scala.collection.mutable.ArrayBuffer
+import scala.collection.immutable.ArraySeq
 
 /**
   * One parsed line of a CSV file
@@ -24,35 +24,38 @@ import scala.collection.mutable.ArrayBuffer
   * @param values
   *   the field texts, with escapes decoded
   * @param nulls
-  *   whether each field matched the null string
+  *   whether each field matched the null string, or null when none did. It may be shorter than the
+  *   record.
   * @param line
   *   the 1-origin line where the record starts
   */
 private[csv] final class CSVRecord(
     val values: IndexedSeq[String],
-    val nulls: IndexedSeq[Boolean],
+    nulls: Array[Boolean] | Null,
     val line: Int
 ):
   def size: Int = values.size
+
+  def isNull(i: Int): Boolean = nulls != null && i < nulls.nn.length && nulls.nn(i)
 
   /**
     * The values with missing ones as empty strings
     */
   def valuesOrEmpty: IndexedSeq[String] =
-    if !nulls.contains(true) then
+    if nulls == null then
       values
     else
-      values
-        .indices
-        .map { i =>
-          if nulls(i) then
-            ""
-          else
-            values(i)
-        }
+      ArraySeq.tabulate(size) { i =>
+        if isNull(i) then
+          ""
+        else
+          values(i)
+      }
+
+end CSVRecord
 
 /**
-  * A pull parser over text chunks. It reads one character at a time from the current chunk and
+  * A pull parser over text chunks. It copies runs of plain characters from the current chunk and
   * pulls the next chunk when it runs out, so fields, quotes, and `\r\n` may span chunks.
   */
 private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
@@ -60,6 +63,17 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   private val quote     = format.quote
   private val style     = format.escapeStyle
   private val lenient   = format.lenient
+
+  // The characters that end a run of plain text in an unquoted field, besides line breaks. A stray
+  // quote ends one only where it is an error, and the delimiter stands in when there is no other.
+  private val unquotedStop: Char =
+    style match
+      case CSVEscapeStyle.Quoted if !lenient =>
+        quote
+      case CSVEscapeStyle.Backslash =>
+        '\\'
+      case _ =>
+        delimiter
 
   private var chunk: String                     = ""
   private var idx: Int                          = 0
@@ -76,11 +90,15 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     else
       -1
 
-  private val value     = StringBuilder()
-  private val raw       = StringBuilder()
-  private val quotedRaw = StringBuilder()
-  private val values    = ArrayBuffer.empty[String]
-  private val nulls     = ArrayBuffer.empty[Boolean]
+  private val value     = java.lang.StringBuilder()
+  private val raw       = java.lang.StringBuilder()
+  private val quotedRaw = java.lang.StringBuilder()
+
+  // The fields of the current record. Each record takes over these arrays when they are full, so
+  // they start at the size of the previous record.
+  private var values: Array[String]        = new Array[String](8)
+  private var nulls: Array[Boolean] | Null = null
+  private var fieldCount: Int              = 0
 
   // Whether the last field read any characters, to tell a blank line from an empty field
   private var fieldHadContent = false
@@ -157,44 +175,94 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
         done = true
       else
         val startLine = line
-        values.clear()
-        nulls.clear()
+        fieldCount = 0
+        nulls = null
         var term = Delim
         while term == Delim do
           term = readField()
         // In a one-column file, an empty line is a missing value, not a blank line
-        val blank = values.size == 1 && !fieldHadContent && expectedFields != 1
+        val blank = fieldCount == 1 && !fieldHadContent && expectedFields != 1
         if !blank then
           checkFieldCount(startLine)
-          result = CSVRecord(values.toIndexedSeq, nulls.toIndexedSeq, startLine)
+          result = takeRecord(startLine)
           done = true
     result
 
   end nextRecord
 
+  private def takeRecord(startLine: Int): CSVRecord =
+    val n      = fieldCount
+    val fields =
+      if values.length == n then
+        values
+      else
+        java.util.Arrays.copyOf(values, n)
+    values = new Array[String](n)
+    CSVRecord(ArraySeq.unsafeWrapArray(fields), nulls, startLine)
+
   private def checkFieldCount(startLine: Int): Unit =
     if expectedFields < 0 then
-      expectedFields = values.size
-    else if values.size != expectedFields && !format.raggedRows then
+      expectedFields = fieldCount
+    else if fieldCount != expectedFields && !format.raggedRows then
       error(
-        s"Expected ${expectedFields} fields, but found ${values
-            .size}. Use withRaggedRows to accept rows of different lengths",
+        s"Expected ${expectedFields} fields, but found ${fieldCount}. Use withRaggedRows to accept rows of different lengths",
         startLine,
         1,
         offset
       )
 
-  private def endField(isNull: Boolean): Unit =
-    values += value.toString
-    nulls += isNull
-    value.clear()
+  private def endField(text: String, isNull: Boolean): Unit =
+    val i = fieldCount
+    if i == values.length then
+      values = java.util.Arrays.copyOf(values, i * 2)
+    values(i) = text
+    if isNull then
+      val flags = nulls
+      if flags == null then
+        nulls = new Array[Boolean](values.length)
+      else if flags.length <= i then
+        nulls = java.util.Arrays.copyOf(flags, values.length)
+      nulls.nn(i) = true
+    fieldCount = i + 1
 
-  private def matchesNull(text: StringBuilder): Boolean =
+  private def takeText(sb: java.lang.StringBuilder): String =
+    val text = sb.toString
+    sb.setLength(0)
+    text
+
+  private def matchesNull(text: String): Boolean =
     format.nullString match
       case Some(n) =>
-        text.length == n.length && text.toString == n
+        text == n
       case None =>
         false
+
+  /**
+    * The end of the run in the current chunk that starts at `from` and holds no line break, `a`, or
+    * `b`. It is the chunk length when the run may continue in the next chunk.
+    */
+  private def runEnd(from: Int, a: Char, b: Char): Int =
+    val text = chunk
+    val n    = text.length
+    // Letters and digits sort after the usual stop characters, so one comparison passes them
+    val maxStop = a.max(b).max('\r')
+    var i       = from
+    while i < n && {
+        val c = text.charAt(i)
+        c > maxStop || (c != a && c != b && c != '\n' && c != '\r')
+      }
+    do
+      i += 1
+    i
+
+  /**
+    * Move to `end` in the current chunk, over text without line breaks
+    */
+  private def skipTo(end: Int): Unit =
+    val n = end - idx
+    idx = end
+    offset += n
+    column += n
 
   private def consumeLineBreak(): Unit =
     val c = advance()
@@ -226,33 +294,67 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   private def isTerminator(c: Int): Boolean = c == delimiter || c == '\n' || c == '\r' || c == -1
 
   private def readUnquotedField(): Int =
-    val checkQuote = style == CSVEscapeStyle.Quoted && !lenient
-    fieldHadContent = false
-    var c = peek
-    while !isTerminator(c) do
-      if checkQuote && c == quote then
-        error(
-          s"A quote (${quote}) inside an unquoted field. Quote the whole field and double the quotes inside it, or use withLenient to read it as text"
+    fill()
+    val start = idx
+    val end   = runEnd(start, delimiter, unquotedStop)
+    val text  =
+      if end < chunk.length then
+        skipTo(end)
+        chunk.substring(start, end)
+      else
+        // The field may continue in the next chunk
+        while fill() && {
+            val e = runEnd(idx, delimiter, unquotedStop)
+            value.append(chunk, idx, e)
+            skipTo(e)
+            e == chunk.length
+          }
+        do
+          (
         )
-      value += c.toChar
-      fieldHadContent = true
-      advance()
-      c = peek
-    endField(matchesNull(value))
+        takeText(value)
+    val c = peek
+    if !isTerminator(c) then
+      error(
+        s"A quote (${quote}) inside an unquoted field. Quote the whole field and double the quotes inside it, or use withLenient to read it as text"
+      )
+    fieldHadContent = !text.isEmpty
+    endField(text, matchesNull(text))
     terminator(c)
 
   private def readQuotedField(): Int =
+    fieldHadContent = true
+    val start = idx + 1
+    val end   = runEnd(start, quote, quote)
+    // The common case: one run, with the closing quote and the terminator in the same chunk
+    if end + 1 < chunk.length && chunk.charAt(end) == quote && isTerminator(chunk.charAt(end + 1))
+    then
+      endField(chunk.substring(start, end), false)
+      skipTo(end + 1)
+      terminator(chunk.charAt(idx))
+    else
+      readLongQuotedField()
+
+  /**
+    * Read a quoted field that holds line breaks or doubled quotes, spans chunks, or is malformed
+    */
+  private def readLongQuotedField(): Int =
     val qLine   = line
     val qColumn = column
     val qOffset = offset
-    fieldHadContent = true
     if lenient then
-      quotedRaw.clear()
-      quotedRaw += quote
+      quotedRaw.setLength(0)
+      quotedRaw.append(quote)
     advance()
     var closed = false
     var eof    = false
     while !closed && !eof do
+      if fill() then
+        val end = runEnd(idx, quote, quote)
+        value.append(chunk, idx, end)
+        if lenient then
+          quotedRaw.append(chunk, idx, end)
+        skipTo(end)
       val c = advance()
       if c == -1 then
         if !lenient then
@@ -260,53 +362,71 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
         eof = true
       else
         if lenient then
-          quotedRaw += c.toChar
+          quotedRaw.append(c.toChar)
         if c == quote then
           if peek == quote then
             if lenient then
-              quotedRaw += quote
+              quotedRaw.append(quote)
             advance()
-            value += quote
+            value.append(quote)
           else
             closed = true
         else
-          value += c.toChar
+          value.append(c.toChar)
     val next = peek
     if eof || !isTerminator(next) then
       if !lenient then
         error(
           "Expected a delimiter or a line break after the closing quote. Use withLenient to read the field as text"
         )
-      value.clear()
-      pushBack(quotedRaw.toString, qLine, qColumn, qOffset)
-      quotedRaw.clear()
+      value.setLength(0)
+      pushBack(takeText(quotedRaw), qLine, qColumn, qOffset)
       readUnquotedField()
     else
-      endField(false)
+      endField(takeText(value), false)
       terminator(next)
 
-  end readQuotedField
+  end readLongQuotedField
 
   private def readBackslashField(): Int =
-    raw.clear()
+    fill()
+    val start = idx
+    val end   = runEnd(start, delimiter, unquotedStop)
+    if end < chunk.length && chunk.charAt(end) != '\\' then
+      val text = chunk.substring(start, end)
+      skipTo(end)
+      fieldHadContent = !text.isEmpty
+      endField(text, matchesNull(text))
+      terminator(chunk.charAt(idx))
+    else
+      readEscapedField()
+
+  /**
+    * Read a field that holds backslash escapes or reaches the end of the chunk
+    */
+  private def readEscapedField(): Int =
+    raw.setLength(0)
     var c = peek
     while !isTerminator(c) do
-      advance()
-      raw += c.toChar
       if c == '\\' then
+        advance()
+        raw.append('\\')
         val e = advance()
         if e == -1 then
           if !lenient then
             error("A backslash at the end of input. Use withLenient to read it as text")
-          value += '\\'
+          value.append('\\')
         else
-          raw += e.toChar
-          value += CSVParser.unescape(e.toChar)
+          raw.append(e.toChar)
+          value.append(CSVParser.unescape(e.toChar))
       else
-        value += c.toChar
+        val end = runEnd(idx, delimiter, unquotedStop)
+        raw.append(chunk, idx, end)
+        value.append(chunk, idx, end)
+        skipTo(end)
       c = peek
-    fieldHadContent = raw.nonEmpty
-    endField(matchesNull(raw))
+    fieldHadContent = raw.length > 0
+    endField(takeText(value), matchesNull(takeText(raw)))
     terminator(c)
 
 end CSVParser

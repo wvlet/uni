@@ -227,7 +227,7 @@ private[csv] final class CSVDecoder[A](format: CSVFormat, parser: CSVParser, wea
     val entries = Seq.newBuilder[(String, JSONValue)]
     var i       = 0
     while i < n do
-      if !r.nulls(i) then
+      if !r.isNull(i) then
         entries += cols(i) -> JSONString(r.values(i))
       i += 1
     try

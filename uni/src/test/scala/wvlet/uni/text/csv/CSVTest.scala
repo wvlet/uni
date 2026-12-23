@@ -322,6 +322,42 @@ class CSVTest extends UniTest:
     }
   }
 
+  test("read every kind of field, and report errors, the same at any chunk boundary") {
+    val lenient = CSV.withLenient().withRaggedRows()
+    val cases   = Seq(
+      CSV           -> "ab,\"cd\",\"e\"\"f\",\"g\nh\"\r\n,\"\",x,yz\r1,2,3,4",
+      CSV.noQuote() -> "ab,\"cd\n,e\r\nfg,hi",
+      TSV           -> "ab\tc\\td\\\\\n\\N\tef\r\ngh\t\n",
+      TSV.quoted    -> "ab\t\"c\td\"\n\t\"\"\n",
+      lenient       -> "a\"b,\"cd\"e,\"f\ng,\"h",
+      CSV           -> "ab,cd\nef,g\"h\n",
+      CSV           -> "ab,cd\n\"e\nf\"g,h\n",
+      CSV           -> "ab,cd\nef,\"gh\n",
+      CSV           -> "ab,cd\nef,gh,ij\n",
+      TSV           -> "ab\tcd\nef\tgh\\"
+    )
+    def read(format: CSVFormat, chunks: Iterator[String]): Either[String, Seq[IndexedSeq[String]]] =
+      try
+        Right(format.recordReader(chunks).toSeq)
+      catch
+        case e: TextParseException =>
+          Left(e.getMessage)
+    cases.foreach { (format, text) =>
+      val expected = read(format, Iterator(text))
+      (1 until text.length).foreach { i =>
+        read(format, text.grouped(i)) shouldBe expected
+        read(format, Iterator(text.substring(0, i), "", text.substring(i))) shouldBe expected
+      }
+    }
+  }
+
+  test("keep missing values apart from empty ones in rows of different lengths") {
+    CSV
+      .withRaggedRows()
+      .read[JSONValue]("a,b,c\n,\"\",\n1\n,2,\"\"\n")(using JSONValueWeaver)
+      .map(_.toJSON) shouldBe Seq("""{"b":""}""", """{"a":"1"}""", """{"b":"2","c":""}""")
+  }
+
   test("decode UTF-8 characters split across byte chunks") {
     val text  = "name,age\n日本,1\n🎉é,2\n"
     val bytes = text.getBytes(StandardCharsets.UTF_8)
