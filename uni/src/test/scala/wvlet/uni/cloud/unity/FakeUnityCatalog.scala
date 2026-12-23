@@ -82,6 +82,9 @@ class FakeUnityCatalog extends HttpChannel:
 
   private val deltaRoot: IOPath = TestFiles.path("delta")
 
+  /** The region of the S3 buckets: requests to another one get S3's 301 */
+  var bucketRegion: Option[String] = None
+
   /** Objects served besides the fixtures, by key, such as a hand-written Delta log */
   var extraObjects: Map[String, Array[Byte]] = Map.empty
 
@@ -405,7 +408,9 @@ class FakeUnityCatalog extends HttpChannel:
       else
         req.path.substring(req.path.indexOf(".amazonaws.com/") + 15)
     val k = URLEncoder.decode(key)
-    if req.method.toString == "PUT" && k.startsWith("written/") then
+    if bucketRegion.exists(r => !req.uri.contains(s".s3.${r}.amazonaws.com/")) then
+      Response(HttpStatus.MovedPermanently_301).setHeader("x-amz-bucket-region", bucketRegion.get)
+    else if req.method.toString == "PUT" && k.startsWith("written/") then
       if req.header("If-None-Match").contains("*") && extraObjects.contains(k) then
         Response(HttpStatus.PreconditionFailed_412)
       else

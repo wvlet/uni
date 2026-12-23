@@ -78,7 +78,8 @@ val open = ObjectStore.s3(S3Config().withRegion("us-west-2").noCredentials)
 ```
 
 A bucket in another region fails with the `WrongRegion` error code, and the message names the
-bucket's region.
+bucket's region. With `S3Config().withDetectRegion(true)`, the store sends such a request again to
+the bucket's region instead, and uses that region for the bucket from then on.
 
 ## S3-compatible stores
 

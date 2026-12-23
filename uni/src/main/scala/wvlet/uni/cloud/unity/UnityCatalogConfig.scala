@@ -54,7 +54,8 @@ end UnityCatalogAuth
   *   `max_results` for listings; all pages are read either way
   * @param s3Region
   *   the region of the S3 buckets that tables are in. Vended AWS credentials carry no region, so
-  *   without this the default chain (`AWS_REGION`, profiles) applies.
+  *   without this Uni starts with the default chain (`AWS_REGION`, profiles) and changes to the
+  *   region that S3 names when it's another one.
   * @param s3ConditionalWrites
   *   whether the S3-compatible storage that the catalog vends (MinIO, Ceph, and other gateways)
   *   refuses a put with `If-None-Match: *` when the object exists. Delta commits to such storage

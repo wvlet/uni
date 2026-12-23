@@ -93,6 +93,8 @@ private[uni] object VendedStorage:
         settings.s3Region.foreach(r => c = c.withRegion(r))
         settings.s3Endpoint.foreach(e => c = c.withEndpoint(e))
         settings.s3PathStyle.foreach(p => c = c.withPathStyle(p))
+        // Catalogs don't say which region the bucket of vended keys is in
+        c = c.withDetectRegion(settings.s3Region.isEmpty)
         c = c.withConditionalWrites(settings.s3ConditionalWrites)
         if initial.aws.isDefined then
           c = c.withCredentials(VendedAws(initial.aws, vended))

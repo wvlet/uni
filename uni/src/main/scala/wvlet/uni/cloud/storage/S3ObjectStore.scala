@@ -29,7 +29,8 @@ import wvlet.uni.cloud.storage.StorageSupport.*
   * MinIO), signed with AWS Signature Version 4.
   *
   * Redirects are never followed: a redirect would resend the signed headers to another host. A
-  * bucket in another region fails with [[StorageErrorCode.WrongRegion]] naming the right region.
+  * bucket in another region fails with [[StorageErrorCode.WrongRegion]] naming the right region,
+  * or, with [[S3Config.detectRegion]], is asked again with a request signed for that region.
   */
 class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
   import S3ObjectStore.*
@@ -47,7 +48,13 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
 
   // ---- Addressing and signing ----
 
-  private val (endpointScheme, endpointAuthority, endpointPath) =
+  // The regions of buckets that aren't in `region`
+  @volatile
+  private var detectedRegions = Map.empty[String, String]
+
+  private def regionOf(bucket: String): String = detectedRegions.getOrElse(bucket, region)
+
+  private val (endpointScheme, defaultAuthority, endpointPath) =
     val ep = config.endpoint.getOrElse(s"https://s3.${region}.amazonaws.com")
     val i  = ep.indexOf("://")
     if i <= 0 then
@@ -62,9 +69,15 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
   // Buckets with dots don't match the TLS wildcard certificate, so they use path-style
   private def isVirtualHosted(bucket: String): Boolean = !config.pathStyle && !bucket.contains('.')
 
+  private def authorityOf(bucket: String): String = detectedRegions
+    .get(bucket)
+    .map(r => s"s3.${r}.amazonaws.com")
+    .getOrElse(defaultAuthority)
+
   /** The host and the encoded path for an object (or the bucket when `key` is empty) */
   private[storage] def location(uri: ObjectUri): (String, String) =
-    val keyPath = SigV4.encodePath(uri.key)
+    val keyPath           = SigV4.encodePath(uri.key)
+    val endpointAuthority = authorityOf(uri.bucket)
     if isVirtualHosted(uri.bucket) then
       (s"${uri.bucket}.${endpointAuthority}", s"${endpointPath}/${keyPath}")
     else
@@ -99,7 +112,7 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
         .signHeaders(
           SigV4Request(call.method.name, host, path, call.query, signed, payloadHash),
           c,
-          region
+          regionOf(call.uri.bucket)
         )
         .foreach((k, v) => req = req.setHeader(k, v))
     }
@@ -112,20 +125,51 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
   // ---- Sending ----
 
   private def send(call: Call): Response =
-    val req = buildRequest(call)
-    try clients.sync.send(req)
-    catch unwrapHttpError
+    def once(): Response =
+      val req = buildRequest(call)
+      try clients.sync.send(req)
+      catch unwrapHttpError
+    val signedFor = regionOf(call.uri.bucket)
+    val resp      = once()
+    if switchRegion(call.uri.bucket, signedFor, resp) then
+      once()
+    else
+      resp
 
-  private def sendAsync(call: Call): Rx[Response] = Rx
-    .single(())
-    .flatMap(_ => clients.async.send(buildRequest(call)))
-    .recover(unwrapHttpError)
+  private def sendAsync(call: Call): Rx[Response] =
+    def once(): Rx[Response] = clients.async.send(buildRequest(call))
+    Rx.single(())
+      .flatMap { _ =>
+        val signedFor = regionOf(call.uri.bucket)
+        once().flatMap { resp =>
+          if switchRegion(call.uri.bucket, signedFor, resp) then
+            once()
+          else
+            Rx.single(resp)
+        }
+      }
+      .recover(unwrapHttpError)
+
+  /**
+    * Whether a request signed for region `signedFor` should be sent again, as the bucket's region
+    * is now known to be another. The region becomes part of a host name, so it must look like one.
+    */
+  private def switchRegion(bucket: String, signedFor: String, resp: Response): Boolean =
+    config.detectRegion && config.endpoint.isEmpty &&
+      bucketRegion(resp, signedFor)
+        .filter(RegionName.matches)
+        .exists { r =>
+          synchronized {
+            detectedRegions += bucket -> r
+          }
+          true
+        }
 
   private def checked(call: Call, resp: Response): Response =
     if resp.isSuccessful then
       resp
     else
-      throw errorOf(call.uri, resp, region)
+      throw errorOf(call.uri, resp, regionOf(call.uri.bucket))
 
   // ---- Operations ----
 
@@ -142,7 +186,7 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
     if resp.statusCode == 404 then
       None
     else if !resp.isSuccessful then
-      throw errorOf(uri, resp, region)
+      throw errorOf(uri, resp, regionOf(uri.bucket))
     else
       Some(
         ObjectInfo(
@@ -217,7 +261,7 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
     if resp.statusCode == 412 || resp.statusCode == 409 then
       None
     else if resp.statusCode == 404 &&
-      errorOf(call.uri, resp, region).code == StorageErrorCode.NoSuchKey
+      errorOf(call.uri, resp, regionOf(call.uri.bucket)).code == StorageErrorCode.NoSuchKey
     then
       None
     else
@@ -248,7 +292,7 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
 
   // GCS's XML API ignores If-Match on uploads, so a swap would overwrite without a check
   private val isGcsEndpoint: Boolean =
-    val host = endpointAuthority.takeWhile(_ != ':').toLowerCase
+    val host = defaultAuthority.takeWhile(_ != ':').toLowerCase
     host == "googleapis.com" || host.endsWith(".googleapis.com")
 
   private def ifMatchCall(
@@ -348,7 +392,12 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
       )
     )
     val (host, path) = location(uri)
-    val q = SigV4.presignQuery(SigV4Request(method.name, host, path), c, region, expiresSeconds)
+    val q            = SigV4.presignQuery(
+      SigV4Request(method.name, host, path),
+      c,
+      regionOf(uri.bucket),
+      expiresSeconds
+    )
     s"${endpointScheme}://${host}${path}?${q}"
 
   // ---- Multipart upload (used by S3OutputStream) ----
@@ -425,6 +474,9 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
 end S3ObjectStore
 
 object S3ObjectStore:
+  /** An AWS region, such as us-east-1 or us-gov-west-1 */
+  private val RegionName = "[a-z]{2,}(-[a-z]+)+-[0-9]{1,2}".r
+
   private[storage] case class Call(
       method: HttpMethod,
       uri: ObjectUri,
@@ -467,14 +519,22 @@ object S3ObjectStore:
     Some(404)
   )
 
+  /** The bucket's region, when `resp` says that `signingRegion` is the wrong one */
+  private def bucketRegion(resp: Response, signingRegion: String): Option[String] =
+    val status = resp.statusCode
+    if status == 301 || status == 307 || status == 400 then
+      resp.header("x-amz-bucket-region").filter(_ != signingRegion)
+    else
+      None
+
   private[storage] def errorOf(
       uri: ObjectUri,
       resp: Response,
       signingRegion: String = ""
   ): StorageException =
     val status = resp.statusCode
-    resp.header("x-amz-bucket-region") match
-      case Some(r) if r != signingRegion && (status == 301 || status == 307 || status == 400) =>
+    bucketRegion(resp, signingRegion) match
+      case Some(r) =>
         StorageException(
           StorageErrorCode.WrongRegion,
           s"Bucket ${uri.bucket} is in region ${r}; set it with S3Config.withRegion(\"${r}\")",

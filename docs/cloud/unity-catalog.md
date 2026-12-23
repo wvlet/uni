@@ -138,9 +138,9 @@ the table's files with them:
 - Five minutes before the credentials expire, the client asks for new ones. If the server sends
   no credentials then, the read fails with `NoCredentials`. The client never falls back to your
   own cloud credentials.
-- The vended AWS keys don't include a region. Set it with `withS3Region(region)`. Otherwise
-  `AWS_REGION` or your AWS profile is used, and a read in the wrong region fails with an error
-  that names the bucket's region.
+- The vended AWS keys don't include a region. Uni starts with `AWS_REGION` or your AWS profile, and
+  if S3 answers that the bucket is in another region, sends the request again there. Set
+  `withS3Region(region)` to save that first request; a region you set is never changed.
 - When the server vends nothing at all, the table is read with the default store for its scheme,
   which uses your own cloud credentials. This never applies to
   [S3-compatible storage](#s3-compatible-storage), whose endpoint the server chooses.
