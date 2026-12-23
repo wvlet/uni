@@ -188,7 +188,7 @@ import wvlet.uni.rx.*
 Rx.fromSeq(Seq(1, 2)).merge(Rx.single(3))
 Rx.parallel.merge(Seq(Rx.single(1), Rx.single(2), Rx.single(3)))
 
-// Subscribe at most 2 nested streams at a time; other values wait in a queue
+// Subscribe at most 2 nested streams at a time, and read the next value when one of them ends
 Rx.fromSeq(1 to 10).parFlatMap(2)(i => Rx.single(i).evalOnBlocking)
 
 // Run f on RxScheduler.default, at most 4 at a time; results arrive in completion order
@@ -201,6 +201,7 @@ Rx.parallel.race(Rx.single(1), Rx.single(2))                // first result wins
 
 - `merge` and `parFlatMap` report the first error and cancel the other streams. If the downstream recovers with `recover`, only the failing stream ends.
 - `take` and cancellation cancel every running stream. `parMapN` can't interrupt an `f` that has already started, so it drops that result.
+- While all its streams are busy, `parFlatMap` stops reading `fromSeq`, `fromIterator`, `fromResource`, and queues. Values from an `RxVar` or a timer, which can't wait, are queued. On the JVM and Native, a paused source goes on from a pool thread.
 - `parFlatMap` adds no threads. A nested stream runs where it is subscribed, so use an asynchronous stream, such as `evalOnBlocking`, `start`, or an HTTP call, to overlap work. `parMapN` does this for you.
 - `race`, `parSequence`, `parTraverse`, and `parZip` run each computation as a fiber on `RxScheduler.default` and take its first value. `parSequence` fails with the first error and cancels the rest. `race` cancels the slower computations. All of them run on every platform, including Scala.js.
 

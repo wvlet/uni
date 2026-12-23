@@ -25,6 +25,9 @@ object compat:
   def defaultExecutionContext: scala.concurrent.ExecutionContext =
     MacrotaskExecutor.Implicits.global
 
+  /** Run a body that may block, at once, as nothing blocks here */
+  private[rx] def runBlocking(body: => Unit): Unit = body
+
   def scheduleOnce[U](delayMills: Long)(body: => U): Cancelable =
     val timeoutHandle = scala.scalajs.js.timers.setTimeout(delayMills.toDouble)(body)
     Cancelable { () =>

@@ -32,6 +32,11 @@ object compat:
     ThreadUtil.newDaemonThreadFactory("rx-timer")
   )
 
+  /** Run a body that may block, on a pool thread */
+  private[rx] def runBlocking(body: => Unit): Unit = defaultExecutionContext.execute(() =>
+    scala.concurrent.blocking(body)
+  )
+
   def scheduleOnce[U](delayMills: Long)(body: => U): Cancelable =
     val schedule = scheduledThreadManager.schedule(
       new Runnable:

@@ -19,6 +19,12 @@ This page owns the shape of Rx's public API and its delivery model. User-facing 
 
 - A source that emits inside its own subscribe call (`fromSeq`, `fromIterator`) returns its `Cancelable` only at its end. Code that must stop such a source, as the HTTP servers do at a disconnect, uses `RxRunner.runCancelable`. A new source that loops this way must register with `early`, and remove itself when it ends.
 - Backpressure on the JVM and Native is a blocked `effect`: the source reads on once it returns. Netty blocks only where `RxRunner.isOnDemand` holds: the stream's own thread, `fromIterator`, and `RxBoundedQueue.offer`. The timer thread and `RxVar` setters serve other subscribers, and an event loop serves other connections, so blocking them would stall the process.
+- Where no thread may block, a run is held back by its `RxValve`. The sink closes it, and a source that finds it closed leaves its continuation there and returns.
+- An operator whose next input event replaces a nested stream (`flatMap`, `transformRx`, `recoverWith`) subscribes to its input through `HeldInput`. While the nested stream is paused at a valve further down, the input's events wait there and its sources pause, as they would behind a blocked thread. Otherwise the next value replaces a half-sent stream (`spec/lean/UniSpec/RxPause.lean`, a single-threaded model). Keep this rule in the operator: a rule on the sources misses values of merged sources, timers, and other threads.
+- The held events include the end, so a failure of the input arrives after the paused stream. A sink that stops at a failure must cancel the run or open its valve, or paused resources stay open.
+- A stream that waits for a slot of its own `parFlatMap` waits for asynchronous work. It is not paused in this sense, and the next value may replace it.
+- A new source that emits more than one value from one call checks `paused` before each. An operator that builds its own `RxRunner` passes the valve on.
+- A continuation resumes on a pool thread on the JVM and Native, since the timer thread or an event loop may be what opens the valve.
 
 ## Testing concurrency
 
