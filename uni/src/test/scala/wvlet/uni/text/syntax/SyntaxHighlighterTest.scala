@@ -854,6 +854,39 @@ class SyntaxHighlighterTest extends UniTest:
     endState(nested ++ Seq("    color: red;", "  }", "}"), Language.css) shouldBe LineState.initial
   }
 
+  test("CSS nested selectors color as selectors") {
+    val block                                  = LineState(List("block", "root"))
+    def colored(line: String, kind: TokenKind) = kinds(line, Language.css, block)
+      .filter(_._2 == kind)
+      .map(_._1)
+    kinds("  a:hover { color: red }", Language.css, block) shouldBe
+      IndexedSeq(
+        "  "     -> Text,
+        "a"      -> Tag,
+        ":hover" -> Keyword,
+        " "      -> Text,
+        "{"      -> Punctuation,
+        " "      -> Text,
+        "color"  -> Property,
+        ":"      -> Punctuation,
+        " "      -> Text,
+        "red"    -> Identifier,
+        " "      -> Text,
+        "}"      -> Punctuation
+      )
+    colored("  &:hover > a, .b[href^=\"x{\"] li {", Tag) shouldBe IndexedSeq("a", "li")
+    colored("  &:hover > a, .b[href^=\"x{\"] li {", Type) shouldBe IndexedSeq(".b")
+    colored("  color: red; p:hover { top: 0 } margin: 0", Tag) shouldBe IndexedSeq("p")
+    colored("  color: red; p:hover { top: 0 } margin: 0", Property) shouldBe
+      IndexedSeq("color", "top", "margin")
+    // Declarations stay declarations
+    colored("  a: b; content: \"{\"; --x: {", Tag) shouldBe IndexedSeq.empty
+    colored("  color: red } a {", Property) shouldBe IndexedSeq("color")
+    // The nested block closes like any other
+    endState(Seq(".x {", "  a:hover {", "    top: 0", "  }"), Language.css) shouldBe block
+    endState(Seq(".x {", "  a { b { top: 0 } }", "}"), Language.css) shouldBe LineState.initial
+  }
+
   test("TOML tables, keys, values, and multi-line arrays and strings") {
     kinds("[server.http]", Language.toml) shouldBe IndexedSeq("[server.http]" -> Tag)
     kinds("a.\"b c\" = 1979-05-27T07:32:00Z # d", Language.toml) shouldBe

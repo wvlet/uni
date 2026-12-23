@@ -34,7 +34,8 @@ case class SyntaxRule(
     pattern: String,
     classify: String => TokenKind,
     change: StateChange,
-    groupKinds: Seq[TokenKind] = Seq.empty
+    groupKinds: Seq[TokenKind] = Seq.empty,
+    lookAhead: Boolean = false
 ):
   private[syntax] val compiled: Pattern = Pattern.compile(pattern)
 
@@ -43,6 +44,13 @@ case class SyntaxRule(
 
   /** Return to the state that pushed the current one */
   def pop: SyntaxRule = copy(change = StateChange.Pop)
+
+  /**
+    * Change the state without taking the matched text, so the rules of the new state color it. Use
+    * it with [[push]], [[pop]], or [[switchTo]] where the meaning of a word depends on what follows
+    * it on the line.
+    */
+  def ahead: SyntaxRule = copy(lookAhead = true)
 
   /** Replace the current state with `state` */
   def switchTo(state: String): SyntaxRule = copy(change = StateChange.Switch(state))
@@ -107,7 +115,7 @@ case class SyntaxState(name: String, rules: Seq[SyntaxRule], default: TokenKind 
   *
   * Patterns are Java regular expressions. To work on Scala.js and Scala Native too, avoid
   * look-around, back-references, and possessive quantifiers; use [[SyntaxRule.groups]] to color a
-  * match's parts differently.
+  * match's parts differently, and [[SyntaxRule.ahead]] to look ahead.
   */
 class RuleTokenizer(states: SyntaxState*) extends Tokenizer:
   private val byName: Map[String, SyntaxState] = states.map(s => s.name -> s).toMap
@@ -146,10 +154,15 @@ class RuleTokenizer(states: SyntaxState*) extends Tokenizer:
         r += 1
         m.region(pos, line.length)
         // An empty match must change the state, and only a few times in a row, or it would loop
-        if m.lookingAt() && (m.end() > pos || (rule.change != StateChange.Stay && emptyRun < 8))
+        if m.lookingAt() &&
+          ((m.end() > pos && !rule.lookAhead) || (rule.change != StateChange.Stay && emptyRun < 8))
         then
           matched = true
-          val end = m.end()
+          val end =
+            if rule.lookAhead then
+              pos
+            else
+              m.end()
           if rule.groupKinds.isEmpty then
             add(pos, end, rule.classify(line.substring(pos, end)))
           else
