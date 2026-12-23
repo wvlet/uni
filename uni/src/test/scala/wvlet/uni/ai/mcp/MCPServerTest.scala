@@ -41,7 +41,10 @@ trait CalcService:
 
   def greet(name: String = "world"): String
   def findCity(name: Option[String]): Option[City]
+  @toolHints(untrustedContent = true, readOnly = true)
   def mulAsync(x: Int, y: Int): Rx[Int]
+
+  @toolHints(consequential = true)
   def explode(message: String): String
 
 class CalcServiceImpl extends CalcService:
@@ -177,6 +180,13 @@ class MCPServerTest extends UniTest:
       greetSchema.get("required") shouldBe None
       val findCitySchema = byName("findCity").get("inputSchema").get.asInstanceOf[JSONObject]
       findCitySchema.get("required") shouldBe None
+
+      // Only the tools with @toolHints have annotations
+      add.get("annotations") shouldBe None
+      byName("mulAsync").get("annotations").map(_.toJSON) shouldBe
+        Some("""{"readOnlyHint":true,"consequentialHint":false,"untrustedContentHint":true}""")
+      byName("explode").get("annotations").map(_.toJSON) shouldBe
+        Some("""{"readOnlyHint":false,"consequentialHint":true,"untrustedContentHint":false}""")
     }
   }
 

@@ -22,6 +22,8 @@ import wvlet.uni.rx.{Cancelable, OnCompletion, OnFailure, OnNext, Rx, RxRunner}
 import wvlet.uni.ui.{AlertDialog, ChangeSource}
 
 import scala.collection.mutable
+import scala.concurrent.Future
+import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.scalajs.js
 import scala.util.control.NonFatal
 
@@ -319,17 +321,20 @@ class UiAgent private (val policy: AgentPolicy, root: () => dom.Element):
   /**
     * Registers [[api]] as WebMCP tools when the browser offers `document.modelContext`, so an agent
     * in the browser can call them. Does nothing elsewhere. Cancel the result to unregister them.
+    *
+    * The browser adds the tools a moment later. Wait for [[WebMcpRegistration.registered]] before
+    * code that expects them, such as a call to `getTools()`.
     */
-  def installWebMcp(): Cancelable =
+  def installWebMcp(): WebMcpRegistration =
     val mc = dom.document.asInstanceOf[js.Dynamic].selectDynamic("modelContext")
     if js.isUndefined(mc) || mc == null then
-      Cancelable.empty
+      WebMcpRegistration(Future.successful(Nil), () => ())
     else
-      val server     = MCPServer().withName("uni-ui").withTools[UiAgentApi](api)
-      val controller = dom.AbortController()
-      server
+      val server      = MCPServer().withName("uni-ui").withTools[UiAgentApi](api)
+      val controller  = dom.AbortController()
+      val registering = server
         .tools
-        .foreach { t =>
+        .map { t =>
           val execute: js.Function1[js.Any, js.Promise[js.Any]] =
             args => UiAgent.callTool(server, t.name, args)
           val tool = js
@@ -339,20 +344,32 @@ class UiAgent private (val policy: AgentPolicy, root: () => dom.Element):
               description = t.description.getOrElse(""),
               inputSchema = js.JSON.parse(t.inputSchema.toJSON),
               execute = execute,
-              annotations = js.Dynamic.literal(readOnlyHint = t.name != "act")
+              annotations = js.JSON.parse(t.hints.fold("{}")(_.toJSON.toJSON))
             )
-          val warn: js.Function1[js.Any, Unit] =
-            err => dom.console.warn(s"WebMCP registerTool(${t.name}) failed: ${err}")
+          def failed(err: Any): Option[String] =
+            // Canceling before the browser added the tool rejects its promise too
+            if !controller.signal.aborted then
+              dom.console.warn(s"WebMCP registerTool(${t.name}) failed: ${err}")
+            None
           // Chrome reports a failed registration (e.g., a duplicate name) by rejecting the promise
           // registerTool returns
           try
             val registered = mc.registerTool(tool, js.Dynamic.literal(signal = controller.signal))
-            js.Dynamic.global.Promise.resolve(registered).`catch`(warn)
+            js.Dynamic
+              .global
+              .Promise
+              .resolve(registered)
+              .asInstanceOf[js.Promise[js.Any]]
+              .toFuture
+              .map(_ => Option(t.name))
+              .recover { case NonFatal(e) =>
+                failed(e.getMessage)
+              }
           catch
             case e: js.JavaScriptException =>
-              warn(e.exception.asInstanceOf[js.Any])
+              Future.successful(failed(e.exception))
         }
-      Cancelable(() => controller.abort())
+      WebMcpRegistration(Future.sequence(registering).map(_.flatten), () => controller.abort())
     end if
 
   end installWebMcp
@@ -365,6 +382,17 @@ class UiAgent private (val policy: AgentPolicy, root: () => dom.Element):
     buffer.clear()
 
 end UiAgent
+
+/** The WebMCP tools of [[UiAgent.installWebMcp]]. Cancel it to unregister them. */
+class WebMcpRegistration private[agent] (tools: Future[Seq[String]], unregister: () => Unit)
+    extends Cancelable:
+  /**
+    * Emits the names of the registered tools once the browser has answered for every tool. A tool
+    * it refused is left out, with a warning in the console. Empty where there is no WebMCP.
+    */
+  val registered: Rx[Seq[String]] = Rx.future(tools)
+
+  override def cancel: Unit = unregister()
 
 object UiAgent:
   private[agent] val RefAttr     = "data-agent-ref"
