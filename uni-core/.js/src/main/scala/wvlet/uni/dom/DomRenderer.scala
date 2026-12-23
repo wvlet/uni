@@ -761,7 +761,8 @@ object DomRenderer extends LogSupport:
 
   /**
     * Listen in the capture phase, which runs before the element's own `on*` handlers and listeners
-    * whatever the order they were added in, so a user's handler sees the updated variable
+    * whatever the order they were added in, so a user's handler sees the updated variable. A custom
+    * element sets its value in listeners of its inner elements, which run after the capture phase.
     */
   private def listenBeforeHandlers(
       node: dom.Node,
@@ -769,8 +770,9 @@ object DomRenderer extends LogSupport:
       listener: dom.Event => Unit
   ): Cancelable =
     val jsListener: js.Function1[dom.Event, Unit] = listener
-    node.addEventListener(eventName, jsListener, useCapture = true)
-    Cancelable(() => node.removeEventListener(eventName, jsListener, useCapture = true))
+    val isCustomElement                           = node.nodeName.contains("-")
+    node.addEventListener(eventName, jsListener, useCapture = !isCustomElement)
+    Cancelable(() => node.removeEventListener(eventName, jsListener, useCapture = !isCustomElement))
 
   /**
     * Handle IntersectionObserver binding that updates a boolean RxVar.

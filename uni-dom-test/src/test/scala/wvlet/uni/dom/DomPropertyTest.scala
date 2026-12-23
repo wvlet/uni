@@ -163,12 +163,12 @@ class DomPropertyTest extends UniTest:
       val inputNode = node.asInstanceOf[org.scalajs.dom.html.Input]
       inputNode.value = "edited"
       inputNode.checked = true
-      inputNode.dispatchEvent(new org.scalajs.dom.Event(event))
+      inputNode.dispatchEvent(org.scalajs.dom.Event(event))
       c.cancel
       // Nothing updates the variable after the cancel
       inputNode.value = "later"
       inputNode.checked = false
-      inputNode.dispatchEvent(new org.scalajs.dom.Event(event))
+      inputNode.dispatchEvent(org.scalajs.dom.Event(event))
 
     val text                     = Rx.variable("")
     var seen                     = List.empty[String]
@@ -193,6 +193,27 @@ class DomPropertyTest extends UniTest:
     )
     flags shouldBe List(true)
     flag.get shouldBe true
+  }
+
+  test("value.bind reads a custom element after its inner element updated it") {
+    val text      = Rx.variable("")
+    val (node, c) = DomRenderer.createNode(HtmlTags.tag("my-input")(value.bind(text), input()))
+    val host      = node.asInstanceOf[scala.scalajs.js.Dynamic]
+    val inner     = node.firstChild.asInstanceOf[org.scalajs.dom.html.Input]
+    inner.addEventListener("input", (_: org.scalajs.dom.Event) => host.value = inner.value)
+    inner.value = "edited"
+    inner.dispatchEvent(
+      org
+        .scalajs
+        .dom
+        .Event(
+          "input",
+          new org.scalajs.dom.EventInit:
+            bubbles = true
+        )
+    )
+    text.get shouldBe "edited"
+    c.cancel
   }
 
 end DomPropertyTest
