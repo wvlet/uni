@@ -439,6 +439,24 @@ class ComponentTest extends DomTestSupport:
     m.get("td:last-child").getAttribute("style") shouldContain "right"
   }
 
+  test("a reply colors the code of languages it knows") {
+    val code = "val x = \"<b>\" // note\n\n  /* two\n lines */ x"
+    val m    = mount(
+      MarkdownView(
+        source = s"```Scala title=a\n${code}\n```\n\n```nope\nval x\n```\n\n```\nval y\n```\n",
+        openLink = _ => ()
+      )
+    )
+    val blocks = m.query.queryAll("pre code")
+    blocks.map(_.textContent) shouldBe Seq(s"${code}\n", "val x\n", "val y\n")
+    m.get(".uni-code-keyword").textContent shouldBe "val"
+    m.get(".uni-code-string").textContent shouldBe "\"<b>\""
+    m.query.queryAll(".uni-code-comment").map(_.textContent) shouldBe
+      Seq("// note", "/* two", " lines */")
+    m.query.queryAll("b").size shouldBe 0
+    blocks.drop(1).map(_.children.length) shouldBe Seq(0, 0)
+  }
+
   test("a reply shows raw HTML as text and links only safe URLs") {
     val opened = mutable.Buffer.empty[String]
     val m      = mount(
