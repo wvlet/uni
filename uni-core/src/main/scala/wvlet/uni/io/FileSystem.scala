@@ -452,7 +452,8 @@ trait FileSystemBase:
   // ============================================================
 
   /**
-    * Lists the contents of a directory.
+    * Lists the contents of a directory. If `path` is a symbolic link to a directory, that directory
+    * is listed under the link's path.
     * @throws UnsupportedOperationException
     *   in browser environments
     */

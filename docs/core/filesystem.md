@@ -286,6 +286,8 @@ val testFiles = IO.list("src",
 
 `ListOptions` also has `withExtensions`, `withMaxDepth`, and `withIncludeHidden`.
 
+If the path is a symbolic link to a folder, `list` returns that folder's entries under the link's path.
+
 ### Creating, deleting, copying, and moving
 
 ```scala
