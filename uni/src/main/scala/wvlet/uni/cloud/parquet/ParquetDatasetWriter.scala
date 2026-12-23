@@ -9,6 +9,7 @@ import wvlet.uni.msgpack.impl.PureScalaBufferPacker
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
+import wvlet.uni.cloud.parquet.format.TimeUnit
 import wvlet.uni.cloud.parquet.writer.BatchShredder
 import wvlet.uni.cloud.parquet.writer.DatasetSort
 import wvlet.uni.cloud.parquet.writer.FileWriter
@@ -211,22 +212,26 @@ private[cloud] final class DatasetWriterCore private (
     .orElse(delta.map(_.partitionBy))
     .getOrElse(options.partitionBy.toIndexedSeq)
 
-  // The bucket count of each key that an Iceberg bucket[N] field partitions by, and the folder name
-  private val bucketCounts: Array[Int] =
-    keys.indices.map(i => iceberg.flatMap(_.spec.lift(i)).flatMap(_.buckets).getOrElse(0)).toArray
+  // How each key's column gives its partition value; other than identity only in an Iceberg table
+  private val transforms: IndexedSeq[IcebergTransform] = keys
+    .indices
+    .map(i => iceberg.flatMap(_.spec.lift(i)).map(_.transform).getOrElse(IcebergTransform.Identity))
 
   private val folderNames: IndexedSeq[String] = keys
     .indices
     .map(i => iceberg.flatMap(_.spec.lift(i)).map(_.name).getOrElse(keys(i)))
 
-  // The key of each partition value in a written file's partitions (a bucket field's name)
+  // The key of each partition value in a written file's partitions (a transformed field's name)
   private val valueKeys: IndexedSeq[String] = keys
     .indices
     .map(i => iceberg.flatMap(_.spec.lift(i)).map(_.valueKey).getOrElse(keys(i)))
 
-  private val partitionFields: IndexedSeq[ParquetField.Primitive] = keys.map(partitionField)
-  private val kinds: IndexedSeq[Kind]                             = partitionFields.map(kindOf)
-  private val converters = partitionFields.map(ValueConverter.forField)
+  private val partitionFields: IndexedSeq[ParquetField.Primitive] = keys
+    .zip(transforms)
+    .map(partitionField)
+
+  private val kinds: IndexedSeq[Kind] = partitionFields.map(kindOf)
+  private val converters              = partitionFields.map(ValueConverter.forField)
 
   /**
     * The schema of each file: every column except the partition columns. Iceberg files keep every
@@ -264,9 +269,10 @@ private[cloud] final class DatasetWriterCore private (
   // The decoded strings of each STRING partition column, so a repeated value isn't decoded again
   private val interners: IndexedSeq[StringInterner] = keys.map(_ => StringInterner())
 
-  private def partitionField(key: String): ParquetField.Primitive =
+  private def partitionField(key: String, transform: IcebergTransform): ParquetField.Primitive =
     schema.field(key) match
-      case Some(p: ParquetField.Primitive) if kindOfField(p).isDefined =>
+      case Some(p: ParquetField.Primitive)
+          if kindOfField(p).exists(k => !k.isTimestamp || transform != IcebergTransform.Identity) =>
         p
       case Some(f) =>
         throw IllegalArgumentException(
@@ -289,7 +295,9 @@ private[cloud] final class DatasetWriterCore private (
     else
       options
         .sortBy
-        .find(k => keys.contains(k.column))
+        .find(k =>
+          keys.zip(transforms).exists((c, t) => c == k.column && t == IcebergTransform.Identity)
+        )
         .foreach { k =>
           throw IllegalArgumentException(
             s"Sort column ${k.column} is a partition column, which is constant within a partition"
@@ -590,8 +598,8 @@ private[cloud] final class DatasetWriterCore private (
         throw ParquetException(
           s"Partition column ${keys(i)} is required, but the row has no value for it"
         )
-      if bucketCounts(i) > 0 && values(i) != null then
-        values(i) = IcebergBucket.of(values(i), bucketCounts(i))
+      if transforms(i) != IcebergTransform.Identity && values(i) != null then
+        values(i) = transforms(i).of(values(i), kinds(i).unitsPerSecond)
       i += 1
 
   // ---- Batches ----
@@ -911,7 +919,7 @@ private[cloud] final class DatasetWriterCore private (
           while i < keys.size do
             sb.append(escape(folderNames(i)))
             sb.append('=')
-            sb.append(escape(folderValue(values(i), iceberg.isDefined)))
+            sb.append(escape(partitionText(i)))
             sb.append('/')
             i += 1
           val dir = sb.result()
@@ -920,6 +928,14 @@ private[cloud] final class DatasetWriterCore private (
             dirs.clear()
           dirs.put(PartitionValues(values.clone()), dir)
           dir
+
+  /** The folder text of the partition value `values(i)`, before escaping */
+  private def partitionText(i: Int): String =
+    val v = values(i)
+    if v == null || transforms(i) == IcebergTransform.Identity then
+      folderValue(v, iceberg.isDefined)
+    else
+      transforms(i).text(v)
 
   private def fileFor(dir: String): OpenFile =
     open.get(dir) match
@@ -942,7 +958,7 @@ private[cloud] final class DatasetWriterCore private (
     val partitions = VectorMap.from(
       keys.indices.map(i => valueKeys(i) -> typedValue(values(i), iceberg.isDefined))
     )
-    touched += keys.indices.map(i => valueKeys(i) -> folderValue(values(i), iceberg.isDefined))
+    touched += keys.indices.map(i => valueKeys(i) -> partitionText(i))
     // Iceberg data files go under data/; the open-file map still keys by the partition folder
     val dir =
       if iceberg.isDefined then
@@ -1320,9 +1336,9 @@ private[cloud] final class DatasetWriterCore private (
   private def planIceberg(): Option[IcebergWrite.Plan] =
     if !DatasetWriterCore.isIcebergWrite(listedRoot, options, rootName) then
       val deltaWrite = DatasetWriterCore.isDeltaWrite(listedRoot, options)
-      if options.replacedFiles.nonEmpty || options.bucketBy.nonEmpty then
+      if options.replacedFiles.nonEmpty || options.partitionTransforms.nonEmpty then
         throw ParquetException(
-          s"withReplacedFiles and withBucketBy need an Iceberg table, but ${rootName} is not one"
+          s"withReplacedFiles, withPartitionTransform, and withBucketBy need an Iceberg table, but ${rootName} is not one"
         )
       if options.tableProperties.nonEmpty && !deltaWrite then
         throw ParquetException(
@@ -1369,7 +1385,7 @@ private[cloud] final class DatasetWriterCore private (
           options.partitionBy,
           options.mode,
           options.replacedFiles,
-          options.bucketBy
+          options.partitionTransforms
         )
         .withProperties(options.tableProperties)
       if lineage then
@@ -1986,7 +2002,17 @@ private[cloud] object DatasetWriterCore:
     case Str,
       I32,
       I64,
-      Date
+      Date,
+      // Partition only by a time transform; values are the column's Longs
+      Micros,
+      Nanos
+
+    def isTimestamp: Boolean = this == Micros || this == Nanos
+    def unitsPerSecond: Long =
+      if this == Nanos then
+        1000000000L
+      else
+        1000000L
 
   /** Where a finished file lives, so an abort can delete it */
   enum Committed:
@@ -2035,6 +2061,10 @@ private[cloud] object DatasetWriterCore:
           Some(Kind.I32)
         case (PhysicalType.INT64, None | Some(LogicalType.Integer(64, true))) =>
           Some(Kind.I64)
+        case (PhysicalType.INT64, Some(LogicalType.Timestamp(_, TimeUnit.MICROS))) =>
+          Some(Kind.Micros)
+        case (PhysicalType.INT64, Some(LogicalType.Timestamp(_, TimeUnit.NANOS))) =>
+          Some(Kind.Nanos)
         case (PhysicalType.BYTE_ARRAY, Some(LogicalType.String | LogicalType.Enum)) =>
           Some(Kind.Str)
         case _ =>
@@ -2052,6 +2082,10 @@ private[cloud] object DatasetWriterCore:
         ParquetType.INT64
       case Kind.Date =>
         ParquetType.DATE
+      case Kind.Micros =>
+        ParquetType.TIMESTAMP_MICROS
+      case Kind.Nanos =>
+        ParquetType.TIMESTAMP_NANOS
 
   /** The folder text of a value before escaping: null and "" become the Hive default partition */
   private def folderValue(v: Any, keepEmpty: Boolean): String =

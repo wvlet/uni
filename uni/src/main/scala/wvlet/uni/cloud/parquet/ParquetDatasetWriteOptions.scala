@@ -1,5 +1,7 @@
 package wvlet.uni.cloud.parquet
 
+import wvlet.uni.cloud.iceberg.IcebergTransform
+
 import scala.collection.immutable.VectorMap
 
 /** What a dataset write does when the root already holds data files */
@@ -101,11 +103,12 @@ object ParquetSortKey:
   *   [[ParquetDataset.files]] lists them, and add the written files, in one snapshot. This is a
   *   copy-on-write update or delete: read the files, write the rows to keep, and replace them. The
   *   rows must fit the table schema. Writing no rows removes the files.
-  * @param bucketBy
-  *   for an Iceberg table, the columns to partition by Iceberg `bucket[N]` transforms after the
-  *   `partitionBy` columns: each file holds the rows of one bucket of each, which the table's
-  *   partition spec records ([[wvlet.uni.cloud.iceberg.IcebergBucket]]). The files keep the
-  *   columns. Each must be a top-level STRING, INT32, INT64, or DATE column
+  * @param partitionTransforms
+  *   for an Iceberg table, the columns to partition by Iceberg transforms after the `partitionBy`
+  *   columns, such as the day of a timestamp or the bucket of an ID: each file holds the rows of
+  *   one partition value, which the table's partition spec records
+  *   ([[wvlet.uni.cloud.iceberg.IcebergTransform]]). The files keep the columns, which must be
+  *   top-level
   * @param tableProperties
   *   Iceberg table properties the commit sets, keeping the others; see
   *   [[ParquetDataset.tableProperties]]
@@ -124,7 +127,7 @@ case class ParquetDatasetWriteOptions(
     tableFormat: ParquetTableFormat = ParquetTableFormat.Auto,
     replacedFiles: Seq[String] = Seq.empty,
     tableProperties: Map[String, String] = Map.empty,
-    bucketBy: Seq[(String, Int)] = Seq.empty
+    partitionTransforms: Seq[(String, IcebergTransform)] = Seq.empty
 ):
   def withPartitionBy(columns: String*): ParquetDatasetWriteOptions =
     require(columns.distinct.size == columns.size, s"Duplicate partition columns: ${columns}")
@@ -141,12 +144,30 @@ case class ParquetDatasetWriteOptions(
 
   /** Partition an Iceberg table's rows by `column` into `buckets` Iceberg buckets, as well */
   def withBucketBy(column: String, buckets: Int): ParquetDatasetWriteOptions =
-    require(buckets > 0, s"A bucket count must be positive: ${buckets}")
-    require(column.nonEmpty, "A bucket column name is empty")
-    require(!bucketBy.exists(_._1 == column), s"Duplicate bucket column: ${column}")
-    copy(bucketBy = bucketBy :+ (column -> buckets))
+    withPartitionTransform(column, IcebergTransform.Bucket(buckets))
 
-  def noBucketBy(): ParquetDatasetWriteOptions = copy(bucketBy = Seq.empty)
+  /**
+    * Partition an Iceberg table's rows by a transform of `column` as well, such as
+    * `withPartitionTransform("time", IcebergTransform.Day)`
+    */
+  def withPartitionTransform(
+      column: String,
+      transform: IcebergTransform
+  ): ParquetDatasetWriteOptions =
+    transform match
+      case IcebergTransform.Bucket(n) =>
+        require(n > 0, s"A bucket count must be positive: ${n}")
+      case IcebergTransform.Truncate(w) =>
+        require(w > 0, s"A truncate width must be positive: ${w}")
+      case _ =>
+    require(column.nonEmpty, "A partition column name is empty")
+    require(
+      !partitionTransforms.exists(_._1 == column),
+      s"Duplicate partition transform column: ${column}"
+    )
+    copy(partitionTransforms = partitionTransforms :+ (column -> transform))
+
+  def noPartitionTransforms(): ParquetDatasetWriteOptions = copy(partitionTransforms = Seq.empty)
 
   def withMode(mode: ParquetWriteMode): ParquetDatasetWriteOptions = copy(mode = mode)
 

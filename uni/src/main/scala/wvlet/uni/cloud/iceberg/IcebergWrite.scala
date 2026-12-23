@@ -201,8 +201,8 @@ private[cloud] object IcebergWrite:
   // ---- Planning ----
 
   /**
-    * A partition field of the spec: an identity field, or with `buckets` a `bucket[N]` field, whose
-    * value is the bucket of the source column's value ([[IcebergBucket]]), of type `int`
+    * A partition field of the spec: a source column and the transform that gives a row's partition
+    * value, of type `tpe`
     */
   case class PartitionField(
       name: String,
@@ -210,32 +210,42 @@ private[cloud] object IcebergWrite:
       sourceId: Int,
       fieldId: Int,
       tpe: String,
-      buckets: Option[Int] = None
+      transform: IcebergTransform = IcebergTransform.Identity
   ):
-    def transform: String = buckets.fold("identity")(IcebergBucket.transformName)
+    def isIdentity: Boolean = transform == IcebergTransform.Identity
 
     /**
       * The key of the field's value in a written file's partitions: the source column of an
-      * identity field, and the field name of a bucket field, whose value is a bucket, not a value
-      * of the column
+      * identity field, and the field name of another, whose value isn't a value of the column
       */
-    def valueKey: String = buckets.fold(source)(_ => name)
+    def valueKey: String =
+      if isIdentity then
+        source
+      else
+        name
 
-  /** A requested partition field: a source column, bucketed into `buckets` or by identity */
-  private type Requested = (String, Option[Int])
+  /** A requested partition field: a source column and its transform */
+  private type Requested = (String, IcebergTransform)
 
   // The field of `request` over column `f` of the new spec, with field ID `fieldId`
   private def requestedField(request: Requested, f: ParquetField, fieldId: Int): PartitionField =
-    val (name, buckets) = request
-    buckets match
-      case None =>
-        PartitionField(name, name, f.fieldId.get, fieldId, typeName(f))
-      case Some(n) =>
-        checkBucketSource(name, typeName(f))
-        PartitionField(s"${name}_bucket", name, f.fieldId.get, fieldId, "int", Some(n))
+    val (name, transform) = request
+    val tpe               = typeName(f)
+    checkSource(name, tpe, transform)
+    PartitionField(
+      transform.fieldName(name),
+      name,
+      f.fieldId.get,
+      fieldId,
+      transform.resultType(tpe),
+      transform
+    )
 
-  private def describeField(source: String, buckets: Option[Int]): String =
-    buckets.fold(source)(n => s"${IcebergBucket.transformName(n)}(${source})")
+  private def describeField(source: String, transform: IcebergTransform): String =
+    if transform == IcebergTransform.Identity then
+      source
+    else
+      s"${transform.name}(${source})"
 
   // The writer keys a row's partition values by column, so each column has one field at most
   private def checkOneFieldPerColumn(sources: Seq[String], table: String): Unit = sources
@@ -243,28 +253,27 @@ private[cloud] object IcebergWrite:
     .headOption
     .foreach { c =>
       throw ParquetException(
-        s"${table} partitions column ${c} twice (identity and bucket); Uni writes one partition field per column"
+        s"${table} partitions column ${c} twice; Uni writes one partition field per column"
       )
     }
 
-  // A bucket field is named after its column; that name must be free in the schema and the spec
+  // A transformed field is named after its column; that name must be free in the schema and the spec
   private def checkFieldNames(spec: IndexedSeq[PartitionField], columns: Seq[String]): Unit = spec
-    .filter(_.buckets.isDefined)
+    .filterNot(_.isIdentity)
     .foreach { p =>
       if columns.contains(p.name) || spec.count(_.name == p.name) > 1 then
         throw ParquetException(
-          s"The bucket partition field ${p.name} of column ${p
+          s"The partition field ${p.name} of column ${p
               .source} has the name of another column or field"
         )
     }
 
-  private def checkBucketSource(source: String, tpe: String): Unit =
-    tpe match
-      case "string" | "int" | "long" | "date" =>
-      case other                              =>
-        throw ParquetException(
-          s"Bucket column ${source} has the Iceberg type ${other}; Uni writes bucket partitions on string, int, long, and date columns"
-        )
+  private def checkSource(source: String, tpe: String, transform: IcebergTransform): Unit =
+    if !transform.sourceTypes.contains(tpe) then
+      throw ParquetException(
+        s"Partition column ${source} has the Iceberg type ${tpe}; Uni writes ${transform
+            .name} partitions on ${transform.sourceTypes.mkString(", ")} columns"
+      )
 
   /** Which live data files of the base snapshot a commit removes */
   enum Removal:
@@ -283,7 +292,7 @@ private[cloud] object IcebergWrite:
       base: Option[Table],
       /** The file schema with the table's field IDs; it keeps the partition columns */
       fileSchema: ParquetSchema,
-      /** The source columns of the spec's partition fields (identity or bucket), in spec order */
+      /** The source columns of the spec's partition fields, in spec order */
       partitionBy: IndexedSeq[String],
       schemaId: Int,
       /** The table schema, as Iceberg JSON with `schema-id` */
@@ -369,7 +378,8 @@ private[cloud] object IcebergWrite:
 
   /**
     * Binds the write to the table: field IDs from the table schema (or new ones for a new table),
-    * and the partition spec from `withPartitionBy` (or the table's spec when none is given).
+    * and the partition spec from `partitionBy` and `transforms` (or the table's spec when none is
+    * given).
     *
     * [[ParquetWriteMode.Overwrite]] replaces the table's rows; with `replacedFiles`, it removes
     * only those data files. A replace whose rows don't fit the table schema adds a new schema.
@@ -381,10 +391,10 @@ private[cloud] object IcebergWrite:
       partitionBy: Seq[String],
       mode: ParquetWriteMode,
       replacedFiles: Seq[String] = Seq.empty,
-      bucketBy: Seq[(String, Int)] = Seq.empty
+      transforms: Seq[(String, IcebergTransform)] = Seq.empty
   ): Plan =
     val requested: IndexedSeq[Requested] =
-      partitionBy.toIndexedSeq.map(_ -> None) ++ bucketBy.toIndexedSeq.map((c, n) => c -> Some(n))
+      partitionBy.toIndexedSeq.map(_ -> IcebergTransform.Identity) ++ transforms
     checkOneFieldPerColumn(requested.map(_._1), layout.root)
     if mode == ParquetWriteMode.OverwritePartitions then
       throw ParquetException(
@@ -426,7 +436,7 @@ private[cloud] object IcebergWrite:
       name: String,
       schema: ParquetSchema,
       partitionBy: Seq[String],
-      bucketBy: Seq[(String, Int)],
+      transforms: Seq[(String, IcebergTransform)],
       properties: Map[String, String]
   ): (JSONObject, JSONObject, Map[String, String], Int) =
     val p = plan(
@@ -436,7 +446,7 @@ private[cloud] object IcebergWrite:
       partitionBy,
       ParquetWriteMode.Append,
       Seq.empty,
-      bucketBy
+      transforms
     ).withProperties(properties)
     val spec = JSONObject(
       Seq("spec-id" -> JSONLong(0), "fields" -> JSONArray(p.spec.map(specFieldJson)))
@@ -464,7 +474,6 @@ private[cloud] object IcebergWrite:
           )
         requestedField(r, f, 1000 + i)
       }
-    spec.foreach(checkPartitionType)
     checkFieldNames(spec, fields.map(_.name))
     Plan(layout, None, fileSchema, spec.map(_.source), 0, schemaJson(0, fields), 0, spec, next)
 
@@ -498,10 +507,10 @@ private[cloud] object IcebergWrite:
       .find(s => long(s, "spec-id").contains(specId.toLong))
       .getOrElse(throw ParquetException(s"${t.path} has no partition spec ${specId}"))
     val spec = array(specJson, "fields").collect { case f: JSONObject =>
-      val name      = string(f, "name").getOrElse("")
-      val transform = string(f, "transform").getOrElse("")
-      val sourceId  = long(f, "source-id").map(_.toInt).getOrElse(-1)
-      val source    = tableFields
+      val name          = string(f, "name").getOrElse("")
+      val transformName = string(f, "transform").getOrElse("")
+      val sourceId      = long(f, "source-id").map(_.toInt).getOrElse(-1)
+      val source        = tableFields
         .find(c => long(c, "id").contains(sourceId.toLong))
         .flatMap(string(_, "name"))
         .getOrElse(
@@ -509,10 +518,12 @@ private[cloud] object IcebergWrite:
             s"Partition field ${name} of ${t.path} has a source column that isn't top-level"
           )
         )
-      val buckets = IcebergBucket.countOf(transform)
-      if transform != "identity" && buckets.isEmpty then
-        throw ParquetException(
-          s"${t.path} partitions by ${transform}(${source}); Uni writes only identity and bucket partitions yet"
+      val transform = IcebergTransform
+        .parse(transformName)
+        .getOrElse(
+          throw ParquetException(
+            s"${t.path} partitions by ${transformName}(${source}), which Uni can't write"
+          )
         )
       val tpe = tableFields
         .find(c => long(c, "id").contains(sourceId.toLong))
@@ -521,21 +532,16 @@ private[cloud] object IcebergWrite:
           s
         }
         .getOrElse("")
-      buckets.foreach(_ => checkBucketSource(source, tpe))
+      checkSource(source, tpe, transform)
       PartitionField(
         name,
         source,
         sourceId,
         long(f, "field-id").map(_.toInt).getOrElse(-1),
-        if buckets.isDefined then
-          "int"
-        else
-          tpe
-        ,
-        buckets
+        transform.resultType(tpe),
+        transform
       )
     }
-    spec.foreach(checkPartitionType)
     (specId, spec)
 
   end defaultSpec
@@ -561,10 +567,10 @@ private[cloud] object IcebergWrite:
     val (specId, spec)   = defaultSpec(t, tableFields)
     val keys             = spec.map(_.source)
     checkOneFieldPerColumn(keys, t.path)
-    if requested.nonEmpty && requested.toSet != spec.map(p => (p.source, p.buckets)).toSet then
+    if requested.nonEmpty && requested.toSet != spec.map(p => (p.source, p.transform)).toSet then
       throw ParquetException(
         s"${t.path} partitions by (${spec
-            .map(p => describeField(p.source, p.buckets))
+            .map(p => describeField(p.source, p.transform))
             .mkString(", ")}), but this write partitions by (${requested
             .map(describeField)
             .mkString(", ")})"
@@ -594,7 +600,7 @@ private[cloud] object IcebergWrite:
   /**
     * Replaces every row. Rows that fit the table schema keep it (and the partition spec, unless
     * `partitionBy` names other columns); other rows get a new schema with new field IDs, which
-    * keeps the old partition columns when the new schema has them all.
+    * keeps the old partition fields when they all fit the new schema.
     */
   private def planReplace(
       layout: Layout,
@@ -612,10 +618,12 @@ private[cloud] object IcebergWrite:
       catch
         case _: ParquetException =>
           false
-    // A spec Uni can't write (a non-identity transform) is replaced, not kept
+    // A spec Uni can't write (see defaultSpec and checkOneFieldPerColumn) is replaced, not kept
     val oldKeys =
       try
-        Some(defaultSpec(t, tableFields)._2.map(p => (p.source, p.buckets)))
+        val spec = defaultSpec(t, tableFields)._2
+        checkOneFieldPerColumn(spec.map(_.source), t.path)
+        Some(spec.map(p => (p.source, p.transform)))
       catch
         case _: ParquetException =>
           None
@@ -641,11 +649,19 @@ private[cloud] object IcebergWrite:
           currentSchema(t)._1
         else
           objects(m, "schemas").flatMap(long(_, "schema-id")).maxOption.getOrElse(-1L).toInt + 1
+      // Whether the new schema still has the column, of a type the transform takes
+      def stillFits(k: Requested): Boolean =
+        val (column, transform) = k
+        fields.exists(f => f.name == column && transform.sourceTypes.contains(typeName(f))) &&
+        (
+          transform == IcebergTransform.Identity ||
+            !fields.exists(_.name == transform.fieldName(column))
+        )
       val keys =
         if requested.nonEmpty then
           requested
         else
-          oldKeys.filter(_.forall(k => fields.exists(_.name == k._1))).getOrElse(IndexedSeq.empty)
+          oldKeys.filter(_.forall(stillFits)).getOrElse(IndexedSeq.empty)
       val lastPartitionId = long(m, "last-partition-id").map(_.toInt).getOrElse(999)
       val spec            = keys
         .zipWithIndex
@@ -657,7 +673,6 @@ private[cloud] object IcebergWrite:
             )
           requestedField(r, f, lastPartitionId + 1 + i)
         }
-      spec.foreach(checkPartitionType)
       checkFieldNames(spec, fields.map(_.name))
       val specs = objects(m, "partition-specs")
       // A spec the table already has with the same fields and transforms is reused, with its IDs
@@ -667,7 +682,7 @@ private[cloud] object IcebergWrite:
         fs.zip(spec)
           .forall((f, p) =>
             long(f, "source-id").contains(p.sourceId.toLong) &&
-              string(f, "transform").contains(p.transform)
+              string(f, "transform").contains(p.transform.name)
           )
       val existing  = specs.find(sameFields)
       val reused    = existing.flatMap(long(_, "spec-id")).map(_.toInt)
@@ -710,15 +725,6 @@ private[cloud] object IcebergWrite:
     end if
 
   end planReplace
-
-  private def checkPartitionType(p: PartitionField): Unit =
-    p.tpe match
-      case "string" | "int" | "long" | "date" =>
-      case other                              =>
-        throw ParquetException(
-          s"Partition column ${p
-              .source} has the Iceberg type ${other}; Uni writes identity partitions on string, int, long, and date columns"
-        )
 
   // ---- Schema changes ----
 
@@ -3565,7 +3571,7 @@ private[cloud] object IcebergWrite:
   private def specFieldJson(p: PartitionField): JSONObject = JSONObject(
     Seq(
       "name"      -> JSONString(p.name),
-      "transform" -> JSONString(p.transform),
+      "transform" -> JSONString(p.transform.name),
       "source-id" -> JSONLong(p.sourceId.toLong),
       "field-id"  -> JSONLong(p.fieldId.toLong)
     )

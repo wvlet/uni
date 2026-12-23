@@ -16,7 +16,73 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
 case class DeltaSample(id: Long, name: String, at: java.time.Instant, part: String)
     derives wvlet.uni.weaver.Weaver
 
+case class IcebergTransformSample(
+    id: Long,
+    n: Int,
+    name: Option[String],
+    at: Option[java.time.Instant],
+    day: java.time.LocalDate
+) derives wvlet.uni.weaver.Weaver
+
 object WriteSampleFiles:
+  /**
+    * An Iceberg table for each partition transform: rows around 1970 and today with nulls, in two
+    * commits, then an update that moves rows to other partitions
+    */
+  private def writeIcebergTransforms(root: String => String): Unit =
+    import wvlet.uni.cloud.iceberg.Iceberg
+    import wvlet.uni.cloud.iceberg.IcebergTransform.*
+    val rows = (0 until 240).map { i =>
+      val epoch =
+        if i % 2 == 0 then
+          java.time.Instant.EPOCH
+        else
+          java.time.Instant.parse("2026-11-20T00:00:00Z")
+      val at = epoch.plusMillis((i - 120) * 7000001L)
+      IcebergTransformSample(
+        i - 120L,
+        i * 3 - 360,
+        Option.when(i % 10 != 0)(
+          s"${Seq("a", "\u3042\u3044", "\ud83d\ude00x", "b/=")(i % 4)}-${i % 7}"
+        ),
+        Option.when(i % 15 != 0)(at),
+        java
+          .time
+          .LocalDate
+          .ofEpochDay(Math.floorDiv(at.getEpochSecond, 86400L) + (i % 5) * 200 - 400)
+      )
+    }
+    for (column, t) <- Seq(
+        "at"   -> Year,
+        "at"   -> Month,
+        "at"   -> Day,
+        "at"   -> Hour,
+        "day"  -> Year,
+        "day"  -> Month,
+        "day"  -> Day,
+        "id"   -> Truncate(50),
+        "n"    -> Truncate(100),
+        "name" -> Truncate(2),
+        "id"   -> Bucket(4)
+      )
+    do
+      val table = root(s"iceberg-${column}-${t.name.takeWhile(_ != '[')}")
+      wvlet.uni.io.FileSystem.deleteRecursively(IOPath.parse(table))
+      val options = ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Iceberg)
+      Parquet.writeDataset(table, rows.take(120), options.withPartitionTransform(column, t))
+      Parquet.writeDataset(table, rows.drop(120), options.withMode(ParquetWriteMode.Append))
+      Iceberg.updateRows[IcebergTransformSample](table, ParquetFilter.col("id") >= 100L)(r =>
+        r.copy(
+          id = r.id + 1000,
+          n = r.n - 5000,
+          name = r.name.map("z" + _),
+          at = r.at.map(_.minusSeconds(86400L * 500)),
+          day = r.day.plusDays(1000)
+        )
+      )
+
+  end writeIcebergTransforms
+
   def main(args: Array[String]): Unit =
     FileSystemInit.init()
     val dir    = IOPath.parse(args.headOption.getOrElse("target/parquet-samples"))
@@ -123,6 +189,8 @@ object WriteSampleFiles:
       events(200 until 210, _ => "jp"),
       asDelta.withMode(ParquetWriteMode.OverwritePartitions)
     )
+
+    writeIcebergTransforms(out)
 
     // A Delta table of 12 versions, so the writer checkpoints version 10. The commits up to it are
     // deleted, so readers must start from the checkpoint: 50 `us` rows, `jp` replaced by 5 rows in

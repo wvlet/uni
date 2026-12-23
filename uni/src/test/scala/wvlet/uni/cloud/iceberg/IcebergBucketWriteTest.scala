@@ -129,7 +129,7 @@ class IcebergBucketWriteTest extends UniTest:
     Parquet.writeDataset(
       root,
       Seq(IcebergSale(41, "x", d1, None)),
-      byId.noBucketBy().withMode(ParquetWriteMode.Append)
+      byId.noPartitionTransforms().withMode(ParquetWriteMode.Append)
     )
     val ds = Parquet.dataset(root)
     try
@@ -142,7 +142,7 @@ class IcebergBucketWriteTest extends UniTest:
       Parquet.writeDataset(
         root,
         sales,
-        byId.noBucketBy().withBucketBy("id", 8).withMode(ParquetWriteMode.Append)
+        byId.noPartitionTransforms().withBucketBy("id", 8).withMode(ParquetWriteMode.Append)
       )
     }.getMessage shouldContain "bucket[4](id)"
   }
@@ -153,7 +153,7 @@ class IcebergBucketWriteTest extends UniTest:
     Parquet.writeDataset(
       root,
       sales,
-      byId.noBucketBy().withBucketBy("id", 8).withMode(ParquetWriteMode.Overwrite)
+      byId.noPartitionTransforms().withBucketBy("id", 8).withMode(ParquetWriteMode.Overwrite)
     )
     val ds = Parquet.dataset(root)
     try
