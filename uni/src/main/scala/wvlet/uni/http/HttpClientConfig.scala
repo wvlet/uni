@@ -26,7 +26,8 @@ case class HttpClientConfig(
     connectTimeoutMillis: Long = 30000,
     readTimeoutMillis: Long = 60000,
     followRedirects: Boolean = true,
-    maxRedirects: Int = 10,
+    // None is the default of 10, which a browser replaces with its own limit
+    redirectLimit: Option[Int] = None,
     // Upper bound on a single response size. Currently enforced only by the Node.js sync HTTP
     // channel, which must size a fixed SharedArrayBuffer up front; other channels ignore it.
     maxResponseBytes: Int = 16 * 1024 * 1024,
@@ -55,7 +56,17 @@ case class HttpClientConfig(
   private[http] def follows(status: HttpStatus): Boolean =
     followRedirects && status.isFollowableRedirect
 
-  def withMaxRedirects(max: Int): HttpClientConfig = copy(maxRedirects = max)
+  /** How many redirects the client follows, except in a browser without a limit set here */
+  def maxRedirects: Int = redirectLimit.getOrElse(HttpClientConfig.DefaultMaxRedirects)
+
+  /**
+    * Fail after `max` redirects. A browser follows up to 20 redirects, which a page can't change,
+    * so with a limit under 20 any redirect fails there.
+    */
+  def withMaxRedirects(max: Int): HttpClientConfig = copy(redirectLimit = Some(max))
+
+  /** Use the default limit: 10, and in a browser its own limit of 20 */
+  def noMaxRedirects: HttpClientConfig = copy(redirectLimit = None)
 
   def withMaxResponseBytes(bytes: Int): HttpClientConfig = copy(maxResponseBytes = bytes)
 
@@ -127,6 +138,8 @@ case class HttpClientConfig(
 end HttpClientConfig
 
 object HttpClientConfig:
+  private val DefaultMaxRedirects = 10
+
   val default: HttpClientConfig = HttpClientConfig()
 
   /**

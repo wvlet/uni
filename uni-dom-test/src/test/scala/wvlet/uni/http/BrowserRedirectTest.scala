@@ -28,7 +28,7 @@ class BrowserRedirectTest extends UniTest:
   private val base = s"http://localhost:${js.Dynamic.global.uniTestHttpPort}"
 
   private val config = Http.client.noRetry.withBaseUri(base)
-  private val client = config.withMaxRedirects(20).newAsyncClient
+  private val client = config.newAsyncClient
 
   private def failureOf(client: HttpAsyncClient, request: Request): Rx[HttpException] = client
     .send(request)
@@ -63,11 +63,16 @@ class BrowserRedirectTest extends UniTest:
       temporary shouldBe "POST|/echo|body|-"
   }
 
-  test("never redirect a request with Authorization") {
-    failureOf(client, Request.get("/cross").withAuthorization("Bearer t1")).map { e =>
-      e.errorCode shouldBe HttpErrorCode.UnexpectedResponse
-      e.getMessage shouldContain "Authorization"
-    }
+  test("drop Authorization only when a redirect leaves the origin") {
+    def get(path: String) = client
+      .send(Request.get(path).withAuthorization("Bearer t1"))
+      .map(_.contentAsString.getOrElse(""))
+    for
+      same  <- get("/found")
+      cross <- get("/cross")
+    yield
+      same shouldBe "GET|/echo||Bearer t1"
+      cross shouldBe "GET|/echo||-"
   }
 
   test("follow a redirect of a streamed request") {
@@ -84,10 +89,14 @@ class BrowserRedirectTest extends UniTest:
     }
   }
 
-  test("follow none when maxRedirects is under the browser's limit") {
-    failureOf(config.newAsyncClient, Request.get("/found")).map(
-      _.getMessage shouldContain "withMaxRedirects(20)"
-    )
+  test("follow none with a limit under the browser's") {
+    // 10 is the default elsewhere, but here the caller asked for it
+    for
+      e <- failureOf(config.withMaxRedirects(10).newAsyncClient, Request.get("/found"))
+      r <- config.withMaxRedirects(20).newAsyncClient.send(Request.get("/found"))
+    yield
+      e.getMessage shouldContain "noMaxRedirects"
+      r.statusCode shouldBe 200
   }
 
   test("a redirect loop ends") {

@@ -129,7 +129,7 @@ class FetchChannel extends HttpAsyncChannel:
       signal: Option[org.scalajs.dom.AbortSignal] = None
   ): Future[org.scalajs.dom.Response] =
     val init = buildRequestInit(request)
-    if FetchChannel.isBrowserFetch && FetchChannel.browserMayFollow(request, config) then
+    if FetchChannel.isBrowserFetch && FetchChannel.browserMayFollow(config) then
       init.redirect = RequestRedirect.follow
     signal.foreach(s => init.signal = s)
     org
@@ -139,7 +139,7 @@ class FetchChannel extends HttpAsyncChannel:
       .toFuture
       .map { resp =>
         if resp.`type`.asInstanceOf[String] == "opaqueredirect" then
-          throw FetchChannel.hiddenRedirect(request, config)
+          throw FetchChannel.hiddenRedirect(config)
         resp
       }
 
@@ -234,22 +234,19 @@ private[http] object FetchChannel:
     }
 
   /**
-    * Browsers before Chrome 119, Firefox 111, and Safari 16.1 forward `Authorization` to another
-    * origin. Pages can't set `Cookie` or `Proxy-Authorization`.
+    * The browser drops `Authorization` when a redirect leaves the origin (Chrome 119, Firefox 111,
+    * and Safari 16.1 or later). Pages can't set `Cookie` or `Proxy-Authorization`.
     */
-  private def browserMayFollow(request: HttpRequest, config: HttpClientConfig): Boolean =
-    config.followRedirects && config.maxRedirects >= BrowserMaxRedirects &&
-      !request.hasHeader(HttpHeader.Authorization)
+  private def browserMayFollow(config: HttpClientConfig): Boolean =
+    config.followRedirects && config.redirectLimit.forall(_ >= BrowserMaxRedirects)
 
-  private def hiddenRedirect(request: HttpRequest, config: HttpClientConfig): HttpException =
+  private def hiddenRedirect(config: HttpClientConfig): HttpException =
     val reason =
       if !config.followRedirects then
         "this client does not follow redirects, and a browser hides the redirect response"
-      else if config.maxRedirects < BrowserMaxRedirects then
-        s"a browser may follow up to ${BrowserMaxRedirects} redirects, more than maxRedirects " +
-          s"(${config.maxRedirects}). Allow it with withMaxRedirects(${BrowserMaxRedirects})"
       else
-        "a request with an Authorization header is not redirected in a browser"
+        s"a browser may follow up to ${BrowserMaxRedirects} redirects, more than maxRedirects " +
+          s"(${config.maxRedirects}). Allow it with noMaxRedirects"
     HttpException(
       s"The server answered with a redirect: ${reason}",
       HttpErrorCode.UnexpectedResponse
