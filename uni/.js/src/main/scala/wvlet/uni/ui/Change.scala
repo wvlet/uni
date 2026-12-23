@@ -262,7 +262,7 @@ private[ui] object ChangeGate:
     else
       val d = ChangeDetails(key, value, previous, cause.reason, ChangeSource.resolve(cause.source))
       // Read first, as the handler may unmount the component
-      val origin = agent.AgentRegistry.originOf(target)
+      val origin = agent.AgentRegistry.originOf(target, handler)
       handler(d)
       agent.AgentRegistry.report(target, d, handler, origin, gesture)
       if d.canceled then

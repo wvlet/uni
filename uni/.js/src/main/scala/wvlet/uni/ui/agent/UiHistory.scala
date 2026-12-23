@@ -75,7 +75,13 @@ case class HistoryEntry(
       case "value" | "selected" =>
         s"${who} set ${what} to ${value}"
       case k =>
-        s"${who} changed ${what} ${k} from ${previous} to ${value}"
+        // An unsorted table has an empty text
+        def text(v: String): String =
+          if v.isEmpty then
+            "none"
+          else
+            v
+        s"${who} changed ${what} ${k} from ${text(previous)} to ${text(value)}"
 
 end HistoryEntry
 
@@ -166,9 +172,10 @@ class UiHistory private (limit: Int):
       val target: RxVar[Any],
       // The raw values, only for reversible entries, so secrets are never kept
       var undoable: Option[(Any, Any)],
-      // Asked about the revert when no component owned the target, as for a `base.Reorder`.
-      // Otherwise the component that owns the target at the revert is asked
-      val handler: Option[ChangeHandler],
+      val handler: ChangeHandler,
+      // False for a behavior used on its own, such as `base.Reorder`: its `handler` is then asked
+      // about the revert. Otherwise the component that owns the target at the revert is asked
+      val owned: Boolean,
       val gesture: Option[AnyRef],
       var base: HistoryEntry
   ):
@@ -226,19 +233,14 @@ class UiHistory private (limit: Int):
       seq,
       r.target,
       Option.when(reversible)((d.previous, d.value)),
-      Option.when(r.owner.isEmpty)(r.handler),
+      r.handler,
+      r.owner.isDefined,
       r.gesture,
       HistoryEntry(
         seq = seq,
         ref = r.owner.flatMap(_.agent).map(AgentRegistry.refOf),
         kind = r.owner.map(_.state.kind),
-        label =
-          r.owner
-            .fold("")(o =>
-              o.state
-                .label
-                .getOrElse(o.agent.fold(AgentDom.labelOf(o.element))(AgentRegistry.nameOf))
-            ),
+        label = r.label,
         key = d.key,
         previous = r.text(d.previous),
         value = r.text(d.value),
@@ -287,7 +289,10 @@ class UiHistory private (limit: Int):
   private def undoOne(r: Record): UndoResult =
     def result(s: UndoStatus, message: String = "") = UndoResult(r.entry, s, message)
     // The component that owns the state now, which may have remounted with a new handler
-    val handler = AgentRegistry.ownerOf(r.target).map(_.state.changeHandler).orElse(r.handler)
+    val handler = AgentRegistry
+      .ownerOf(r.target, r.handler)
+      .map(_.state.changeHandler)
+      .orElse(Option.when(!r.owned)(r.handler))
     r.undoable match
       case _ if r.state != EntryState.Live =>
         result(UndoStatus.Skipped, s"The change is already ${r.state.name}")

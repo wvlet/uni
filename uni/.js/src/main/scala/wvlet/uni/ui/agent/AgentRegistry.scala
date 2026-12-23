@@ -259,7 +259,15 @@ private[ui] object AgentRegistry:
     */
   private[ui] class Owner(val state: StateOwner, val element: dom.Element, val agent: Option[Entry])
 
-  private val byState = java.util.IdentityHashMap[AnyRef, Owner]()
+  // Newest first: components can share a variable, as two tables with one sort do
+  private val byState = java.util.IdentityHashMap[AnyRef, List[Owner]]()
+
+  private def ownersOf(target: AnyRef): List[Owner] = Option(byState.get(target)).getOrElse(Nil)
+
+  // Of the components that share a variable, the one with this handler, or the newest
+  private def choose(owners: List[Owner], handler: ChangeHandler): Option[Owner] = owners
+    .find(_.state.changeHandler eq handler)
+    .orElse(owners.headOption)
 
   private var seq       = 0L
   private val listeners = mutable.ArrayBuffer.empty[UiChange => Unit]
@@ -295,7 +303,7 @@ private[ui] object AgentRegistry:
         e
       }
       val o = Owner(owner, elem, entry)
-      owner.states.foreach(s => byState.put(s, o))
+      owner.states.foreach(s => byState.put(s, o :: ownersOf(s)))
       entry.foreach(e => e.watching = e.binding.watch())
       mounted = Some(o)
       entry.foreach(e => AgentRegistry.notify(mounts.toSeq, e -> true, "mount listener"))
@@ -311,10 +319,13 @@ private[ui] object AgentRegistry:
   private def remove(o: Owner): Unit =
     o.state
       .states
-      .foreach(s =>
-        if byState.get(s) eq o then
-          byState.remove(s)
-      )
+      .foreach { s =>
+        ownersOf(s).filterNot(_ eq o) match
+          case Nil =>
+            byState.remove(s)
+          case rest =>
+            byState.put(s, rest)
+      }
     o.agent
       .foreach { e =>
         e.watching.cancel
@@ -404,6 +415,7 @@ private[ui] object AgentRegistry:
   ):
     def owner: Option[Owner] = origin.owner
     def secret: Boolean      = origin.secret
+    def label: String        = origin.label
 
     /** `v` as text for agents and history: formatted by the owner, or redacted when secret. */
     def text(v: Any): String =
@@ -437,21 +449,30 @@ private[ui] object AgentRegistry:
     if commands.nonEmpty then
       notify(commands.toSeq, id -> source, "command listener")
 
-  /** The mounted component that owns `target`, if any. */
-  def ownerOf(target: AnyRef): Option[Owner] = Option(byState.get(target)).filter(
-    _.element.isConnected
+  /** The mounted component that owns `target`, if any: the one with `handler` when several do. */
+  def ownerOf(target: AnyRef, handler: ChangeHandler): Option[Owner] = choose(
+    ownersOf(target).filter(_.element.isConnected),
+    handler
   )
 
   /** The component that owns a variable, and how it was mounted just before a change. */
   private[ui] class Origin(val owner: Option[Owner]):
     val hidden: Boolean = owner.exists(o => AgentDom.isHidden(o.element))
     val secret: Boolean = owner.exists(o => AgentDom.isSecret(o.element))
+    val label: String   =
+      owner
+        .filterNot(_ => hidden)
+        .fold("") { o =>
+          // Also fixes the ref, which is made from the label
+          o.agent.foreach(refOf)
+          o.state.label.getOrElse(o.agent.fold(AgentDom.labelOf(o.element))(nameOf))
+        }
 
-  def originOf(target: RxVar[?]): Origin = Origin(
+  def originOf(target: RxVar[?], handler: ChangeHandler): Origin = Origin(
     if listeners.isEmpty && recorders.isEmpty then
       None
     else
-      Option(byState.get(target))
+      choose(ownersOf(target), handler)
   )
 
   /** Called by `ChangeGate` once the app's handler has seen a change to `target`. */

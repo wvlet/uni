@@ -536,4 +536,51 @@ class UiHistoryTest extends DomTestSupport:
     history.close()
   }
 
+  test("two tables that share a sort are told apart, and one takes over from the other") {
+    val sort                                = Rx.variable[Option[SortBy]](None)
+    val asked                               = Seq.newBuilder[String]
+    def table(name: String, header: String) = DataTable(
+      Rx.const(Seq(1, 2)),
+      key = identity,
+      columns = Seq(Column[Int]("n", header, cell = i => span(i.toString)).sortBy(identity))
+    ).withLabel(name).withSort(sort).onChange(_ => asked += name)
+    val a       = mount(table("A", "Num"))
+    val b       = mount(table("B", "Other"))
+    val agent   = install()
+    val history = UiHistory.record()
+    agent
+      .act("table:a", "sort", Some("n descending"))
+      .map { _ =>
+        history.entries.map(e => (e.ref, e.describe)) shouldBe
+          Seq(Some("table:a") -> "Agent changed A sort from none to n descending")
+        history.undo(history.entries.last).status shouldBe UndoStatus.Reverted
+        asked.result() shouldBe Seq("A", "A")
+        agent.act("table:b", "sort", Some("n ascending"))
+        history.entries.last.ref shouldBe Some("table:b")
+        b.unmount()
+        history.undo(history.entries.last).status shouldBe UndoStatus.Reverted
+        asked.result() shouldBe Seq("A", "A", "B", "A")
+        history.close()
+        agent.uninstall()
+      }
+  }
+
+  test("a control named by its field keeps its name when it unmounts as it changes") {
+    val plan       = Rx.variable("Free")
+    var m: Mounted = null
+    m = mount(
+      Field(
+        "Plan",
+        RadioGroup(plan, options = Seq("Free", "Team"), optionLabel = s => s).onChange(_ =>
+          m.unmount()
+        )
+      )
+    )
+    val history = UiHistory.record()
+    fireEvent.click(m.queryAll("[role=radio], input[type=radio]").last)
+    history.entries.map(e => (e.label, e.value)) shouldBe Seq("Plan" -> "Team")
+    history.entries.head.ref.get shouldContain ":plan"
+    history.close()
+  }
+
 end UiHistoryTest
