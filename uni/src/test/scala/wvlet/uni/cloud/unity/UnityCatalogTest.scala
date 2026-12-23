@@ -18,11 +18,13 @@ import wvlet.uni.cloud.CloudException
 import wvlet.uni.cloud.parquet.ParquetDataset
 import wvlet.uni.cloud.parquet.ParquetDatasetOptions
 import wvlet.uni.cloud.parquet.ParquetException
+import wvlet.uni.cloud.parquet.TestFiles
 import wvlet.uni.cloud.storage.AzureObjectStore
 import wvlet.uni.cloud.storage.GcsObjectStore
 import wvlet.uni.cloud.storage.S3ObjectStore
 import wvlet.uni.cloud.storage.VendedStorage
 import wvlet.uni.http.Request
+import wvlet.uni.io.FileSystem
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.test.UniTest
 
@@ -332,6 +334,52 @@ class UnityCatalogTest extends UniTest:
         provider.get.accessToken.get.token shouldBe "ya29.vended1"
       finally
         vended.store.close()
+    finally
+      uc.close()
+  }
+
+  test("read absolute abfss:// paths of a Delta log in the table's own account and container") {
+    val fake = fakeWithTables()
+    val log  = "delta/partitioned/_delta_log/"
+    val dir  = TestFiles.path("delta").resolve("partitioned/_delta_log")
+    val logs = FileSystem.list(dir).filter(_.fileName.endsWith(".json"))
+
+    def withRoot(root: String): Unit =
+      fake.extraObjects =
+        logs
+          .map { f =>
+            val text = FileSystem.readString(f)
+            (log + f.fileName) ->
+              text
+                .replace("\"path\":\"", s"\"path\":\"${root}/delta/partitioned/")
+                .getBytes("UTF-8")
+          }
+          .toMap
+
+    val uc = catalogOf(fake)
+    try
+      for root <- Seq(
+          "abfss://ctr@acct.dfs.core.windows.net",
+          "ABFSS://ctr@ACCT.dfs.core.windows.net",
+          "wasbs://ctr@acct.blob.core.windows.net"
+        )
+      do
+        withRoot(root)
+        ids(uc.dataset("main.sales.azure")) shouldBe liveIds
+      // The same container name in another account holds other files
+      for root <- Seq(
+          "abfss://ctr@other.dfs.core.windows.net",
+          "abfss://other@acct.dfs.core.windows.net"
+        )
+      do
+        withRoot(root)
+        intercept[ParquetException] {
+          uc.dataset("main.sales.azure")
+        }.getMessage shouldContain "not in the same"
+      withRoot("abfss://ctr@acct.dfs.core.windows.net/x/%2e%2e")
+      intercept[ParquetException] {
+        uc.dataset("main.sales.azure")
+      }.getMessage shouldContain "path segment"
     finally
       uc.close()
   }

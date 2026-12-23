@@ -325,5 +325,5 @@ features Uni doesn't write, throws `ParquetException` before any file is written
 - **Iceberg on Azure.** Uni writes Iceberg tables only in S3 and GCS, so Databricks on Azure
   can't create or write managed Iceberg tables from Uni. External Parquet tables on Azure can be
   written.
-- **Azure.** Absolute `abfss://` file paths inside a Delta log aren't mapped to `az://`. Tables
-  whose log lists files by relative path (the usual case) read normally.
+- **Azure.** A Delta log may list files by absolute `abfss://` path, as shallow clones do. Uni reads
+  the ones in the table's own container and storage account, and refuses a table with others.
