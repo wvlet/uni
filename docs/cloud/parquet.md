@@ -569,7 +569,7 @@ to 22. GZIP uses the platform's zlib, so browsers cannot write it.
 
 On the JVM and Scala Native, batch writers encode columns on several threads.
 `withParallelism(n)` sets the thread count, and `withParallelism(1)` keeps a write on the calling
-thread. On Scala.js, a file output stream keeps the whole file in memory until `close()`.
+thread. In a browser, a file output stream keeps the whole file in memory until `close()`.
 
 ## From TypeScript
 

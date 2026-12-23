@@ -296,6 +296,23 @@ class FileSystemTest extends UniTest:
     FileSystem.readString(file) shouldBe content
   }
 
+  test("writeStream writes before close, in pieces of any size") {
+    if FileSystem.isBrowser then
+      skip("A browser stream keeps the data until close")
+    val file     = testDir / "stream-large.bin"
+    val expected = Array.tabulate[Byte](200000)(i => (i * 31).toByte)
+    val out      = FileSystem.writeStream(file)
+    out.write(expected(0).toInt)
+    out.write(expected, 1, 99999)
+    out.write(expected, 100000, 0)
+    out.flush()
+    FileSystem.readBytes(file).toSeq shouldBe expected.take(100000).toSeq
+    out.write(expected, 100000, 100000)
+    out.close()
+    out.close()
+    FileSystem.readBytes(file).toSeq shouldBe expected.toSeq
+  }
+
   test("writeStream with append mode") {
     val file = testDir / "stream-append.txt"
     FileSystem.writeString(file, "first")
