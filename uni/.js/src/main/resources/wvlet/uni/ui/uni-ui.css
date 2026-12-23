@@ -2273,6 +2273,14 @@
     color: var(--uni-faint);
   }
 
+  /*
+   * Before the text of an end-aligned header, so the text lines up with the cells. By `order`, not a
+   * reversed row, which would cut off the start of a label that is too long.
+   */
+  .uni-table:not(.uni-table--center-headers) .uni-table__cell--end .uni-table__sort-icon {
+    order: -1;
+  }
+
   .uni-table__sort-icon[data-direction='asc']::before {
     content: '↑';
     color: var(--uni-accent);
