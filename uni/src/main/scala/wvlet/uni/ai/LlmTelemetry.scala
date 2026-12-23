@@ -60,6 +60,25 @@ private[ai] class LlmCallTrace(telemetry: Telemetry, span: Span)
   @volatile
   private var finishReasons: Seq[String] = Nil
 
+  private val startNanos     = telemetry.clock.nanoTime
+  private var firstChunkSeen = false
+
+  /**
+    * Report an event of a stream. The first one with output sets the time to the first chunk, so
+    * call this after [[response]], which adds the model to the metric.
+    */
+  def streamEvent(hasOutput: => Boolean): Unit =
+    if !firstChunkSeen && hasOutput then
+      firstChunkSeen = true
+      val seconds = (telemetry.clock.nanoTime - startNanos) / 1e9
+      setAttribute("gen_ai.response.time_to_first_chunk", seconds)
+      if telemetry.isMetricsEnabled then
+        telemetry.recordHistogram(
+          HistogramInstrument.GenAiClientInferenceTimeToFirstChunk,
+          seconds,
+          metricAttributes - "error.type"
+        )
+
   def response(id: String, model: String): Unit =
     if id.nonEmpty then
       responseId = Some(id)

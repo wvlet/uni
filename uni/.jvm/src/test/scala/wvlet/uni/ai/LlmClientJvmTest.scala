@@ -446,6 +446,9 @@ class LlmClientJvmTest extends UniTest:
     duration.head.attributes("gen_ai.provider.name") shouldBe "anthropic"
     duration.head.attributes("gen_ai.response.model") shouldBe "claude"
     duration.head.attributes.contains("gen_ai.response.id") shouldBe false
+    // Only streams have a first chunk
+    t.histogram("gen_ai.client.inference.time_to_first_chunk") shouldBe Seq.empty
+    span.attributes.contains("gen_ai.response.time_to_first_chunk") shouldBe false
     t.histogram("gen_ai.client.inference.operation.input_tokens").head.sum shouldBe 3.0
     t.histogram("gen_ai.client.inference.operation.output_tokens").head.sum shouldBe 2.0
     client.close()
@@ -471,6 +474,10 @@ class LlmClientJvmTest extends UniTest:
     span.attributes("gen_ai.response.finish_reasons") shouldBe Seq("end_turn")
     span.attributes("gen_ai.usage.input_tokens") shouldBe 3L
     span.attributes("gen_ai.usage.output_tokens") shouldBe 2L
+    val firstChunk = t.histogram("gen_ai.client.inference.time_to_first_chunk")
+    firstChunk.map(_.count) shouldBe Seq(1L)
+    span.attributes("gen_ai.response.time_to_first_chunk") shouldBe firstChunk.head.sum
+    firstChunk.head.attributes("gen_ai.response.model") shouldBe "claude"
     // Running the stream again is a new call with a new span
     runStream(rx)._2 shouldBe OnCompletion
     t.genAi.map(_.spanId).distinct.size shouldBe 2
@@ -534,6 +541,7 @@ class LlmClientJvmTest extends UniTest:
     g.attributes("gen_ai.response.finish_reasons") shouldBe Seq("STOP", "MAX_TOKENS")
     g.attributes("gen_ai.usage.input_tokens") shouldBe 2L
     g.attributes("gen_ai.usage.output_tokens") shouldBe 2L
+    Seq(r, c, g).forall(_.attributes.contains("gen_ai.response.time_to_first_chunk")) shouldBe true
     Seq(responses, chat, gemini).foreach(_.close())
   }
 

@@ -155,6 +155,7 @@ class OpenAIClient(val config: OpenAIConfig, http: HttpAsyncClient = LlmHttp.new
           trace.setError(err.code.getOrElse("error"))
         case _ =>
           ()
+      trace.streamEvent(LlmStreamOutput.hasOutput(event))
     }
 
   def chatCompletions(r: ChatCompletionRequest): Rx[ChatCompletion] =
@@ -187,6 +188,7 @@ class OpenAIClient(val config: OpenAIConfig, http: HttpAsyncClient = LlmHttp.new
       val reasons = scala.collection.mutable.TreeMap.empty[Int, String]
       (trace, c) =>
         trace.response(c.id, c.model)
+        trace.streamEvent(LlmStreamOutput.hasOutput(c))
         c.choices.foreach(ch => ch.finishReason.foreach(reasons(ch.index) = _))
         trace.setFinishReasons(reasons.values.toSeq)
         c.usage.foreach(u => trace.setUsage(ChatCompletionsConverter.toLlmUsage(u)))
