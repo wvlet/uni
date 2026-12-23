@@ -456,6 +456,39 @@ class SyntaxHighlighterTest extends UniTest:
     yamlLines("- !!str |", "  1", "- 1").map(_.last._2) shouldBe Seq(Operator, String, Number)
   }
 
+  test("a YAML scalar under a `?` or `:` indicator ends at the next one") {
+    yamlLines("? |", "  a: 1", ": - one", "next: 1").map(_.map(_._2)) shouldBe
+      Seq(
+        Seq(Punctuation, Operator),
+        Seq(String),
+        Seq(Punctuation, Punctuation, String),
+        Seq(Property, Punctuation, Number)
+      )
+    yamlLines("? a", ": 1").last shouldBe Seq(":" -> Punctuation, "1" -> Number)
+  }
+
+  test("a YAML key may contain colons, and an unknown key starts no scalar") {
+    yamlLines("Fn::If:", "  - !Ref A", "  - 10").map(_.map(_._2)) shouldBe
+      Seq(Seq(Property, Punctuation), Seq(Punctuation, Tag, String), Seq(Punctuation, Number))
+    yamlLines("a#b:", "  - 1").last shouldBe Seq("-" -> Punctuation, "1" -> Number)
+  }
+
+  test("a YAML flow over several lines keeps its brackets and values") {
+    yamlLines("needs: [", "  build,", "  1", "  ]").drop(2) shouldBe
+      Seq(Seq("1" -> Number), Seq("]" -> Punctuation))
+    yamlLines("[", "a", "]").last shouldBe Seq("]" -> Punctuation)
+  }
+
+  test("a YAML plain scalar goes on after a comma or a bracket in its text") {
+    yamlLines("d: Fast, simple,", "  true to 1").last shouldBe Seq("true to 1" -> String)
+    yamlLines("- deploy ${{ x }}", "  --retries 3").last shouldBe Seq("--retries 3" -> String)
+  }
+
+  test("a YAML document marker with CRLF ends a block scalar") {
+    yamlLines("--- |\r", "text\r", "--- # next\r", "a: 1\r").map(_.last._2) shouldBe
+      Seq(Operator, String, Comment, Number)
+  }
+
   test("a YAML quote after a plain word is part of the scalar") {
     val plain = LineState(List("plain:0", "root"))
     endState(Seq("msg: he said \"no"), Language.yaml) shouldBe plain

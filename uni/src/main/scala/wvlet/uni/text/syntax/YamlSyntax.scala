@@ -41,12 +41,15 @@ private[syntax] object YamlSyntax:
   private val sq    = "'(?:[^']|'')*'"
   private val endOf = "(\\s+|$)"
 
+  // A colon with no white space after it is part of a key, as in `Fn::If:`
+  private val keyRest = "(?:[^#:]|:+[^\\s#:])*?"
+
   private val value: Seq[SyntaxRule] = Seq(
     // A `#` starts a comment only at the start of a token, as no rule below ends right before one
     SyntaxRule("#.*", Comment),
     SyntaxRule.groups(s"(${dq}|${sq})(\\s*)(:)${endOf}", Property, Text, Punctuation, Text),
     SyntaxRule.groups(
-      s"([^\\s#'\"\\[\\]{},:&*!|>%@`-][^#:]*?|-[^\\s#:][^#:]*?)(\\s*)(:)${endOf}",
+      s"((?:[^\\s#'\"\\[\\]{},:&*!|>%@`-]|-[^\\s#:])${keyRest})(\\s*)(:)${endOf}",
       Property,
       Text,
       Punctuation,
@@ -102,15 +105,15 @@ private[syntax] object YamlSyntax:
 
   private val quotes = Set("dquote", "squote")
 
-  private val marker = "(---|\\.\\.\\.)(\\s.*)?".r
+  private val marker = "(---|\\.\\.\\.)(\\s[\\s\\S]*)?".r
 
   // The column that a scalar left open at the end of `line` must stay right of: that of its key, or
-  // of its `-`. A scalar with neither belongs to a line above, or to the document after `---`, so
+  // of its `-`, `?`, or `:` indicator. A scalar with neither belongs to a line above, or to the document after `---`, so
   // it can go on at its own column.
   private def ownerIndentOf(line: String, tokens: IndexedSeq[Token]): Int =
     var node = -1
     var i    = indentOf(line, 0)
-    while i + 1 < line.length && line.charAt(i) == '-' && line.charAt(i + 1) == ' ' do
+    while i + 1 < line.length && "-?:".indexOf(line.charAt(i)) >= 0 && line.charAt(i + 1) == ' ' do
       node = i
       i = indentOf(line, i + 1)
     if tokens.exists(_.kind == Property) then
@@ -122,12 +125,33 @@ private[syntax] object YamlSyntax:
     else
       i - 1
 
-  // Whether `line` ends in a plain scalar that the next line may continue: no comment ends it, and
-  // it isn't in an open `[` or `{`
-  private def endsInPlain(line: String, tokens: IndexedSeq[Token]): Boolean =
-    val brackets = tokens.filter(_.kind == Punctuation).flatMap(t => line.substring(t.start, t.end))
-    !tokens.lastOption.exists(_.kind == Comment) &&
-    brackets.count("[{".contains(_)) <= brackets.count("]}".contains(_))
+  // Whether the next line may go on with a plain scalar in `line`
+  private def endsInPlain(line: String, tokens: IndexedSeq[Token], top: String): Boolean =
+    def text(t: Token)  = line.substring(t.start, t.end)
+    val (before, value) = tokens.span { t =>
+      t.kind match
+        case Text | Property | Keyword | Variable | Tag =>
+          true
+        case Punctuation =>
+          "-?:".contains(text(t))
+        case _ =>
+          false
+    }
+    val isPlain = value
+      .headOption
+      .exists { t =>
+        t.kind == Constant || t.kind == Number ||
+        (t.kind == String && line.charAt(t.start) != '"' && line.charAt(t.start) != '\'')
+      }
+    // A word such as `a#b:` is a key that the rules don't know
+    val hasKey   = value.exists(t => t.kind == String && line.charAt(t.end - 1) == ':')
+    val brackets = value.filter(_.kind == Punctuation).flatMap(text)
+    isPlain && !hasKey && value.last.kind != Comment &&
+    // After a key or `-`, commas and brackets are text. Otherwise, the line may be in a flow.
+    (
+      before.exists(_.kind == Punctuation) ||
+        (top == "plain" && brackets.count("[{".contains(_)) <= brackets.count("]}".contains(_)))
+    )
 
   private def indentOf(line: String, from: Int): Int =
     var i = from
@@ -159,9 +183,11 @@ private[syntax] object YamlSyntax:
           if line.trim.isEmpty then
             LineTokens(fresh.tokens, state)
           else if fresh.tokens.exists(_.kind == Property) ||
+            ",]}".indexOf(line.charAt(indentOf(line, 0))) >= 0 ||
             !continues(line, s.stripPrefix("plain:").toInt)
           then
-            // A key can't be in a plain scalar: it is one being typed at another indentation
+            // A key can't be in a plain scalar: it is one being typed at another indentation. A
+            // `,` or closing bracket ends an item of a flow from the lines above.
             fresh
           else
             continuePlain(line, state)
@@ -200,7 +226,7 @@ private[syntax] object YamlSyntax:
         LineState.initial.push(s"block:${ownerIndentOf(line, lt.tokens)}")
       else if quotes(top) then
         LineState.initial.push(top)
-      else if top == "plain" && endsInPlain(line, lt.tokens) then
+      else if endsInPlain(line, lt.tokens, top) then
         LineState.initial.push(s"plain:${ownerIndentOf(line, lt.tokens)}")
       else
         LineState.initial

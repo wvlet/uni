@@ -21,4 +21,4 @@ Lane: Express, a fix with a clear diagnosis.
 ## Known limitations
 
 - The first line is colored before the next one is seen, so `a: 1` stays a number when text follows below it.
-- A plain scalar inside an open `[` or `{` still colors each line on its own.
+- A plain scalar inside an open `[` or `{` may still color each line on its own.
