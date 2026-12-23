@@ -323,12 +323,15 @@ platform:
 ```scala
 import wvlet.uni.cloud.storage.ObjectCacheConfig
 
+// Objects that are replaced, so they must not be cached
+val replaced = Seq("current.json", "version-hint.text", "_last_checkpoint")
+
 val cachedStore = ObjectStore.cached(
   store,
   ObjectCacheConfig()
     .withMaxBytes(512L * 1024 * 1024)
     .withMaxEntryBytes(64L * 1024 * 1024)
-    .withFilter(uri => !uri.key.endsWith("current.json"))
+    .withFilter(uri => !replaced.exists(uri.key.endsWith))
 )
 val segment: Array[Byte] = cachedStore.get("s3://my-bucket/segments/0001.seg") // one request
 val sameBytes: Array[Byte] = cachedStore.get("s3://my-bucket/segments/0001.seg") // no request
@@ -346,7 +349,9 @@ val hits: Long = cachedStore.stats.hits
 - `stats` counts hits, misses, and evictions. Closing the cached store closes the underlying one.
 
 The result is an `ObjectStore`, so [Parquet](./parquet) and table readers that take a store use the
-cache too.
+cache too. For tables, leave out the files that each commit may replace, as above:
+`version-hint.text` in Iceberg tables and `_last_checkpoint` in Delta tables. Otherwise a reader can
+miss the commits of other processes.
 
 ## Async API and browsers
 

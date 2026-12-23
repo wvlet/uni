@@ -416,9 +416,11 @@ class DeltaWriteTest extends UniTest:
       S3Config().withEndpoint("http://127.0.0.1:9").withPathStyle(true).noCredentials
     )
     try
-      intercept[ParquetException] {
-        Parquet.writeDataset(store, "s3://lake/sales", first, asDelta)
-      }.getMessage shouldContain "S3Config.withConditionalWrites(true)"
+      for s <- Seq(store, ObjectStore.cached(store), ObjectStore.cached(ObjectStore.cached(store)))
+      do
+        intercept[ParquetException] {
+          Parquet.writeDataset(s, "s3://lake/sales", first, asDelta)
+        }.getMessage shouldContain "S3Config.withConditionalWrites(true)"
     finally store.close()
   }
 

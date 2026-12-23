@@ -34,11 +34,10 @@ case class ObjectCacheConfig(
     maxEntryBytes: Option[Long] = None,
     filter: ObjectUri => Boolean = _ => true
 ):
-  def withMaxBytes(bytes: Long): ObjectCacheConfig =
-    if bytes < 0 then
-      throw IllegalArgumentException(s"maxBytes must not be negative: ${bytes}")
-    copy(maxBytes = bytes)
+  if maxBytes < 0 then
+    throw IllegalArgumentException(s"maxBytes must not be negative: ${maxBytes}")
 
+  def withMaxBytes(bytes: Long): ObjectCacheConfig      = copy(maxBytes = bytes)
   def withMaxEntryBytes(bytes: Long): ObjectCacheConfig = copy(maxEntryBytes = Some(bytes))
   def noMaxEntryBytes: ObjectCacheConfig                = copy(maxEntryBytes = None)
   def withFilter(filter: ObjectUri => Boolean): ObjectCacheConfig = copy(filter = filter)
@@ -75,8 +74,10 @@ case class ObjectCacheStats(hits: Long, misses: Long, evictions: Long, entries: 
   *
   * Closing it closes the underlying store.
   */
-final class CachedObjectStore private[storage] (store: ObjectStore, config: ObjectCacheConfig)
-    extends ObjectStore:
+final class CachedObjectStore private[storage] (
+    private val store: ObjectStore,
+    config: ObjectCacheConfig
+) extends ObjectStore:
   import ObjectCache.Part
 
   private val cache = ObjectCache(config)
@@ -165,14 +166,16 @@ final class CachedObjectStore private[storage] (store: ObjectStore, config: Obje
             }
     }
 
-  // A write that failed may still have landed, so the object is dropped either way
+  // A write that failed or was cancelled may still have landed, so the object is dropped either way
   private def writing[A](uri: ObjectUri)(write: => A): A =
     try write
     finally cache.invalidate(uri)
 
-  private def writingAsync[A](uri: ObjectUri)(write: => Rx[A]): Rx[A] = write.tapOn { case _ =>
-    cache.invalidate(uri)
-  }
+  private def writingAsync[A](uri: ObjectUri)(write: => Rx[A]): Rx[A] = write
+    .tapOn { case _ =>
+      cache.invalidate(uri)
+    }
+    .onCancel(cache.invalidate(uri))
 
   override def put(uri: ObjectUri, content: Array[Byte], contentType: String): Unit =
     writing(uri)(store.put(uri, content, contentType))
@@ -238,6 +241,18 @@ final class CachedObjectStore private[storage] (store: ObjectStore, config: Obje
     store.close()
 
 end CachedObjectStore
+
+private[cloud] object CachedObjectStore:
+  /**
+    * The store that answers the requests of `store`, under any number of caches. Code that checks
+    * the settings of a store must look here
+    */
+  def originOf(store: ObjectStore): ObjectStore =
+    store match
+      case c: CachedObjectStore =>
+        originOf(c.store)
+      case s =>
+        s
 
 /** The entries of a [[CachedObjectStore]], in least recently used order */
 private[storage] final class ObjectCache(config: ObjectCacheConfig):

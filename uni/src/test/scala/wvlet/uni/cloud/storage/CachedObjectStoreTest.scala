@@ -100,9 +100,14 @@ private class ReadLogStore extends ObjectStore:
     getRange(uri, offset, length)
   )
 
-  override def putAsync(uri: ObjectUri, content: Array[Byte], contentType: String) = Rx.single(
-    put(uri, content, contentType)
-  )
+  var putNeverAnswers = false
+
+  override def putAsync(uri: ObjectUri, content: Array[Byte], contentType: String): Rx[Unit] =
+    if putNeverAnswers then
+      put(uri, content, contentType)
+      Rx.queue[Unit]()
+    else
+      Rx.single(put(uri, content, contentType))
 
   override def putIfAbsentAsync(uri: ObjectUri, content: Array[Byte], contentType: String) = Rx
     .single(putIfAbsent(uri, content, contentType))
@@ -290,6 +295,14 @@ class CachedObjectStoreTest extends UniTest:
     yield
       x.length shouldBe 1
       h shouldBe None
+  }
+
+  test("drop an object whose asynchronous write is cancelled") {
+    val (origin, store) = newStore()
+    store.get(a)
+    origin.putNeverAnswers = true
+    store.putAsync(a, bytes(1)).run(_ => ()).cancel
+    store.get(a).length shouldBe 1
   }
 
   test("don't keep bytes that a write replaced while they were read") {
