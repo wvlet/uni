@@ -223,6 +223,7 @@ class IOPathTest extends UniTest:
     file.startsWith(IOPath.parse("c:\\data")) shouldBe true
     file.endsWith(IOPath.parse("c:\\data\\x.csv")) shouldBe true
     IOPath.parse("c:data\\x").startsWith(IOPath.parse("C:data")) shouldBe true
+    IOPath.parse("c:data\\x").endsWith(IOPath.parse("C:data\\x")) shouldBe true
     share.startsWith(IOPath.parse("\\\\server\\share")) shouldBe true
     share.endsWith(IOPath.parse("\\\\server\\share\\dir\\x.csv")) shouldBe true
     share.relativeTo(IOPath.parse("\\\\SERVER\\share\\dir")).posixPath shouldBe "x.csv"
