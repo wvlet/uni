@@ -89,15 +89,6 @@ val UNI_SCALA_VERSION: String =
     .map(_.group(1))
     .getOrElse(sys.error("""Could not find `val SCALA_3 = "..."` in the root build.sbt"""))
 
-// The uni the plugin calls in-process. Pinned to the last uni release built with sbt 2.0.x's
-// metabuild Scala (3.8); uni itself now compiles with 3.9, whose TASTy that metabuild cannot read.
-// Unlike UNI_PLUGIN_VERSION in the root project/plugin.sbt, this must not advance to a 3.9-built
-// release. Revert to UNI_VERSION once sbt's metabuild moves to Scala 3.9.
-// See PR #689
-// scala-steward:off
-val UNI_IN_PROCESS_VERSION = "2026.1.21"
-// scala-steward:on
-
 lazy val sbtUni = project
   .in(file("sbt-uni"))
   .enablePlugins(SbtPlugin)
@@ -106,8 +97,6 @@ lazy val sbtUni = project
     name        := "sbt-uni",
     description :=
       "sbt 2.x plugin for Uni: uniRestart/uniStop/uniStatus to run servers in the background during development, HTTP/RPC client code generation from service traits, and OpenAPI spec generation from Uni routers",
-    // uni runs in-process (Scala 3 metabuild enables this)
-    libraryDependencies ++= Seq("org.wvlet.uni" %% "uni" % UNI_IN_PROCESS_VERSION),
     scriptedLaunchOpts ++=
       Seq(s"-Duni.version=${UNI_VERSION}", s"-Dscala.version=${UNI_SCALA_VERSION}"),
     minimizePluginJavadoc(guide = "build/sbt-uni", sourceDir = "sbt-plugins/sbt-uni/src/main/scala")
