@@ -14,6 +14,7 @@
 package wvlet.uni.cloud.storage
 
 import wvlet.uni.http.HttpMethod
+import wvlet.uni.io.IOPath
 import wvlet.uni.rx.Rx
 
 import scala.collection.mutable
@@ -22,17 +23,22 @@ import scala.collection.mutable
   * Settings of [[ObjectStore.cached]]
   *
   * @param maxBytes
-  *   the most memory to use for cached objects. The least recently used ones are dropped first
+  *   the most memory, or disk space with a directory, to use for cached objects. The least recently
+  *   used ones are dropped first
   * @param maxEntryBytes
   *   the largest object or range to keep, so that one large read doesn't empty the cache
   * @param filter
   *   which objects to cache. Leave out objects that are replaced, such as a pointer to the current
   *   version
+  * @param directory
+  *   a local directory to keep the objects in instead of memory. Give each cache, and so each store
+  *   and process, a directory of its own
   */
 case class ObjectCacheConfig(
     maxBytes: Long = ObjectCacheConfig.DefaultMaxBytes,
     maxEntryBytes: Option[Long] = None,
-    filter: ObjectUri => Boolean = _ => true
+    filter: ObjectUri => Boolean = _ => true,
+    directory: Option[IOPath] = None
 ):
   if maxBytes < 0 then
     throw IllegalArgumentException(s"maxBytes must not be negative: ${maxBytes}")
@@ -41,6 +47,10 @@ case class ObjectCacheConfig(
   def withMaxEntryBytes(bytes: Long): ObjectCacheConfig = copy(maxEntryBytes = Some(bytes))
   def noMaxEntryBytes: ObjectCacheConfig                = copy(maxEntryBytes = None)
   def withFilter(filter: ObjectUri => Boolean): ObjectCacheConfig = copy(filter = filter)
+
+  def withDirectory(path: IOPath): ObjectCacheConfig = copy(directory = Some(path))
+  def withDirectory(path: String): ObjectCacheConfig = withDirectory(IOPath.parse(path))
+  def noDirectory: ObjectCacheConfig                 = copy(directory = None)
 
 object ObjectCacheConfig:
   val DefaultMaxBytes: Long = 256L * 1024 * 1024
@@ -59,12 +69,13 @@ object ObjectCacheConfig:
   * @param entries
   *   the objects, ranges, and object infos held now
   * @param bytes
-  *   the memory they are counted as, including a fixed overhead for each
+  *   the memory or disk space they are counted as, including a fixed overhead for each
   */
 case class ObjectCacheStats(hits: Long, misses: Long, evictions: Long, entries: Int, bytes: Long)
 
 /**
-  * An [[ObjectStore]] that keeps what it read in memory. Create it with [[ObjectStore.cached]].
+  * An [[ObjectStore]] that keeps what it read, in memory or in a local directory. Create it with
+  * [[ObjectStore.cached]].
   *
   * It is for objects that don't change once they are written. `get`, `getRange`, and `head` answer
   * from the cache; a missing object is never cached. `list`, `presign`, and every write go to the
@@ -72,7 +83,11 @@ case class ObjectCacheStats(hits: Long, misses: Long, evictions: Long, entries: 
   * a change made elsewhere is not noticed: leave such objects out with
   * [[ObjectCacheConfig.withFilter]].
   *
-  * Closing it closes the underlying store.
+  * With a directory, a cache opened on it later starts with the objects that are there, and an
+  * object that can't be written to or read from the directory is read from the underlying store.
+  * This needs a file system, so it doesn't work in browsers. Object info stays in memory.
+  *
+  * Closing it closes the underlying store. The files in a directory stay.
   */
 final class CachedObjectStore private[storage] (
     private val store: ObjectStore,
@@ -84,7 +99,7 @@ final class CachedObjectStore private[storage] (
 
   def stats: ObjectCacheStats = cache.stats
 
-  /** Drops everything that is cached */
+  /** Drops everything that is cached, and deletes its files */
   def clear(): Unit = cache.clear()
 
   override def head(uri: ObjectUri): Option[ObjectInfo] =
@@ -237,7 +252,7 @@ final class CachedObjectStore private[storage] (
     .presign(uri, method, expiresSeconds)
 
   override def close(): Unit =
-    cache.clear()
+    cache.close()
     store.close()
 
 end CachedObjectStore
@@ -258,10 +273,11 @@ private[cloud] object CachedObjectStore:
 private[storage] final class ObjectCache(config: ObjectCacheConfig):
   import ObjectCache.*
 
-  private val entries = java.util.LinkedHashMap[Key, Entry](16, 0.75f, /* accessOrder = */ true)
+  private val directory = config.directory.map(ObjectCacheDirectory(_))
+  private val entries   = java.util.LinkedHashMap[Key, Entry](16, 0.75f, /* accessOrder = */ true)
 
   // The cached parts of each object, to drop them together
-  private val parts = mutable.HashMap.empty[ObjectUri, mutable.HashSet[Part]]
+  private val parts = mutable.HashMap.empty[String, mutable.HashSet[Part]]
 
   // Counts the invalidations of the objects that share a slot. A read that started before one must
   // not put the bytes it brings back
@@ -272,96 +288,154 @@ private[storage] final class ObjectCache(config: ObjectCacheConfig):
   private var misses    = 0L
   private var evictions = 0L
 
+  directory.foreach(_.open().foreach((id, part, size) => add(Key(id, part), Entry.File(size))))
+
   def stats: ObjectCacheStats = synchronized(
     ObjectCacheStats(hits, misses, evictions, entries.size(), usedBytes)
   )
 
-  private def slot(uri: ObjectUri): Int = uri.hashCode & (epochs.length - 1)
+  private def idOf(uri: ObjectUri): String =
+    if directory.isDefined then
+      ObjectCacheDirectory.idOf(uri)
+    else
+      uri.toString
 
-  def epochOf(uri: ObjectUri): Int = synchronized(epochs(slot(uri)))
+  private def slot(id: String): Int = id.hashCode & (epochs.length - 1)
 
-  private def count[A](found: Option[A]): Option[A] =
+  def epochOf(uri: ObjectUri): Int =
+    val id = idOf(uri)
+    synchronized(epochs(slot(id)))
+
+  private def count[A](found: Option[A]): Option[A] = synchronized {
     if found.isDefined then
       hits += 1
     else
       misses += 1
     found
+  }
 
-  def info(uri: ObjectUri): Option[ObjectInfo] = synchronized {
-    count(
-      entries.get(Key(uri, Part.Info)) match
+  def info(uri: ObjectUri): Option[ObjectInfo] =
+    val key   = Key(idOf(uri), Part.Info)
+    val found =
+      synchronized(entries.get(key)) match
         case Entry.Info(info) =>
           Some(info)
         case _ =>
           None
-    )
-  }
-
-  private def stored(uri: ObjectUri, part: Part): Option[Array[Byte]] =
-    entries.get(Key(uri, part)) match
-      case Entry.Bytes(b) =>
-        Some(b)
-      case _ =>
-        None
+    count(found)
 
   /** A copy of the cached bytes, since callers may change what they read */
   def bytes(uri: ObjectUri, part: Part): Option[Array[Byte]] =
-    val (found, whole) = synchronized {
-      val whole = stored(uri, Part.Whole)
-      (count(whole.orElse(stored(uri, part))), whole.isDefined)
+    val id           = idOf(uri)
+    val whole        = Key(id, Part.Whole)
+    val (key, entry) = synchronized {
+      entries.get(whole) match
+        case null =>
+          (Key(id, part), entries.get(Key(id, part)))
+        case e =>
+          (whole, e)
     }
-    found.map { b =>
-      part match
-        case Part.Range(offset, length) if whole =>
-          val from = offset.min(b.length.toLong).toInt
-          val to   = from + length.min((b.length - from).toLong).toInt
-          java.util.Arrays.copyOfRange(b, from, to)
-        case _ =>
-          b.clone()
-    }
+    count(
+      if entry == null then
+        None
+      else
+        val size             = entry.length
+        val (offset, length) =
+          part match
+            case Part.Range(offset, length) if key.part == Part.Whole =>
+              val from = offset.min(size)
+              (from, length.min(size - from).toInt)
+            case _ =>
+              (0L, size.toInt)
+        entry match
+          case Entry.Bytes(b) =>
+            Some(java.util.Arrays.copyOfRange(b, offset.toInt, offset.toInt + length))
+          case _ =>
+            val bytes = directory.flatMap(_.read(id, key.part, offset, length))
+            if bytes.isEmpty then
+              synchronized {
+                // Unless another read has already replaced the file
+                if entries.get(key) eq entry then
+                  remove(key)
+              }
+            bytes
+    )
 
-  def putInfo(uri: ObjectUri, info: ObjectInfo, epoch: Int): Unit = put(
-    Key(uri, Part.Info),
-    Entry.Info(info),
-    epoch
-  )
+  end bytes
+
+  def putInfo(uri: ObjectUri, info: ObjectInfo, epoch: Int): Unit =
+    val id = idOf(uri)
+    synchronized {
+      if epochs(slot(id)) == epoch then
+        add(Key(id, Part.Info), Entry.Info(info))
+    }
 
   def putBytes(uri: ObjectUri, part: Part, bytes: Array[Byte], epoch: Int): Unit =
     if fits(bytes.length) then
-      put(Key(uri, part), Entry.Bytes(bytes.clone()), epoch)
+      val id  = idOf(uri)
+      val key = Key(id, part)
+      directory match
+        case None =>
+          val copy = bytes.clone()
+          synchronized {
+            if epochs(slot(id)) == epoch then
+              add(key, Entry.Bytes(copy))
+          }
+        case Some(dir) =>
+          dir
+            .write(id, bytes)
+            .foreach { file =>
+              synchronized {
+                if epochs(slot(id)) != epoch then
+                  dir.discard(file)
+                else if dir.publish(file, id, part) then
+                  add(key, Entry.File(bytes.length))
+              }
+            }
 
   private def fits(size: Long): Boolean =
     size + EntryOverhead <= config.maxBytes && config.maxEntryBytes.forall(size <= _)
 
-  private def put(key: Key, entry: Entry, epoch: Int): Unit = synchronized {
-    if epochs(slot(key.uri)) == epoch then
-      remove(key)
-      entries.put(key, entry)
-      parts.getOrElseUpdate(key.uri, mutable.HashSet.empty) += key.part
-      usedBytes += entry.size
-      while usedBytes > config.maxBytes do
-        remove(entries.keySet().iterator().next())
-        evictions += 1
-  }
+  private def add(key: Key, entry: Entry): Unit =
+    val old = entries.put(key, entry)
+    if old != null then
+      usedBytes -= old.size
+    parts.getOrElseUpdate(key.id, mutable.HashSet.empty) += key.part
+    usedBytes += entry.size
+    while usedBytes > config.maxBytes do
+      remove(entries.keySet().iterator().next())
+      evictions += 1
 
   private def remove(key: Key): Unit =
     val old = entries.remove(key)
     if old != null then
       usedBytes -= old.size
+      old match
+        case Entry.File(_) =>
+          directory.foreach(_.delete(key.id, key.part))
+        case _ =>
       parts
-        .get(key.uri)
+        .get(key.id)
         .foreach { ps =>
           ps -= key.part
           if ps.isEmpty then
-            parts -= key.uri
+            parts -= key.id
         }
 
-  def invalidate(uri: ObjectUri): Unit = synchronized {
-    epochs(slot(uri)) += 1
-    parts.get(uri).foreach(_.toSeq.foreach(p => remove(Key(uri, p))))
-  }
+  def invalidate(uri: ObjectUri): Unit =
+    val id = idOf(uri)
+    synchronized {
+      epochs(slot(id)) += 1
+      parts.get(id).foreach(_.toSeq.foreach(p => remove(Key(id, p))))
+    }
 
   def clear(): Unit = synchronized {
+    entries.keySet().toArray(Array.empty[Key]).foreach(remove)
+    close()
+  }
+
+  /** Forgets the entries, but leaves their files for a later cache */
+  def close(): Unit = synchronized {
     epochs.indices.foreach(epochs(_) += 1)
     entries.clear()
     parts.clear()
@@ -379,15 +453,22 @@ private[storage] object ObjectCache:
     case Whole
     case Range(offset: Long, length: Long)
 
-  case class Key(uri: ObjectUri, part: Part)
+  /** A part of the object that `id` stands for: its URI, or the hash of that in a directory */
+  case class Key(id: String, part: Part)
 
   enum Entry:
     case Info(info: ObjectInfo)
     case Bytes(bytes: Array[Byte])
+    case File(fileSize: Long)
 
-    def size: Long =
+    /** The number of bytes of the object */
+    def length: Long =
       this match
         case Info(_) =>
-          EntryOverhead
+          0
         case Bytes(b) =>
-          EntryOverhead + b.length
+          b.length
+        case File(n) =>
+          n
+
+    def size: Long = EntryOverhead + length
