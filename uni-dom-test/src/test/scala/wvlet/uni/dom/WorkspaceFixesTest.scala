@@ -42,7 +42,6 @@ class WorkspaceFixesTest extends UniTest:
     in.value = "hello"
     inputEvent(in)
     text.get shouldBe "hello"
-    // The binding is attached first, so the user handler sees the updated value
     seen shouldBe "hello"
 
     c.cancel

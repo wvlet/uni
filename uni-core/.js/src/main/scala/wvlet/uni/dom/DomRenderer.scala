@@ -721,15 +721,7 @@ object DomRenderer extends LogSupport:
           if domValue != variable.get then
             variable := domValue
           isUpdating = false
-    // addEventListener, not the on* property, so a user's oninput/onchange on the same element
-    // keeps working alongside the binding
-    val jsListener: js.Function1[dom.Event, Unit] = listener
-    node.addEventListener(eventName, jsListener)
-
-    Cancelable.merge(
-      rxCancelable,
-      Cancelable(() => node.removeEventListener(eventName, jsListener))
-    )
+    Cancelable.merge(rxCancelable, listenBeforeHandlers(node, eventName, listener))
   end handleValueBinding
 
   /**
@@ -764,11 +756,23 @@ object DomRenderer extends LogSupport:
           if domValue != variable.get then
             variable := domValue
           isUpdating = false
-    val jsListener: js.Function1[dom.Event, Unit] = listener
-    node.addEventListener("change", jsListener)
-
-    Cancelable.merge(rxCancelable, Cancelable(() => node.removeEventListener("change", jsListener)))
+    Cancelable.merge(rxCancelable, listenBeforeHandlers(node, "change", listener))
   end handleCheckedBinding
+
+  /**
+    * Listen in the capture phase, which runs before the element's own `on*` handlers and listeners
+    * whatever the order they were added in, so a user's handler sees the updated variable. A custom
+    * element sets its value in listeners of its inner elements, which run after the capture phase.
+    */
+  private def listenBeforeHandlers(
+      node: dom.Node,
+      eventName: String,
+      listener: dom.Event => Unit
+  ): Cancelable =
+    val jsListener: js.Function1[dom.Event, Unit] = listener
+    val isCustomElement                           = node.nodeName.contains("-")
+    node.addEventListener(eventName, jsListener, useCapture = !isCustomElement)
+    Cancelable(() => node.removeEventListener(eventName, jsListener, useCapture = !isCustomElement))
 
   /**
     * Handle IntersectionObserver binding that updates a boolean RxVar.
