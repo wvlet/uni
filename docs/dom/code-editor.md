@@ -70,16 +70,26 @@ To change their colors, set `--uni-code-line-highlight` and `--uni-code-bracket-
 
 ## Find and replace
 
-Mod-F opens a find bar at the editor's top right. The bar finds plain text and shows the match
-count. Case is ignored until you press the **Aa** button. Enter and Shift-Enter select the next
-and previous match. The current match has an outline.
+Mod-F opens a find bar at the editor's top right. The bar finds plain text by default and
+shows the match count. Case is ignored until you press the **Aa** button. Enter and Shift-Enter
+select the next and previous match. The current match has an outline.
+
+The other buttons narrow the search:
+
+- **ab** matches whole words only.
+- **.\*** reads the query as a JavaScript regular expression, which matches within a line. In the
+  replacement, `$1` is the first group and `$&` is the whole match.
+- **≡** searches only the selected text, or the whole lines of a selection that spans lines. Select
+  text before or after you open the bar, then press it. The searched part stays highlighted, and
+  follows your edits.
 
 Alt-Mod-F, or Ctrl-H outside macOS, also opens the replace row. **Replace** replaces the current
 match and selects the next one. **All** replaces every match in one undo step. A read-only editor
 has no replace row.
 
-The bar is `.uni-code-find`, and matches are `.uni-code-find-match`. To change the match colors,
-set `--uni-code-find-match` and `--uni-code-find-match-current`.
+The bar is `.uni-code-find`, matches are `.uni-code-find-match`, and the searched part is
+`.uni-code-find-scope`. To change the match colors, set `--uni-code-find-match` and
+`--uni-code-find-match-current`.
 
 ## Completion and hover
 

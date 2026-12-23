@@ -47,11 +47,15 @@ private[ui] class CodeFind(
 ):
   import CodeFind.*
 
-  private val bar         = el("div", "uni-code-find")
+  /** Its height changes with the width of its texts and buttons */
+  val bar                 = el("div", "uni-code-find")
   private val toggle      = button("Toggle replace", "▸")
   private var query       = textInput("Find")
   private val count       = el("span", "uni-code-find-count")
   private val caseButton  = button("Match case", "Aa")
+  private val wordButton  = button("Match whole word", "ab")
+  private val regexButton = button("Use regular expression", ".*")
+  private val scopeButton = button("Find in selection", "≡").asInstanceOf[dom.html.Button]
   private val prevButton  = button("Previous match (Shift+Enter)", "↑")
   private val nextButton  = button("Next match (Enter)", "↓")
   private val closeBtn    = button("Close (Escape)", "×")
@@ -60,10 +64,17 @@ private[ui] class CodeFind(
   private val replaceAll  = button("Replace all", "All")
   private val matchEls    = ArrayBuffer.empty[dom.HTMLElement]
 
-  // Matches as (line, column), in text order
-  private var matches     = IndexedSeq.empty[(Int, Int)]
-  private var current     = -1
-  private var matchCase   = false
+  private val scopeEl = el("div", "uni-code-find-scope")
+
+  // In text order
+  private var matches = IndexedSeq.empty[FindMatch]
+  private var current = -1
+  private var options = FindOptions()
+  // The query's pattern, or None when it is empty or invalid
+  private var pattern = Option.empty[FindPattern]
+  // The part to search, and the last text selected by hand, which can become it
+  private var scope       = Option.empty[FindScope]
+  private var selected    = Option.empty[FindScope]
   private var anchor      = 0
   private var lineOffsets = Array.emptyIntArray
   private var openState   = false
@@ -72,7 +83,17 @@ private[ui] class CodeFind(
   private var fieldsTyped = false
 
   locally {
-    val findRow = row(query, count, caseButton, prevButton, nextButton, closeBtn)
+    val findRow = row(
+      query,
+      count,
+      caseButton,
+      wordButton,
+      regexButton,
+      scopeButton,
+      prevButton,
+      nextButton,
+      closeBtn
+    )
     val replRow = row(replacement, replaceOne, replaceAll)
     replRow.classList.add("uni-code-find-replace")
     val rows = el("div", "uni-code-find-rows")
@@ -82,7 +103,12 @@ private[ui] class CodeFind(
     bar.appendChild(rows)
     bar.setAttribute("role", "search")
     count.setAttribute("aria-live", "polite")
-    caseButton.setAttribute("aria-pressed", "false")
+    wordButton.classList.add("uni-code-find-word")
+    Seq(caseButton, wordButton, regexButton, scopeButton).foreach(
+      _.setAttribute("aria-pressed", "false")
+    )
+    // Under the match boxes
+    decorations.insertBefore(scopeEl, decorations.firstChild)
     toggle.setAttribute("aria-expanded", "false")
     root.appendChild(bar)
 
@@ -106,10 +132,17 @@ private[ui] class CodeFind(
       val show = !replaceOpen
       setReplace(show, focusField = show)
     }
-    on(caseButton, "click") { _ =>
-      matchCase = !matchCase
-      caseButton.setAttribute("aria-pressed", matchCase.toString)
-      search(select = true)
+    onToggle(caseButton)(on => options = options.copy(matchCase = on))
+    onToggle(wordButton)(on => options = options.copy(wholeWord = on))
+    onToggle(regexButton)(on => options = options.copy(regex = on))
+    onToggle(scopeButton) { on =>
+      scope =
+        if on then
+          selected
+        else
+          None
+      scope.foreach(s => anchor = lineOffsets(s.start.line) + s.start.col)
+      select(selected)
     }
     on(prevButton, "click")(_ => step(forward = false))
     on(nextButton, "click")(_ => step(forward = true))
@@ -129,7 +162,18 @@ private[ui] class CodeFind(
     val sel      = input.value.substring(input.selectionStart, input.selectionEnd)
     anchor = input.selectionStart
     if sel.nonEmpty && !sel.contains('\n') then
-      query.value = sel
+      query.value =
+        if options.regex then
+          FindPattern.quote(sel)
+        else
+          sel
+    indexLines()
+    select(
+      if sel.contains('\n') then
+        Some(scopeAt(input.selectionStart, input.selectionEnd))
+      else
+        None
+    )
     openState = true
     bar.setAttribute("data-state", "open")
     toggle.style.display =
@@ -150,17 +194,72 @@ private[ui] class CodeFind(
       bar.removeAttribute("data-state")
       matches = IndexedSeq.empty
       current = -1
+      scope = None
+      select(None)
+      scopeButton.setAttribute("aria-pressed", "false")
       draw()
       root.removeAttribute("data-find")
       relayout()
       input.focus()
 
   /** The text changed: find the matches again, without moving the selection */
-  def textChanged(): Unit =
+  def textChanged(c: CodeLines.Change): Unit =
     if openState then
+      indexLines()
+      val caret = positionAt(input.selectionStart)
+      scope = scope.flatMap(_.moved(c, lines, caret))
+      select(selected.flatMap(_.moved(c, lines, caret)))
+      scopeButton.setAttribute("aria-pressed", scope.nonEmpty.toString)
       search(select = false)
 
-  /** The view scrolled or resized: draw the boxes of the matches near it */
+  /** The selection of the focused text changed: find in selection can take it */
+  def selectionChanged(): Unit =
+    if openState then
+      val start   = input.selectionStart
+      val end     = input.selectionEnd
+      val isMatch = matches.lift(current).exists(m => offsetOf(m) == start && endOf(m) == end)
+      if !isMatch then
+        select(
+          if start < end then
+            Some(scopeAt(start, end))
+          else
+            None
+        )
+
+  private def select(s: Option[FindScope]): Unit =
+    selected = s
+    scopeButton.disabled = selected.isEmpty && scope.isEmpty
+
+  private def scopeAt(start: Int, end: Int): FindScope = FindScope.of(
+    positionAt(start),
+    positionAt(end)
+  )
+
+  private def positionAt(offset: Int): LineCol =
+    var lo = 0
+    var hi = lines.size - 1
+    while lo < hi do
+      val mid = (lo + hi + 1) / 2
+      if lineOffsets(mid) <= offset then
+        lo = mid
+      else
+        hi = mid - 1
+    LineCol(lo, offset - lineOffsets(lo))
+
+  private def onToggle(b: dom.HTMLElement)(set: Boolean => Unit): Unit =
+    on(b, "click") { _ =>
+      val pressed = b.getAttribute("aria-pressed") != "true"
+      b.setAttribute("aria-pressed", pressed.toString)
+      set(pressed)
+      search(select = true)
+    }
+
+  /** The editor's size changed, which may wrap the bar's buttons */
+  def resized(): Unit =
+    if openState then
+      makeRoom()
+
+  /** The view scrolled: draw the boxes of the matches near it */
   def redraw(): Unit =
     if openState then
       draw()
@@ -218,25 +317,34 @@ private[ui] class CodeFind(
 
   /** Find the matches of the query; with `select`, select the first one at or after the anchor */
   private def search(select: Boolean): Unit =
-    val q      = query.value
-    val needle = lowerUnless(q, matchCase)
-    val starts = ArrayBuffer.empty[(Int, Int)]
-    lineOffsets = new Array[Int](lines.size)
-    var off = 0
-    var i   = 0
-    while i < lines.size do
-      lineOffsets(i) = off
-      if q.nonEmpty then
-        starts ++= findIn(lines(i), needle, matchCase).map((i, _))
-      off += lines(i).length + 1
-      i += 1
-    matches = starts.toIndexedSeq
+    pattern =
+      if query.value.isEmpty then
+        None
+      else
+        FindPattern.compile(query.value, options)
+    matches =
+      pattern match
+        case Some(p) =>
+          val (from, to) = scope.map(s => (s.start.line, s.end.line)).getOrElse((0, lines.size - 1))
+          val found      = ArrayBuffer.empty[FindMatch]
+          for i <- from to to do
+            found ++= p.findIn(lines(i), i)
+          scope.map(s => found.filter(s.contains(_))).getOrElse(found).toIndexedSeq
+        case None =>
+          IndexedSeq.empty
     val from =
       if select then
         anchor
       else
         input.selectionStart
     pick(from, select)
+
+  private def indexLines(): Unit =
+    lineOffsets = new Array[Int](lines.size)
+    var off = 0
+    for i <- lines.indices do
+      lineOffsets(i) = off
+      off += lines(i).length + 1
 
   /** Make the first match at or after `from` current; with `select`, select it */
   private def pick(from: Int, select: Boolean): Unit =
@@ -262,7 +370,7 @@ private[ui] class CodeFind(
 
   private def selectCurrent(): Unit =
     val s = offsetOf(matches(current))
-    input.setSelectionRange(s, s + query.value.length)
+    input.setSelectionRange(s, endOf(matches(current)))
     reveal()
     revealColumn(matches(current))
     unhide(matches(current))
@@ -272,8 +380,8 @@ private[ui] class CodeFind(
   private def replaceCurrent(): Unit =
     if canReplace && current >= 0 then
       val s   = offsetOf(matches(current))
-      val e   = s + query.value.length
-      val rep = replacement.value
+      val e   = endOf(matches(current))
+      val rep = replacementOf(matches(current))
       // The input event of the edit found the matches again
       edit(s, e, rep, s + rep.length) {
         anchor = s + rep.length
@@ -283,17 +391,14 @@ private[ui] class CodeFind(
   /** Replace every match in one undo step */
   private def replaceEvery(): Unit =
     if canReplace && matches.nonEmpty then
-      val qlen  = query.value.length
-      val rep   = replacement.value
       val first = offsetOf(matches.head)
-      val last  = offsetOf(matches.last) + qlen
+      val last  = endOf(matches.last)
       val v     = input.value
       val sb    = StringBuilder()
       var pos   = first
       matches.foreach { m =>
-        val s = offsetOf(m)
-        sb.append(v.substring(pos, s)).append(rep)
-        pos = s + qlen
+        sb.append(v.substring(pos, offsetOf(m))).append(replacementOf(m))
+        pos = endOf(m)
       }
       val n = matches.size
       edit(first, last, sb.toString, first + sb.length) {
@@ -357,6 +462,8 @@ private[ui] class CodeFind(
     count.textContent =
       if query.value.isEmpty then
         ""
+      else if pattern.isEmpty then
+        "Invalid pattern"
       else if matches.isEmpty then
         "No results"
       else
@@ -369,10 +476,15 @@ private[ui] class CodeFind(
         "some"
     )
 
-  private def offsetOf(m: (Int, Int)): Int = lineOffsets(m._1) + m._2
+  private def offsetOf(m: FindMatch): Int = lineOffsets(m.line) + m.start
+  private def endOf(m: FindMatch): Int    = lineOffsets(m.line) + m.end
+
+  private def replacementOf(m: FindMatch): String = pattern
+    .map(_.replacement(lines(m.line), m, replacement.value))
+    .getOrElse("")
 
   /** Scroll a match out from under the bar */
-  private def unhide(m: (Int, Int)): Unit = rects(m._1, m._2, m._2 + query.value.length)
+  private def unhide(m: FindMatch): Unit = rects(m)
     .headOption
     .foreach { r =>
       val b = bar.getBoundingClientRect()
@@ -381,7 +493,7 @@ private[ui] class CodeFind(
     }
 
   /** Without word wrap, scroll sideways so that the match is in view */
-  private def revealColumn(m: (Int, Int)): Unit = rects(m._1, m._2, m._2 + query.value.length)
+  private def revealColumn(m: FindMatch): Unit = rects(m)
     .headOption
     .foreach { r =>
       val base = overlay.getBoundingClientRect()
@@ -401,15 +513,13 @@ private[ui] class CodeFind(
       val bottom  = input.scrollTop + 2 * input.clientHeight
       val first   = math.max(rows.firstLine, rows.lineAt(top))
       val last    = math.min(rows.endLine - 1, rows.lineAt(bottom))
-      val qlen    = query.value.length
       var k       = firstMatchFrom(first)
       var visible = true
       while visible && k < matches.size && boxes.size < maxBoxes do
-        val (l, c) = matches(k)
-        if l > last then
+        if matches(k).line > last then
           visible = false
         else
-          rects(l, c, c + qlen).foreach(r => boxes += ((r, k == current)))
+          rects(matches(k)).foreach(r => boxes += ((r, k == current)))
         k += 1
     val base = overlay.getBoundingClientRect()
     while matchEls.size < boxes.size do
@@ -436,25 +546,61 @@ private[ui] class CodeFind(
         else
           m.removeAttribute("data-state")
       }
+    drawScope(base)
 
   end draw
+
+  private def drawScope(base: dom.DOMRect): Unit =
+    scope match
+      case Some(s) if !s.whole && s.start.line == s.end.line =>
+        // The first box to the last one, which covers the wrapped rows between them
+        val boxes = rects(FindMatch(s.start.line, s.start.col, s.end.col))
+        if boxes.isEmpty then
+          scopeEl.removeAttribute("data-state")
+        else
+          val left = boxes.map(_.left).min
+          val top  = boxes.map(_.top).min
+          placeScope(
+            s"${left - base.left}px",
+            top - base.top,
+            s"${boxes.map(_.right).max - left}px",
+            boxes.map(_.bottom).max - top
+          )
+      case Some(s) =>
+        val top = rows.top(s.start.line)
+        // The whole lines, at any horizontal scroll
+        placeScope(
+          s"${input.scrollLeft}px",
+          top,
+          "100%",
+          rows.top(s.end.line) + rows.height(s.end.line) - top
+        )
+      case None =>
+        scopeEl.removeAttribute("data-state")
+
+  private def placeScope(left: String, top: Double, width: String, height: Double): Unit =
+    scopeEl.style.left = left
+    scopeEl.style.top = s"${top}px"
+    scopeEl.style.width = width
+    scopeEl.style.height = s"${height}px"
+    scopeEl.setAttribute("data-state", "visible")
 
   private def firstMatchFrom(line: Int): Int =
     var lo = 0
     var hi = matches.size
     while lo < hi do
       val mid = (lo + hi) / 2
-      if matches(mid)._1 < line then
+      if matches(mid).line < line then
         lo = mid + 1
       else
         hi = mid
     lo
 
   /** The screen boxes of columns `[from, until)` of a line, one per wrapped row */
-  private def rects(line: Int, from: Int, until: Int): Seq[dom.DOMRect] = rows
-    .lineEl(line)
+  private def rects(m: FindMatch): Seq[dom.DOMRect] = rows
+    .lineEl(m.line)
     .toSeq
-    .flatMap(rects(_, from, until))
+    .flatMap(rects(_, m.start, m.end))
 
   private def rects(lineEl: dom.HTMLElement, from: Int, until: Int): Seq[dom.DOMRect] =
     val walker      = dom.document.createTreeWalker(lineEl, dom.NodeFilter.SHOW_TEXT, null, false)
@@ -513,33 +659,6 @@ end CodeFind
 
 private[ui] object CodeFind:
   private val maxBoxes = 2000
-
-  /** The columns where `query` starts in `line`, without overlaps */
-  def find(line: String, query: String, matchCase: Boolean): Seq[Int] = findIn(
-    line,
-    lowerUnless(query, matchCase),
-    matchCase
-  )
-
-  // Lowering char by char keeps every column where it was
-  private def lowerUnless(s: String, matchCase: Boolean): String =
-    if matchCase then
-      s
-    else
-      s.map(_.toLower)
-
-  /** [[find]] with a query already lowered unless `matchCase` */
-  private def findIn(line: String, q: String, matchCase: Boolean): Seq[Int] =
-    if q.isEmpty || line.length < q.length then
-      Seq.empty
-    else
-      val l   = lowerUnless(line, matchCase)
-      val out = ArrayBuffer.empty[Int]
-      var i   = l.indexOf(q)
-      while i >= 0 do
-        out += i
-        i = l.indexOf(q, i + q.length)
-      out.toSeq
 
   private val findKey       = KeyStroke("f", mod = true)
   private val replaceKey    = KeyStroke("f", mod = true, alt = true)

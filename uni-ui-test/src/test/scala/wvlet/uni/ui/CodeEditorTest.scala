@@ -806,11 +806,258 @@ class CodeEditorTest extends DomTestSupport:
     }
   }
 
-  test("find matches are plain text, case-insensitive unless asked, and don't overlap") {
-    CodeFind.find("aAaa", "aa", matchCase = false) shouldBe Seq(0, 2)
-    CodeFind.find("aAaa", "aa", matchCase = true) shouldBe Seq(2)
-    CodeFind.find("a.c abc", ".", matchCase = false) shouldBe Seq(1)
-    CodeFind.find("x", "", matchCase = false) shouldBe Seq.empty
+  test("a find pattern reads plain text, whole words, and regular expressions") {
+    def find(line: String, query: String, options: FindOptions = FindOptions()): Seq[String] =
+      FindPattern
+        .compile(query, options)
+        .toSeq
+        .flatMap(_.findIn(line, 0))
+        .map(m => s"${m.start}:${line.substring(m.start, m.end)}")
+    find("aAaa", "aa") shouldBe Seq("0:aA", "2:aa")
+    find("aAaa", "aa", FindOptions(matchCase = true)) shouldBe Seq("2:aa")
+    find("a.c abc", ".") shouldBe Seq("1:.")
+    find("a\\b [x]-{y}/$ ^(z)|", "[x]-{y}/$ ^(z)|") shouldBe Seq("4:[x]-{y}/$ ^(z)|")
+    val word = FindOptions(wholeWord = true)
+    find("id user_id id2 (id) éid ID", "id", word) shouldBe Seq("0:id", "16:id", "24:ID")
+    // An edge of the query that isn't a word character needs no word edge in the text
+    find("f(x) g(x)", "(x)", word) shouldBe Seq("1:(x)", "6:(x)")
+    // A match may start inside a rejected one
+    find("xa a a", "a a", word) shouldBe Seq("3:a a")
+    val regex = FindOptions(regex = true)
+    find("t1, t22, t", "t\\d+", regex) shouldBe Seq("0:t1", "4:t22")
+    find("t1 at2", "t\\d", regex.copy(wholeWord = true)) shouldBe Seq("0:t1")
+    // Another alternative can end at a word edge
+    find("foobar", "foo|foobar", regex.copy(wholeWord = true)) shouldBe Seq("0:foobar")
+    FindPattern.compile("a)(b", regex.copy(wholeWord = true)) shouldBe None
+    // Empty matches don't count
+    find("baac", "a*", regex) shouldBe Seq("1:aa")
+    find("a😀b", ".", regex) shouldBe Seq("0:a", "1:😀", "3:b")
+    // Unicode mode refuses this escape
+    find("a-b", "a\\-b", regex) shouldBe Seq("0:a-b")
+    FindPattern.compile("(", regex) shouldBe None
+
+    def replaced(line: String, query: String, by: String, options: FindOptions): String =
+      val p = FindPattern.compile(query, options).get
+      p.replacement(line, p.findIn(line, 0).last, by)
+    replaced("x a=1", "(\\w+)=(\\w+)", "$2=$1 $& $$", regex) shouldBe "1=a a=1 $"
+    // The text around the match counts
+    replaced("a1 b1", "(?<=b)1", "[$&]", regex) shouldBe "[1]"
+    replaced("a1", "1", "$&", FindOptions()) shouldBe "$&"
+  }
+
+  test("the find bar's whole word and regular expression buttons change the matches") {
+    val text = Rx.variable("id = user_id\nid2 = 10")
+    val m    = mount(div(style := "width: 500px; height: 160px;", CodeEditor(text)))
+    settle().map { _ =>
+      val ta = editorOf(m)
+      ta.focus()
+      typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
+      val Seq(query, replacement) = findFields(m)
+      def count: String           = m.get(".uni-code-find-count").textContent
+      fireEvent.input(query, "id")
+      count shouldBe "1 of 3"
+      fireEvent.click(findButton(m, "Match whole word"))
+      findButton(m, "Match whole word").getAttribute("aria-pressed") shouldBe "true"
+      count shouldBe "1 of 1"
+      fireEvent.click(findButton(m, "Match whole word"))
+      fireEvent.click(findButton(m, "Use regular expression"))
+      fireEvent.input(query, "(\\w+) = (")
+      count shouldBe "Invalid pattern"
+      findBar(m).getAttribute("data-results") shouldBe "none"
+      matchStates(m) shouldBe Seq.empty
+      fireEvent.input(query, "(\\w+) = (\\w+)")
+      count shouldBe "1 of 2"
+      // Matches differ in length
+      (ta.selectionStart, ta.selectionEnd) shouldBe (0, 12)
+      replacement.value = "$2 = $1"
+      fireEvent.click(findButton(m, "Replace all"))
+      text.get shouldBe "user_id = id\n10 = id2"
+      ta.focus()
+      typeKey(ta, "z", ctrl = !mac, meta = mac)
+      text.get shouldBe "id = user_id\nid2 = 10"
+      // The selected text is found as it is
+      text := "a.b axb"
+      ta.setSelectionRange(0, 3)
+      typeKey(ta, "f", ctrl = !mac, meta = mac)
+      findFields(m).head.value shouldBe "a\\.b"
+      count shouldBe "1 of 1"
+    }
+  }
+
+  test("the find bar's buttons wrap in a narrow editor, and the text starts below them") {
+    val text             = Rx.variable("a")
+    val m                = mount(div(style := "width: 600px; height: 200px;", CodeEditor(text)))
+    def box(sel: String) = m.get(sel).getBoundingClientRect()
+    def fits: Boolean    =
+      val close = findButton(m, "Close").getBoundingClientRect()
+      close.right <= box(".uni-code-find").right && box(".uni-code-find-input").width > 100 &&
+      box(".uni-code-line").top >= box(".uni-code-find").bottom
+    settle()
+      .flatMap { _ =>
+        val ta = editorOf(m)
+        ta.focus()
+        typeKey(ta, "f", ctrl = !mac, meta = mac)
+        fits shouldBe true
+        val wide = box(".uni-code-find").height
+        m.container.firstElementChild.asInstanceOf[dom.HTMLElement].style.width = "260px"
+        waitUntil(box(".uni-code-find").height > wide && fits)
+      }
+      .map(_ => fits shouldBe true)
+  }
+
+  test("a find scope keeps to its text across edits") {
+    def positionAt(t: String, i: Int): LineCol =
+      val head = t.substring(0, i)
+      LineCol(head.count(_ == '\n'), i - head.lastIndexOf('\n') - 1)
+
+    /** Edit a text with the scope in `[ ]`, where `|` in the new text is the caret */
+    def edited(before: String, after: String): String =
+      val text  = before.replace("[", "").replace("]", "")
+      val scope = FindScope.of(
+        positionAt(text, before.indexOf('[')),
+        positionAt(text, before.indexOf(']') - 1)
+      )
+      val lines = CodeLines()
+      lines.update(text)
+      val change = lines.update(after.replace("|", "")).get
+      scope
+        .moved(change, lines.lines, positionAt(after, after.indexOf('|')))
+        .map { s =>
+          val ls = lines.lines.slice(s.start.line, s.end.line + 1).toIndexedSeq
+          val t  = ls.mkString("\n")
+          if s.whole then
+            t
+          else
+            t.substring(s.start.col, t.length - ls.last.length + s.end.col)
+        }
+        .getOrElse("(none)")
+    val line = "foo [bar] baz"
+    edited(line, "foo bar baX|z") shouldBe "bar"
+    edited(line, "foo bar b|") shouldBe "bar"
+    edited(line, "foo bar b\n|az") shouldBe "bar"
+    edited(line, "fo\n|o bar baz") shouldBe "bar"
+    edited(line, "f|r baz") shouldBe "r"
+    edited(line, "// foo bar baz|") shouldBe "bar"
+    edited(line, "foo bXX|ar baz") shouldBe "bXXar"
+    edited(line, "foo b\n|ar baz") shouldBe "b\nar"
+    edited(line, "foo b| baz") shouldBe "b"
+    edited(line, "foo | baz") shouldBe "(none)"
+    edited(line, "|") shouldBe "(none)"
+    // At its edges, also where the same character repeats
+    edited(line, "foo b|bar baz") shouldBe "bar"
+    edited(line, "foo barr| baz") shouldBe "bar"
+    edited(line, "new\n|foo bar baz") shouldBe "bar"
+    edited("x\ny\nfoo [bar] baz\nz", "|foo bar baz\nz") shouldBe "bar"
+    edited("x\nfoo [bar] baz", "  x\n  foo bar baz|") shouldBe "bar"
+    edited("x\n[bar]\ny", "x\n|y") shouldBe "(none)"
+    // Whole lines
+    val lines = "a\n[b\nc]\nd"
+    edited(lines, "a1|\nb\nc\nd") shouldBe "b\nc"
+    edited(lines, "a\nb\nX\n|c\nd") shouldBe "b\nX\nc"
+    edited(lines, "a\n|c\nd") shouldBe "c"
+    edited(lines, "a\n|d") shouldBe "(none)"
+  }
+
+  test("find in selection can't be on without a searched part") {
+    val text        = Rx.variable("a\na\na")
+    val m           = mount(div(style := "width: 500px; height: 200px;", CodeEditor(text)))
+    def scopeButton = findButton(m, "Find in selection").asInstanceOf[dom.html.Button]
+    settle()
+      .flatMap { _ =>
+        val ta = editorOf(m)
+        ta.focus()
+        ta.setSelectionRange(0, 3)
+        typeKey(ta, "f", ctrl = !mac, meta = mac)
+        fireEvent.input(findFields(m).head, "a")
+        fireEvent.click(scopeButton)
+        m.get(".uni-code-find-count").textContent.endsWith("of 2") shouldBe true
+        // A click in the text takes the selection away, but not the searched part
+        ta.focus()
+        ta.setSelectionRange(5, 5)
+        settle()
+      }
+      .flatMap(_ => settle())
+      .map { _ =>
+        scopeButton.disabled shouldBe false
+        fireEvent.click(scopeButton)
+        scopeButton.getAttribute("aria-pressed") shouldBe "false"
+        scopeButton.disabled shouldBe true
+        m.get(".uni-code-find-count").textContent.endsWith("of 3") shouldBe true
+      }
+  }
+
+  test("find in selection searches and replaces only the selected lines, also after edits") {
+    val text            = Rx.variable("a 1\na 2\na 3\na 4")
+    val m               = mount(div(style := "width: 500px; height: 200px;", CodeEditor(text)))
+    def scopeButton     = findButton(m, "Find in selection").asInstanceOf[dom.html.Button]
+    def count: String   = m.get(".uni-code-find-count").textContent
+    def scopeBox        = m.get(".uni-code-find-scope").getBoundingClientRect()
+    def lineBox(i: Int) = m
+      .container
+      .querySelectorAll(".uni-code-line")(i)
+      .asInstanceOf[dom.HTMLElement]
+      .getBoundingClientRect()
+    settle()
+      .flatMap { _ =>
+        val ta = editorOf(m)
+        ta.focus()
+        // From the middle of line 2 to the middle of line 3
+        ta.setSelectionRange(5, 10)
+        typeKey(ta, "ƒ", code = "KeyF", alt = true, ctrl = !mac, meta = mac)
+        fireEvent.input(findFields(m).head, "a")
+        count shouldBe "3 of 4"
+        scopeButton.disabled shouldBe false
+        fireEvent.click(scopeButton)
+        scopeButton.getAttribute("aria-pressed") shouldBe "true"
+        // Whole lines, though the find moved the selection
+        count shouldBe "1 of 2"
+        ta.selectionStart shouldBe 4
+        (math.abs(scopeBox.top - lineBox(1).top) < 1) shouldBe true
+        (math.abs(scopeBox.bottom - lineBox(2).bottom) < 1) shouldBe true
+        // Edits above and inside keep the scope on its text
+        ta.focus()
+        ta.setSelectionRange(0, 0)
+        dom.document.execCommand("insertText", false, "a\n")
+        count.endsWith("of 2") shouldBe true
+        ta.setSelectionRange(9, 9)
+        dom.document.execCommand("insertText", false, "\na")
+        text.get shouldBe "a\na 1\na 2\na\na 3\na 4"
+        count.endsWith("of 3") shouldBe true
+        findFields(m)(1).value = "b"
+        fireEvent.click(findButton(m, "Replace all"))
+        text.get shouldBe "a\na 1\nb 2\nb\nb 3\na 4"
+        fireEvent.click(scopeButton)
+        // The search goes on from the end of the last replacement
+        count shouldBe "3 of 3"
+        // Closing the bar ends it, and one word selected in the text doesn't offer it
+        fireEvent.keyDown(findFields(m).head, "Escape")
+        ta.setSelectionRange(0, 1)
+        typeKey(ta, "f", ctrl = !mac, meta = mac)
+        scopeButton.disabled shouldBe true
+        // Selecting a part of a line while the bar is open does
+        text := "xx axx a"
+        ta.focus()
+        ta.setSelectionRange(1, 5)
+        waitUntil(!scopeButton.disabled)
+      }
+      .map { _ =>
+        val ta = editorOf(m)
+        fireEvent.click(scopeButton)
+        fireEvent.input(findFields(m).head, "x")
+        count shouldBe "1 of 2"
+        // Typing before that part on its line moves it
+        ta.focus()
+        ta.setSelectionRange(0, 0)
+        dom.document.execCommand("insertText", false, "xx")
+        count.endsWith("of 2") shouldBe true
+        // Without its text, the scope ends
+        ta.setSelectionRange(0, ta.value.length)
+        dom.document.execCommand("delete")
+        scopeButton.getAttribute("aria-pressed") shouldBe "false"
+        scopeButton.disabled shouldBe true
+        text := "x\nx"
+        count.endsWith("of 2") shouldBe true
+      }
   }
 
   test("auto height follows the line count between min and max") {

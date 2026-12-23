@@ -221,7 +221,8 @@ class CodeEditor(
   private lazy val keys     = KeyMatcher(keyBindings, macPlatform)
 
   // The find bar, made on first use
-  private var find: CodeFind = null
+  private var find: CodeFind                     = null
+  private var resizeObserver: dom.ResizeObserver = null
   // The editor's own undo history, made on mount
   private var history: EditHistory = null
 
@@ -407,6 +408,8 @@ class CodeEditor(
     listen(dom.document, "selectionchange") { _ =>
       if input != null && dom.document.activeElement == input then
         decorate()
+        if find != null then
+          find.selectionChanged()
     }
     listen(input, "keyup") { _ =>
       describeCursorLine()
@@ -437,12 +440,24 @@ class CodeEditor(
     listen(gutter, "click")(onGutterClick)
     listen(gutter, "mouseover")(onGutterHover)
     listen(gutter, "mouseout")(_ => hideHover())
-    val ro = dom.ResizeObserver((_, _) =>
+    // Changing the size of the text area while it is observed raises an error on the page, so auto
+    // height and the find bar's space wait for the next frame
+    def onResize(): Unit =
       if root != null then
         relayout()
-        if find != null then
-          find.redraw()
+    val ro = dom.ResizeObserver((_, _) =>
+      if autoHeight.isEmpty then
+        onResize()
+      dom
+        .window
+        .requestAnimationFrame { _ =>
+          if autoHeight.nonEmpty then
+            onResize()
+          if find != null then
+            find.resized()
+        }
     )
+    resizeObserver = ro
     ro.observe(input)
     rows.fontProbes.foreach(ro.observe(_))
     cleanups += (() => ro.disconnect())
@@ -477,7 +492,7 @@ class CodeEditor(
         placeMarkers()
         decorate()
         if find != null then
-          find.textChanged()
+          find.textChanged(c)
         colorRest()
       }
 
@@ -710,6 +725,7 @@ class CodeEditor(
           relayout,
           macPlatform
         )
+        resizeObserver.observe(find.bar)
       find.open(replaceKey)
       true
     else

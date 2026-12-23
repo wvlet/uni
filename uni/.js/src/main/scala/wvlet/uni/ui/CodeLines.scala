@@ -70,6 +70,7 @@ private[ui] class CodeLines:
           p + added
         else
           line
+      val oldLines = lines.slice(p, p + removed).toIndexedSeq
       lines.patchInPlace(p, updated.slice(p, p + added), removed)
       tokens.patchInPlace(p, Seq.fill(added)(IndexedSeq.empty[Token]), removed)
       states.patchInPlace(p + 1, Seq.fill(added)(null: LineState), removed)
@@ -79,7 +80,7 @@ private[ui] class CodeLines:
       else
         dirtyEnd = p + added
         next = p
-      Some(Change(p, removed, added))
+      Some(Change(p, oldLines, added))
 
   end update
 
@@ -126,7 +127,8 @@ private[ui] object CodeLines:
   private val sliceLines      = 500
   private val firstSliceLines = 2000
 
-  /** Lines `[at, at + removed)` became `added` new lines */
-  case class Change(at: Int, removed: Int, added: Int)
+  /** `oldLines`, which started at line `at`, became `added` new lines */
+  case class Change(at: Int, oldLines: collection.IndexedSeq[String], added: Int):
+    def removed: Int = oldLines.size
 
 end CodeLines
