@@ -262,8 +262,8 @@ private[cloud] object IcebergDeletes:
     }
 
   /**
-    * A key column's values, and the structs around them, outermost first. As in iceberg-java, a null
-    * struct is another key than a struct whose field is null.
+    * A key column's values, and the structs around them, outermost first. As in iceberg-java, a
+    * null struct is another key than a struct whose field is null.
     */
   final class KeyColumn private (val values: ColumnVector, structs: Array[ColumnVector]):
     /** The outermost struct that is null in row i, or null when none is */
@@ -338,7 +338,7 @@ private[cloud] object IcebergDeletes:
         ArraySeq.unsafeWrapArray(a)
 
     private def valueOf(j: Int, i: Int): Any =
-      val v = columns(j)
+      val v          = columns(j)
       val nullStruct = keyColumns(j).nullStruct(i)
       if nullStruct != null then
         nullStruct
@@ -369,6 +369,8 @@ private[cloud] object IcebergDeletes:
               ArraySeq.unsafeWrapArray(c.getBytes(i))
           case _ =>
             null
+
+    end valueOf
 
   end KeyReader
 
