@@ -57,6 +57,10 @@ private[io] object NodeFSModule extends js.Object:
   def readSync(fd: Int, buffer: Uint8Array, offset: Int, length: Int, position: Double): Int =
     js.native
 
+  /** With a null position, reads on from the current position of the file */
+  def readSync(fd: Int, buffer: Uint8Array, offset: Int, length: Int, position: Null): Int =
+    js.native
+
   def writeSync(fd: Int, buffer: Uint8Array, offset: Int, length: Int, position: Double): Int =
     js.native
 

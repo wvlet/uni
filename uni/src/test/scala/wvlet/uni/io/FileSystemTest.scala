@@ -285,6 +285,51 @@ class FileSystemTest extends UniTest:
       in.close()
   }
 
+  test("read a file larger than the read buffer") {
+    val file = testDir / "large.bin"
+    val data = Array.tabulate[Byte](200000)(i => (i * 31 + i / 251).toByte)
+    FileSystem.writeBytes(file, data)
+
+    val chunks = FileSystem.readChunks(file, chunkSize = 30000).toSeq
+    chunks.map(_.length) shouldBe Seq.fill(6)(30000) :+ 20000
+    chunks.flatten.toArray.sameElements(data) shouldBe true
+
+    val in = FileSystem.readStream(file)
+    try
+      in.read() shouldBe (data(0) & 0xff)
+      val rest = Array.ofDim[Byte](data.length + 10)
+      in.read(rest, 1, 0) shouldBe 0
+      in.read(rest, 1, rest.length - 1) shouldBe data.length - 1
+      rest.slice(1, data.length).sameElements(data.drop(1)) shouldBe true
+      in.read() shouldBe -1
+      in.read(rest) shouldBe -1
+    finally
+      in.close()
+  }
+
+  test("read a file step by step") {
+    if FileSystem.isBrowser then
+      skip("Files are in memory in browsers")
+    val file = testDir / "grows.bin"
+    FileSystem.writeBytes(file, Array.fill[Byte](100000)(1))
+    // Bytes added after opening are read too, so the file isn't loaded when it is opened
+    val in = FileSystem.readStream(file)
+    try
+      in.read() shouldBe 1
+      FileSystem.appendBytes(file, Array.fill[Byte](100000)(2))
+      var count = 1
+      val buf   = Array.ofDim[Byte](8192)
+      var n     = in.read(buf)
+      while n >= 0 do
+        count += n
+        n = in.read(buf)
+      count shouldBe 200000
+    finally
+      in.close()
+    in.close()
+    intercept[java.io.IOException](in.read())
+  }
+
   test("writeStream returns OutputStream") {
     val file    = testDir / "stream-write.txt"
     val content = "written via stream"
