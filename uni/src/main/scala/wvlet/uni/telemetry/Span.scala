@@ -50,7 +50,8 @@ case class SpanData(
     events: Seq[SpanEvent],
     status: SpanStatus,
     statusMessage: Option[String],
-    resource: Map[String, AttributeValue] = Map.empty
+    resource: Map[String, AttributeValue] = Map.empty,
+    links: Seq[TraceContext] = Nil
 ):
   def traceId: String        = context.traceId
   def spanId: String         = context.spanId
@@ -75,6 +76,9 @@ trait Span:
   def setAttribute(key: String, value: Double): Span
   def setAttribute(key: String, value: Boolean): Span
   def addEvent(name: String, attributes: Map[String, AttributeValue] = Map.empty): Span
+
+  /** Link another span that this one relates to but isn't a child of. */
+  def addLink(context: TraceContext): Span
   def setStatus(status: SpanStatus, message: Option[String] = None): Span
 
   /**
@@ -98,6 +102,7 @@ private[telemetry] class NonRecordingSpan(val context: TraceContext) extends Spa
   override def setAttribute(key: String, value: Double): Span                        = this
   override def setAttribute(key: String, value: Boolean): Span                       = this
   override def addEvent(name: String, attributes: Map[String, AttributeValue]): Span = this
+  override def addLink(context: TraceContext): Span                                  = this
   override def setStatus(status: SpanStatus, message: Option[String]): Span          = this
   override def recordException(e: Throwable): Span                                   = this
   override def end(): Unit                                                           = ()
@@ -116,6 +121,7 @@ private[telemetry] class RecordingSpan(
   private var name                          = initialName
   private val attributes                    = mutable.LinkedHashMap.empty[String, AttributeValue]
   private val events                        = mutable.ArrayBuffer.empty[SpanEvent]
+  private val links                         = mutable.ArrayBuffer.empty[TraceContext]
   private var status                        = SpanStatus.Unset
   private var statusMessage: Option[String] = None
   private val ended                         = AtomicBoolean(false)
@@ -139,6 +145,8 @@ private[telemetry] class RecordingSpan(
   override def addEvent(name: String, attributes: Map[String, AttributeValue]): Span = update(
     events += SpanEvent(name, now, attributes)
   )
+
+  override def addLink(context: TraceContext): Span = update(links += context)
 
   override def setStatus(status: SpanStatus, message: Option[String]): Span = update {
     // Ok is final, as in OpenTelemetry: a later Error doesn't override an explicit Ok
@@ -174,7 +182,8 @@ private[telemetry] class RecordingSpan(
             events.toSeq,
             status,
             statusMessage,
-            resource
+            resource,
+            links.toSeq
           )
         )
       else

@@ -206,8 +206,9 @@ The spans follow the OpenTelemetry
   `mcp.method.name`, `gen_ai.tool.name`, `jsonrpc.request.id`, and
   `network.transport` (`pipe` for stdio, `tcp` for HTTP).
 - The client writes its `traceparent` into the request's `params._meta`, and the
-  server uses it as the parent, so the two join on any transport. A message
-  without one becomes a child of the current span, such as the HTTP server span.
+  server uses it as the parent, so the two join on any transport. The current
+  span, such as the HTTP server span, is then a span link. A message without a
+  `traceparent` becomes a child of the current span.
 - The server span is current while a tool runs, so the tool's own HTTP and LLM
   calls nest under it.
 - A JSON-RPC error sets `rpc.status_code` and `error.type` to its code. A tool

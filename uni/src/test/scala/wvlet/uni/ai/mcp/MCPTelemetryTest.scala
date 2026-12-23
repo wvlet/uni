@@ -102,6 +102,31 @@ class MCPTelemetryTest extends UniTest:
       }
   }
 
+  test("link the current span when params._meta supplies the parent") {
+    val t      = Traced()
+    val caller = TraceContext.newRoot(sampled = true)
+    val meta   = JSONObject(Seq("traceparent" -> JSONString(caller.toTraceParent)))
+    val http   = t.telemetry.startSpan("POST /mcp", SpanKind.Server)
+    val (a, b) =
+      Telemetry.withSpan(http) {
+        (
+          t.server.handleMessage(toolCall("hello", "_meta" -> meta)),
+          t.server.handleMessage(toolCall("hello"))
+        )
+      }
+    for
+      _ <- a
+      _ <- b
+      _ <- t.server.handleMessage(toolCall("hello", "_meta" -> meta))
+    yield
+      val linked = t.mcpSpans.filter(_.links.nonEmpty)
+      linked.map(_.parentSpanId) shouldBe Seq(Some(caller.spanId))
+      linked.head.links.map(_.spanId) shouldBe Seq(http.context.spanId)
+      // Without _meta the current span is the parent, and needs no link
+      t.mcpSpans.count(_.parentSpanId == Some(http.context.spanId)) shouldBe 1
+      t.mcpSpans.size shouldBe 3
+  }
+
   test("tool errors, JSON-RPC errors, and unknown methods") {
     val t      = Traced()
     val server = t.server

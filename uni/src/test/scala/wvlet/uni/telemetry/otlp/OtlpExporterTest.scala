@@ -60,7 +60,8 @@ class OtlpExporterTest extends UniTest:
     Seq(SpanEvent("exception", 2000L, Map("exception.type" -> "E"))),
     SpanStatus.Error,
     Some("boom"),
-    Map("service.name" -> "orders")
+    Map("service.name" -> "orders"),
+    Seq(TraceContext("5bf92f3577b34da6a3ce929d0e0e4736", "10f067aa0ba902b7", sampled = true))
   )
 
   test("encode spans as OTLP JSON") {
@@ -89,6 +90,9 @@ class OtlpExporterTest extends UniTest:
     str(field(arr(field(s, "events")).head, "name")) shouldBe "exception"
     field(field(s, "status"), "code") shouldBe JSONLong(2)
     str(field(field(s, "status"), "message")) shouldBe "boom"
+    val link = arr(field(s, "links")).head
+    str(field(link, "traceId")) shouldBe "5bf92f3577b34da6a3ce929d0e0e4736"
+    str(field(link, "spanId")) shouldBe "10f067aa0ba902b7"
   }
 
   test("aggregate histograms into upper-inclusive buckets, reset on collect") {
