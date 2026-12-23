@@ -29,7 +29,9 @@ trait PtyProcess:
   def pid: Option[Int] = None
 
   /**
-    * Send input (keys, paste, terminal replies) to the program
+    * Send input (keys, paste, terminal replies) to the program. It doesn't wait for the program to
+    * read it. `PosixPty` keeps up to 16 MiB of unread input, and then throws an `IOException` and
+    * sends nothing.
     */
   def write(data: String): Unit
 

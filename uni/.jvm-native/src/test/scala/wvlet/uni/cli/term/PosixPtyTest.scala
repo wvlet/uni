@@ -79,6 +79,22 @@ class PosixPtyTest extends UniTest:
     r.text shouldContain "got:héllo 日本"
   }
 
+  test("refuse more input when a program doesn't read it") {
+    // In raw mode the terminal keeps unread input instead of discarding long lines
+    val r     = sh("stty raw -echo; echo ready; exec sleep 30")
+    val chunk = "x" * (1024 * 1024)
+    try
+      r.awaitOutput("ready")
+      val limit = (PosixPtyProcess.MaxQueuedBytes / chunk.length).toInt
+      val e     = intercept[java.io.IOException] {
+        (0 to limit * 2).foreach(_ => r.process.write(chunk))
+      }
+      e.getMessage shouldContain "doesn't read its input"
+    finally
+      r.process.kill()
+    r.awaitExit() shouldBe 129
+  }
+
   test("a character split across reads arrives whole") {
     // あ is E3 81 82; the pause makes the PTY deliver its bytes in two reads
     val r = sh("printf '\\343\\201'; sleep 0.3; printf '\\202:done'")
