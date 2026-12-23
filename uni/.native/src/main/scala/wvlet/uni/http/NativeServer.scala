@@ -247,9 +247,10 @@ case class NativeServerConfig(
   def noHostCheck: NativeServerConfig = withAllowedHosts("*")
 
   /**
-    * Limit the number of concurrently open Server-Sent Events streams and WebSocket connections;
-    * further ones get 503. Each occupies a worker thread while open, so the limit must stay below
-    * `workerThreads` to leave workers for ordinary requests.
+    * Limit the number of concurrent streamed responses (Server-Sent Events, `Response.byteStream`,
+    * and streaming RPC), WebSockets, and streamed uploads; further ones get 503. Each occupies a
+    * worker thread while open, so the limit must stay below `workerThreads` to leave workers for
+    * ordinary requests.
     */
   def withMaxStreamingConnections(n: Int): NativeServerConfig =
     require(n > 0, "maxStreamingConnections must be positive")
