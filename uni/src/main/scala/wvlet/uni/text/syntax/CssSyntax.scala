@@ -72,6 +72,10 @@ private[syntax] object CssSyntax:
     SyntaxRule.groups(s"(${name})(\\s*)(:)", Property, Text, Punctuation)
   )
 
+  // The selector of a nested rule, up to its `{` on the same line. A declaration ends before one.
+  private val nestedRule =
+    SyntaxRule("[A-Za-z.#:>+~*&\\[](?:[^{};\"'\\[/]|\\[[^\\]]*\\])*\\{", Text).push("nested").ahead
+
   private def mediaPrelude(state: String, body: String): SyntaxState = SyntaxState(
     state,
     common ++
@@ -96,9 +100,11 @@ private[syntax] object CssSyntax:
           Seq(
             SyntaxRule("\\{", Punctuation).push("block"),
             SyntaxRule("\\}", Punctuation).pop,
+            nestedRule,
             SyntaxRule("&", Operator)
           ) ++ declarations ++ values(_ => Identifier)
       ),
+      SyntaxState("nested", Seq(SyntaxRule("\\{", Punctuation).switchTo("block")) ++ selectors),
       // The prelude of `@media (...)`, then its rules, or its declarations inside a block
       mediaPrelude("atrules", "rules"),
       mediaPrelude("blockat", "block"),

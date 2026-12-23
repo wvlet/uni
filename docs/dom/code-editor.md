@@ -180,6 +180,8 @@ val dotenv = Language("dotenv")
 
 - `SyntaxRule(pattern, kind)` colors a match. `.push(state)`, `.pop`, and `.switchTo(state)` move
   between states, for block comments and strings that span lines.
+- `.ahead` after one of these changes the state without coloring the match, so a rule can look at
+  what follows on the line. The rules of the new state color the text.
 - `SyntaxRule.classify(pattern)(f)` selects the kind from the matched text, to tell keywords from
   identifiers.
 - `SyntaxRule.groups(pattern, kinds*)` colors each capturing group with its own kind.
