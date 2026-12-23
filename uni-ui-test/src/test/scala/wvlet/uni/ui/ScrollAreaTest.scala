@@ -42,6 +42,8 @@ class ScrollAreaTest extends DomTestSupport:
     ScrollArea.thumb(200, 200, 0) shouldBe None
     ScrollArea.thumb(200, 800, 0) shouldBe Some((50.0, 0.0))
     ScrollArea.thumb(200, 800, 600) shouldBe Some((50.0, 150.0))
+    // Along a bar shorter than the view
+    ScrollArea.thumb(200, 800, 600, track = Some(180)) shouldBe Some((45.0, 135.0))
     // Very wide content keeps a thumb to grab
     ScrollArea.thumb(200, 100000, 0).map(_._1) shouldBe Some(ScrollArea.minThumbWidth)
   }
@@ -57,13 +59,14 @@ class ScrollAreaTest extends DomTestSupport:
       dom.window.getComputedStyle(view).getPropertyValue("scrollbar-width") shouldBe "none"
       view.clientWidth shouldBe 200
       thumb.style.display shouldBe "block"
-      thumb.style.width shouldBe "50px"
+      // A quarter of the bar, which is 2px short of the area on each side
+      thumb.style.width shouldBe "49px"
       m.get(".uni-scroll-area__bar").getAttribute("aria-hidden") shouldBe "true"
       // Hidden until the pointer is on the area
       dom.window.getComputedStyle(thumb).opacity shouldBe "0"
       view.scrollLeft = 600
       fireEvent.dispatch(view, dom.Event("scroll"))
-      thumb.style.transform shouldBe "translateX(150px)"
+      thumb.style.transform shouldBe "translateX(147px)"
     }
   }
 
@@ -72,6 +75,41 @@ class ScrollAreaTest extends DomTestSupport:
     settle().map { _ =>
       m.get(".uni-scroll-area__thumb").asInstanceOf[dom.HTMLElement].style.display shouldBe "none"
       m.get(".uni-scroll-area").asInstanceOf[dom.HTMLElement].offsetWidth shouldBe 120
+    }
+  }
+
+  test("a scroll area with withVerticalScroll has a thumb for each direction") {
+    val m = mount(
+      ScrollArea(div(styleAttr -> "width: 800px; height: 1000px")).withVerticalScroll()(
+        styleAttr += "width: 200px; max-height: 210px"
+      )
+    )
+    val root   = m.get(".uni-scroll-area").asInstanceOf[dom.HTMLElement]
+    val view   = m.get(".uni-scroll-area__view").asInstanceOf[dom.HTMLElement]
+    val thumbs = m.queryAll(".uni-scroll-area__thumb").map(_.asInstanceOf[dom.HTMLElement])
+    settle().map { _ =>
+      root.offsetHeight shouldBe 210
+      view.clientHeight shouldBe 210
+      view.clientWidth shouldBe 200
+      thumbs.size shouldBe 2
+      view.scrollTop = 790
+      view.scrollLeft = 600
+      fireEvent.dispatch(view, dom.Event("scroll"))
+      val area = root.getBoundingClientRect()
+      val x    = thumbs(0).getBoundingClientRect()
+      val y    = thumbs(1).getBoundingClientRect()
+      // At their ends, both stay inside the area and apart from each other
+      (x.right <= area.right && x.bottom <= area.bottom) shouldBe true
+      (y.right <= area.right && y.bottom <= area.bottom) shouldBe true
+      (x.right <= y.left && y.bottom <= x.top) shouldBe true
+      (y.height > y.width && x.width > x.height) shouldBe true
+    }
+  }
+
+  test("a scroll area without withVerticalScroll has no vertical thumb") {
+    val m = area(800)
+    settle().map { _ =>
+      m.queryAll(".uni-scroll-area__thumb").size shouldBe 1
     }
   }
 

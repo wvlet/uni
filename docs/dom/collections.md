@@ -52,7 +52,7 @@ The live table below shows its source in the **Code** tab:
 |-----------|--------------|
 | `VirtualList(items, rowHeight = 24, key = a => k, render = a => node)` | A long list with `role="listbox"`. `.withSelected(rxVar)` or `.withMultiSelect(setVar)`, `.onSelect`, `.withTypeahead(label)`, `.withOverscan(n)`, `.withReorder(itemsVar)`. `.withRowLabel(a => text)` names rows for `UiAgent`, and `.withAgentConfirm(a => Option(msg))` asks the human before an agent selects or drops a guarded row |
 | `Tree(roots, children = a => Seq(...), key = a => k, render = a => node)` | An expandable tree with `role="tree"` over your own data. `.withExpanded(rxVar)` holds the open keys. It also takes `.withSelected` or `.withMultiSelect(setVar)`, `.onSelect`, `.withTypeahead`, `.withRowHeight`, `.withRowLabel`, and `.withAgentConfirm` |
-| `DataTable(rows, key = a => k, columns = Seq(...))` | A table with `role="grid"` and a sticky header. A `Column(id, header, cell = a => node)` takes `.sortBy(f)`, `.withWidth("120px")`, `.alignEnd`, and `.withSubtitle(text)`. `.withSort(rxVar)` holds the `SortBy`. The table also takes `.withSelected`, `.withMultiSelect`, `.withSelectedCell`, `.withSelectedCells`, `.noSelection()`, `.withCenteredHeaders()`, `.withPreviewRows(n)`, `.withAutoHeight(maxRows)`, `.withReorder(rowsVar)`, `.withRowLabel`, and `.withAgentConfirm` |
+| `DataTable(rows, key = a => k, columns = Seq(...))` | A table with `role="grid"` and a sticky header. A `Column(id, header, cell = a => node)` takes `.sortBy(f)`, `.withWidth("120px")`, `.alignEnd`, and `.withSubtitle(text)`. `.withSort(rxVar)` holds the `SortBy`. The table also takes `.withSelected`, `.withMultiSelect`, `.withSelectedCell`, `.withSelectedCells`, `.noSelection()`, `.withCenteredHeaders()`, `.withPreviewRows(n)`, `.withAutoHeight(maxRows)`, `.withGridStyle()`, `.withReorder(rowsVar)`, `.withRowLabel`, and `.withAgentConfirm` |
 | `CommandPalette(open, commands)` | A ⌘K search box over `Command`s in a dialog near the top of the window. Typing filters by fuzzy match. `Command(id, label)` takes `.withGroup`, `.withHint`, `.withShortcut`, `.withKeywords`, and `.onRun` |
 
 - **Keys.** Each row is keyed, as with `each`, so a row keeps its DOM node while it stays in view.
@@ -84,6 +84,10 @@ The live table below shows its source in the **Code** tab:
   Wrap a wide table in `ScrollArea(table)` for a sideways scrollbar that shows only on hover.
   `.withPreviewRows(10)` shows the first 10 rows and a "+N more rows" footer that shows the rest.
   `.withAutoHeight(maxRows = 30)` makes the box as tall as its rows, up to 30 rows.
+  `.withGridStyle()` draws lines between the cells, shades the header, and makes each column as wide
+  as its content, up to 400px. A column with `.withWidth` keeps its width.
+
+<UiGallery story="data-table/grid" embed height="300px" />
 
 <UiGallery story="data-table/results" embed height="420px" />
 

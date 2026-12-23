@@ -165,7 +165,8 @@ val table = DataTable(
   // .withCenteredHeaders() centers the headers over their columns. ScrollArea(table) scrolls a
   // wide table sideways with a hover-only thumb and no scrollbar strip below the last row.
   // .withPreviewRows(10) shows the first rows and a "+N more rows" footer that shows the rest;
-  // .withAutoHeight(maxRows = 30) sizes the box to header + rows + footer instead of a height
+  // .withAutoHeight(maxRows = 30) sizes the box to header + rows + footer instead of a height;
+  // .withGridStyle() draws cell lines, shades the header, and fits each column to its content
   // Drag a row or press Alt+ArrowUp/Down to move it; selected rows move together. The new order
   // goes to `calls` through onChange (key "order"); off while a column sort is applied. On touch,
   // drags start only from a Reorder.grip in the row (e.g. a Column cell = _ => Reorder.grip)
