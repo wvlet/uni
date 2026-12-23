@@ -48,6 +48,11 @@ object Story:
     val t = SourceTag(() => view)
     Story(id, title, summary, t.value, t.tags)
 
+  /** A story that is a class, such as `Story.of(...)(Hello())`. */
+  inline def of(id: String, title: String, summary: String)(inline view: RxElement): Story =
+    val t = SourceTag(() => view)
+    Story(id, title, summary, () => SourceTag.tagSlots(t.value(), t.tags), t.tags)
+
   /**
     * A story with controls for the props `P` of its `inline def`. The code panel shows each
     * `p.<name>` as the control's current value, written as Scala.

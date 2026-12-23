@@ -269,6 +269,22 @@ class GalleryTest extends DomTestSupport:
     }
   }
 
+  test("a story that is a class has chips that point at its parts") {
+    val s     = StartStories.app
+    val src   = s.source.get
+    val lines = src.code.split("\n").toSeq
+    s.tags.map(t => (t.kind, lines(t.line - src.startLine).trim.takeWhile(_ != '('))) shouldBe
+      Seq("Input" -> "Input", "Button" -> "Button")
+    val m = mount(StoryView(Rx.variable(s), Rx.variable(ViewMode.Split), embed = false))
+    settle().map { _ =>
+      m.queryAll(".chip").map(_.textContent) shouldBe Seq("Input", "Button")
+      fireEvent.mouseEnter(m.queryAll(".chip").head)
+      m.queryAll(".code-line.is-lit").map(_.getAttribute("data-line")) shouldBe
+        Seq(s.tags.head.line.toString)
+      m.get(".inspect-label").textContent shouldContain s"Input · L${s.tags.head.line}"
+    }
+  }
+
   private def splitView(id: String): Mounted = mount(
     StoryView(Rx.variable(story(id)), Rx.variable(ViewMode.Split), embed = false)
   )

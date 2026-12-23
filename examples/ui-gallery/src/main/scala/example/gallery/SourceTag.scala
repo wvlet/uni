@@ -43,6 +43,35 @@ object SourceTag:
       override def beforeUnmount: Unit = e.beforeUnmount
 
   /**
+    * Mark the components inside a story that is a class, whose code the macro can read but not
+    * change: the `data-slot` elements of a kind, in order, get the lines of its `tags`. A kind with
+    * another number of elements than lines, as in a loop, stays unmarked.
+    */
+  def tagSlots(e: RxElement, tags: Seq[Tag]): RxElement =
+    new RxElement(e.modifiers):
+      override def beforeRender: Unit       = e.beforeRender
+      override def render: RxElement        = e.render
+      override def onMount(node: Any): Unit =
+        node match
+          case el: dom.Element =>
+            tags
+              .groupBy(_.kind)
+              .foreach { (kind, ts) =>
+                val parts = el.querySelectorAll(s"[data-slot='${kind.toLowerCase}']").toSeq
+                if parts.size == ts.size then
+                  parts
+                    .zip(ts)
+                    .foreach { (part, t) =>
+                      part.setAttribute("data-src-kind", kind)
+                      part.setAttribute("data-src-line", t.line.toString)
+                    }
+              }
+          case _ =>
+        e.onMount(node)
+
+      override def beforeUnmount: Unit = e.beforeUnmount
+
+  /**
     * Tag the components that `code` creates, and list them. `code` is usually a function that
     * builds the story, such as `() => buttons` or `(p: ButtonProps) => buttonProps(p)`.
     */
@@ -171,7 +200,26 @@ object SourceTag:
     end Tagger
 
     val value = Tagger.transformTerm(code.asTerm)(Symbol.spliceOwner).asExprOf[A]
-    val tags  = Expr.ofSeq(
+
+    // A story that is a class of the stories package, such as `Hello()`: collect the components its
+    // methods create. The transformed code is dropped, as the class is compiled from its source
+    object StoryClass extends TreeTraverser:
+      override def traverseTree(tree: Tree)(owner: Symbol): Unit =
+        tree match
+          case New(tpt) if isStoryClass(tpt.tpe.typeSymbol) =>
+            tpt.tpe.typeSymbol.tree match
+              case c: ClassDef =>
+                c.body.foreach(Tagger.transformStatement(_)(c.symbol))
+              case _ =>
+          case _ =>
+        super.traverseTree(tree)(owner)
+
+      private def isStoryClass(c: Symbol): Boolean =
+        c.fullName.startsWith("example.gallery.stories.") && !c.isAnonymousClass &&
+          c.typeRef <:< rxElement
+
+    StoryClass.traverseTree(code.asTerm)(Symbol.spliceOwner)
+    val tags = Expr.ofSeq(
       found
         .distinct
         .sortBy((_, l, c) => (l, c))
