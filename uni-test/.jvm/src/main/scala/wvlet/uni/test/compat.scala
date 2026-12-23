@@ -23,6 +23,8 @@ import scala.util.control.NonFatal
   */
 private[test] object compat:
 
+  def env(name: String): Option[String] = Option(System.getenv(name))
+
   /**
     * Platform-specific matcher for equality checks. On JVM, there's no special handling needed, so
     * we return an empty PartialFunction.

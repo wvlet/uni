@@ -185,7 +185,7 @@ object FuzzCheck:
 
   private[test] def env(name: String): Option[String] =
     try
-      Option(System.getenv(name))
+      compat.env(name)
     catch
       case NonFatal(_) =>
         None

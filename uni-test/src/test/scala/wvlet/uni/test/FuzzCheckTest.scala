@@ -137,6 +137,11 @@ class FuzzCheckTest extends UniTest:
     seen.toSeq shouldBe Seq("こんにちは")
   }
 
+  test("read environment variables on every platform") {
+    FuzzCheck.env("PATH").exists(_.nonEmpty) shouldBe true
+    FuzzCheck.env("UNI_FUZZ_NO_SUCH_VARIABLE") shouldBe None
+  }
+
   test("environment variables override the budget and seed") {
     val env = Map("UNI_FUZZ_ITERATIONS" -> "7", "UNI_FUZZ_SEED" -> "9")
     val c   = FuzzConfig().applyEnv(env.get)
