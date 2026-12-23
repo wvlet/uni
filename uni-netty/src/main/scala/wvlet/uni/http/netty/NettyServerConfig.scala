@@ -260,8 +260,9 @@ case class NettyServerConfig(
   def noHostCheck: NettyServerConfig = withAllowedHosts("*")
 
   /**
-    * Limit the number of concurrently open Server-Sent Events streams; further stream requests get
-    * 503. It also bounds the threads that consume the streams' events.
+    * Limit the number of concurrent streamed responses (Server-Sent Events, `Response.byteStream`,
+    * and streaming RPC); further ones get 503. It also bounds the threads that consume the streams.
+    * WebSockets are not counted.
     */
   def withMaxStreamingConnections(n: Int): NettyServerConfig =
     require(n > 0, "maxStreamingConnections must be positive")
