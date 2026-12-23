@@ -228,7 +228,7 @@ class IcebergRestCatalog private[uni] (
       val t = loadTable(id)
       IcebergStorageCredential("", t.config) +: t.storageCredentials
 
-  /** A dataset of the table's current snapshot (or `options.snapshotId`) */
+  /** A dataset of the table's current snapshot (or the one the options choose) */
   def dataset(id: IcebergTableId): ParquetDataset = dataset(id, ParquetDatasetOptions.default)
 
   /**

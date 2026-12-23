@@ -285,8 +285,9 @@ def typedDataset(root: String) = Parquet.dataset(
   the write adds `{version}.checkpoint.parquet` and `_last_checkpoint`; a failed checkpoint only
   logs a warning.
 - A root with a `metadata/` folder holding `.metadata.json` files is read as an Apache Iceberg
-  table: only the files of the current snapshot (`withSnapshotId(id)` for time travel), with the
-  snapshot schema's columns (dropped columns hidden). Identity partitions on string, int, long, or
+  table: only the files of the current snapshot, with the snapshot schema's columns (dropped columns
+  hidden). `withSnapshotId(id)`, `withSnapshotAsOf(instant)`, or `withSnapshotRef(branchOrTag)`
+  reads another snapshot. Identity partitions on string, int, long, or
   date columns are partition columns. It reads `version-hint.text` or else the newest metadata
   file; pass the catalog's `.metadata.json` path as the root to read exactly the catalog's
   version. Gzip-compressed metadata files (`.gz.metadata.json`, `.metadata.json.gz`) read too.

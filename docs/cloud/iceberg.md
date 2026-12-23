@@ -64,7 +64,12 @@ val catalogVersion = Parquet.dataset(
 - **Which metadata file.** The reader uses the version in `metadata/version-hint.text`, or else
   the newest `.metadata.json` file. The table's catalog decides which file is current. When that
   matters, pass the catalog's metadata file as the root, as above.
-- **Snapshots.** `withSnapshotId(id)` reads an older snapshot that the metadata still lists.
+- **Snapshots.** Three options choose another snapshot that the metadata still lists. Set only one:
+  - `withSnapshotId(id)` reads the snapshot with this ID.
+  - `withSnapshotAsOf(instant)` reads the snapshot that was current at this time, by the table's
+    snapshot log, with the columns the table had then.
+  - `withSnapshotRef("audit")` reads the snapshot that a branch or tag names. A branch reads with
+    the table's current columns, and a tag with those of its snapshot.
 - **Columns** and the fields of structs follow the table schema and match data files by Iceberg
   field ID. A renamed column or field reads under its new name from every file, a dropped one is
   hidden, and one that a file lacks reads as null.

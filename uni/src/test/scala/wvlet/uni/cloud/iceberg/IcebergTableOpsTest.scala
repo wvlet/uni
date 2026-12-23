@@ -709,6 +709,34 @@ class IcebergTableOpsTest extends UniTest:
     sales(root).map(_.id) shouldBe Seq(4L, 5L)
   }
 
+  test("expiring a snapshot drops the history before it") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg)
+    Parquet.writeDataset(root, Seq(IcebergSale(4, "durian", d2, None)), append)
+    Parquet.writeDataset(root, Seq(IcebergSale(5, "elder", d1, None)), append)
+    val ids = snapshotIds(root)
+    // A tag keeps the first snapshot, so the second one expires from between the others
+    val v    = text(s"${root}/metadata/version-hint.text").trim
+    val path = s"${root}/metadata/v${v}.metadata.json"
+    val tag  = s""""refs":{"v1":{"snapshot-id":${ids.head},"type":"tag"},"""
+    FileSystem.writeBytes(
+      IOPath.parse(path),
+      text(path).replace("\"refs\":{", tag).getBytes(StandardCharsets.UTF_8)
+    )
+    Iceberg.expireSnapshots(root, retainLast = 1) shouldBe 1
+    snapshotIds(root) shouldBe Seq(ids(0), ids(2))
+    val log =
+      latest(root).get("snapshot-log") match
+        case Some(JSONArray(vs)) =>
+          vs.collect { case o: JSONObject =>
+            o.get("snapshot-id")
+          }
+        case _ =>
+          Nil
+    log shouldBe Seq(Some(JSONLong(ids(2))))
+    read[IcebergSale](root, ParquetDatasetOptions.default.withSnapshotRef("v1")).size shouldBe 3
+  }
+
   test("keep data files that a kept snapshot still lists") {
     val root = newRoot()
     Parquet.writeDataset(root, first, asIceberg)
