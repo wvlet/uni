@@ -1,7 +1,36 @@
 package wvlet.uni.weaver
 
-import wvlet.uni.surface.Surface
+import wvlet.uni.surface.{EnumSurface, Surface}
 import wvlet.uni.test.UniTest
+
+object GenericEnums:
+  enum Maybe[+A]:
+    case Just(value: A)
+    case Empty
+
+  case class Point(x: Int, y: Int)
+
+  enum Tree[A]:
+    case Leaf(value: A)
+    case Node(left: Tree[A], right: Tree[A])
+
+  enum Outcome[+E, +A]:
+    case Failed(error: E)
+    case Done(value: A)
+
+  // Its cases fix or rename the type argument
+  enum Term[T]:
+    case Num(value: Int)     extends Term[Int]
+    case Same[X](value: X)   extends Term[X]
+    case Pair[X](a: X, b: X) extends Term[X]
+
+  // The argument of the enum doesn't determine X
+  enum Hidden[T]:
+    case Wrapped[X](value: X) extends Hidden[Int]
+
+  enum Measure[T]:
+    case Meter extends Measure[Int]
+    case Gram  extends Measure[Double]
 
 /**
   * Weaver.fromSurface must encode enums with parameterized cases exactly like `derives Weaver`, so
@@ -71,6 +100,54 @@ class SurfaceEnumWeaverTest extends UniTest:
       w.fromJson("\"Succ\"")
     }
     e.getMessage shouldContain "Unknown singleton 'Succ'"
+  }
+
+  test("encode a generic enum with its type arguments") {
+    import GenericEnums.*
+    val surface = Surface.of[Maybe[Point]]
+    surface shouldMatch { case e: EnumSurface =>
+      e.name shouldBe "Maybe[Point]"
+      e.typeArgs.map(_.name) shouldBe Seq("Point")
+      e.cases.map(_.name) shouldBe Seq("Just", "Empty")
+    }
+    val w    = surfaceWeaver[Maybe[Point]](surface)
+    val json = w.toJson(Maybe.Just(Point(1, 2)))
+    json shouldBe """{"@type":"Just","value":{"x":1,"y":2}}"""
+    w.fromJson(json) shouldBe Maybe.Just(Point(1, 2))
+    w.fromJson(w.toJson(Maybe.Empty)) shouldBe Maybe.Empty
+
+    // Each type argument has its own surface
+    val ints = surfaceWeaver[Maybe[Int]](Surface.of[Maybe[Int]])
+    ints.fromJson(ints.toJson(Maybe.Just(3))) shouldBe Maybe.Just(3)
+  }
+
+  test("encode recursive generic enums and enums with several type parameters") {
+    import GenericEnums.*
+    val tree = Tree.Node(Tree.Leaf("a"), Tree.Node(Tree.Leaf("b"), Tree.Leaf("c")))
+    val w    = surfaceWeaver[Tree[String]](Surface.of[Tree[String]])
+    w.fromJson(w.toJson(tree)) shouldBe tree
+
+    val o = surfaceWeaver[Outcome[String, Int]](Surface.of[Outcome[String, Int]])
+    o.fromJson(o.toJson(Outcome.Failed("e"))) shouldBe Outcome.Failed("e")
+    o.fromJson(o.toJson(Outcome.Done(1))) shouldBe Outcome.Done(1)
+  }
+
+  test("resolve the type arguments of enum cases with their own type parameters") {
+    import GenericEnums.*
+    val w = surfaceWeaver[Term[Int]](Surface.of[Term[Int]])
+    w.fromJson(w.toJson(Term.Num(1))) shouldBe Term.Num(1)
+    w.fromJson(w.toJson(Term.Pair(1, 2))) shouldBe Term.Pair(1, 2)
+    // Its case can't be described, so it stays a plain surface
+    Surface.of[Hidden[Int]] shouldMatch {
+      case s if !s.isInstanceOf[EnumSurface] =>
+    }
+  }
+
+  test("encode a generic enum with only singleton cases as a string") {
+    import GenericEnums.*
+    val w = surfaceWeaver[Measure[Int]](Surface.of[Measure[Int]])
+    w.toJson(Measure.Meter) shouldBe "\"Meter\""
+    w.fromJson("\"Meter\"") shouldBe Measure.Meter
   }
 
 end SurfaceEnumWeaverTest

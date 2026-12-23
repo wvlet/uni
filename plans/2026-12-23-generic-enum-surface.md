@@ -1,0 +1,21 @@
+# Give generic Scala 3 enums an EnumSurface
+
+## Goals
+
+- `Surface.of[Maybe[Int]]` for `enum Maybe[+A]` describes the cases of the enum, as it does for a non-generic enum. Weavers built from a surface, RPC arguments, and JSON schemas can then handle it.
+
+## Background
+
+- An applied type took a path that knows only the class and its type arguments, so `Weaver.fromSurface` had no cases to encode.
+- The type of each case needs the type arguments of the enum: `Just[Int]` for `Maybe[Int]`.
+
+## Design
+
+- Lane: Standard, pre-approved.
+- The macro finds the arguments of each case from how the case extends the enum. This also covers cases with their own type parameters, such as `case Pair[X](a: X, b: X) extends Term[X]`.
+- `EnumSurface` has the type arguments, so `Maybe[Int]` and `Maybe[String]` have different names.
+- An enum with a wildcard argument, or with a case whose parameters the enum's arguments don't determine, keeps the plain surface it has today.
+
+## Alternatives and Why Not?
+
+- Describe undetermined parameters as `Any`: the fields would silently lose their types.
