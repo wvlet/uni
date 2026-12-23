@@ -15,8 +15,10 @@ package wvlet.uni.http
 
 import wvlet.uni.surface.{Parameter, Surface}
 import wvlet.uni.util.ULID
+import wvlet.uni.weaver.codec.AnyWeaver
 
-import scala.collection.immutable.ListMap
+import scala.collection.immutable.{ListMap, VectorMap}
+import scala.collection.mutable
 import scala.util.control.NonFatal
 
 /**
@@ -80,16 +82,10 @@ private[http] object RPCArgsLog:
         o.map(value(typeArg(s, 0), _, depth + 1))
       case m: Map[?, ?] =>
         val valueSurface = typeArg(s, 1)
-        ListMap.from(
-          m.map { (k, x) =>
-            val key =
-              if isScalar(k) then
-                k
-              else
-                className(k)
-            key -> value(valueSurface, x, depth + 1)
-          }
-        )
+        mapKeys(typeArg(s, 0), m.keys.toSeq, depth + 1)
+          .zip(m.values)
+          .map((k, x) => k -> value(valueSurface, x, depth + 1))
+          .to(VectorMap)
       case seq: Seq[?] =>
         val elem = typeArg(s, 0)
         seq.map(value(elem, _, depth + 1))
@@ -100,6 +96,38 @@ private[http] object RPCArgsLog:
         params(s.params.map(p => p -> p.get(v)), depth)
       case _ =>
         className(v)
+
+  /**
+    * The keys to log for a map. A key that isn't a scalar is logged as the JSON of its inspected
+    * fields. Keys that look the same after that, e.g. because they differ only in a `@secret`
+    * field, get a number, so that no entry replaces another.
+    */
+  private def mapKeys(s: Surface, keys: Seq[Any], depth: Int): Seq[Any] =
+    val used = mutable.Set.empty[String]
+    // The next number to try for each name, so that many equal names don't rescan from 2
+    val nextNumber = mutable.Map.empty[String, Int]
+    keys
+      .filter(isScalar)
+      .foreach { k =>
+        used += k.toString
+      }
+    keys.map {
+      case k if isScalar(k) =>
+        k
+      case k =>
+        val name =
+          value(s, k, depth) match
+            case text: String =>
+              text
+            case other =>
+              AnyWeaver.default.toJson(other)
+        var unique = name
+        while !used.add(unique) do
+          val n = nextNumber.getOrElse(name, 2)
+          nextNumber(name) = n + 1
+          unique = s"${name} #${n}"
+        unique
+    }
 
   private def typeArg(s: Surface, i: Int): Surface =
     if s == null then
