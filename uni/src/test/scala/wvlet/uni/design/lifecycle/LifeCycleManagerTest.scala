@@ -254,4 +254,27 @@ object LifeCycleManagerTest extends UniTest:
     e.getCause.getSuppressed.toSeq.find(_.getMessage.contains("failure 2")) shouldBe defined
   }
 
+  test("report the shutdown failure when two hooks throw the same exception") {
+    val shared = IllegalStateException("shared failure")
+    val e      = intercept[DesignException] {
+      Design
+        .newSilentDesign
+        .bindInstance[String]("a")
+        .onShutdown { _ =>
+          throw shared
+        }
+        .bindInstance[Int](1)
+        .onShutdown { _ =>
+          throw shared
+        }
+        .withSession { s =>
+          s.build[String]
+          s.build[Int]
+        }
+    }
+    e.code shouldBe SHUTDOWN_FAILURE
+    (e.getCause eq shared) shouldBe true
+    shared.getSuppressed.toSeq shouldBe Seq.empty
+  }
+
 end LifeCycleManagerTest
