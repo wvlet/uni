@@ -846,6 +846,123 @@ class SyntaxHighlighterTest extends UniTest:
     endState(Seq("const q = `a", "<b>`;"), Language.javascript) shouldBe LineState.initial
   }
 
+  // The tokens of each line, without whitespace
+  private def colored(lines: Seq[String]): Seq[Seq[(String, TokenKind)]] =
+    val text = lines.mkString("\n")
+    Language
+      .typescript
+      .tokenizer
+      .tokenizeAll(text)
+      .zip(lines)
+      .map((ts, line) =>
+        ts.map(t => line.substring(t.start, t.end) -> t.kind).filterNot(_._1.isBlank)
+      )
+
+  test("text between JSX tags is text, up to the closing tag") {
+    kinds("return <p>Don't stop for {name}, ok&nbsp;?</p>;", Language.javascript).drop(2) shouldBe
+      IndexedSeq(
+        "<p>"             -> Tag,
+        "Don't stop for " -> Text,
+        "{"               -> Punctuation,
+        "name"            -> Identifier,
+        "}"               -> Punctuation,
+        ", ok"            -> Text,
+        "&nbsp;"          -> Constant,
+        "?"               -> Text,
+        "</p>"            -> Tag,
+        ";"               -> Punctuation
+      )
+    colored(
+      Seq(
+        "return (",
+        "  <div>",
+        "    Read this if new",
+        "    <Button",
+        "      kind=\"a\"",
+        "    >",
+        "      for you",
+        "    </Button>",
+        "    {items.map(i => (",
+        "      <li>",
+        "        import {i}",
+        "      </li>",
+        "    ))}",
+        "    <br /> return",
+        "  </div>",
+        ");"
+      )
+    ).map(_.map((s, k) => s"${s.trim}:${k}").mkString(" ")) shouldBe
+      Seq(
+        "return:Keyword (:Punctuation",
+        "<div>:Tag",
+        "Read this if new:Text",
+        "<Button:Tag",
+        "kind:Property =:Operator \"a\":String",
+        ">:Tag",
+        "for you:Text",
+        "</Button>:Tag",
+        "{:Punctuation items:Identifier .:Punctuation map:Identifier (:Punctuation i:Identifier " +
+          "=>:Operator (:Punctuation",
+        "<li>:Tag",
+        "import:Text {:Punctuation i:Identifier }:Punctuation",
+        "</li>:Tag",
+        "))}:Punctuation",
+        "<br:Tag />:Tag return:Text",
+        "</div>:Tag",
+        ");:Punctuation"
+      )
+    endState(Seq("const a = <>", "  if", "</>"), Language.javascript) shouldBe LineState.initial
+  }
+
+  test("a TypeScript cast or type parameter doesn't start JSX text") {
+    Seq(
+      "const w = <any>window;",
+      "const w = <Options>{",
+      "const id = <T>(x: T) => x;",
+      "const id = <T>(x: T) =>",
+      "  <T>(x: T): Box<T>",
+      "const f = <T extends Item>(x: T): Array<T>",
+      "const f = <T,>(x: T): Array<T>",
+      "type F = <T = unknown>(url: string) => Promise<T>",
+      "  <const T>(x: T): Box<T>",
+      "if (a <b && b> c)"
+    ).foreach { line =>
+      endState(Seq(line), Language.typescript).stack.contains("jsxtext") shouldBe false
+      // The next line is still code
+      colored(Seq(line, "return")).last shouldBe Seq("return" -> Keyword)
+    }
+    kinds("const w = <any>window;", Language.typescript).takeRight(2) shouldBe
+      IndexedSeq("window" -> Identifier, ";" -> Punctuation)
+  }
+
+  test("a JSX tag inside an element keeps its state across lines") {
+    // Each ends with the text of the outer element, then code
+    Seq(
+      Seq("{items.map((i) => (", "  <li", "key={i.id}", ">", "Don't stop", "</li>", "))}"),
+      Seq("{items.map((i) => (", "  <li onClick={() => {", "select(i)", "}}>", "x</li>", "))}"),
+      Seq("<b>x</b><a", "href='u'", ">", "y", "</a>"),
+      Seq("<Table<Row> rows={rows} />"),
+      Seq("<Table<Map<string, Row>> rows={rows} />"),
+      Seq("<Foo", "// map a -> b", "/* x > y */", "a='b'", "/>"),
+      Seq("<path d=\"M10 10", "L20 20\" />")
+    ).foreach { lines =>
+      val ts = colored(Seq("return <div>") ++ lines ++ Seq("read if new", "</div>", "return"))
+      ts.takeRight(3) shouldBe
+        Seq(Seq("read if new" -> Text), Seq("</div>" -> Tag), Seq("return" -> Keyword))
+    }
+    colored(Seq("<div>", "{items.map((i) => (", "  <li", "key={i.id}", ">", "Don't stop"))
+      .last shouldBe
+      Seq("Don't stop" -> Text)
+    colored(Seq("<div>", "<Foo", "// map a -> b")).last shouldBe Seq("// map a -> b" -> Comment)
+    endState(Seq("const a = <Select<Option> options={opts} />"), Language.typescript) shouldBe
+      LineState.initial
+  }
+
+  test("code after an unclosed JSX tag recovers at the next closing brace") {
+    endState(Seq("function f() {", "  return <b>", "}", "return"), Language.javascript) shouldBe
+      LineState.initial
+  }
+
   test("XML tags, attributes, entities, and comments") {
     kinds("<?xml version=\"1.0\"?><a b='c'>x &amp; y</a><!-- n -->", Language.xml) shouldBe
       IndexedSeq(
