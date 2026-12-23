@@ -230,6 +230,11 @@ class CodeEditorTest extends DomTestSupport:
       toggled("/* a {} */\n  /*b {}*/") shouldBe "a {}\n  b {}"
       toggled("/**/") shouldBe ""
       toggled("/* */") shouldBe ""
+      // A comment mark in a string above the lines is not the start of their comment
+      text := "a::before { content: '/*' }\n/* b {} */"
+      ta.setSelectionRange(text.get.length, text.get.length)
+      typeKey(ta, "/", ctrl = true, meta = true)
+      text.get shouldBe "a::before { content: '/*' }\nb {}"
       // An unclosed comment loses its opening mark
       toggled("/* a {}\nb {}") shouldBe "a {}\nb {}"
       // A comment mark in a string is not an enclosing comment
@@ -253,6 +258,9 @@ class CodeEditorTest extends DomTestSupport:
       text.get shouldBe
         "<!-- <p>a</p> -->\n<style>\n  /* a { top: 0 } */\n</style>\n<script>\n  // run()\n</script>\n<!-- <p>b</p> -->"
       places.foreach(toggleAt)
+      text.get shouldBe html
+      // The closing tag ends the style or script even in a comment
+      Seq("</style>", "</script>").foreach(toggleAt)
       text.get shouldBe html
     }
   }

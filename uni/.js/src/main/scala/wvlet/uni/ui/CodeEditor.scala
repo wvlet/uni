@@ -1001,10 +1001,16 @@ class CodeEditor(
 
   /** Comment the lines of `[start, end)` out or back in; false when the language has no comments */
   private def toggleComment(start: Int, end: Int): Boolean =
-    val (from, to) = lineRange(start, end)
-    val state      = startStates(geometry.positionOf(from).line - 1)
-    val lang       = currentLanguage.tokenizer.embeddedLanguage(state).getOrElse(currentLanguage)
+    val (from, to)                              = lineRange(start, end)
+    def embeddedAt(line: Int): Option[Language] = currentLanguage
+      .tokenizer
+      .embeddedLanguage(startStates(line))
+    val embedded = embeddedAt(geometry.positionOf(from).line - 1)
+    val lang     = embedded.getOrElse(currentLanguage)
     (lang.lineComment, lang.blockComment) match
+      case _ if embedded.nonEmpty && embeddedAt(geometry.positionOf(to).line).isEmpty =>
+        // The lines include the end of a script or style, which no comment can hold
+        true
       case (Some(prefix), _) =>
         toggleLineComment(start, end, prefix)
         true

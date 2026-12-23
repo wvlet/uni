@@ -51,18 +51,8 @@ private[ui] object BlockCommentToggle:
       var codeEnd = to
       while v.charAt(codeEnd - 1).isWhitespace do
         codeEnd -= 1
-      // A comment opened on an earlier line belongs to the selected lines as a whole
-      val outer =
-        if inComment(codeStart) then
-          v.lastIndexOf(open, codeStart - 1)
-        else
-          -1
-      val scanFrom =
-        if outer > v.lastIndexOf(close, codeStart - 1) then
-          outer
-        else
-          codeStart
-      val code = v.substring(codeStart, codeEnd)
+      val scanFrom = enclosingOpen(v, codeStart, comment)(inComment).getOrElse(codeStart)
+      val code     = v.substring(codeStart, codeEnd)
       if v.startsWith(open, scanFrom) then
         uncomment(v, scanFrom, codeEnd, comment).map(edit(v, selection, from, to, _))
       else if code.contains(open) || code.contains(close) then
@@ -72,6 +62,26 @@ private[ui] object BlockCommentToggle:
         Some(edit(v, selection, from, to, splices))
 
   end toggle
+
+  /** The start of the comment that began before `offset` and is still open there */
+  private def enclosingOpen(v: String, offset: Int, comment: BlockComment)(
+      inComment: Int => Boolean
+  ): Option[Int] =
+    var before = offset - 1
+    while before >= 0 && v.charAt(before).isWhitespace do
+      before -= 1
+    if before < 0 || !inComment(offset) || !inComment(before) then
+      None
+    else
+      val closed = v.lastIndexOf(comment.close, offset - 1)
+      var at     = v.lastIndexOf(comment.open, offset - 1)
+      // Skip marks inside strings
+      while at > closed && !inComment(at) do
+        at = v.lastIndexOf(comment.open, at - 1)
+      if at > closed then
+        Some(at)
+      else
+        None
 
   /** Remove the marks of the comments from `start` past `end`; `None` when code is between them */
   private def uncomment(
