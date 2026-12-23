@@ -22,7 +22,7 @@ This page owns the traps of shared code that compiles everywhere but fails on on
 - The HTTP client looks up `curl_easy_setopt` and `curl_easy_getinfo` at run time (`uni_curl_shim`), not through an `extern`, so `@link("curl")` rides on `CurlBindings` alone and Native projects that never reach the client link without libcurl (PR #636). The cost is that a statically linked libcurl fails on the first request.
 - `FileSystem.tryLock` calls `fcntl(F_SETLK)` and `LockFileEx` itself (`NativeFileLock`). javalib 0.5.13's `FileChannel.tryLock` throws the same `IOException` for a held lock and a real error on POSIX, and waits on Windows. Keep `fcntl`, not `flock`: the JVM locks with `fcntl`, and Linux keeps the two kinds apart, so a JVM process and a native process would both get the lock. `FileLockTest` checks this against a JVM in another process.
 - javalib's `java.io.File` makes one system call per method (`exists`, `isFile`, `length`, `lastModified` each `stat` again), and `lastModified` drops the sub-second part. `FileSystem.info` and `listInfo` read one `lstat` and take the time from `st_mtim`; keep `java.io.File` for the Windows branch only.
-- Tests that throw from several threads at once use exceptions without stack traces: a 0xc0000374 crash on Windows Native was traced to concurrent stack-trace symbol lookup (suspected, not proven).
+- On Windows, Scala Native 0.5.13 corrupts the heap (0xc0000374) or hangs when two threads print stack traces at once: it called the single-threaded `dbghelp` without a lock. 0.5.14 no longer uses `dbghelp`. Don't go back to an earlier version for a Windows build.
 
 ## CI jobs
 
