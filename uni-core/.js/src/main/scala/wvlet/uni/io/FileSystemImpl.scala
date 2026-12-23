@@ -186,7 +186,13 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def writeStream(path: IOPath, options: WriteOptions): OutputStream =
     if isNodeEnv then
-      FlushToFileOutputStream(path, options)
+      NodeErrors.wrap {
+        ensureParentDirectory(path)
+        NodeFileOutputStream(
+          NodeFSModule.openSync(path.path, openFlags(options.mode)),
+          options.sync
+        )
+      }
     else if isBrowserEnv then
       if options.sync then
         unsupportedInBrowser("writeStream with sync")
@@ -199,21 +205,22 @@ private[io] object FileSystemJS extends FileSystemBase:
       s"${operation} is not supported in browser environments: durable and atomic file operations need Node.js, JVM, or Scala Native"
     )
 
+  private def openFlags(mode: WriteMode): String =
+    mode match
+      case WriteMode.CreateNew =>
+        "wx"
+      case WriteMode.Create =>
+        "w"
+      case WriteMode.Append =>
+        "a"
+
   override def writeBytes(path: IOPath, content: Array[Byte], options: WriteOptions): Unit =
     if !options.sync then
       writeBytes(path, content, options.mode)
     else if isNodeEnv then
       NodeErrors.wrap {
         ensureParentDirectory(path)
-        val flags =
-          options.mode match
-            case WriteMode.CreateNew =>
-              "wx"
-            case WriteMode.Create =>
-              "w"
-            case WriteMode.Append =>
-              "a"
-        val fd = NodeFSModule.openSync(path.path, flags)
+        val fd = NodeFSModule.openSync(path.path, openFlags(options.mode))
         try
           val buffer = byteArrayToUint8Array(content)
           var offset = 0
@@ -778,8 +785,72 @@ private[io] object FileSystemJS extends FileSystemBase:
       i += 1
     result
 
+  /** Writes to an open file through a small buffer */
+  private class NodeFileOutputStream(fd: Int, sync: Boolean) extends OutputStream:
+    private val buffer = Uint8Array(64 * 1024)
+    private var count  = 0
+    // The bytes of the buffer that are in the file already, also after a failed write
+    private var written = 0
+    private var closed  = false
+
+    override def write(b: Int): Unit =
+      requireOpen()
+      if count == buffer.length then
+        writeBuffer()
+      buffer(count) = (b & 0xff).toShort
+      count += 1
+
+    override def write(bytes: Array[Byte], offset: Int, length: Int): Unit =
+      if offset < 0 || length < 0 || length > bytes.length - offset then
+        throw IndexOutOfBoundsException(
+          s"offset ${offset}, length ${length}, array size ${bytes.length}"
+        )
+      requireOpen()
+      var i   = offset
+      val end = offset + length
+      while i < end do
+        if count == buffer.length then
+          writeBuffer()
+        val n = math.min(end - i, buffer.length - count)
+        var k = 0
+        while k < n do
+          buffer(count + k) = (bytes(i + k) & 0xff).toShort
+          k += 1
+        i += n
+        count += n
+
+    override def flush(): Unit =
+      if !closed then
+        writeBuffer()
+
+    override def close(): Unit =
+      if !closed then
+        closed = true
+        NodeErrors.wrap {
+          try
+            writeBuffer()
+            if sync then
+              NodeFSModule.fsyncSync(fd)
+          finally
+            NodeFSModule.closeSync(fd)
+        }
+
+    private def requireOpen(): Unit =
+      if closed then
+        throw java.io.IOException("The stream is closed")
+
+    private def writeBuffer(): Unit = NodeErrors.wrap {
+      while written < count do
+        written += NodeFSModule.writeSync(fd, buffer, written, count - written)
+      written = 0
+      count = 0
+    }
+
+  end NodeFileOutputStream
+
   /**
-    * An OutputStream that buffers writes in memory and flushes to the file system on close.
+    * An OutputStream for browsers that buffers writes in memory and flushes to the file system on
+    * close.
     */
   private class FlushToFileOutputStream(path: IOPath, options: WriteOptions)
       extends ByteArrayOutputStream:
