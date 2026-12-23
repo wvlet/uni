@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import wvlet.uni.log.LogSupport
+import wvlet.uni.util.ExceptionUtil
 import wvlet.uni.util.Result
 
 import scala.annotation.tailrec
@@ -227,18 +228,6 @@ object RxRunner extends LogSupport:
     s"Unhandled error in an Rx subscription: ${e.getMessage}",
     e
   )
-
-  /**
-    * Add the other errors to `first` as suppressed ones, and return it. The same exception may come
-    * twice or be reported again, but `addSuppressed` rejects the exception itself and keeps
-    * duplicates. Call this outside operator locks, since it locks the exception.
-    */
-  private[rx] def combineErrors(first: Throwable, others: Seq[Throwable]): Throwable =
-    others.foreach { e =>
-      if (e ne first) && !first.getSuppressed.exists(_ eq e) then
-        first.addSuppressed(e)
-    }
-    first
 
   /**
     * Run `rx` and report the subscription to the active [[RxTracker]]s. The subscription ends on
@@ -1615,7 +1604,7 @@ class RxRunner private (early: RxRunner.EarlySources, valve: RxValve) extends Lo
           case NonFatal(e) =>
             last match
               case OnFailure(cause) =>
-                RxRunner.combineErrors(cause, List(e))
+                ExceptionUtil.combineErrors(cause, List(e))
               case null =>
                 // Stopped or cancelled: the downstream wants no more events
                 RxRunner.reportUnhandled(e)
@@ -1846,7 +1835,7 @@ class RxRunner private (early: RxRunner.EarlySources, valve: RxValve) extends Lo
           effect(OnNext(toTuple(values)))
         case JoinOutput.Errors(errors, failed) =>
           // If there are multiple exceptions, add them to the suppressed list
-          val ex = RxRunner.combineErrors(errors.head, errors.tail)
+          val ex = ExceptionUtil.combineErrors(errors.head, errors.tail)
           if failed then
             effect(OnFailure(ex))
           else

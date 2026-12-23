@@ -13,6 +13,8 @@
  */
 package wvlet.uni.rx
 
+import wvlet.uni.util.ExceptionUtil
+
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
@@ -122,9 +124,9 @@ object RxResource:
                   if errors.isEmpty then
                     b
                   else
-                    throw RxRunner.combineErrors(errors.head, errors.tail)
+                    throw ExceptionUtil.combineErrors(errors.head, errors.tail)
                 case Failure(e) =>
-                  throw RxRunner.combineErrors(e, errors)
+                  throw ExceptionUtil.combineErrors(e, errors)
             case Failure(e) =>
               throw e
           }

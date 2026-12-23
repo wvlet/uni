@@ -16,6 +16,7 @@ package wvlet.uni.design
 import wvlet.uni.log.LogSupport
 import wvlet.uni.log.Logger
 import wvlet.uni.surface.Surface
+import wvlet.uni.util.ExceptionUtil
 import LifeCycleHookType.*
 import LifeCycleStage.*
 
@@ -348,10 +349,7 @@ object FILOLifeCycleHookExecutor extends LifeCycleEventHandler with LogSupport:
 
     // If there are any exceptions occurred during the shutdown, throw them here:
     if exceptionList.nonEmpty then
-      val merged = exceptionList.reduce { (e1, e2) =>
-        e1.addSuppressed(e2)
-        e1
-      }
+      val merged = ExceptionUtil.combineErrors(exceptionList.head, exceptionList.tail)
       throw DesignErrorCode
         .SHUTDOWN_FAILURE
         .newException(s"Failure at session shutdown: ${merged.getMessage}", merged)
