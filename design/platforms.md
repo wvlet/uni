@@ -13,6 +13,7 @@ This page owns the traps of shared code that compiles everywhere but fails on on
 
 - The C shims under `uni/.native/src/main/resources/scala-native/` compile as strict C99 on Linux, so POSIX extras that need a feature macro (`clock_gettime`, `CLOCK_MONOTONIC`) are undeclared. macOS accepts them. Keep clocks in Scala; check with `clang -std=c99 -Werror=implicit-function-declaration -fsyntax-only <file>`.
 - javalib has no `SecureRandom`, so `UUID.randomUUID()` in shared code fails the Native link only. Use `wvlet.uni.util.UUIDv4.newUUID()`. Don't define `java.security.SecureRandom` in uni: a `java.*` class from a library silently shadows or clashes with javalib's once it ships one.
+- `String.substring` shares its parent's char array, so a short string kept from a large text keeps the whole text in memory. A parser that hands out fields copies them, as `CSVParser` does with `String(chars, start, length)`.
 - `java.time` and `java.util.Formatter` are far slower than on the JVM. In hot paths, format dates directly; profile Native with macOS `sample <pid>`, since JVM profiles don't show this.
 - A `Ptr[Long]` load assumes 8-byte alignment. For an unaligned word read, load the two aligned words and shift them together with `runtime.Intrinsics`, as Native `Word8` does.
 - On Windows, Scala Native quotes an argument containing `"` as `\"`, which `cmd.exe` rejects. Pass a command line through an environment variable that `cmd /C %VAR%` expands, as `AwsProfiles` does for `credential_process`.
