@@ -115,6 +115,54 @@ class RowHeightTest extends DomTestSupport:
     }
   }
 
+  test("PageDown and PageUp move by the view, not by a count of rows") {
+    // Ten rows of 20px, then rows of 100px, in a 200px view
+    val rows = (0 until 30).map(i =>
+      Item(
+        i,
+        if i < 10 then
+          20
+        else
+          100
+      )
+    )
+    val m = mount(
+      VirtualList(Rx.const(rows), rowHeight = 20, key = _.id, render = r => span(r.id.toString))
+        .withRowHeights(_.height)(styleAttr += "height: 200px")
+    )
+    val list = m.get(".uni-virtual-list").asInstanceOf[dom.HTMLElement]
+
+    def page(key: String): String =
+      fireEvent.keyDown(list, key)
+      m.get("[data-active=true]").textContent
+    settle().map { _ =>
+      list.focus()
+      Seq.fill(3)(page("PageDown")) shouldBe Seq("10", "12", "14")
+      Seq.fill(4)(page("PageUp")) shouldBe Seq("12", "10", "0", "0")
+      fireEvent.keyDown(list, "End")
+      page("PageDown") shouldBe "29"
+    }
+  }
+
+  test("a list of one height moves a view per page key") {
+    val m = mount(
+      VirtualList(
+        Rx.const((0 to 99).toSeq),
+        rowHeight = 20,
+        key = identity,
+        render = i => span(i.toString)
+      )(styleAttr += "height: 210px")
+    )
+    val list = m.get(".uni-virtual-list").asInstanceOf[dom.HTMLElement]
+    settle().map { _ =>
+      list.focus()
+      fireEvent.keyDown(list, "PageDown")
+      m.get("[data-active=true]").textContent shouldBe "11"
+      fireEvent.keyDown(list, "PageUp")
+      m.get("[data-active=true]").textContent shouldBe "0"
+    }
+  }
+
   test("a table and a tree take row heights") {
     val rows = items(7)
     val m    = mount(

@@ -293,8 +293,25 @@ private[ui] class ListCore[A, K](
       viewport := v
   }
 
-  /** How many rows PageUp and PageDown move. */
-  private[ui] def pageSize: Int = math.max(1, viewport.get._2 - 1)
+  // How many rows PageUp or PageDown moves from row `i`: those in the view above or below it
+  private def pageSize(key: String, i: Int): Int =
+    root.fold(1) { el =>
+      val from  = math.max(0, i)
+      val space = viewportHeight(el)
+      if key == "PageUp" then
+        from - layout.inView(layout.top(from) - space, space)._1
+      else
+        layout.inView(layout.top(from), space)._2 - 1
+    }
+
+  /** The row that `key` moves to from row `i`, or None when it doesn't navigate. */
+  private[ui] def nextIndex(key: String, i: Int): Option[Int] =
+    val page =
+      if current.nonEmpty && (key == "PageUp" || key == "PageDown") then
+        pageSize(key, i)
+      else
+        1
+    ListNavigation.nextIndex(key, i, current.size, page)
 
   private def activeIndex: Int = active.get.flatMap(index.get.get).getOrElse(-1)
 
@@ -406,8 +423,7 @@ private[ui] class ListCore[A, K](
         case _ if multi.exists(_.onKey(e, order)) =>
           e.preventDefault()
         case k =>
-          ListNavigation
-            .nextIndex(k, i, current.size, pageSize)
+          nextIndex(k, i)
             .map(n => (n, true))
             .orElse(
               typeaheadLabel

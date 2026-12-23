@@ -19,7 +19,7 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.ui.agent.AgentAction
-import wvlet.uni.ui.base.{Ids, ListNavigation, Reorder, TextDirection, Windowing}
+import wvlet.uni.ui.base.{Ids, Reorder, TextDirection, Windowing}
 
 import scala.language.implicitConversions
 import scala.scalajs.js
@@ -459,7 +459,7 @@ class DataTable[A, K] private (
         if rowEnd && !toRow then
           None
         else
-          ListNavigation.nextIndex(e.key, row, core.rows.size, core.pageSize)
+          core.nextIndex(e.key, row)
       if newColumn.isEmpty && newRow.isEmpty then
         false
       else
