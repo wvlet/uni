@@ -181,8 +181,8 @@ case class HttpServerConfig(
 
   /**
     * Close a connection whose response write makes no progress for this long, so a client that
-    * stops reading can't hold the connection. Default: 30 s; disabled on Netty, which times each
-    * write as a whole. 0 disables it. Ignored on Node.js.
+    * stops reading can't hold the connection. Default: 30 s (Netty: disabled). 0 disables it.
+    * Ignored on Node.js.
     */
   def withWriteTimeoutMillis(millis: Int): HttpServerConfig =
     require(millis >= 0, "writeTimeoutMillis must be >= 0")
