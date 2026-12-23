@@ -589,6 +589,27 @@ class IcebergTableTest extends UniTest:
     finally before.close()
   }
 
+  test("apply equality deletes keyed on struct fields") {
+    // Deletes on s.x reach rows 1, 6, and 7, also in a file from before x was widened to long, and
+    // row 3 by its null struct, but not row 4, whose struct has a null x. Deletes on (id, s.inner.k)
+    // reach row 5
+    val ds = Parquet.dataset(fixture("nested_deletes"))
+    try
+      ds.readRows().map(r => r("id") -> r("s")).toSeq.sortBy(_._1.toString) shouldBe
+        Seq(
+          2L -> Map("x" -> 2L, "name" -> "b", "inner" -> Map("k" -> 20L)),
+          4L -> Map("x" -> null, "name" -> "d", "inner" -> null),
+          8L -> Map("x" -> 8L, "name" -> "h", "inner" -> Map("k" -> 80L))
+        )
+      // The struct is read for its keys, and stays out of the rows
+      val opts = ParquetReadOptions.default.withColumns("id")
+      ds.readRows(opts).toSeq.map(_.keySet).distinct shouldBe Seq(Set("id"))
+      ids(ds, opts) shouldBe Seq(2L, 4L, 8L)
+      ids(ds, opts.withFilter(col("id") === 7L)) shouldBe Seq.empty
+    finally
+      ds.close()
+  }
+
   test("equality delete keys compare stored values as Iceberg does") {
     val schema = ParquetSchema
       .builder()
@@ -598,7 +619,7 @@ class IcebergTableTest extends UniTest:
       .build()
     def f(n: String)                    = schema.field(n).get
     def keys(v: ColumnVector): Seq[Any] =
-      val r = IcebergDeletes.KeyReader(IndexedSeq(v))
+      val r = IcebergDeletes.KeyReader(IndexedSeq(IcebergDeletes.KeyColumn(v, IndexedSeq.empty)))
       (0 until v.size).map(r.key)
     // An int written before widening to long matches the long; nulls match nulls
     keys(ColumnVector.IntColumn(f("i"), Array(1, 0), Array(false, true))) shouldBe

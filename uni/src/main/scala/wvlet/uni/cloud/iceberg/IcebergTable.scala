@@ -432,23 +432,22 @@ private[cloud] object IcebergTable:
             else
               val deletePaths            = deletes.map(_.path).distinct.toIndexedSeq
               val (equality, positional) = deletes.toIndexedSeq.partition(_.isEquality)
-              // A key names a current top-level primitive column by field ID
-              def keyColumn(id: Int, path: String): String =
-                val f = fields
-                  .find(f => long(f, "id").contains(id.toLong))
-                  .getOrElse(
-                    throw ParquetException(
-                      s"Equality delete file ${path} has a key with field ID ${id}, which isn't a top-level column of the schema ${paths
-                          .root} is read with"
-                    )
+              // A key names a current primitive column, or a field of structs, by field ID
+              def keyColumn(id: Int, path: String): IcebergDeletes.KeyPath =
+                val (names, f) = fieldAt(fields, id).getOrElse(
+                  throw ParquetException(
+                    s"Equality delete file ${path} has a key with field ID ${id}, which isn't a column or struct field of the schema ${paths
+                        .root} is read with"
                   )
-                val name = string(f, "name").getOrElse("")
+                )
                 f.get("type") match
                   case Some(JSONString(_)) =>
-                    name
+                    names
                   case _ =>
                     throw ParquetException(
-                      s"Equality delete file ${path} has a key on ${name}, which isn't a primitive column; Uni applies keys of primitive columns only"
+                      s"Equality delete file ${path} has a key on ${names.mkString(
+                          "."
+                        )}, which isn't a primitive column; Uni applies keys of primitive columns only"
                     )
               Step.Fetch(
                 deletePaths,
@@ -1196,6 +1195,35 @@ private[cloud] object IcebergTable:
     .find(f => long(f, "id").contains(id.toLong))
     .flatMap(string(_, "name"))
 
+  private def structFields(struct: JSONObject): IndexedSeq[JSONObject] =
+    struct.get("fields") match
+      case Some(JSONArray(fs)) =>
+        fs.collect { case f: JSONObject =>
+            f
+          }
+          .toIndexedSeq
+      case _ =>
+        IndexedSeq.empty
+
+  /** The field with this ID, a column or a field of its structs, and the names down to it */
+  private def fieldAt(
+      fields: IndexedSeq[JSONObject],
+      id: Int
+  ): Option[(IcebergDeletes.KeyPath, JSONObject)] = fields
+    .iterator
+    .flatMap { f =>
+      val name = string(f, "name").getOrElse("")
+      if long(f, "id").contains(id.toLong) then
+        Some(IndexedSeq(name) -> f)
+      else
+        f.get("type") match
+          case Some(t: JSONObject) if string(t, "type").contains("struct") =>
+            fieldAt(structFields(t), id).map((path, found) => (name +: path) -> found)
+          case _ =>
+            None
+    }
+    .nextOption()
+
   /** The field ID and name of these fields and of every struct field below them */
   private def namesById(fields: IndexedSeq[JSONObject]): IndexedSeq[(Int, String)] =
     def below(t: Option[JSONValue]): IndexedSeq[(Int, String)] =
@@ -1203,15 +1231,7 @@ private[cloud] object IcebergTable:
         case Some(o: JSONObject) =>
           string(o, "type") match
             case Some("struct") =>
-              o.get("fields") match
-                case Some(JSONArray(fs)) =>
-                  namesById(
-                    fs.collect { case f: JSONObject =>
-                      f
-                    }
-                  )
-                case _ =>
-                  IndexedSeq.empty
+              namesById(structFields(o))
             case Some("list") =>
               below(o.get("element"))
             case Some("map") =>

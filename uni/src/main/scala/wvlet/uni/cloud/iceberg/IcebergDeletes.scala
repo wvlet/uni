@@ -4,7 +4,7 @@ import wvlet.uni.cloud.parquet.*
 
 import wvlet.uni.io.CRC32
 import wvlet.uni.cloud.parquet.ColumnVector.*
-import wvlet.uni.cloud.parquet.format.LogicalType
+import wvlet.uni.cloud.parquet.format.{LogicalType, Repetition}
 
 import scala.collection.immutable.ArraySeq
 
@@ -136,11 +136,12 @@ private[cloud] object IcebergDeletes:
   // ---- Equality deletes ----
 
   /**
-    * The key values of one equality-delete file: a row whose `columns` (the table's current names)
-    * hold one of `keys` is deleted. Keys are built by [[KeyReader]].
+    * The key values of one equality-delete file: a row whose `columns` hold one of `keys` is
+    * deleted. Each column is a path of the table's current names, longer than one for a struct
+    * field. Keys are built by [[KeyReader]].
     */
   final class EqualityDelete(
-      val columns: IndexedSeq[String],
+      val columns: IndexedSeq[KeyPath],
       keys: scala.collection.Set[Any],
       /** The equality-delete file the keys come from */
       val source: String
@@ -149,6 +150,9 @@ private[cloud] object IcebergDeletes:
 
     /** Whether a key from a [[KeyReader]] over `columns` is deleted */
     def contains(key: Any): Boolean = keys.contains(key)
+
+  /** A top-level column, or the names from one down to a field of its structs */
+  type KeyPath = IndexedSeq[String]
 
   /** Data file path -> the equality deletes that apply to it */
   type Equalities = Map[String, IndexedSeq[EqualityDelete]]
@@ -167,19 +171,19 @@ private[cloud] object IcebergDeletes:
   /**
     * The equality deletes of each data file. A delete applies to a data file whose sequence number
     * is strictly below its own and, unless the delete's spec is unpartitioned, that has the same
-    * spec and partition values. `columnName` gives the current top-level column of a field ID.
+    * spec and partition values. `keyPath` gives the current column of a field ID.
     */
   def equalities(
       deletes: IndexedSeq[DeleteFile],
       bytes: Map[String, Array[Byte]],
       dataFiles: Map[String, DataFileScope],
       unpartitioned: Int => Boolean,
-      columnName: (Int, String) => String
+      keyPath: (Int, String) => KeyPath
   ): Equalities =
     if deletes.isEmpty then
       Map.empty
     else
-      val loaded           = deletes.map(d => d -> equalityDelete(d, bytes(d.path), columnName))
+      val loaded           = deletes.map(d => d -> equalityDelete(d, bytes(d.path), keyPath))
       val (global, scoped) = loaded.partition((d, _) => unpartitioned(d.specId))
       val byPartition      = scoped.groupBy((d, _) => (d.specId, d.partition))
       dataFiles.flatMap { (path, f) =>
@@ -194,7 +198,7 @@ private[cloud] object IcebergDeletes:
   private def equalityDelete(
       d: DeleteFile,
       bytes: Array[Byte],
-      columnName: (Int, String) => String
+      keyPath: (Int, String) => KeyPath
   ): EqualityDelete =
     val f = Parquet.open(bytes)
     try
@@ -203,31 +207,89 @@ private[cloud] object IcebergDeletes:
       val fileColumns = d
         .equalityIds
         .map { id =>
-          val name = columnName(id, d.path)
-          fields
-            .find(_.fieldId.contains(id))
-            .orElse(fields.find(c => c.fieldId.isEmpty && c.name == name))
+          val path = keyPath(id, d.path)
+          pathOf(fields, _.fieldId.contains(id))
+            .orElse(pathOfNames(fields, path))
             .getOrElse(
               throw ParquetException(
-                s"Equality delete file ${d.path} has no column with field ID ${id} (${name})"
+                s"Equality delete file ${d.path} has no column with field ID ${id} (${path.mkString(
+                    "."
+                  )})"
               )
             )
-            .name
         }
       val keys = scala.collection.mutable.HashSet.empty[Any]
-      f.readBatches(readOptions.withColumns(fileColumns*))
+      f.readBatches(readOptions.withColumns(fileColumns.map(_.head).distinct*))
         .foreach { batch =>
-          val reader = KeyReader(fileColumns.map(n => batch.column(n)))
+          val reader = KeyReader(fileColumns.map(p => KeyColumn(batch.column(p.head), p.tail)))
           var i      = 0
           while i < batch.numRows do
             keys += reader.key(i)
             i += 1
         }
-      EqualityDelete(d.equalityIds.map(columnName(_, d.path)), keys, d.path)
+      EqualityDelete(d.equalityIds.map(keyPath(_, d.path)), keys, d.path)
     finally
       f.close()
 
   end equalityDelete
+
+  /** The path to the first field that `matches`, through structs only */
+  private def pathOf(
+      fields: IndexedSeq[ParquetField],
+      matches: ParquetField => Boolean
+  ): Option[KeyPath] = fields
+    .iterator
+    .flatMap {
+      case f if matches(f) =>
+        Some(IndexedSeq(f.name))
+      case g: ParquetField.Group if g.repetition != Repetition.REPEATED =>
+        pathOf(g.children, matches).map(g.name +: _)
+      case _ =>
+        None
+    }
+    .nextOption()
+
+  /** The path itself, when a file without field IDs has it */
+  private def pathOfNames(fields: IndexedSeq[ParquetField], path: KeyPath): Option[KeyPath] = fields
+    .find(f => f.fieldId.isEmpty && f.name == path.head)
+    .flatMap {
+      case _ if path.size == 1 =>
+        Some(path)
+      case g: ParquetField.Group =>
+        pathOfNames(g.children, path.tail).map(g.name +: _)
+      case _ =>
+        None
+    }
+
+  /**
+    * A key column's values, and the structs around them, outermost first. As in iceberg-java, a
+    * null struct is another key than a struct whose field is null.
+    */
+  final class KeyColumn private (val values: ColumnVector, structs: Array[ColumnVector]):
+    /** The outermost struct that is null in row i, or null when none is */
+    def nullStruct(i: Int): NullStruct =
+      var j = 0
+      while j < structs.length && !structs(j).isNull(i) do
+        j += 1
+      if j < structs.length then
+        NullStruct(j)
+      else
+        null
+
+  object KeyColumn:
+    /** The field at `path` below a top-level column, or the column itself for an empty path */
+    def apply(column: ColumnVector, path: IndexedSeq[String]): KeyColumn =
+      val chain =
+        path.scanLeft(column) {
+          case (s: StructColumn, name) if s.child(name).isDefined =>
+            s.child(name).get
+          case (v, name) =>
+            throw ParquetException(s"Column ${v.name} has no field ${name} for an equality delete")
+        }
+      new KeyColumn(chain.last, chain.init.toArray)
+
+  /** The key of a field whose struct, `depth` levels below the top-level column, is null */
+  case class NullStruct(depth: Int)
 
   /** A null in a single-column key, which a set can't hold as null */
   private case object NullKey
@@ -244,9 +306,10 @@ private[cloud] object IcebergDeletes:
     * floats as doubles, decimals by unscaled value, and strings, binary, and fixed values by bytes.
     * Null equals null.
     */
-  final class KeyReader(vectors: IndexedSeq[ColumnVector]):
-    private val columns  = vectors.toArray
-    private val decimals = columns.map(
+  final class KeyReader(keys: IndexedSeq[KeyColumn]):
+    private val keyColumns = keys.toArray
+    private val columns    = keyColumns.map(_.values)
+    private val decimals   = columns.map(
       _.field.logicalType.exists(_.isInstanceOf[LogicalType.Decimal])
     )
 
@@ -275,8 +338,11 @@ private[cloud] object IcebergDeletes:
         ArraySeq.unsafeWrapArray(a)
 
     private def valueOf(j: Int, i: Int): Any =
-      val v = columns(j)
-      if v.isNull(i) then
+      val v          = columns(j)
+      val nullStruct = keyColumns(j).nullStruct(i)
+      if nullStruct != null then
+        nullStruct
+      else if v.isNull(i) then
         null
       else
         v match
@@ -303,6 +369,8 @@ private[cloud] object IcebergDeletes:
               ArraySeq.unsafeWrapArray(c.getBytes(i))
           case _ =>
             null
+
+    end valueOf
 
   end KeyReader
 
