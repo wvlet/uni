@@ -171,7 +171,8 @@ val batches = file.readBatches(ParquetReadOptions.default.withBatchSize(10000))
 `withVerifyChecksums(true)` checks the CRC stored in each page header. A page whose bytes don't
 match fails with a `ParquetException` that names the column. The check is off by default
 for reads. Iceberg [compactions, row updates, and row deletes](iceberg.md#compacting-tables) check
-the pages they read on their own, and every read checks Iceberg delete files:
+the pages they read on their own. Every read checks Iceberg delete files and
+[Delta checkpoints](delta.md):
 
 ```scala
 val checked = Parquet.readRows("events.parquet", ParquetReadOptions.default.withVerifyChecksums(true))

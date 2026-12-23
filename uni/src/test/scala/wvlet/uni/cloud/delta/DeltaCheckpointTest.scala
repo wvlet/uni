@@ -247,6 +247,51 @@ class DeltaCheckpointTest extends UniTest:
     finally ds.close()
   }
 
+  /** Gives the checkpoint's pages of an action a CRC that doesn't match them */
+  private def damageCheckpoint(root: String, version: Long, action: String): Unit =
+    val path = logPath(root, DeltaCheckpoint.fileName(version))
+    val good = FileSystem.readBytes(path)
+    PageChecksumTest.pages(good).exists(_.column == action) shouldBe true
+    FileSystem.writeBytes(path, PageChecksumTest.damaged(good)(_.column == action))
+
+  private def failsOnCheckpoint(version: Long)(body: => Any): Unit =
+    val e = intercept[ParquetException](body)
+    e.getMessage shouldContain DeltaCheckpoint.fileName(version)
+    e.getMessage shouldContain "CRC"
+
+  test("a damaged checkpoint fails reads and writes") {
+    for action <- Seq("add", "metaData", "protocol") do
+      val root = newDir().resolve("t").path
+      writeLog(root, 0, plainProtocol, metaData("delta.checkpointInterval" -> "2"))
+      (1 to 2).foreach(i => Parquet.writeDataset(root, Seq(sale(i)), append))
+      damageCheckpoint(root, 2, action)
+      failsOnCheckpoint(2)(read(root))
+      failsOnCheckpoint(2)(Parquet.writeDataset(root, Seq(sale(3)), append))
+      exists(root, DeltaWrite.commitName(3)) shouldBe false
+      // The commits still hold the whole log
+      FileSystem.delete(logPath(root, DeltaCheckpoint.fileName(2)))
+      read(root) shouldBe Seq(sale(1), sale(2))
+  }
+
+  test("damaged txn actions are not copied into the next checkpoint") {
+    val root = newDir().resolve("t").path
+    writeLog(
+      root,
+      0,
+      plainProtocol,
+      metaData("delta.checkpointInterval" -> "2"),
+      """{"txn":{"appId":"stream-1","version":5,"lastUpdated":1}}"""
+    )
+    (1 to 2).foreach(i => Parquet.writeDataset(root, Seq(sale(i)), append))
+    damageCheckpoint(root, 2, "txn")
+    // Reads don't use them, nor does a write that adds no checkpoint
+    read(root) shouldBe Seq(sale(1), sale(2))
+    Parquet.writeDataset(root, Seq(sale(3)), append)
+    failsOnCheckpoint(2)(Parquet.writeDataset(root, Seq(sale(4)), append))
+    exists(root, DeltaWrite.commitName(4)) shouldBe false
+    exists(root, DeltaCheckpoint.fileName(4)) shouldBe false
+  }
+
   test("keep a newer _last_checkpoint, and load with a stale or missing one") {
     val root = newDir().resolve("t").path
     writeLog(root, 0, plainProtocol, metaData("delta.checkpointInterval" -> "2"))
