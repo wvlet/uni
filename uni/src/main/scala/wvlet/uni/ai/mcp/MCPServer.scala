@@ -83,8 +83,9 @@ case class MCPServer(
   /**
     * Trace each JSON-RPC message as a server span named after its method and tool (e.g.
     * `tools/call search`), and record `mcp.server.operation.duration`, on stdio and HTTP alike. The
-    * caller's `params._meta.traceparent` is the parent, else the current span. Tool arguments and
-    * results are never recorded.
+    * caller's `params._meta.traceparent` is the parent, with a link to the current span (e.g. of
+    * the HTTP request); without it the current span is the parent. Tool arguments and results are
+    * never recorded.
     */
   def withTelemetry(telemetry: Telemetry): MCPServer = copy(telemetry = telemetry)
   def noTelemetry: MCPServer                         = copy(telemetry = Telemetry.noop)
@@ -186,12 +187,19 @@ case class MCPServer(
       .when(method == "tools/call")(MCPTelemetry.toolNameOf(request.params))
       .flatten
       .filter(toolsByName.contains)
-    val parent = MCPTelemetry.contextOf(request.params).orElse(Telemetry.currentContext)
-    val trace  = OperationTrace(
+    val caller  = MCPTelemetry.contextOf(request.params)
+    val ambient = Telemetry.currentContext.filter(_.isValid)
+    val trace   = OperationTrace(
       telemetry,
-      telemetry.startSpan(MCPTelemetry.spanName(method, tool), SpanKind.Server, parent),
+      telemetry.startSpan(
+        MCPTelemetry.spanName(method, tool),
+        SpanKind.Server,
+        caller.orElse(ambient)
+      ),
       HistogramInstrument.McpServerOperationDuration
     )
+    if caller.isDefined then
+      ambient.foreach(trace.span.addLink)
     MCPTelemetry.describe(trace, method, request.id, tool, transport)
     try
       // Current while a tool runs its synchronous part, so the tool's own calls nest under it

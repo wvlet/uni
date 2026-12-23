@@ -162,6 +162,8 @@ object OtlpJson:
             }
             .toIndexedSeq
         )
+    if s.links.nonEmpty then
+      b += "links" -> JSONArray(s.links.map(link).toIndexedSeq)
     val status = Seq.newBuilder[(String, JSONValue)]
     status += "code" -> JSONLong(statusCode(s.status))
     s.statusMessage.foreach(m => status += "message" -> JSONString(m))
@@ -169,6 +171,11 @@ object OtlpJson:
     JSONObject(b.result())
 
   end span
+
+  private def link(c: TraceContext): JSONObject = JSONObject(
+    Seq("traceId" -> JSONString(c.traceId), "spanId" -> JSONString(c.spanId)) ++
+      c.traceState.map(t => "traceState" -> JSONString(t))
+  )
 
   private def histogram(instrument: HistogramInstrument, points: Seq[HistogramData]): JSONObject =
     JSONObject(
