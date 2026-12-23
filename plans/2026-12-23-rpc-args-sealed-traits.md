@@ -19,6 +19,10 @@
 - Case objects are logged by name.
 - It still logs only the class name for private subtypes, generic hierarchies, and values typed as `Any`, because their secrets are unknown.
 
+- A `@secret` on a trait member also covers the case class fields that implement it.
+- Default arguments are evaluated on first use, so listing a subtype never runs its defaults.
+- Classes nested in a class or trait are logged by name, because the generated code can't refer to them.
+
 ## Alternatives and Why Not?
 
 - `toString`, as Airframe does: it prints `@secret` fields.

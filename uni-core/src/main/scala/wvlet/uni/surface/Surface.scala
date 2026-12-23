@@ -49,8 +49,8 @@ trait Surface extends Serializable:
     * trait or sealed abstract class, or the parameterized cases of an enum. Children without fields
     * (case objects) are not listed, and a child that is itself sealed lists its own subtypes.
     *
-    * For a sealed type this is filled in only on surfaces reached from [[Surface.methodsOf]], and
-    * is empty on those of [[Surface.of]], to keep the code generated for each call small.
+    * For a sealed type this is filled in on surfaces reached from [[Surface.methodsOf]]. Those of
+    * [[Surface.of]] usually leave it empty, to keep the code generated for each call small.
     */
   def subtypes: Seq[Surface] = Seq.empty
 

@@ -76,6 +76,25 @@ object HttpAccessLogRPCArgsTest:
   // Step has no subtype list here, since it is reached through Any
   case class Opaque(value: Any)
 
+  sealed trait Login:
+    @secret
+    def key: String
+
+  case class ApiKey(user: String, key: String)                            extends Login
+  case class FromEnv(user: String, key: String = sys.error("no default")) extends Login
+
+  // Its message types need an instance of the trait
+  trait Protocol:
+    sealed trait Msg
+    case class Ping(id: Int) extends Msg
+
+  object Protocol extends Protocol
+
+  case class Node(login: Login, next: Option[Node])
+
+  trait NestedValues:
+    def nested(login: Login, direct: ApiKey, msg: Protocol.Msg, node: Node): Unit
+
   trait SealedValues:
     def blocks(blocks: Seq[Block], byName: Map[String, Block], opaque: Opaque): Unit
 
@@ -281,6 +300,38 @@ class HttpAccessLogRPCArgsTest extends UniTest:
       )
     args("byName") shouldBe Map("x" -> Map("@type" -> "TextBlock"))
     args("opaque") shouldBe Map("value" -> classOf[Done].getName)
+    HttpAccessLogWriter.toJson(entry).contains("hidden") shouldBe false
+  }
+
+  test("follow sealed types with inherited @secret members, nested owners, and recursion") {
+    // Caches the recursive type without its subtypes first
+    Surface.of[Node].params.size shouldBe 2
+    val method = Surface.methodsOf[NestedValues].find(_.name == "nested").get
+    val login  = ApiKey("leo", "hidden1")
+    val entry  = RPCArgsLog.entries(
+      HttpAccessLogFilter.RPCCall(
+        "api",
+        "impl",
+        method,
+        Seq(
+          FromEnv("ann", "hidden2"),
+          login,
+          Protocol.Ping(1),
+          Node(login, Some(Node(FromEnv("bob", "hidden3"), None)))
+        )
+      ),
+      withArgs = true
+    )
+    val args   = entry("rpc_args").asInstanceOf[Map[String, Any]]
+    val apiKey = Map("@type" -> "ApiKey", "user" -> "leo")
+    args("login") shouldBe Map("@type" -> "FromEnv", "user" -> "ann")
+    args("direct") shouldBe Map("user" -> "leo")
+    args("msg") shouldBe Protocol.Ping(1).getClass.getName
+    args("node") shouldBe
+      Map(
+        "login" -> apiKey,
+        "next"  -> Some(Map("login" -> Map("@type" -> "FromEnv", "user" -> "bob"), "next" -> None))
+      )
     HttpAccessLogWriter.toJson(entry).contains("hidden") shouldBe false
   }
 
