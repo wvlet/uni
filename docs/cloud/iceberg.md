@@ -287,6 +287,14 @@ Iceberg.compactTable(
 `write.target-file-size-bytes`, or 512 MiB. The old files stay for time travel until
 `Iceberg.expireSnapshots` deletes them.
 
+In a table with a sort order, compaction sorts the rows of each partition that it rewrites. The new
+files are sorted and cover consecutive key ranges, so filters on the sort columns skip more files
+and row groups, and each file records the ID of the sort order. Up to 256 MiB of rows are sorted in
+memory (`withMaxSortBytes`). A partition with more rows is sorted in parts, which are written as
+temporary files next to the data files, merged, and deleted. `noSorting()` keeps the rows in the
+order of the files read. Appends don't sort by the table's order. When Uni can't compute a sort order, such as
+one on a nested field, compaction logs a warning and doesn't sort.
+
 Compaction checks the page checksums (CRCs) of the data files it rewrites. When one doesn't match,
 the call fails with a `ParquetException` and commits nothing. Without this check, the damaged values
 would be copied into a new file with valid checksums, and later reads couldn't detect the damage.

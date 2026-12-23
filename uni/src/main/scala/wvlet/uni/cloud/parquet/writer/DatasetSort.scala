@@ -16,11 +16,18 @@ import wvlet.uni.cloud.parquet.format.SortingColumn
   *
   * Keys are physical values, as [[Shredder.stagedValue]] gives them: Boolean, Int, Long, Float,
   * Double, or Array[Byte], or null.
+  *
+  * @param derived
+  *   for each key, how its values come from the column's, when they aren't the column's own
   */
-private[parquet] final class DatasetSort(fileSchema: ParquetSchema, keys: Seq[ParquetSortKey]):
+private[cloud] final class DatasetSort(
+    fileSchema: ParquetSchema,
+    keys: Seq[ParquetSortKey],
+    derived: Seq[Option[DatasetSort.Derived]] = Seq.empty
+):
   import DatasetSort.*
 
-  private val specs: Array[Spec] = keys.map(spec).toArray
+  private val specs: Array[Spec] = keys.zipAll(derived, null, None).map(spec).toArray
 
   /** The leaf indexes of the sort columns in the file schema */
   val columns: Array[Int] = specs.map(_.col)
@@ -30,10 +37,14 @@ private[parquet] final class DatasetSort(fileSchema: ParquetSchema, keys: Seq[Pa
     fileSchema.fields.indexWhere(_.name == s.field.name)
   )
 
+  // Rows sorted by a derived value aren't sorted by the column, nor by the keys after it
   val sortingColumns: IndexedSeq[SortingColumn] =
-    specs.map(s => SortingColumn(s.col, s.key.descending, s.key.nullsFirst)).toIndexedSeq
+    specs
+      .takeWhile(_.derived.isEmpty)
+      .map(s => SortingColumn(s.col, s.key.descending, s.key.nullsFirst))
+      .toIndexedSeq
 
-  private def spec(key: ParquetSortKey): Spec =
+  private def spec(key: ParquetSortKey, derived: Option[Derived]): Spec =
     val field =
       fileSchema.field(key.column) match
         case Some(p: ParquetField.Primitive) if !p.isRepeated =>
@@ -49,19 +60,24 @@ private[parquet] final class DatasetSort(fileSchema: ParquetSchema, keys: Seq[Pa
                 .map(_.name)
                 .mkString(", ")}"
           )
-    val order = orderOf(field).getOrElse(
+    val columnOrder = orderOf(field).getOrElse(
       throw IllegalArgumentException(
         s"Sort column ${key.column} has type ${describe(field)}, which has no defined sort order"
       )
     )
-    Spec(key, field, fileSchema.columns.indexWhere(_.path == field.path), order)
+    val order =
+      if derived.exists(_.toInt) then
+        ColumnOrder.Signed32
+      else
+        columnOrder
+    Spec(key, field, fileSchema.columns.indexWhere(_.path == field.path), order, derived)
 
   /** The sort keys of row `i` of checked vectors in file schema order */
   def keysOf(vectors: IndexedSeq[ColumnVector], i: Int): Array[Any] =
     val out = new Array[Any](specs.length)
     var k   = 0
     while k < specs.length do
-      out(k) = vectorValue(vectors(fieldPositions(k)), i)
+      out(k) = specs(k).keyOf(vectorValue(vectors(fieldPositions(k)), i))
       k += 1
     out
 
@@ -77,7 +93,7 @@ private[parquet] final class DatasetSort(fileSchema: ParquetSchema, keys: Seq[Pa
     val out = new Array[Any](specs.length)
     var k   = 0
     while k < specs.length do
-      out(k) = shredder.stagedValue(specs(k).col, row)
+      out(k) = specs(k).keyOf(shredder.stagedValue(specs(k).col, row))
       k += 1
     out
 
@@ -99,14 +115,28 @@ private[parquet] final class DatasetSort(fileSchema: ParquetSchema, keys: Seq[Pa
 
 end DatasetSort
 
-private[parquet] object DatasetSort:
+private[cloud] object DatasetSort:
+
+  /**
+    * A sort key computed from a column's non-null physical value: an Int when `toInt` is set, else
+    * a value of the column's own physical type and order
+    */
+  final case class Derived(toInt: Boolean, of: Any => Any)
 
   private final case class Spec(
       key: ParquetSortKey,
       field: ParquetField.Primitive,
       col: Int,
-      order: ColumnOrder
+      order: ColumnOrder,
+      derived: Option[Derived]
   ):
+    def keyOf(value: Any): Any =
+      derived match
+        case Some(d) if value != null =>
+          d.of(value)
+        case _ =>
+          value
+
     def compare(a: Any, b: Any): Int =
       if a == null || b == null then
         if a == null && b == null then

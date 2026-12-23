@@ -98,12 +98,17 @@ trait IcebergTableFixtures:
     Avro.read(FileSystem.readBytes(local), local.path)
 
   /** The live entries of the current snapshot's delete manifests */
-  protected def liveDeletes(root: String): Seq[Map[String, Any]] =
+  protected def liveDeletes(root: String): Seq[Map[String, Any]] = liveEntries(root, 1)
+
+  /** The live entries of the current snapshot's data manifests */
+  protected def liveFiles(root: String): Seq[Map[String, Any]] = liveEntries(root, 0)
+
+  private def liveEntries(root: String, content: Int): Seq[Map[String, Any]] =
     val s = currentSnapshot(metadata(root, newestVersion(root)))
     read(root, s.get("manifest-list").get.asInstanceOf[JSONString].v)
       .records
       .map(_.asInstanceOf[Map[String, Any]])
-      .filter(_("content") == 1)
+      .filter(_("content") == content)
       .flatMap(e => read(root, e("manifest_path").toString).records)
       .map(_.asInstanceOf[Map[String, Any]])
       .filter(_("status") != 2)

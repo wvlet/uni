@@ -30,6 +30,12 @@ import wvlet.uni.cloud.parquet.*
   *   check the page CRCs of the data files before their rows are written again, and fail without
   *   committing on a mismatch. The new files get CRCs of their own, so a damaged page that still
   *   decodes would otherwise look intact from then on. Pages without a CRC are read as they are.
+  * @param sorting
+  *   for a table with a sort order, sort the rows of each group by it, so the new files are sorted
+  *   and cover consecutive key ranges. Files that aren't rewritten stay as they are.
+  * @param maxSortBytes
+  *   the memory budget for the rows held for sorting. A group with more rows is sorted in parts,
+  *   written as temporary files next to the new files, and merged.
   */
 case class IcebergCompactionOptions(
     targetFileSize: Option[Long] = None,
@@ -39,7 +45,9 @@ case class IcebergCompactionOptions(
     minDeleteRatio: Double = 0.0,
     filter: Option[ParquetFilter] = None,
     writeOptions: ParquetWriteOptions = ParquetWriteOptions.default,
-    verifyChecksums: Boolean = true
+    verifyChecksums: Boolean = true,
+    sorting: Boolean = true,
+    maxSortBytes: Long = 256L * 1024 * 1024
 ):
   def withTargetFileSize(bytes: Long): IcebergCompactionOptions =
     require(bytes > 0, s"targetFileSize must be positive: ${bytes}")
@@ -78,6 +86,16 @@ case class IcebergCompactionOptions(
   def withVerifyChecksums(enabled: Boolean): IcebergCompactionOptions = copy(verifyChecksums =
     enabled
   )
+
+  /** Whether to sort the rewritten rows by the table's sort order */
+  def withSorting(enabled: Boolean): IcebergCompactionOptions = copy(sorting = enabled)
+
+  /** Keeps the rows in the order of the files read, also in a table with a sort order */
+  def noSorting(): IcebergCompactionOptions = copy(sorting = false)
+
+  def withMaxSortBytes(bytes: Long): IcebergCompactionOptions =
+    require(bytes > 0, s"maxSortBytes must be positive: ${bytes}")
+    copy(maxSortBytes = bytes)
 
 end IcebergCompactionOptions
 

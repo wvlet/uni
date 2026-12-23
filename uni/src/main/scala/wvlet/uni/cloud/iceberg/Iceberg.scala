@@ -14,7 +14,11 @@ import wvlet.uni.io.FileSystem
 import wvlet.uni.io.IOPath
 import wvlet.uni.json.JSON.JSONObject
 import wvlet.uni.msgpack.impl.PureScalaBufferPacker
+import wvlet.uni.cloud.parquet.writer.BatchShredder
+import wvlet.uni.cloud.parquet.writer.DatasetSort
 import wvlet.uni.cloud.parquet.writer.FileWriter
+import wvlet.uni.cloud.parquet.writer.SortedRuns
+import wvlet.uni.log.LogSupport
 import wvlet.uni.surface.Surface
 import wvlet.uni.rx.Rx
 import wvlet.uni.cloud.storage.AzureConfig
@@ -42,7 +46,7 @@ import scala.util.control.NonFatal
   * Iceberg.expireSnapshots("warehouse/sales", retainLast = 5)
   * }}}
   */
-object Iceberg:
+object Iceberg extends LogSupport:
 
   /**
     * Opens a write to the Iceberg table at `root` whose Parquet files other writers make, as the
@@ -675,10 +679,23 @@ object Iceberg:
     val schema   = IcebergWrite.compactionFileSchema(t, ds.schema)
     val maxSize  = IcebergWrite.targetFileSize(t, options)
     val shredder = writer.BatchShredder(schema, options.writeOptions.parallelism)
-    val byPath   = ds.files.map(f => f.path -> f).toMap
-    val out      = IndexedSeq.newBuilder[IcebergWrite.CompactedFile]
-    val writeId  = IcebergWrite.newWriteId()
-    var count    = 0
+    val sorting  =
+      if !options.sorting then
+        None
+      else
+        IcebergWrite.sortOrder(t, schema) match
+          case Right(s) =>
+            s
+          case Left(reason) =>
+            logger.warn(
+              s"Compacting ${target
+                  .rootName} without its sort order, as ${reason}. The rows keep the order of the files read"
+            )
+            None
+    val byPath  = ds.files.map(f => f.path -> f).toMap
+    val out     = IndexedSeq.newBuilder[IcebergWrite.CompactedFile]
+    val writeId = IcebergWrite.newWriteId()
+    var count   = 0
     plan
       .groups
       .foreach { group =>
@@ -696,7 +713,12 @@ object Iceberg:
             out +=
               IcebergWrite.CompactedFile(
                 head,
-                IcebergWrite.dataFileRecord(f, IcebergWrite.uriOf(layout, t, path), head.partition)
+                IcebergWrite.dataFileRecord(
+                  f,
+                  IcebergWrite.uriOf(layout, t, path),
+                  head.partition,
+                  sorting.map(_._1)
+                )
               )
           }
           open = None
@@ -711,10 +733,32 @@ object Iceberg:
               val w = FileWriter(
                 schema,
                 options.writeOptions,
-                () => DatasetWriterCore.openOutputSync(target, path)
+                () => DatasetWriterCore.openOutputSync(target, path),
+                sorting.map(_._2.sortingColumns).getOrElse(IndexedSeq.empty)
               )
               open = Some((w, path))
               w
+        // Rows of checked vectors in schema order
+        def writeRows(vectors: Array[ColumnVector], numRows: Int): Unit =
+          // In slices, so a file is cut near the target size within a large batch
+          var from = 0
+          while from < numRows do
+            val to = math.min(numRows, from + SizeCheckRows)
+            val w  = writer()
+            w.writeColumns(to - from)((ws, a, b) => shredder.write(vectors, ws, from + a, from + b))
+            if w.estimatedSize >= maxSize then
+              finish()
+            from = to
+        val sorter = sorting.map((_, sort) =>
+          CompactionRuns(
+            target,
+            s"${folder}${writeId}-sort-${count}",
+            schema,
+            shredder,
+            sort,
+            options
+          )(written, b => writeRows(b.columns.toArray, b.numRows))
+        )
         try
           group.foreach { f =>
             val file = byPath.getOrElse(
@@ -730,31 +774,82 @@ object Iceberg:
                 .getOrElse(b)
               val vectors = shredder.check(batch)
               try
-                // In slices, so a file is cut near the target size within a large batch
-                var from = 0
-                while from < batch.numRows do
-                  val to = math.min(batch.numRows, from + SizeCheckRows)
-                  val w  = writer()
-                  w.writeColumns(to - from)((ws, a, b) =>
-                    shredder.write(vectors, ws, from + a, from + b)
-                  )
-                  if w.estimatedSize >= maxSize then
-                    finish()
-                  from = to
-              finally
-                shredder.release()
+                sorter match
+                  case Some(s) =>
+                    s.runs.add(ColumnBatch(batch.numRows, vectors.toIndexedSeq))
+                  case None =>
+                    writeRows(vectors, batch.numRows)
+              finally shredder.release()
             }
           }
+          sorter.foreach(_.runs.finish())
           finish()
         catch
           case NonFatal(e) =>
             open.foreach((w, _) => w.abort())
             throw e
+        finally
+          sorter.foreach(_.close())
         end try
       }
     out.result()
 
   end rewriteGroups
+
+  /** The sorted runs of a compacted group past the memory budget, as temporary Parquet files */
+  private class CompactionRuns(
+      target: DatasetTarget,
+      pathPrefix: String,
+      schema: ParquetSchema,
+      shredder: BatchShredder,
+      sort: DatasetSort,
+      options: IcebergCompactionOptions
+  )(written: scala.collection.mutable.ArrayBuffer[String], emit: ColumnBatch => Unit)
+      extends AutoCloseable:
+    private val paths  = scala.collection.mutable.ArrayBuffer.empty[String]
+    private val opened = scala.collection.mutable.ArrayBuffer.empty[ParquetFile]
+    // A merge holds one row group of every run
+    private val runOptions = options
+      .writeOptions
+      .withRowGroupSize(math.max(options.maxSortBytes / 32, 64L * 1024))
+      .withWriteChecksums(true)
+
+    val runs = SortedRuns[String](sort, options.maxSortBytes, write, read, emit)
+
+    private def write(batches: Iterator[ColumnBatch]): String =
+      val path = s"${pathPrefix}-${paths.size}.parquet"
+      paths += path
+      written += path
+      val w = FileWriter(schema, runOptions, () => DatasetWriterCore.openOutputSync(target, path))
+      try
+        batches.foreach { b =>
+          val vectors = b.columns.toArray
+          w.writeColumns(b.numRows)((ws, from, to) => shredder.write(vectors, ws, from, to))
+        }
+        w.close()
+      catch
+        case NonFatal(e) =>
+          w.abort()
+          throw e
+      path
+
+    private def read(path: String): Iterator[ColumnBatch] =
+      val file =
+        target match
+          case DatasetTarget.Local(_) =>
+            ParquetFile.open(ByteSource.ofFile(IOPath.parse(path)))
+          case DatasetTarget.Objects(store, _, _, _) =>
+            ParquetFile.open(ByteSource.ofObject(store, ObjectUri.parse(path)))
+      opened += file
+      file.readBatches(ParquetReadOptions.default.withVerifyChecksums(true))
+
+    /** Deletes the runs */
+    override def close(): Unit =
+      opened.foreach(_.close())
+      cleanUpFiles(target, paths.toSeq)
+      written --= paths
+
+  end CompactionRuns
 
   /** The `_row_id` and `_last_updated_sequence_number` columns of a batch's rows */
   private def lineageColumns(
