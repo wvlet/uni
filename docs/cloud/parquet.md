@@ -495,8 +495,8 @@ val opts = ParquetWriteOptions.default
 ### Records with an explicit schema
 
 When rows are not case classes, build a schema and use a record writer. `write` accepts a
-`Map[String, Any]`, a JSON object string, a `Seq` of values in schema order, or a JSON array
-string:
+`Map[String, Any]`, a JSON object string, a `Seq` of values in schema order, a JSON array string,
+or a parsed `JSONObject` or `JSONArray`:
 
 ```scala
 import wvlet.uni.cloud.parquet.{ParquetSchema, ParquetType}

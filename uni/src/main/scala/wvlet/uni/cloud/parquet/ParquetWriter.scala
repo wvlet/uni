@@ -5,9 +5,11 @@ import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.msgpack.spi.Packer
 import wvlet.uni.msgpack.spi.Value
 import wvlet.uni.cloud.parquet.writer.FileWriter
+import wvlet.uni.json.JSON.JSONValue
 import wvlet.uni.surface.Surface
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.WeaverConfig
+import wvlet.uni.weaver.codec.JSONWeaver
 
 import java.time.Instant
 import java.time.LocalDate
@@ -64,10 +66,11 @@ object ParquetWriter:
   *   - a JSON object string: `"""{"id": 1, "name": "aina"}"""`
   *   - a `Seq` of values in schema order: `Seq(1, "aina")`
   *   - a JSON array string: `"""[1, "aina"]"""`
+  *   - a parsed `JSONObject` or `JSONArray`, as its JSON string
   *
   * Values may be numbers, strings, booleans, `Instant`, `LocalDate`, `LocalTime`, `BigDecimal`,
-  * `UUID`, `Array[Byte]`, `Option`, collections, maps, and case classes (for struct columns).
-  * Missing columns are null; keys without a column are ignored.
+  * `UUID`, `Array[Byte]`, `Option`, `JSONValue`, collections, maps, and case classes (for struct
+  * columns). Missing columns are null; keys without a column are ignored.
   */
 class ParquetRecordWriter private[parquet] (core: FileWriter) extends AutoCloseable:
   def schema: ParquetSchema = core.schema
@@ -95,6 +98,7 @@ class ParquetRecordWriter private[parquet] (core: FileWriter) extends AutoClosea
 
 /** Converts records into MessagePack bytes for the shredder */
 private[cloud] object RecordBytes:
+  private val jsonConfig = WeaverConfig()
 
   def fromJson(json: String): Array[Byte] =
     try
@@ -113,6 +117,8 @@ private[cloud] object RecordBytes:
         pack(p, x)
       case v: Value =>
         p.packValue(v)
+      case j: JSONValue =>
+        JSONWeaver.packJsonValue(p, j, jsonConfig)
       case b: Boolean =>
         p.packBoolean(b)
       case i: Int =>
