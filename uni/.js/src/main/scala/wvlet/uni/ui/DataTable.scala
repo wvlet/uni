@@ -19,7 +19,7 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.ui.agent.AgentAction
-import wvlet.uni.ui.base.{Ids, Reorder, TextDirection, Windowing}
+import wvlet.uni.ui.base.{Ids, ListNavigation, Reorder, TextDirection, Windowing}
 
 import scala.language.implicitConversions
 import scala.scalajs.js
@@ -30,9 +30,6 @@ enum SortDirection:
 
 /** Which column a [[DataTable]] is sorted by, and in which direction. */
 case class SortBy(column: String, direction: SortDirection = SortDirection.Ascending)
-
-/** One cell of a [[DataTable]]: the key of its row and the id of its column. */
-case class CellKey[K](row: K, column: String)
 
 /**
   * One column of a [[DataTable]]: an id (used by [[SortBy]]), a header, and how to render a cell.
@@ -152,7 +149,7 @@ class DataTable[A, K] private (
     reorderable: Option[RxVar[Seq[A]]],
     rowLabel: Option[A => String],
     agentConfirm: Option[A => Option[String]],
-    selectedCell: Option[RxVar[Option[CellKey[K]]]],
+    cells: Option[CellSelection[K]],
     selectable: Boolean,
     centerHeaders: Boolean,
     previewRows: Option[Int],
@@ -170,7 +167,7 @@ class DataTable[A, K] private (
       reorderable: Option[RxVar[Seq[A]]] = reorderable,
       rowLabel: Option[A => String] = rowLabel,
       agentConfirm: Option[A => Option[String]] = agentConfirm,
-      selectedCell: Option[RxVar[Option[CellKey[K]]]] = selectedCell,
+      cells: Option[CellSelection[K]] = cells,
       selectable: Boolean = selectable,
       centerHeaders: Boolean = centerHeaders,
       previewRows: Option[Int] = previewRows,
@@ -190,7 +187,7 @@ class DataTable[A, K] private (
       reorderable,
       rowLabel,
       agentConfirm,
-      selectedCell,
+      cells,
       selectable,
       centerHeaders,
       previewRows,
@@ -223,10 +220,28 @@ class DataTable[A, K] private (
     * with its row. While set, rows are not selected: the table leaves [[withSelected]]'s and
     * [[withMultiSelect]]'s variables alone and its multiple-selection keys are off.
     */
-  def withSelectedCell(s: RxVar[Option[CellKey[K]]]): DataTable[A, K] = copy(selectedCell = Some(s))
+  def withSelectedCell(s: RxVar[Option[CellKey[K]]]): DataTable[A, K] = copy(cells =
+    Some(OneCell(s))
+  )
 
   /** Selects rows again, as [[withSelected]] or [[withMultiSelect]] set them (the default). */
-  def noSelectedCell(): DataTable[A, K] = copy(selectedCell = None)
+  def noSelectedCell(): DataTable[A, K] = copy(cells = None)
+
+  /**
+    * Lets the user select a rectangle of cells, as in a spreadsheet: a click, Enter, or Space
+    * selects one cell as [[withSelectedCell]] does, and Shift with a click, an arrow key, Home,
+    * End, PageUp, or PageDown extends it from there (Ctrl or ⌘ with Shift+Home or Shift+End to the
+    * first or last cell). Ctrl+A selects every cell, and Escape clears. Each selected cell has
+    * `aria-selected="true"`. It replaces [[withSelectedCell]], and rows are not selected.
+    *
+    * The range keeps its cells when the table is sorted again.
+    */
+  def withSelectedCells(s: RxVar[Option[CellRange[K]]]): DataTable[A, K] = copy(cells =
+    Some(CellRanges(s))
+  )
+
+  /** Selects rows again (the default). */
+  def noSelectedCells(): DataTable[A, K] = copy(cells = None)
 
   /**
     * Selects nothing, as in a read-only grid of query results: a click, Enter, or Space leaves no
@@ -293,7 +308,7 @@ class DataTable[A, K] private (
 
   /**
     * Called before the selection, the sort, or the order changes; `cancel()` keeps the current
-    * state. Keys: `selected` (rows), `selectedCell`, `sort`, and `order`.
+    * state. Keys: `selected` (rows), `selectedCell`, `selectedCells`, `sort`, and `order`.
     */
   def onChange(f: ChangeHandler): DataTable[A, K] = copy(changeHandler = f)
 
@@ -359,12 +374,97 @@ class DataTable[A, K] private (
   private def firstKey(e: dom.KeyboardEvent): Boolean = list.exists { core =>
     if e.target ne e.currentTarget then
       widgetKey(core, e)
+    else if rangeKey(core, e) then
+      true
     else if onFooter.get then
       footerKey(core, e)
     else if onHeader.get then
       headerKey(core, e)
     else
       bodyKey(core, e)
+  }
+
+  private def ranges: Option[CellRanges[K]] = cells
+    .filter(_ => selectable)
+    .collect { case r: CellRanges[K @unchecked] =>
+      r
+    }
+
+  private def activeCell(core: ListCore[A, K]): Option[CellKey[K]] =
+    for
+      k <- core.activeNow
+      c <- columns.lift(activeColumn.get)
+    yield CellKey(k, c.id)
+
+  // Extend the range to `to` from the active cell, or from the range's anchor
+  private def extendRange(core: ListCore[A, K], to: CellKey[K], cause: ChangeCause): Unit = ranges
+    .foreach(
+      _.extendTo(
+        to,
+        activeCell(core).getOrElse(to),
+        core.order,
+        columns.map(_.id),
+        cause,
+        changeHandler
+      )
+    )
+
+  // The keys of withSelectedCells: Shift with a move extends the range, Ctrl+A, and Escape
+  private def rangeKey(core: ListCore[A, K], e: dom.KeyboardEvent): Boolean = ranges.exists { r =>
+    val toRow = e.ctrlKey || e.metaKey
+    val row   = core.activeRowIndex
+    val col   = activeColumn.get
+    if e.altKey then
+      false
+    else if !e.shiftKey then
+      if toRow && e.key.toLowerCase == "a" then
+        val all =
+          for
+            top    <- core.rows.headOption
+            bottom <- core.rows.lastOption
+            first  <- columns.headOption
+            last   <- columns.lastOption
+          yield CellRange(
+            CellKey(key(top), first.id),
+            CellKey(key(bottom), last.id),
+            core.order,
+            columns.map(_.id)
+          )
+        all.foreach(x =>
+          r.write(Some(x), ChangeCause.of(ChangeReason.NavigationKey, e), changeHandler)
+        )
+        true
+      else
+        // An Escape that onChange cancels can still close an enclosing dialog
+        e.key == "Escape" && !toRow && r.variable.get.nonEmpty &&
+        r.write(None, ChangeCause.of(ChangeReason.EscapeKey, e), changeHandler)
+    else if row < 0 then
+      false
+    else
+      val rowEnd    = e.key == "Home" || e.key == "End"
+      val newColumn =
+        if toRow && !rowEnd then
+          None
+        else
+          DataTable.nextColumn(e.key, col, columns.size, TextDirection.mirrors(e))
+      val newRow =
+        if rowEnd && !toRow then
+          None
+        else
+          ListNavigation.nextIndex(e.key, row, core.rows.size, core.pageSize)
+      if newColumn.isEmpty && newRow.isEmpty then
+        false
+      else
+        val (toR, toC) = (newRow.getOrElse(row), newColumn.getOrElse(col))
+        for
+          a <- core.rows.lift(toR)
+          c <- columns.lift(toC)
+        do
+          extendRange(core, CellKey(key(a), c.id), ChangeCause.of(ChangeReason.NavigationKey, e))
+          core.moveTo(toR)
+          moveColumn(core, toC)
+        true
+    end if
   }
 
   private def headerKey(core: ListCore[A, K], e: dom.KeyboardEvent): Boolean =
@@ -534,9 +634,9 @@ class DataTable[A, K] private (
       if core.rows.isEmpty then
         onHeader := true
       else
-        selectedCell
+        cells
           .filter(_ => selectable)
-          .flatMap(_.get)
+          .flatMap(_.focus)
           .foreach { c =>
             val col = columns.indexWhere(_.id == c.column)
             if col >= 0 && core.indexOf(c.row).nonEmpty then
@@ -917,14 +1017,17 @@ class DataTable[A, K] private (
                       else
                         None
                     },
-                selectedCell
+                cells
                   .filter(_ => selectable)
-                  .map(s => ariaSelected -> s.map(_.contains(CellKey(k, c.id)).toString))
+                  .map(s => ariaSelected -> s.isSelected(CellKey(k, c.id)).map(_.toString))
                   .getOrElse(DomNode.empty),
                 // The row's click handler then selects the row, or this cell
                 EventListenerBinding(
                   "click",
-                  _ =>
+                  e =>
+                    // Before this cell becomes the active one, where a range may start
+                    if e.asInstanceOf[dom.MouseEvent].shiftKey then
+                      extendRange(core, CellKey(k, c.id), ChangeCause.of(ChangeReason.ItemPress, e))
                     onHeader     := false
                     onFooter     := false
                     activeColumn := i
@@ -936,14 +1039,13 @@ class DataTable[A, K] private (
         if !selectable then
           ListSelection.Off()
         else
-          selectedCell.fold(
-            multiSelected.fold(ListSelection.Single(selected))(ListSelection.Multi(_))
-          )(s =>
-            ListSelection.Cell(
-              s,
-              column = () => columns.lift(activeColumn.get).map(_.id),
-              columns = columns.map(c => (c.id, c.header))
-            )
+          cells.fold(multiSelected.fold(ListSelection.Single(selected))(ListSelection.Multi(_)))(
+            s =>
+              ListSelection.Cell(
+                s,
+                column = () => columns.lift(activeColumn.get).map(_.id),
+                columns = columns.map(c => (c.id, c.header))
+              )
           )
       ,
       onSelect = onSelectFn,
@@ -1000,7 +1102,7 @@ object DataTable:
       reorderable = None,
       rowLabel = None,
       agentConfirm = None,
-      selectedCell = None,
+      cells = None,
       selectable = true,
       centerHeaders = false,
       previewRows = None,

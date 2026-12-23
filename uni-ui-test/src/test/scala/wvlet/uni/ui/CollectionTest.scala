@@ -48,8 +48,12 @@ class CollectionTest extends DomTestSupport:
     fireEvent.dispatch(list, dom.Event("scroll"))
 
   test("a virtual list renders only the rows in view and follows scrolling") {
-    val items = Rx.variable((1 to 1000).toSeq)
-    val m     = mount(
+    val items = Rx.variable(
+      (
+        1 to 1000
+      ).toSeq
+    )
+    val m = mount(
       VirtualList(items, rowHeight = 20, key = identity, render = i => span(s"Item ${i}"))
         .withLabel("Numbers")(styleAttr += "height: 200px")
     )
@@ -69,7 +73,9 @@ class CollectionTest extends DomTestSupport:
       val later = rowTexts(m)
       later.contains("Item 1") shouldBe false
       later.contains("Item 101") shouldBe true
-      (later.size <= 27) shouldBe true
+      (
+        later.size <= 27
+      ) shouldBe true
     }
   }
 
@@ -84,7 +90,9 @@ class CollectionTest extends DomTestSupport:
       val two = m.getByText("Item 2")
       items := Seq(0, 1, 2, 3)
       rowTexts(m) shouldBe Seq("Item 0", "Item 1", "Item 2", "Item 3")
-      (m.getByText("Item 2") eq two) shouldBe true
+      (
+        m.getByText("Item 2") eq two
+      ) shouldBe true
     }
   }
 
@@ -93,7 +101,11 @@ class CollectionTest extends DomTestSupport:
     var chosen   = Seq.empty[Int]
     val m        = mount(
       VirtualList(
-        Rx.const((1 to 100).toSeq),
+        Rx.const(
+          (
+            1 to 100
+          ).toSeq
+        ),
         rowHeight = 20,
         key = identity,
         render = i => span(s"Item ${i}")
@@ -108,7 +120,9 @@ class CollectionTest extends DomTestSupport:
       fireEvent.keyDown(list, "End")
       activeRow(list).map(_.textContent) shouldBe Some("Item 100")
       activeRow(list).map(_.getAttribute("data-active")) shouldBe Some("true")
-      (list.scrollTop >= 1800) shouldBe true
+      (
+        list.scrollTop >= 1800
+      ) shouldBe true
       fireEvent.keyDown(list, "Enter")
       selected.get shouldBe Some(100)
       chosen shouldBe Seq(100)
@@ -125,7 +139,11 @@ class CollectionTest extends DomTestSupport:
     var reasons = Seq.empty[ChangeReason]
     val m       = mount(
       VirtualList(
-        Rx.const((1 to 5).toSeq),
+        Rx.const(
+          (
+            1 to 5
+          ).toSeq
+        ),
         rowHeight = 20,
         key = identity,
         render = i => span(s"Item ${i}")
@@ -160,7 +178,11 @@ class CollectionTest extends DomTestSupport:
     var veto = false
     val m    = mount(
       VirtualList(
-        Rx.const((1 to 5).toSeq),
+        Rx.const(
+          (
+            1 to 5
+          ).toSeq
+        ),
         rowHeight = 20,
         key = identity,
         render = i => span(s"Item ${i}")
@@ -358,19 +380,25 @@ class CollectionTest extends DomTestSupport:
           clientY = list.getBoundingClientRect().bottom - 1
         )
         row.getAttribute("data-dragging") shouldBe "true"
-        (dom.document.activeElement eq list) shouldBe true
+        (
+          dom.document.activeElement eq list
+        ) shouldBe true
         wait(600)
       }
       .map { _ =>
         // Far enough that the dragged row itself has left the rendered window
-        (list.scrollTop > 300) shouldBe true
+        (
+          list.scrollTop > 300
+        ) shouldBe true
         m.queryAll(".uni-list__row").exists(_.textContent == "Item 1") shouldBe false
         fireEvent.pointerUp(
           dom.window,
           clientX = 0,
           clientY = list.getBoundingClientRect().bottom - 1
         )
-        (items.get.indexOf(1) > 20) shouldBe true
+        (
+          items.get.indexOf(1) > 20
+        ) shouldBe true
         items.get.sorted shouldBe (1 to 200)
       }
   }
@@ -792,9 +820,12 @@ class CollectionTest extends DomTestSupport:
       DataTable(
         Rx.const(calls),
         key = _.id,
-        columns = (1 to 6).map(n =>
-          Column[Call](s"c${n}", s"C${n}", cell = c => span(s"${c.id}-${n}")).withWidth("200px")
-        )
+        columns =
+          (
+            1 to 6
+          ).map(n =>
+            Column[Call](s"c${n}", s"C${n}", cell = c => span(s"${c.id}-${n}")).withWidth("200px")
+          )
       )(styleAttr += "width: 300px; height: 200px")
     )
     val table = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
@@ -803,11 +834,15 @@ class CollectionTest extends DomTestSupport:
       table.focus()
       fireEvent.keyDown(table, "End")
       cell shouldBe Some("1-6")
-      (table.scrollLeft > 0) shouldBe true
+      (
+        table.scrollLeft > 0
+      ) shouldBe true
       // The row doesn't clip the cell it scrolled to
       val r   = activeRow(table).get.getBoundingClientRect()
       val hit = dom.document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-      (hit != null && hit.closest(".uni-table__cell") == activeRow(table).get) shouldBe true
+      (
+        hit != null && hit.closest(".uni-table__cell") == activeRow(table).get
+      ) shouldBe true
       fireEvent.keyDown(table, "Home")
       table.scrollLeft shouldBe 0
 
@@ -1046,6 +1081,102 @@ class CollectionTest extends DomTestSupport:
     }
   }
 
+  // A 4 x 3 table with cells "1a" to "4c"
+  private def grid(ranges: RxVar[Option[CellRange[Int]]]): DataTable[Int, Int] = DataTable(
+    Rx.const(1 to 4),
+    key = (i: Int) => i,
+    columns = Seq("a", "b", "c").map(c =>
+      Column[Int](c, c.toUpperCase, cell = i => span(s"${i}${c}")).sortBy(identity)
+    )
+  ).withSelectedCells(ranges)
+
+  private def selectedCells(m: Mounted): Seq[String] = m
+    .queryAll(".uni-table__cell[aria-selected='true']")
+    .map(_.textContent)
+
+  test("Shift with a move extends a rectangle of cells") {
+    val ranges = Rx.variable(Option.empty[CellRange[Int]])
+    val keys   = scala.collection.mutable.ArrayBuffer.empty[String]
+    val m      = mount(grid(ranges).onChange(d => keys += d.key))
+    val table  = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
+
+    def shift(key: String, ctrl: Boolean = false): Unit = fireEvent.keyDown(
+      table,
+      key,
+      shiftKey = true,
+      ctrlKey = ctrl
+    )
+    settle().map { _ =>
+      table.getAttribute("aria-multiselectable") shouldBe "true"
+      table.focus()
+      fireEvent.keyDown(table, "ArrowRight")
+      // No selection yet: the range starts at the active cell
+      shift("ArrowRight")
+      shift("ArrowDown")
+      selectedCells(m) shouldBe Seq("1b", "1c", "2b", "2c")
+      activeRow(table).map(_.textContent) shouldBe Some("2c")
+      ranges.get.map(r => (r.anchor, r.focus, r.rows, r.columns)) shouldBe
+        Some((CellKey(1, "b"), CellKey(2, "c"), Seq(1, 2), Seq("b", "c")))
+      // Across the anchor and back
+      shift("Home")
+      selectedCells(m) shouldBe Seq("1a", "1b", "2a", "2b")
+      shift("End", ctrl = true)
+      selectedCells(m) shouldBe
+        Seq("1b", "1c", "2b", "2c", "3b", "3c", "4b", "4c")
+      shift("ArrowDown")
+      selectedCells(m).size shouldBe 8
+      // A move without Shift keeps the range, and the next Shift starts a new one
+      fireEvent.keyDown(table, "ArrowUp")
+      selectedCells(m).size shouldBe 8
+      shift("ArrowLeft")
+      selectedCells(m) shouldBe Seq("3b", "3c")
+      shift("PageUp")
+      selectedCells(m) shouldBe Seq("1b", "1c", "2b", "2c", "3b", "3c")
+      fireEvent.keyDown(table, "Enter")
+      selectedCells(m) shouldBe Seq("1b")
+      fireEvent.keyDown(table, "a", ctrlKey = true)
+      selectedCells(m).size shouldBe 12
+      fireEvent.keyDown(table, "Escape")
+      ranges.get shouldBe None
+      keys.distinct shouldBe Seq("selectedCells")
+    }
+  }
+
+  test("Shift+click selects the rectangle between two cells, which a sort keeps") {
+    val ranges = Rx.variable(Option.empty[CellRange[Int]])
+    var chosen = Seq.empty[Int]
+    val m      = mount(grid(ranges).onSelect(i => chosen :+= i))
+    settle().map { _ =>
+      fireEvent.click(m.getByText("3b"))
+      chosen shouldBe Seq(3)
+      fireEvent.click(m.getByText("2a"), shiftKey = true)
+      selectedCells(m) shouldBe Seq("2a", "2b", "3a", "3b")
+      // The anchor stays for the next one
+      fireEvent.click(m.getByText("4c"), shiftKey = true)
+      selectedCells(m) shouldBe Seq("3b", "3c", "4b", "4c")
+      chosen shouldBe Seq(3)
+      val sort = m.queryAll(".uni-table__sort").head
+      fireEvent.click(sort)
+      fireEvent.click(sort)
+      selectedCells(m) shouldBe Seq("4b", "4c", "3b", "3c")
+      fireEvent.click(m.getByText("1a"))
+      selectedCells(m) shouldBe Seq("1a")
+    }
+  }
+
+  test("a canceled range change keeps the selection") {
+    val start  = CellRange.cell(CellKey(1, "a"))
+    val ranges = Rx.variable(Option(start))
+    val m      = mount(grid(ranges).onChange(_.cancel()))
+    val table  = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
+    settle().map { _ =>
+      table.focus()
+      fireEvent.keyDown(table, "ArrowDown", shiftKey = true)
+      fireEvent.keyDown(table, "Escape")
+      ranges.get shouldBe Some(start)
+    }
+  }
+
   test("a data table header shows a subtitle under its label") {
     val m = mount(
       DataTable(
@@ -1083,7 +1214,9 @@ class CollectionTest extends DomTestSupport:
       headers(2).getAttribute("aria-label") shouldBe null
       headers(2).querySelector(".uni-table__heading") shouldBe null
       val row = m.get(".uni-table__header-row").asInstanceOf[dom.HTMLElement]
-      (row.offsetHeight > 32) shouldBe true
+      (
+        row.offsetHeight > 32
+      ) shouldBe true
       // A click on the subtitle sorts, as on the label
       fireEvent.click(sub)
       headers(0).getAttribute("aria-sort") shouldBe "ascending"
@@ -1179,8 +1312,12 @@ class CollectionTest extends DomTestSupport:
   }
 
   private case class Num(id: Int)
-  private def nums(n: Int): Seq[Num] = (1 to n).map(Num(_))
-  private val numColumns             = Seq(
+  private def nums(n: Int): Seq[Num] =
+    (
+      1 to n
+    ).map(Num(_))
+
+  private val numColumns = Seq(
     Column[Num]("id", "Id", cell = r => span(r.id.toString)).sortBy(_.id)
   )
 
@@ -1348,8 +1485,12 @@ class CollectionTest extends DomTestSupport:
         field.focus()
         sort := Some(SortBy("value", SortDirection.Descending))
         rowTexts(m).map(_.takeWhile(!_.isDigit)).head shouldBe "b"
-        (activeRow(table) == cell) shouldBe true
-        (active eq field) shouldBe true
+        (
+          activeRow(table) == cell
+        ) shouldBe true
+        (
+          active eq field
+        ) shouldBe true
       }
     }
 
@@ -1383,8 +1524,12 @@ class CollectionTest extends DomTestSupport:
         field.focus()
         sort := Some(SortBy("value", SortDirection.Descending))
         rowTexts(m).map(_.takeWhile(!_.isDigit)).head shouldBe "b"
-        (activeRow(table) == cell) shouldBe true
-        (active eq field) shouldBe true
+        (
+          activeRow(table) == cell
+        ) shouldBe true
+        (
+          active eq field
+        ) shouldBe true
       }
     }
 
@@ -1424,13 +1569,21 @@ class CollectionTest extends DomTestSupport:
       .flatMap(_ => frames())
       .flatMap { _ =>
         // The subtitle makes the header taller than a row
-        (header > 32) shouldBe true
-        (math.abs(table.clientHeight - (header + 3 * 32)) <= 1) shouldBe true
+        (
+          header > 32
+        ) shouldBe true
+        (
+          math.abs(table.clientHeight - (header + 3 * 32)) <= 1
+        ) shouldBe true
         table.scrollHeight shouldBe table.clientHeight
         rows := nums(50)
         frames().map { _ =>
-          (math.abs(table.clientHeight - (header + 5 * 32)) <= 1) shouldBe true
-          (table.scrollHeight > table.clientHeight) shouldBe true
+          (
+            math.abs(table.clientHeight - (header + 5 * 32)) <= 1
+          ) shouldBe true
+          (
+            table.scrollHeight > table.clientHeight
+          ) shouldBe true
         }
       }
   }
@@ -1500,18 +1653,24 @@ class CollectionTest extends DomTestSupport:
     settle()
       .flatMap(_ => frames())
       .flatMap { _ =>
-        (math.abs(table.clientHeight - (header + 4 * 32 + footer)) <= 1) shouldBe true
+        (
+          math.abs(table.clientHeight - (header + 4 * 32 + footer)) <= 1
+        ) shouldBe true
         table.scrollHeight shouldBe table.clientHeight
         fireEvent.click(m.get(".uni-table__more"))
         frames().map { _ =>
-          (math.abs(table.clientHeight - (header + 10 * 32 + footer)) <= 1) shouldBe true
+          (
+            math.abs(table.clientHeight - (header + 10 * 32 + footer)) <= 1
+          ) shouldBe true
           // The click left the footer active; Up scrolls the last row into view above it
           activeRow(table).map(_.textContent) shouldBe Some("Show fewer rows")
           fireEvent.keyDown(table, "ArrowUp")
           val last = activeRow(table).get.closest(".uni-list__row").getBoundingClientRect()
           val foot = m.get(".uni-table__footer").getBoundingClientRect()
           activeRow(table).map(_.textContent) shouldBe Some("40")
-          (last.bottom <= foot.top + 1) shouldBe true
+          (
+            last.bottom <= foot.top + 1
+          ) shouldBe true
         }
       }
   }
@@ -1611,7 +1770,9 @@ class CollectionTest extends DomTestSupport:
     opener.focus()
     open := true
     settle().map { _ =>
-      (active eq paletteInput) shouldBe true
+      (
+        active eq paletteInput
+      ) shouldBe true
       find(".uni-dialog--palette").map(_.getAttribute("aria-label")) shouldBe
         Some("Command palette")
       paletteInput.getAttribute("role") shouldBe "combobox"
@@ -1634,7 +1795,9 @@ class CollectionTest extends DomTestSupport:
       open.get shouldBe false
       // uni-ui.css is loaded here, so the palette is still fading out
       find(".uni-dialog--palette").map(_.getAttribute("data-state")) shouldBe Some("closed")
-      (active eq opener) shouldBe true
+      (
+        active eq opener
+      ) shouldBe true
     }
   }
 

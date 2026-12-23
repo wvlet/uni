@@ -619,6 +619,32 @@ class UiAgentTest extends DomTestSupport:
       }
   }
 
+  test("an agent sees a range of cells by its corners and selects one cell") {
+    val cells = Rx.variable(
+      CellRange.between(CellKey(1, "a"), CellKey(2, "b"), Seq(1, 2, 3), Seq("a", "b"))
+    )
+    mount(
+      DataTable(
+        Rx.const(Seq(1, 2, 3)),
+        key = (i: Int) => i,
+        columns = Seq(
+          Column[Int]("a", "A", cell = i => span(s"a${i}")),
+          Column[Int]("b", "B", cell = i => span(s"b${i}"))
+        )
+      ).withLabel("Grid").withSelectedCells(cells)
+    )
+    val agent = install()
+    node(agent, "table").value shouldBe Some("1 · A to 2 · B")
+    node(agent, "table").items.map(_.selected) shouldBe Seq(true, true, false)
+    agent
+      .act("table:grid", "selectCell", Some("3 · B"))
+      .map { r =>
+        r.status shouldBe ActStatus.Applied
+        cells.get shouldBe Some(CellRange.cell(CellKey(3, "b")))
+        agent.uninstall()
+      }
+  }
+
   test("an agent selects a table cell by row label and column header") {
     case class User(id: Int, name: String, role: String)
     val users = Seq(User(1, "Ann", "admin"), User(2, "Bob", "dev"))
