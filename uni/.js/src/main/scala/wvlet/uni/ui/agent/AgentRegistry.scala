@@ -398,6 +398,7 @@ private[ui] object AgentRegistry:
   private[ui] class Reported(
       val target: RxVar[Any],
       val details: ChangeDetails[Any],
+      val handler: ChangeHandler,
       val owner: Option[Owner],
       val gesture: Option[AnyRef]
   ):
@@ -441,13 +442,18 @@ private[ui] object AgentRegistry:
   )
 
   /** Called by `ChangeGate` once the app's handler has seen a change to `target`. */
-  def report(target: RxVar[?], d: ChangeDetails[Any], gesture: Option[AnyRef]): Unit =
+  def report(
+      target: RxVar[?],
+      d: ChangeDetails[Any],
+      handler: ChangeHandler,
+      gesture: Option[AnyRef]
+  ): Unit =
     tracked.foreach(_ += d)
     if !d.canceled && (listeners.nonEmpty || recorders.nonEmpty) then
       val owner = Option(byState.get(target))
       // A component inside `UiAgent.hidden` stays out of the feed, as it does out of snapshots
       if !owner.exists(o => AgentDom.isHidden(o.element)) then
-        val r = Reported(target.asInstanceOf[RxVar[Any]], d, owner, gesture)
+        val r = Reported(target.asInstanceOf[RxVar[Any]], d, handler, owner, gesture)
         notify(recorders.toSeq, r, "UiHistory")
         if listeners.nonEmpty then
           // Only components agents see are named in the feed

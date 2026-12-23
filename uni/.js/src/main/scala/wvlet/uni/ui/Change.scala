@@ -262,7 +262,7 @@ private[ui] object ChangeGate:
     else
       val d = ChangeDetails(key, value, previous, cause.reason, ChangeSource.resolve(cause.source))
       handler(d)
-      agent.AgentRegistry.report(target, d, gesture)
+      agent.AgentRegistry.report(target, d, handler, gesture)
       if d.canceled then
         false
       else

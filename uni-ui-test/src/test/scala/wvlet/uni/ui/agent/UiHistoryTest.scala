@@ -15,11 +15,12 @@ package wvlet.uni.ui.agent
 
 import org.scalajs.dom
 import wvlet.uni.dom.SizeRange
-import wvlet.uni.dom.all.div
+import wvlet.uni.dom.all.{cls, div, each, tabindex}
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.{Rx, RxVar}
 import wvlet.uni.ui.*
+import wvlet.uni.ui.base.Reorder
 
 import scala.collection.mutable.ArrayBuffer
 import scala.language.implicitConversions
@@ -441,6 +442,38 @@ class UiHistoryTest extends DomTestSupport:
     width.get shouldBe 300
     history.entries shouldBe Seq.empty
     history.close()
+  }
+
+  test("a behavior that no component owns is undone through its own handler") {
+    val order   = Rx.variable(Seq("a", "b", "c"))
+    var refuse  = false
+    val reasons = ArrayBuffer.empty[ChangeReason]
+    val reorder = Reorder(order).onChange { d =>
+      reasons += d.reason
+      if refuse then
+        d.cancel()
+    }
+    val m = mount(
+      div(order.each(identity)(t => div(cls -> s"item-${t}", tabindex -> "0", reorder.item(t), t)))
+    )
+    val history = UiHistory.record()
+    settle().map { _ =>
+      fireEvent.keyDown(m.get(".item-a"), "ArrowDown", altKey = true)
+      order.get shouldBe Seq("b", "a", "c")
+      history.entries.map(e => (e.key, e.reversible)) shouldBe Seq("order" -> true)
+      refuse = true
+      history.undo(history.entries.head).status shouldBe UndoStatus.Canceled
+      order.get shouldBe Seq("b", "a", "c")
+      refuse = false
+      history.undo(history.entries.head).status shouldBe UndoStatus.Reverted
+      order.get shouldBe Seq("a", "b", "c")
+      reasons.toSeq shouldBe Seq(ChangeReason.NavigationKey, ChangeReason.Undo, ChangeReason.Undo)
+      // A write by the app since then is kept
+      fireEvent.keyDown(m.get(".item-a"), "ArrowDown", altKey = true)
+      order := Seq("c", "b", "a")
+      history.undo(history.entries.last).status shouldBe UndoStatus.Conflict
+      history.close()
+    }
   }
 
 end UiHistoryTest
