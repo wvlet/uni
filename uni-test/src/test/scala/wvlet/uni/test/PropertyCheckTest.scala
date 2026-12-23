@@ -287,4 +287,38 @@ class PropertyCheckTest extends UniTest:
     }
   }
 
+  test("a flaky failure inside forAll skips the test") {
+    val e = intercept[TestSkipped] {
+      forAll { (n: Int) =>
+        flaky {
+          n shouldBe n + 1
+        }
+      }
+    }
+    e.getMessage shouldContain "[flaky]"
+  }
+
+  test("skip, pending, cancel, and ignore inside forAll keep their status") {
+    intercept[TestSkipped](forAll((_: Int) => skip("s")))
+    intercept[TestPending](forAll((_: Int) => pending("p")))
+    intercept[TestCancelled](forAll((_: Int) => cancel("c")))
+    intercept[TestIgnored](forAll((_: Int) => ignore("i")))
+  }
+
+  test("a skipped sample doesn't count as a counter-example while shrinking") {
+    var failed = false
+    val e      = intercept[AssertionFailure] {
+      forAll { (n: Int) =>
+        if n >= 0 && n < 5 then
+          // Skip small inputs only after a larger one failed, which is while shrinking it
+          if failed then
+            skip("too small")
+        else
+          failed = true
+          fail(s"failed for ${n}")
+      }
+    }
+    e.getMessage shouldNotContain "property input: 0,"
+  }
+
 end PropertyCheckTest
