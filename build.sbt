@@ -504,7 +504,14 @@ lazy val exampleRpcNative = crossProject(JVMPlatform, NativePlatform)
         // server-only binary needs only zlib (request decompression and response compression):
         // dead-code elimination drops the HTTP client, so leave libcurl out to build what a user's
         // own project gets.
-        .withLinkingOptions(c.linkingOptions.filterNot(Set("-lcurl")))
+        .withLinkingOptions(
+          c.linkingOptions.filterNot(Set("-lcurl")) ++
+            // LLVM 20 to 23 break valid IR in load PRE, and the full-LTO link crashes. Remove this
+            // once CI's clang has llvm/llvm-project#211169 (see design/platforms.md)
+            Option.when(!fastLink && scala.util.Properties.isLinux)(
+              "-Wl,-plugin-opt=-enable-load-pre=false"
+            )
+        )
     },
     // Build the test binary in debug mode so it links quickly. It links Boehm, so CI still covers
     // uni_gc_shim.c (BoehmMarkersTest, BoehmHeapTest) for apps that choose Boehm, except on
