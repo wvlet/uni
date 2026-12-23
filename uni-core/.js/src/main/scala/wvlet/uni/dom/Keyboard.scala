@@ -96,7 +96,8 @@ object KeyCombination:
 end KeyCombination
 
 /**
-  * Global keyboard shortcut management.
+  * Global keyboard shortcut management. Shortcuts also fire in the windows Dock panels are detached
+  * into.
   *
   * Usage:
   * {{{
@@ -167,8 +168,19 @@ object Keyboard:
         modifiersVar :=
           Modifiers(ctrl = e.ctrlKey, alt = e.altKey, shift = e.shiftKey, meta = e.metaKey)
 
-    dom.window.addEventListener("keydown", keydownHandler)
-    dom.window.addEventListener("keyup", keyupHandler)
+    // On every window, so a shortcut also fires in a panel detached from a Dock
+    private val listening = Windows.each { doc =>
+      val win = AnyRealm.windowOf(doc)
+      win.addEventListener("keydown", keydownHandler)
+      win.addEventListener("keyup", keyupHandler)
+      Cancelable { () =>
+        win.removeEventListener("keydown", keydownHandler)
+        win.removeEventListener("keyup", keyupHandler)
+        // The window is gone before the keys held in it (such as Cmd+W) are released
+        pressedKeysVar := Set.empty
+        modifiersVar   := Modifiers.none
+      }
+    }
 
     def addBinding(shortcut: String, handler: () => Unit): Cancelable =
       val combo    = KeyCombination.parse(shortcut)
@@ -187,8 +199,7 @@ object Keyboard:
     def rxModifiers: Rx[Modifiers]     = modifiersVar
 
     override def cancel: Unit =
-      dom.window.removeEventListener("keydown", keydownHandler)
-      dom.window.removeEventListener("keyup", keyupHandler)
+      listening.cancel
       bindings.clear()
 
   end KeyboardState

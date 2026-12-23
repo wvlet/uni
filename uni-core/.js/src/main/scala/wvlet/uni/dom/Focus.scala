@@ -54,26 +54,33 @@ import scala.scalajs.js
 object Focus:
   private class FocusState extends Cancelable:
     private val activeElementVar: RxVar[Option[dom.Element]] = Rx.variable(
-      Option(dom.document.activeElement)
+      Option(Windows.activeElement)
     )
 
-    private val focusHandler: js.Function1[dom.FocusEvent, Unit] =
-      _ => activeElementVar := Option(dom.document.activeElement)
+    private def refresh(): Unit = activeElementVar := Option(Windows.activeElement)
+
+    private val focusHandler: js.Function1[dom.FocusEvent, Unit] = _ => refresh()
 
     private val blurHandler: js.Function1[dom.FocusEvent, Unit] =
       _ =>
         // Delay to allow activeElement to update
-        dom.window.setTimeout(() => activeElementVar := Option(dom.document.activeElement), 0)
+        dom.window.setTimeout(() => refresh(), 0)
 
-    dom.document.addEventListener("focusin", focusHandler)
-    dom.document.addEventListener("focusout", blurHandler)
+    // On every window, so focus in a panel detached from a Dock counts too
+    private val listening = Windows.each { doc =>
+      doc.addEventListener("focusin", focusHandler)
+      doc.addEventListener("focusout", blurHandler)
+      Cancelable { () =>
+        doc.removeEventListener("focusin", focusHandler)
+        doc.removeEventListener("focusout", blurHandler)
+        refresh()
+      }
+    }
 
     def active: Rx[Option[dom.Element]]    = activeElementVar
     def currentActive: Option[dom.Element] = activeElementVar.get
 
-    override def cancel: Unit =
-      dom.document.removeEventListener("focusin", focusHandler)
-      dom.document.removeEventListener("focusout", blurHandler)
+    override def cancel: Unit = listening.cancel
 
   end FocusState
 
@@ -121,7 +128,7 @@ object Focus:
     *   Result of the function
     */
   def withRestoration[A](f: (() => Unit) => A): A =
-    val previousElement     = dom.document.activeElement
+    val previousElement     = Windows.activeElement
     val restore: () => Unit =
       () =>
         previousElement match
@@ -138,7 +145,7 @@ object Focus:
     *   Function to restore focus
     */
   def saveAndRestore(): () => Unit =
-    val previousElement = dom.document.activeElement
+    val previousElement = Windows.activeElement
     () =>
       previousElement match
         case AnyRealm.HTMLElement(elem) =>
@@ -157,23 +164,25 @@ object Focus:
   def currentActive: Option[dom.Element] = instance.currentActive
 
   /**
-    * Focus an element by its ID.
+    * Focus an element by its ID, looking in the window focus is in before the page.
     *
     * @param id
     *   Element ID
     */
-  def focusById(id: String): Unit = Option(dom.document.getElementById(id)).foreach {
-    case AnyRealm.HTMLElement(elem) =>
-      elem.focus()
-    case _ =>
-      ()
-  }
+  def focusById(id: String): Unit = Option(Windows.focusedDocument.getElementById(id))
+    .orElse(Option(dom.document.getElementById(id)))
+    .foreach {
+      case AnyRealm.HTMLElement(elem) =>
+        elem.focus()
+      case _ =>
+        ()
+    }
 
   /**
     * Remove focus from the currently focused element.
     */
   def blur(): Unit =
-    dom.document.activeElement match
+    Windows.activeElement match
       case AnyRealm.HTMLElement(elem) =>
         elem.blur()
       case _ =>
@@ -203,7 +212,7 @@ object Focus:
         // Filter out invisible elements (display: none or visibility: hidden)
         elem match
           case AnyRealm.HTMLElement(htmlElem) =>
-            val style = dom.window.getComputedStyle(htmlElem)
+            val style = AnyRealm.windowOf(htmlElem).getComputedStyle(htmlElem)
             style.display != "none" && style.visibility != "hidden"
           case _ =>
             // For non-HTMLElements (like SVG), assume they are visible if selected

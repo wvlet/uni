@@ -16,7 +16,7 @@ package wvlet.uni.ui
 import org.scalajs.dom
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
-import wvlet.uni.dom.{AnyRealm, DomRenderer, PointerDrag}
+import wvlet.uni.dom.{AnyRealm, DomRenderer, PointerDrag, Windows}
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.ui.agent.{AgentAction, AgentBinding, AgentRegistry}
 import wvlet.uni.ui.base.{
@@ -29,8 +29,7 @@ import wvlet.uni.ui.base.{
   Orientation,
   Reorder,
   RovingFocus,
-  TextDirection,
-  Windows
+  TextDirection
 }
 
 import scala.collection.mutable
@@ -226,7 +225,8 @@ class Dock private (
     * Whether a tab's menu offers "Open in new window" (false by default), which moves the panel
     * into a browser window of its own. The window opens with `window.open` on the same origin, so a
     * host that blocks popups (such as an Electron app without a window-open handler) has to allow
-    * `about:blank`. Menus and popovers opened inside the window show in the main window.
+    * `about:blank`. Dialogs, menus, and portals of the panel show in its window, and global
+    * `Keyboard` shortcuts work there too.
     */
   def withDetach(enabled: Boolean): Dock = copy(detachable = enabled)
 

@@ -20,6 +20,7 @@ import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.{Rx, RxVar}
 import wvlet.uni.ui.base.InputHistory
 
+import java.util.concurrent.TimeUnit
 import scala.language.implicitConversions
 import scala.scalajs.js
 
@@ -168,6 +169,146 @@ class DetachedWindowTest extends DomTestSupport:
         trigger.hasAttribute("aria-describedby") shouldBe false
         tip.getAttribute("data-state") shouldBe "closed"
       }
+    }
+  }
+
+  private def exists(w: dom.Window, selector: String): Boolean = Option(find(w, selector)).isDefined
+
+  // Waits for an observer of the popup, and fails rather than waiting forever
+  private def eventually(what: String, attempts: Int = 100)(cond: => Boolean): Rx[Unit] =
+    if cond then
+      Rx.single(())
+    else if attempts == 0 then
+      Rx.exception(AssertionError(s"${what} was not reported"))
+    else
+      Rx.delay(20, TimeUnit.MILLISECONDS).flatMap(_ => eventually(what, attempts - 1)(cond))
+
+  test("portals render in the detached window") {
+    detached(
+      div(Portal.to("dw-root")(span(cls -> "dw-to")), Portal.toBody(span(cls -> "dw-body")))
+    ) { w =>
+      exists(w, "#dw-root .dw-to") shouldBe true
+      exists(w, "body > div > .dw-body") shouldBe true
+      exists(dom.window, ".dw-to, .dw-body") shouldBe false
+      settle()
+    }
+  }
+
+  test("elements in a detached window keep the page's classes") {
+    detached(input(cls -> "dw-field")) { w =>
+      find(w, ".dw-field").asInstanceOf[Any] shouldMatch { case _: dom.HTMLInputElement =>
+      }
+      settle()
+    }
+  }
+
+  test("a dialog of a detached panel opens in its window and blocks only that window") {
+    val open = Rx.variable(false)
+    detached(
+      div(
+        button(cls -> "dw-open", onclick -> (() => open := true), "Open"),
+        Dialog(open, content = div("Sure?")).withTitle("Remove")
+      )
+    ) { w =>
+      val opener = find(w, ".dw-open")
+      opener.focus()
+      opener.click()
+      settle().map { _ =>
+        exists(w, "[role=dialog]") shouldBe true
+        exists(dom.window, "[role=dialog]") shouldBe false
+        find(w, ".uni-dock__window").hasAttribute("inert") shouldBe true
+        exists(dom.window, "body > [inert]") shouldBe false
+        find(w, "[role=dialog]").contains(w.document.activeElement) shouldBe true
+        keyDown(w, w.document.activeElement, "Escape")
+        open.get shouldBe false
+        (w.document.activeElement eq opener) shouldBe true
+        find(w, ".uni-dock__window").hasAttribute("inert") shouldBe false
+      }
+    }
+  }
+
+  test("ClickOutside sees presses in the detached window") {
+    val shown = Rx.variable(true)
+    detached(
+      div(div(cls -> "dw-panel", ClickOutside.hide(shown), span("in")), div(cls -> "dw-out", "out"))
+    ) { w =>
+      def press(selector: String): Unit = find(w, selector).dispatchEvent(
+        event(w, "MouseEvent", "mousedown", js.Dynamic.literal(bubbles = true))
+      )
+      settle().map { _ =>
+        press(".dw-panel span")
+        shown.get shouldBe true
+        press(".dw-out")
+        shown.get shouldBe false
+      }
+    }
+  }
+
+  test("resize and intersection bindings follow the detached window") {
+    val size    = Rx.variable((0.0, 0.0))
+    val visible = Rx.variable(false)
+    detached(
+      div(
+        cls       -> "dw-box",
+        styleAttr -> "width: 120px; height: 30px",
+        Resize.observe(size),
+        Intersection.observe(visible)
+      )
+    ) { w =>
+      eventually("the first size")(size.get._1 == 120.0)
+        .flatMap { _ =>
+          find(w, ".dw-box").style.width = "90px"
+          eventually("the new size")(size.get == (90.0, 30.0))
+        }
+        .flatMap(_ => eventually("the intersection")(visible.get))
+    }
+  }
+
+  test("global shortcuts and pressed keys work in a detached window until it closes") {
+    var saves = 0
+    val bound = Keyboard.bind("ctrl+s", () => saves += 1)
+    var held  = Option.empty[(dom.Window, dom.EventTarget)]
+    def ctrlS(w: dom.Window, target: dom.EventTarget): Unit = target.dispatchEvent(
+      event(
+        w,
+        "KeyboardEvent",
+        "keydown",
+        js.Dynamic.literal(key = "s", ctrlKey = true, bubbles = true, cancelable = true)
+      )
+    )
+    detached(input(cls -> "dw-field")) { w =>
+      val field = find(w, ".dw-field")
+      ctrlS(w, field)
+      saves shouldBe 1
+      Keyboard.isPressedNow("s") shouldBe true
+      Keyboard.currentModifiers.ctrl shouldBe true
+      held = Some((w, w))
+      settle()
+    }.map { _ =>
+      // The window closed with the keys down, and its listeners are gone
+      Keyboard.isPressedNow("s") shouldBe false
+      Keyboard.currentModifiers.ctrl shouldBe false
+      held.foreach(ctrlS(_, _))
+      saves shouldBe 1
+      ctrlS(dom.window, dom.document.body)
+      saves shouldBe 2
+      bound.cancel
+    }
+  }
+
+  test("Focus follows the focused element into a detached window and back") {
+    detached(div(input(cls -> "dw-field"), input(id -> "dw-second"))) { w =>
+      Focus.currentActive
+      find(w, ".dw-field").focus()
+      Focus.currentActive.exists(_ eq find(w, ".dw-field")) shouldBe true
+      val restore = Focus.saveAndRestore()
+      Focus.focusById("dw-second")
+      Focus.currentActive.map(_.id) shouldBe Some("dw-second")
+      restore()
+      Focus.currentActive.exists(_ eq find(w, ".dw-field")) shouldBe true
+      settle()
+    }.map { _ =>
+      Focus.currentActive.forall(_.ownerDocument eq dom.document) shouldBe true
     }
   }
 
