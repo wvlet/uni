@@ -318,7 +318,7 @@ val shared: String = gcs.presign("gs://my-bucket/report.pdf")
 
 Data files, index segments, and snapshots don't change once they are written, so a process can keep
 what it has read. `ObjectStore.cached` wraps any store with a cache in memory, and works on every
-platform:
+platform. [A directory](#caching-in-a-directory) can hold more, on a local disk:
 
 ```scala
 import wvlet.uni.cloud.storage.ObjectCacheConfig
@@ -340,7 +340,7 @@ val hits: Long = cachedStore.stats.hits
 
 - `get`, `getRange`, and `head` answer from the cache. A range is cached as it was asked for, and is
   also read out of a cached whole object. A missing object is never cached.
-- `withMaxBytes` limits the memory (256 MiB by default). The least recently used entries are dropped
+- `withMaxBytes` limits the size (256 MiB by default). The least recently used entries are dropped
   first. `withMaxEntryBytes` keeps large reads out of the cache.
 - `withFilter` chooses what to cache. Leave out every object that is replaced, such as a pointer to
   the current snapshot, because the cache doesn't notice changes made by other processes.
@@ -352,6 +352,32 @@ The result is an `ObjectStore`, so [Parquet](./parquet) and table readers that t
 cache too. For tables, leave out the files that each commit may replace, as above:
 `version-hint.text` in Iceberg tables and `_last_checkpoint` in Delta tables. Otherwise a reader can
 miss the commits of other processes.
+
+### Caching in a directory
+
+`withDirectory` keeps the objects in files instead of memory. Use it for data files that don't fit
+in memory, and to start with a filled cache after a restart:
+
+```scala
+val onDisk = ObjectStore.cached(
+  store,
+  ObjectCacheConfig()
+    .withDirectory("/var/cache/my-app/objects")
+    .withMaxBytes(50L * 1024 * 1024 * 1024)
+    .withFilter(uri => !replaced.exists(uri.key.endsWith))
+)
+
+// Small and recent objects in memory, the rest on disk
+val twoLevels = ObjectStore.cached(onDisk)
+```
+
+- Give each cache a directory of its own. Two caches don't see each other's size limit, and the same
+  URI can name different objects in two S3-compatible services.
+- The cache creates the directory if it is missing, and on Linux and macOS makes it readable only by
+  its owner. In an existing directory, it leaves files it didn't write alone.
+- When the disk is full, or a file is gone or cut short, the object is read from the store instead.
+- Closing the store keeps the files. `clear()` deletes them.
+- It runs on the JVM, Scala Native, and Node.js.
 
 ## Async API and browsers
 

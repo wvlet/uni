@@ -111,7 +111,10 @@ val cacheHits: Long      = cachedStore.stats.hits
 
 `get`, `getRange`, and `head` answer from the cache; `list` and `presign` always go to the
 store. Writes through the cached store drop the object from the cache. Closing it closes
-the underlying store.
+the underlying store. Add `.withDirectory("/var/cache/my-app/objects")` to keep the
+objects in files instead (JVM, Native, Node.js): they survive a restart, and `maxBytes`
+limits the disk space. Use one directory per cache; wrap that store in a second
+`ObjectStore.cached` to add a level in memory.
 
 ## Google Cloud Storage
 

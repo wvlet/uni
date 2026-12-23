@@ -25,3 +25,11 @@ Lane: Standard, direction pre-approved under the goal's auto-goal run. This note
 
 - Sharing one request between readers that miss at the same time.
 - Splitting ranges into blocks. Column readers ask for the same ranges again, and blocks would read bytes nobody asked for.
+
+## The directory
+
+- The same index and limit cover both places; with a directory, the bytes are in files. Two levels are a cache in memory wrapped around a cache in a directory.
+- A file is flushed before it gets its name, so a crash can't leave a damaged object, and a later cache on the directory starts with the files that are there.
+- File names are hashes of the URI. The cache never touches a file with any other name.
+- A failing disk makes the cache miss, never a read fail.
+- One cache per directory. Sharing one between processes would need locks, and Node.js has none.

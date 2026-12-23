@@ -14,6 +14,8 @@
 package wvlet.uni.cloud.storage
 
 import wvlet.uni.http.HttpMethod
+import wvlet.uni.io.FileSystem
+import wvlet.uni.io.IOPath
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
@@ -58,10 +60,11 @@ private class ReadLogStore extends ObjectStore:
     reads += s"range ${uri.key} ${offset}+${length}"
     finishRead(bytesOf(uri).slice(offset.toInt, (offset + length).min(Int.MaxValue).toInt))
 
-  override def put(uri: ObjectUri, content: Array[Byte], contentType: String): Unit = replace(
-    uri,
-    content
-  )
+  var beforePut: () => Unit = () => ()
+
+  override def put(uri: ObjectUri, content: Array[Byte], contentType: String): Unit =
+    beforePut()
+    replace(uri, content)
 
   override def putIfAbsent(uri: ObjectUri, content: Array[Byte], contentType: String) =
     Option.when(!objects.contains(uri.toString)) {
@@ -329,6 +332,172 @@ class CachedObjectStoreTest extends UniTest:
     store.close()
     origin.closed shouldBe true
     store.stats.entries shouldBe 0
+  }
+
+  private def withDirectory(body: (IOPath, ObjectCacheConfig) => Unit): Unit =
+    if FileSystem.isBrowser then
+      skip("needs a file system")
+    val parent = FileSystem.createTempDirectory("object-cache")
+    try
+      val dir = parent / "cache"
+      body(dir, ObjectCacheConfig().withDirectory(dir))
+    finally
+      FileSystem.deleteRecursively(parent)
+
+  private def filesIn(dir: IOPath): Seq[String] = FileSystem.listInfo(dir).map(_.path.fileName)
+
+  test("keep objects in a directory, and find them again after a restart") {
+    withDirectory { (dir, config) =>
+      val (origin, store) = newStore(config)
+      for _ <- 1 to 2 do
+        store.get(a).toSeq shouldBe bytes(100).toSeq
+        store.getRange(a, 90, 50).toSeq shouldBe bytes(100).drop(90).toSeq
+        store.getRange(a, 200, 5).toSeq shouldBe Seq.empty
+        store.getRange(b, 10, 5).toSeq shouldBe bytes(100, 1).slice(10, 15).toSeq
+      origin.reads.toSeq shouldBe Seq("get a", "range b 10+5")
+      store.stats.bytes shouldBe 105 + 2 * ObjectCache.EntryOverhead
+      store.close()
+      filesIn(dir).size shouldBe 2
+
+      val (origin2, reopened) = newStore(config)
+      reopened.stats.bytes shouldBe 105 + 2 * ObjectCache.EntryOverhead
+      reopened.get(a).toSeq shouldBe bytes(100).toSeq
+      reopened.getRange(b, 10, 5).toSeq shouldBe bytes(100, 1).slice(10, 15).toSeq
+      origin2.reads.toSeq shouldBe Seq.empty
+      reopened.clear()
+      filesIn(dir) shouldBe Seq.empty
+    }
+  }
+
+  test("keep an empty object in a directory") {
+    withDirectory { (_, config) =>
+      val (origin, store) = newStore(config)
+      origin.replace(a, bytes(0))
+      store.get(a).length shouldBe 0
+      store.get(a).length shouldBe 0
+      origin.reads.size shouldBe 1
+    }
+  }
+
+  test("delete the files of dropped objects") {
+    withDirectory { (dir, config) =>
+      val (origin, store) = newStore(config.withMaxBytes(roomFor(2)))
+      store.get(a)
+      store.get(b)
+      store.get(a)
+      store.get(c) // drops b
+      filesIn(dir).size shouldBe 2
+      store.get(a)
+      origin.reads.size shouldBe 3
+      store.put(a, bytes(1))
+      filesIn(dir).size shouldBe 1
+      store.get(a).length shouldBe 1
+      origin.duringRead = () => store.put(b, bytes(1))
+      store.get(b).length shouldBe 100
+      store.get(b).length shouldBe 1
+
+      // A replaced object of another size leaves no file behind
+      store.clear()
+      store.get(a)
+      store.getRange(a, 0, 1)
+      filesIn(dir).size shouldBe 1
+
+      // Smaller limits apply to the files that are already there
+      store.clear()
+      Seq(c, b).foreach(store.get(_))
+      origin.replace(a, bytes(1000))
+      store.get(a)
+      store.close()
+      val (_, noLarge) = newStore(config.withMaxEntryBytes(500))
+      (filesIn(dir).size, noLarge.stats.evictions) shouldBe (noLarge.stats.entries, 0L)
+      noLarge.close()
+      val (_, smaller) = newStore(config.withMaxBytes(roomFor(1)))
+      (smaller.stats.bytes <= roomFor(1)) shouldBe true
+      filesIn(dir).size shouldBe smaller.stats.entries
+    }
+  }
+
+  test("leave files it didn't write alone, and delete its own unfinished ones") {
+    withDirectory { (dir, config) =>
+      val id     = ObjectCacheDirectory.idOf(a)
+      val temp   = s"${id}.00000000-0000-4000-8000-000000000000.tmp"
+      val others = Seq("notes.txt", s"${id}.txt", "1.object")
+      FileSystem.createDirectory(dir)
+      (temp +: others).foreach(name => FileSystem.writeString(dir / name, "x"))
+      val (_, store) = newStore(config)
+      store.stats.entries shouldBe 0
+      store.get(a)
+      store.clear()
+      filesIn(dir).sorted shouldBe others.sorted
+    }
+  }
+
+  test("read from the store when a file is gone, cut short, or can't be written") {
+    withDirectory { (dir, config) =>
+      val (origin, store) = newStore(config)
+      store.get(a)
+      val file = dir / filesIn(dir).head
+      FileSystem.delete(file)
+      store.get(a).toSeq shouldBe bytes(100).toSeq
+      FileSystem.writeBytes(file, bytes(10))
+      store.get(a).toSeq shouldBe bytes(100).toSeq
+      store.get(a).toSeq shouldBe bytes(100).toSeq
+      origin.reads.size shouldBe 3
+
+      // Cut short while no cache is open
+      store.close()
+      FileSystem.writeBytes(file, bytes(10))
+      val (_, reopened) = newStore(config)
+      filesIn(dir) shouldBe Seq.empty
+      reopened.get(a).toSeq shouldBe bytes(100).toSeq
+
+      FileSystem.deleteRecursively(dir)
+      FileSystem.writeString(dir, "a file where the directory was")
+      store.get(b).toSeq shouldBe bytes(100, 1).toSeq
+      store.get(b).toSeq shouldBe bytes(100, 1).toSeq
+      origin.reads.count(_ == "get b") shouldBe 2
+    }
+  }
+
+  test("put a cache in memory in front of one in a directory") {
+    withDirectory { (_, config) =>
+      val (origin, onDisk) = newStore(config)
+      val store = ObjectStore.cached(onDisk, ObjectCacheConfig().withMaxBytes(roomFor(1)))
+      store.get(a)
+      store.get(b) // drops a from memory, not from the directory
+      store.get(a)
+      store.get(a)
+      origin.reads.toSeq shouldBe Seq("get a", "get b")
+      onDisk.stats.hits shouldBe 1L
+      store.stats.hits shouldBe 1L
+      store.put(a, bytes(1))
+      store.get(a).length shouldBe 1
+    }
+  }
+
+  test("drop the file of an object before it is written") {
+    withDirectory { (dir, config) =>
+      val (origin, store) = newStore(config)
+      store.get(a)
+      origin.beforePut = () => filesIn(dir) shouldBe Seq.empty
+      store.put(a, bytes(1))
+      origin.beforePut = () => ()
+      store.get(a).length shouldBe 1
+    }
+  }
+
+  test("make the cache directory readable by its owner only") {
+    withDirectory { (dir, config) =>
+      // None on Windows
+      def permissions: Option[String] = FileSystem.info(dir).permissions.map(_.toPermString)
+      val (_, store)                  = newStore(config)
+      permissions.foreach(_ shouldBe "rwx------")
+      // Also when it was removed, such as by a cleaner of temporary files
+      FileSystem.deleteRecursively(dir)
+      store.get(a)
+      filesIn(dir).size shouldBe 1
+      permissions.foreach(_ shouldBe "rwx------")
+    }
   }
 
 end CachedObjectStoreTest
