@@ -621,8 +621,8 @@ def engineBatch(ids: Array[Long], scores: Array[Double], nulls: Array[Boolean]):
 ```
 
 - Vectors by Arrow type: `IntColumn` for int8-32, uint8-32, date32, time32; `LongColumn` for
-  int64, uint64, timestamps, time64, and decimals up to precision 18 (unscaled); `BinaryColumn`
-  for utf8, binary, fixed_size_binary, float16, and wider decimals (big-endian unscaled);
+  int64, uint64, timestamps, durations, time64, and decimals up to precision 18 (unscaled);
+  `BinaryColumn` for utf8, binary, their large and view forms, fixed_size_binary, float16, and wider decimals (big-endian unscaled);
   `IntColumn` with every row null for `null`; `ListColumn`/`MapColumn`/`StructColumn` for nested.
 - `interval(month_day_nano)`, empty structs, and nullable map keys throw `ArrowException` at
   writer creation.
@@ -638,8 +638,8 @@ def readArrow(in: java.io.InputStream): Seq[ColumnBatch] =
 
 - `Arrow.openFile(path or bytes or ByteSource)` reads `.arrow` files: `numBatches`,
   `readBatch(i)`, `readBatches()`. `reader.sawEndOfStream` is false for a stream cut between batches.
-- Types: what the writer writes, plus large_utf8/large_binary (read as utf8/binary under 2 GB) and
-  decimal32/64. date64, duration, dictionary, view, and union columns throw `ArrowException` naming
+- Types: what the writer writes, including `LargeUtf8`/`LargeBinary` and `Utf8View`/`BinaryView`
+  (up to 2 GB of values per batch) and decimal32/64. date64, dictionary, large_list, and union columns throw `ArrowException` naming
   the column; corrupt data throws `ArrowException`.
 - cuDF exports decimals at precision 18 or 38; reapply the column's own precision.
 

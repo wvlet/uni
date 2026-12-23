@@ -30,7 +30,7 @@ class ArrowStreamReader private[arrow] (in: InputStream) extends AutoCloseable:
   private var ended  = false
   private var closed = false
 
-  private val (fields, decoder) =
+  private val (arrowSchema, decoder) =
     val m = readMessage()
     if m == null then
       throw ArrowException("The Arrow stream has no schema")
@@ -39,7 +39,7 @@ class ArrowStreamReader private[arrow] (in: InputStream) extends AutoCloseable:
     readSchema(m.header)
 
   /** The schema of the stream */
-  val schema: ArrowSchema = fields.schema
+  val schema: ArrowSchema = arrowSchema
 
   /** Whether the stream ended with the end-of-stream marker; false until the batches are read */
   def sawEndOfStream: Boolean = eos
@@ -149,7 +149,7 @@ end ArrowStreamReader
 class ArrowFileReader private[arrow] (source: ByteSource) extends AutoCloseable:
   import ArrowReading.*
 
-  private val (fields, decoder, blocks) =
+  private val (arrowSchema, decoder, blocks) =
     val size = source.size
     if size < 6 + 2 + 4 + 6 then
       throw ArrowException(s"${source.name} is too short for an Arrow file (${size} bytes)")
@@ -186,7 +186,7 @@ class ArrowFileReader private[arrow] (source: ByteSource) extends AutoCloseable:
   end val
 
   /** The schema of the file */
-  val schema: ArrowSchema = fields.schema
+  val schema: ArrowSchema = arrowSchema
 
   /** The number of record batches */
   def numBatches: Int = blocks.size
@@ -238,17 +238,15 @@ private[arrow] object ArrowReading:
   final val MaxFields         = 1 << 16
   // Writers may pad a buffer past what its rows need
   final val BufferSlack = 4096L
+  // Views can share a value, and compressed data can hold values that no view uses, so neither is
+  // bounded by the size of the input
+  final val MaxExtraViewBytes = 512L * 1024 * 1024
 
   val Magic: Array[Byte] = "ARROW1".getBytes(java.nio.charset.StandardCharsets.US_ASCII)
 
   case class Block(offset: Long, metaLength: Int, bodyLength: Long)
 
   case class Message(headerType: Int, header: FlatBufferTable, body: Array[Byte])
-
-  /** A field as read: the Arrow field, plus whether utf8 or binary values use int64 offsets */
-  case class ReadField(arrow: ArrowField, large: Boolean, children: IndexedSeq[ReadField])
-
-  case class ReadSchema(schema: ArrowSchema, fields: IndexedSeq[ReadField])
 
   def headerName(t: Int): String =
     t match
@@ -277,14 +275,13 @@ private[arrow] object ArrowReading:
       corrupt("a message has no header")
     Message(headerType, header, body(m.long(3, 0L)))
 
-  def readSchema(t: FlatBufferTable): (ReadSchema, BatchDecoder) =
+  def readSchema(t: FlatBufferTable): (ArrowSchema, BatchDecoder) =
     if t.short(0, 0) != 0 then
       throw ArrowException("Big-endian Arrow data is not supported")
     val count  = Array(0)
     val fields = t.tables(1).map(f => readField(f, "", 0, count))
-    val schema = ArrowSchema(fields.map(_.arrow), keyValues(t, 2))
-    val pq     = schema.toParquet
-    (ReadSchema(schema, fields), BatchDecoder(fields, pq.fields))
+    val schema = ArrowSchema(fields, keyValues(t, 2))
+    (schema, BatchDecoder(fields, schema.toParquet.fields))
 
   private def keyValues(t: FlatBufferTable, slot: Int): Map[String, String] =
     t.tables(slot)
@@ -304,7 +301,7 @@ private[arrow] object ArrowReading:
       parent: String,
       depth: Int,
       count: Array[Int]
-  ): ReadField =
+  ): ArrowField =
     count(0) += 1
     if count(0) > MaxFields then
       corrupt(s"the schema has over ${MaxFields} fields")
@@ -325,7 +322,6 @@ private[arrow] object ArrowReading:
         corrupt(s"column ${path} has no type table")
       else
         tt
-    var large = false
     import ArrowType as T
     val tpe: ArrowType =
       tag match
@@ -384,20 +380,20 @@ private[arrow] object ArrowReading:
           T.FixedSizeBinary(p.int(0, 0))
         case 17 =>
           T.Map(p.bool(0, false))
+        case 18 =>
+          T.Duration(unit(p.short(0, 1), path))
         case 19 =>
-          large = true
-          T.Binary
+          T.LargeBinary
         case 20 =>
-          large = true
-          T.Utf8
+          T.LargeUtf8
+        case 23 =>
+          T.BinaryView
+        case 24 =>
+          T.Utf8View
         case other =>
           unsupported(path, typeName(other))
     val children = f.tables(5).map(c => readField(c, path, depth + 1, count))
-    ReadField(
-      ArrowField(name, tpe, f.bool(1, false), children.map(_.arrow), keyValues(f, 6)),
-      large,
-      children
-    )
+    ArrowField(name, tpe, f.bool(1, false), children, keyValues(f, 6))
 
   end readField
 
@@ -407,16 +403,10 @@ private[arrow] object ArrowReading:
         "union"
       case 16 =>
         "fixed_size_list"
-      case 18 =>
-        "duration"
       case 21 =>
         "large_list"
       case 22 =>
         "run_end_encoded"
-      case 23 =>
-        "binary_view"
-      case 24 =>
-        "utf8_view"
       case 25 =>
         "list_view"
       case 26 =>
@@ -428,10 +418,9 @@ end ArrowReading
 
 /** Decodes record batches of one schema into [[ColumnBatch]]es */
 private[arrow] final class BatchDecoder(
-    fields: IndexedSeq[ArrowReading.ReadField],
+    fields: IndexedSeq[ArrowField],
     parquet: IndexedSeq[ParquetField]
 ):
-  import ArrowReading.ReadField
   import ArrowType as T
 
   private final class Buf(val a: Array[Byte], val off: Int, val len: Int)
@@ -440,10 +429,11 @@ private[arrow] final class BatchDecoder(
     val length = rb.long(0, 0L)
     if length < 0 || length > Int.MaxValue then
       corrupt(s"a record batch of ${length} rows")
-    val (nodeStart, numNodes) = rb.vector(1, 16)
-    val (bufStart, numBufs)   = rb.vector(2, 16)
-    val compression           = rb.table(3)
-    val codec                 =
+    val (nodeStart, numNodes)   = rb.vector(1, 16)
+    val (bufStart, numBufs)     = rb.vector(2, 16)
+    val compression             = rb.table(3)
+    val (countStart, numCounts) = rb.vector(4, 8)
+    val codec                   =
       if compression == null then
         -1
       else
@@ -454,9 +444,11 @@ private[arrow] final class BatchDecoder(
             c
           case other =>
             throw ArrowException(s"Arrow compression codec ${other} is not supported")
-    var node     = 0
-    var buf      = 0
-    var nullRows = 0L
+    var node           = 0
+    var buf            = 0
+    var nullRows       = 0L
+    var viewCols       = 0
+    var extraViewBytes = ArrowReading.MaxExtraViewBytes
 
     def nextNode(): (Int, Int) =
       if node >= numNodes then
@@ -470,7 +462,7 @@ private[arrow] final class BatchDecoder(
       (n.toInt, nulls.toInt)
 
     /** The next buffer; a compressed one must not claim more than `limit` bytes (plus padding) */
-    def nextBuffer(limit: Long): Buf =
+    def nextBuffer(limit: Long, path: String = ""): Buf =
       if buf >= numBufs then
         corrupt("the record batch has too few buffers")
       val p = bufStart + 16 * buf
@@ -491,7 +483,12 @@ private[arrow] final class BatchDecoder(
         else if size < 0 || size > ArrowReading.MaxBodyLength ||
           size > limit + ArrowReading.BufferSlack
         then
-          corrupt(s"a buffer that decompresses to ${size} bytes, over the ${limit} it needs")
+          val of =
+            if path.isEmpty then
+              ""
+            else
+              s" of ${path}"
+          corrupt(s"a buffer${of} that decompresses to ${size} bytes, over the limit of ${limit}")
         else
           val out =
             try
@@ -507,7 +504,18 @@ private[arrow] final class BatchDecoder(
           if out.length != size then
             corrupt(s"a buffer decompressed to ${out.length} bytes, not ${size}")
           Buf(out, 0, out.length)
+      end if
     end nextBuffer
+
+    /** The number of data buffers of the next view column */
+    def nextVariadicCount(path: String): Int =
+      if viewCols >= numCounts then
+        corrupt(s"column ${path} has no variadic buffer count")
+      val c = rb.readLong(countStart + 8 * viewCols)
+      viewCols += 1
+      if c < 0 || c > numBufs - buf then
+        corrupt(s"column ${path} has ${c} data buffers, but ${numBufs - buf} are left")
+      c.toInt
 
     def need(b: Buf, bytes: Long, what: String): Unit =
       if b.len < bytes then
@@ -566,6 +574,66 @@ private[arrow] final class BatchDecoder(
       System.arraycopy(b.a, b.off + from.toInt, a, 0, n)
       a
 
+    /** The values of 16-byte views, copied into one array */
+    def views(pf: ParquetField, n: Int, nulls: Array[Boolean], path: String): BinaryColumn =
+      val v = nextBuffer(n * 16L)
+      need(v, n * 16L, s"the views of ${path}")
+      val count                      = nextVariadicCount(path)
+      val out                        = new Array[Int](n + 1)
+      val used                       = new Array[Long](count)
+      inline def at(i: Int): Int     = v.off + 16 * i
+      inline def index(i: Int): Int  = int32(v.a, at(i) + 8)
+      inline def offset(i: Int): Int = int32(v.a, at(i) + 12)
+      var total                      = 0L
+      var i                          = 0
+      while i < n do
+        if nulls == null || !nulls(i) then
+          val len = int32(v.a, at(i))
+          if len < 0 then
+            corrupt(s"row ${i} of ${path} has a negative length")
+          if len > BatchEncoder.InlineView then
+            val x = index(i)
+            if x < 0 || x >= count || offset(i) < 0 then
+              corrupt(s"row ${i} of ${path} points outside its ${count} data buffers")
+            used(x) = math.max(used(x), offset(i).toLong + len)
+          total += len
+          if total > ArrowReading.MaxBodyLength then
+            throw ArrowException(s"Cannot read Arrow column ${path}: values over 2 GB in a batch")
+        out(i + 1) = total.toInt
+        i += 1
+      val buffers =
+        Array.tabulate(count) { x =>
+          // Writers may send data that no view uses, such as the rest of a sliced array
+          val b = nextBuffer(used(x) + extraViewBytes, path)
+          need(b, used(x), s"data buffer ${x} of ${path}")
+          if b.a ne body then
+            extraViewBytes -= math.max(0L, b.len - used(x))
+          b
+        }
+      val stored = buffers.foldLeft(n * BatchEncoder.InlineView.toLong)(_ + _.len)
+      extraViewBytes -= math.max(0L, total - stored)
+      if extraViewBytes < 0 then
+        throw ArrowException(
+          s"Cannot read Arrow column ${path}: its batch has over ${ArrowReading
+              .MaxExtraViewBytes} bytes of shared or unused view data"
+        )
+      val data = new Array[Byte](total.toInt)
+      i = 0
+      while i < n do
+        val len = out(i + 1) - out(i)
+        if len > BatchEncoder.InlineView then
+          val b = buffers(index(i))
+          System.arraycopy(b.a, b.off + offset(i), data, out(i), len)
+        else
+          var j = 0
+          while j < len do
+            data(out(i) + j) = v.a(at(i) + 4 + j)
+            j += 1
+        i += 1
+      BinaryColumn(pf, out, data, nulls)
+
+    end views
+
     def slice(v: ColumnVector, from: Int, to: Int): ColumnVector =
       if from == 0 && to == v.size then
         v
@@ -574,9 +642,9 @@ private[arrow] final class BatchDecoder(
 
     def group(pf: ParquetField): ParquetField.Group = pf.asInstanceOf[ParquetField.Group]
 
-    def col(f: ReadField, pf: ParquetField, path: String): ColumnVector =
+    def col(f: ArrowField, pf: ParquetField, path: String): ColumnVector =
       val (n, nullCount) = nextNode()
-      f.arrow.tpe match
+      f.tpe match
         case T.Null =>
           // No buffer bounds the rows of a null column, so a corrupt length must not allocate
           nullRows += n
@@ -648,13 +716,16 @@ private[arrow] final class BatchDecoder(
                 ),
                 nulls
               )
-            case T.Utf8 | T.Binary =>
-              val w =
-                if f.large then
+            case T.Utf8View | T.BinaryView =>
+              views(pf, n, nulls, path)
+            case T.Utf8 | T.Binary | T.LargeUtf8 | T.LargeBinary =>
+              val large = tpe == T.LargeUtf8 || tpe == T.LargeBinary
+              val w     =
+                if large then
                   8L
                 else
                   4L
-              val (o, first) = offsets(nextBuffer((n + 1L) * w), n, f.large, path)
+              val (o, first) = offsets(nextBuffer((n + 1L) * w), n, large, path)
               val data       = copy(nextBuffer(first + o(n)), first, o(n), s"the values of ${path}")
               BinaryColumn(pf, o, data, nulls)
             case T.FixedSizeBinary(w) =>
@@ -665,7 +736,7 @@ private[arrow] final class BatchDecoder(
               val d = nextBuffer(n * 4L)
               need(d, n * 4L, s"the values of ${path}")
               IntColumn(pf, Array.tabulate(n)(i => int32(d.a, d.off + 4 * i)), nulls)
-            case T.Time(_) | T.Timestamp(_, _) =>
+            case T.Time(_) | T.Timestamp(_, _) | T.Duration(_) =>
               val d = nextBuffer(n * 8L)
               need(d, n * 8L, s"the values of ${path}")
               LongColumn(pf, Array.tabulate(n)(i => int64(d.a, d.off + 8 * i)), nulls)
@@ -688,7 +759,7 @@ private[arrow] final class BatchDecoder(
             case T.List =>
               val (o, first) = offsets(nextBuffer((n + 1L) * 4), n, large = false, path)
               val elem       = group(group(pf).children(0)).children(0)
-              val child      = col(f.children(0), elem, s"${path}.${f.children(0).arrow.name}")
+              val child      = col(f.children(0), elem, s"${path}.${f.children(0).name}")
               if first + o(n) > child.size then
                 corrupt(s"the offsets of ${path} reach past its ${child.size} elements")
               ListColumn(pf, o, slice(child, first.toInt, first.toInt + o(n)), nulls)
@@ -709,9 +780,9 @@ private[arrow] final class BatchDecoder(
                 .children
                 .zip(group(pf).children)
                 .map { (c, cpf) =>
-                  val v = col(c, cpf, s"${path}.${c.arrow.name}")
+                  val v = col(c, cpf, s"${path}.${c.name}")
                   if v.size < n then
-                    corrupt(s"field ${c.arrow.name} of ${path} has ${v.size} rows, not ${n}")
+                    corrupt(s"field ${c.name} of ${path} has ${v.size} rows, not ${n}")
                   slice(v, 0, n)
                 }
               StructColumn(pf, n, children, nulls)
@@ -725,15 +796,17 @@ private[arrow] final class BatchDecoder(
     val columns = fields
       .zip(parquet)
       .map { (f, pf) =>
-        val v = col(f, pf, f.arrow.name)
+        val v = col(f, pf, f.name)
         if v.size != length then
-          corrupt(s"column ${f.arrow.name} has ${v.size} rows in a batch of ${length}")
+          corrupt(s"column ${f.name} has ${v.size} rows in a batch of ${length}")
         v
       }
     if node != numNodes || buf != numBufs then
       corrupt(
         s"the record batch has ${numNodes} field nodes and ${numBufs} buffers; read ${node} and ${buf}"
       )
+    if viewCols != numCounts then
+      corrupt(s"the record batch has ${numCounts} variadic buffer counts; read ${viewCols}")
     ColumnBatch(length.toInt, columns)
 
   end decode

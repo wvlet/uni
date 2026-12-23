@@ -162,6 +162,7 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
   private val scratch   = ByteBuf(64 * 1024)
   private val nodes     = ArrayBuffer.empty[FieldNode]
   private val buffers   = ArrayBuffer.empty[BufferRef]
+  private val variadic  = ArrayBuffer.empty[Long]
   // Values widened or narrowed here, then copied into the body in bulk
   private val longChunk = new Array[Long](BatchEncoder.ChunkSize)
   private val intChunk  = new Array[Int](BatchEncoder.ChunkSize)
@@ -184,11 +185,19 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
     body.reset()
     nodes.clear()
     buffers.clear()
+    variadic.clear()
     var i = 0
     while i < plans.length do
       field(plans(i), vectors(i), n)
       i += 1
-    val meta = ArrowMessages.recordBatchMessage(n.toLong, nodes, buffers, codec, body.size)
+    val meta = ArrowMessages.recordBatchMessage(
+      n.toLong,
+      nodes,
+      buffers,
+      variadic,
+      codec,
+      body.size
+    )
     (meta, body)
 
   private def fail(p: ArrowPlan, msg: String): Nothing =
@@ -288,6 +297,80 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
       b.setIntsLE(pos, intChunk, 0, m)
       pos += m * 4
       i += m
+
+  /** `count` int64 values, computed into a chunk and copied in bulk */
+  private inline def longs(b: ByteBuf, count: Int, inline value: Int => Long): Unit =
+    var pos = BatchEncoder.reserve(b, count, 8)
+    var i   = 0
+    while i < count do
+      val m = math.min(count - i, longChunk.length)
+      var j = 0
+      while j < m do
+        longChunk(j) = value(i + j)
+        j += 1
+      b.setLongsLE(pos, longChunk, 0, m)
+      pos += m * 8
+      i += m
+
+  /**
+    * A 16-byte view per row: the length, then the value padded with zeros if it fits in 12 bytes,
+    * or its first 4 bytes, buffer index 0, and its offset in the one data buffer
+    */
+  private def views(c: BinaryColumn, n: Int, nulls: Array[Boolean]): Unit =
+    val inline              = BatchEncoder.InlineView
+    def length(i: Int): Int =
+      if nulls != null && nulls(i) then
+        0
+      else
+        c.length(i)
+    var hasData = false
+    buffer { b =>
+      var k          = BatchEncoder.reserve(b, n, 16)
+      val a          = b.array
+      var dataOffset = 0
+      var i          = 0
+      while i < n do
+        val len = length(i)
+        val off = c.offsets(i)
+        Bytes.putIntLE(a, k, len)
+        val head =
+          if len <= inline then
+            len
+          else
+            4
+        var j = 0
+        while j < head do
+          a(k + 4 + j) = c.data(off + j)
+          j += 1
+        if len <= inline then
+          while j < inline do
+            a(k + 4 + j) = 0
+            j += 1
+        else
+          Bytes.putIntLE(a, k + 8, 0)
+          Bytes.putIntLE(a, k + 12, dataOffset)
+          dataOffset += len
+          hasData = true
+        k += 16
+        i += 1
+    }
+    if hasData then
+      buffer { b =>
+        var i = 0
+        while i < n do
+          val len = length(i)
+          if len > inline then
+            b.write(c.data, c.offsets(i), len)
+          i += 1
+      }
+    variadic += (
+      if hasData then
+        1L
+      else
+        0L
+    )
+
+  end views
 
   /** Sign-extended little-endian values of `bytes` (16 or 32) bytes, copied in bulk by chunks */
   private inline def decimals(b: ByteBuf, n: Int, bytes: Int, inline value: Int => Long): Unit =
@@ -435,6 +518,13 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
           val base = c.offsets(0)
           offsets(c.offsets, n, base)
           buffer(_.write(c.data, base, c.offsets(n) - base))
+        case Leaf.LargeVarBinary =>
+          val c    = v.asInstanceOf[BinaryColumn]
+          val base = c.offsets(0)
+          buffer(b => longs(b, n + 1, i => (c.offsets(i) - base).toLong))
+          buffer(_.write(c.data, base, c.offsets(n) - base))
+        case Leaf.BinaryView =>
+          views(v.asInstanceOf[BinaryColumn], n, nulls)
         case Leaf.Fixed(width) =>
           val c       = v.asInstanceOf[BinaryColumn]
           var uniform = true
@@ -538,6 +628,9 @@ end BatchEncoder
 private[arrow] object BatchEncoder:
   /** Values per chunk of widened or narrowed values: 32 KiB of longs */
   final val ChunkSize = 4096
+
+  /** The longest value stored in a view itself */
+  final val InlineView = 12
 
   private val zeroBytes = new Array[Byte](16)
 

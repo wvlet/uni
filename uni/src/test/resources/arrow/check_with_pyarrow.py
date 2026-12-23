@@ -33,9 +33,14 @@ def norm(v, t):
         return str(v)
     if pa.types.is_floating(t):
         return float(v)
-    if pa.types.is_string(t):
+    if pa.types.is_string(t) or pa.types.is_large_string(t) or pa.types.is_string_view(t):
         return v
-    if pa.types.is_binary(t) or pa.types.is_fixed_size_binary(t):
+    if (
+        pa.types.is_binary(t)
+        or pa.types.is_fixed_size_binary(t)
+        or pa.types.is_large_binary(t)
+        or pa.types.is_binary_view(t)
+    ):
         return "0x" + bytes(v).hex().upper()
     if pa.types.is_decimal(t):
         return str(int(v.scaleb(t.scale, decimal.Context(prec=100))))
@@ -49,7 +54,7 @@ def storage(col):
     t = col.type
     if pa.types.is_date32(t) or pa.types.is_time32(t):
         return col.cast(pa.int32())
-    if pa.types.is_time64(t) or pa.types.is_timestamp(t):
+    if pa.types.is_time64(t) or pa.types.is_timestamp(t) or pa.types.is_duration(t):
         return col.cast(pa.int64())
     return col
 
@@ -92,6 +97,7 @@ for name in [
     "empty.arrows",
     "types.arrows",
     "engine-aligned.arrows",
+    "more-types.arrows",
 ]:
     with ipc.open_stream(open(f"{d}/{name}", "rb")) as r:
         check(name, r.read_all())
@@ -119,6 +125,17 @@ assert t["local_ts"] == "timestamp[ns]", t["local_ts"]
 assert t["unknown"] == "null", t["unknown"]
 assert t["ival"] == "month_day_nano_interval", t["ival"]
 assert t["tm"] == "time32[ms]", t["tm"]
+
+with ipc.open_file(open(f"{d}/more-types-zstd.arrow", "rb")) as r:
+    more = r.read_all()
+    check("more-types-zstd.arrow", more)
+t = types(more)
+assert t["ls"] == "large_string" and t["lb"] == "large_binary", t
+assert t["sv"] == "string_view" and t["bv"] == "binary_view", t
+assert t["svs"] == "list<item: string_view>", t["svs"]
+assert [t[f"d_{u}"] for u in ["s", "ms", "us", "ns"]] == [
+    f"duration[{u}]" for u in ["s", "ms", "us", "ns"]
+], t
 
 # Written from an Arrow schema with 64-byte alignment, as an engine sends batches to a GPU reader
 engine = ipc.open_stream(open(f"{d}/engine-aligned.arrows", "rb")).read_all()

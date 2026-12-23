@@ -111,9 +111,10 @@ vector that holds each Arrow type:
 |:-----------|:-------|
 | bool | `BooleanColumn` |
 | int8 to int32, uint8 to uint32, date32, time32 | `IntColumn` |
-| int64, uint64, timestamp (any unit), time64 | `LongColumn` |
+| int64, uint64, timestamp and duration (any unit), time64 | `LongColumn` |
 | float32, float64 | `FloatColumn`, `DoubleColumn` |
 | utf8, binary, fixed_size_binary, float16 | `BinaryColumn` |
+| large_utf8, large_binary, utf8_view, binary_view | `BinaryColumn` |
 | decimal of precision up to 18, decimal32, decimal64 | `LongColumn` of unscaled values |
 | decimal above precision 18 | `BinaryColumn` of big-endian unscaled values |
 | null | `IntColumn` with every row null |
@@ -144,7 +145,10 @@ def totalRows(in: java.io.InputStream): Long =
   as a `BigDecimal` for a decimal or an `Instant` for a UTC timestamp.
 - The reader decompresses ZSTD and LZ4 bodies.
 - The reader supports the types that the writer writes. A column of another type, such as date64,
-  duration, or a dictionary-encoded column, throws `ArrowException` when the reader opens.
+  large_list, or a dictionary-encoded column, throws `ArrowException` when the reader opens.
+- One batch can hold up to 2 GB of values per string or binary column, also for large_utf8 and view
+  columns. Views that share a value are copied per row. A batch that needs over 512 MB for such
+  copies or for unused compressed data throws `ArrowException`.
 - Corrupt data throws `ArrowException`. A stream that ends between batches reads as the batches it
   holds. When you need a complete result, check `sawEndOfStream`.
 - cuDF exports decimals at a fixed precision of 18 or 38. Reapply your precision after reading.
