@@ -691,28 +691,81 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     if params.isEmpty then
       Some(enumCase.typeRef)
     else
-      val parentArgs = typeArgsOf(enumCase.typeRef.baseType(enumType.typeSymbol))
-      val table      =
-        parentArgs
-          .zip(typeArgsOf(enumType))
-          .collect {
-            case (p, arg) if params.contains(p.typeSymbol) =>
-              p.typeSymbol -> arg
-          }
-          .toMap
-      val args = params.flatMap(table.get)
+      val bound = typeArgsOf(enumCase.typeRef.baseType(enumType.typeSymbol)).zip(
+        typeArgsOf(enumType)
+      )
+      // The enum may fix the same parameter twice, as in `extends P[X, X]`
+      val args = params.flatMap { p =>
+        bound.collect {
+          case (q, arg) if q.typeSymbol == p =>
+            arg
+        } match
+          case arg :: rest if rest.forall(_ =:= arg) =>
+            Some(arg)
+          case _ =>
+            None
+      }
       Option.when(args.size == params.size)(enumCase.typeRef.appliedTo(args))
 
+  /**
+    * Whether the generated code can list the cases of a generic enum. Otherwise the enum keeps a
+    * plain surface.
+    */
   private def isResolvableEnum(t: AppliedType): Boolean =
-    isScalaEnum(t) &&
-      !t.args
-        .exists {
-          case _: TypeBounds =>
-            true
-          case _ =>
-            false
-        } && t.typeSymbol.children.nonEmpty &&
-      t.typeSymbol.children.forall(c => c.isTerm || enumCaseTypeOf(t, c).isDefined)
+    val enumSymbol = t.typeSymbol
+    // A wildcard, or a type constructor such as `Option` for `F[_]`
+    def isSimple(arg: TypeRepr): Boolean =
+      arg match
+        case _: TypeBounds | _: TypeLambda =>
+          false
+        case _: AppliedType =>
+          true
+        case other =>
+          !isGeneric(other.typeSymbol)
+    def hasTypeParam(tpe: TypeRepr): Boolean =
+      tpe match
+        case a: AppliedType =>
+          a.args.exists(hasTypeParam)
+        case other =>
+          other.typeSymbol.isTypeParam
+    // A field such as `Nest[List[A]]` in `Nest[A]` needs ever larger types
+    def growsWithoutEnd(field: TypeRepr): Boolean =
+      field match
+        case a: AppliedType =>
+          a.args.exists(growsWithoutEnd) || (
+            a.typeSymbol == enumSymbol &&
+              a.args
+                .exists {
+                  case arg: AppliedType =>
+                    hasTypeParam(arg)
+                  case _ =>
+                    false
+                }
+          )
+        case _ =>
+          false
+    isScalaEnum(t) && isPublic(enumSymbol) && t.args.forall(isSimple) &&
+    enumSymbol.children.nonEmpty &&
+    // Enums can also grow through other types, which only the depth shows
+    expandingEnums.count(_ == enumSymbol) < 8 &&
+    enumSymbol
+      .children
+      .forall { c =>
+        c.isTerm || (
+          isPublic(c) && enumCaseTypeOf(t, c).isDefined &&
+            !c.caseFields.exists(f => growsWithoutEnd(c.typeRef.memberType(f)))
+        )
+      }
+
+  end isResolvableEnum
+
+  // The generic enums whose surfaces are being generated, innermost first
+  private var expandingEnums: List[Symbol] = Nil
+
+  private def genericEnumSurfaceOf(t: AppliedType): Expr[Surface] =
+    expandingEnums = t.typeSymbol :: expandingEnums
+    try enumSurfaceOf(t, t.args)
+    finally expandingEnums = expandingEnums.tail
 
   private def enumSurfaceOf(t: TypeRepr, typeArgs: List[TypeRepr]): Expr[Surface] =
     /**
@@ -846,7 +899,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
         Alias("Any", "scala.Any", AnyRefSurface)
       }
     case a: AppliedType if isResolvableEnum(a) =>
-      enumSurfaceOf(a, a.args)
+      genericEnumSurfaceOf(a)
     case a: AppliedType =>
       val typeArgs = a.args.map(surfaceOf(_))
       '{

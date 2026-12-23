@@ -28,9 +28,39 @@ object GenericEnums:
   enum Hidden[T]:
     case Wrapped[X](value: X) extends Hidden[Int]
 
+  enum Same[+A, +B]:
+    case Both[X](x: X) extends Same[X, X]
+
+  // Each level needs a larger type
+  enum Nest[A]:
+    case Flat(a: A)
+    case Deep(n: Nest[List[A]])
+
+  // The same, through another type
+  enum Grow[A]:
+    case Stop(a: A)
+    case More(next: Wrap[A])
+
+  case class Wrap[A](grow: Grow[List[A]])
+
+  enum Free[F[_], A]:
+    case Pure(a: A)
+    case Suspend(fa: F[A])
+
+  trait TreeApi:
+    def echo(tree: Tree[List[Int]]): Tree[List[Int]]
+
+  // Its values need an instance of this class
+  class Outer:
+    enum Inner[+A]:
+      case Full(a: A)
+      case Hollow
+
   enum Measure[T]:
     case Meter extends Measure[Int]
     case Gram  extends Measure[Double]
+
+end GenericEnums
 
 /**
   * Weaver.fromSurface must encode enums with parameterized cases exactly like `derives Weaver`, so
@@ -141,6 +171,27 @@ class SurfaceEnumWeaverTest extends UniTest:
     Surface.of[Hidden[Int]] shouldMatch {
       case s if !s.isInstanceOf[EnumSurface] =>
     }
+  }
+
+  test("encode recursive generic enums whose type argument is a library type") {
+    import GenericEnums.*
+    val tree = Tree.Node(Tree.Leaf(List(1, 2)), Tree.Node(Tree.Leaf(List(3)), Tree.Leaf(Nil)))
+    val arg  = Surface.methodsOf[TreeApi].head.args.head.surface
+    for s <- Seq(Surface.of[Tree[List[Int]]], arg) do
+      val w = surfaceWeaver[Tree[List[Int]]](s)
+      w.fromJson(w.toJson(tree)) shouldBe tree
+  }
+
+  test("keep a plain surface for generic enums whose cases can't be described") {
+    import GenericEnums.*
+    val outer               = Outer()
+    def isPlain(s: Surface) = !s.isInstanceOf[EnumSurface]
+    isPlain(Surface.of[Same[Int, String]]) shouldBe true
+    isPlain(Surface.of[Nest[Int]]) shouldBe true
+    isPlain(Surface.of[Free[Option, Int]]) shouldBe true
+    isPlain(Surface.of[outer.Inner[Int]]) shouldBe true
+    // Compiles, though its types never end
+    Surface.of[Grow[Int]].typeArgs.map(_.name) shouldBe Seq("Int")
   }
 
   test("encode a generic enum with only singleton cases as a string") {

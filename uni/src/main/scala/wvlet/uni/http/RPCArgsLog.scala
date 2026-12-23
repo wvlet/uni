@@ -100,8 +100,14 @@ private[http] object RPCArgsLog:
       case _ =>
         subtypeOf(s, v) match
           case Some(subtype) =>
-            ListMap("@type" -> subtype.name) ++
-              params(subtype.params.map(p => p -> p.get(v)), depth)
+            // Without type arguments, like the case name in the JSON of the value
+            val caseName =
+              v match
+                case p: Product =>
+                  p.productPrefix
+                case _ =>
+                  subtype.name
+            ListMap("@type" -> caseName) ++ params(subtype.params.map(p => p -> p.get(v)), depth)
           case None =>
             className(v)
 

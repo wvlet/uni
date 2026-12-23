@@ -343,6 +343,14 @@ object Weaver:
     * so it never depends on cache lookups at use time.
     */
   def fromSurface(surface: Surface): Weaver[?] =
+    surface match
+      case l: LazySurface =>
+        // A recursive reference. Its name can differ from the name of the surface it stands for
+        fromResolvedSurface(Surface.surfaceCache.getOrElse(l.fullName, l))
+      case _ =>
+        fromResolvedSurface(surface)
+
+  private def fromResolvedSurface(surface: Surface): Weaver[?] =
     val key    = surface.fullName
     val cached = surfaceWeaverCache.get(key)
     if cached != null then

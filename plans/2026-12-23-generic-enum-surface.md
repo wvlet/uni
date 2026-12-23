@@ -14,7 +14,9 @@
 - Lane: Standard, pre-approved.
 - The macro finds the arguments of each case from how the case extends the enum. This also covers cases with their own type parameters, such as `case Pair[X](a: X, b: X) extends Term[X]`.
 - `EnumSurface` has the type arguments, so `Maybe[Int]` and `Maybe[String]` have different names.
-- An enum with a wildcard argument, or with a case whose parameters the enum's arguments don't determine, keeps the plain surface it has today.
+- An enum keeps the plain surface it has today when its cases can't be described: a wildcard or type-constructor argument, a case whose parameters the enum's arguments don't determine, an enum that needs an instance of an enclosing class, or a recursion that needs ever larger types.
+- `Weaver.fromSurface` resolves a recursive reference first, so nested values of `Tree[List[Int]]`, and recursive RPC arguments, are encoded in full.
+- Parquet columns of generic enums stay strings.
 
 ## Alternatives and Why Not?
 
