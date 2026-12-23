@@ -80,8 +80,8 @@ private[uni] object JsonSchema:
     p.getDefaultValue.isEmpty && !p.surface.isOption
 
   /**
-    * Options for schemas outside MCP, e.g. OpenAPI. MCP uses the defaults, which keep its tool
-    * schemas unchanged.
+    * Options for JSON schemas. MCP tool schemas set only the discriminator name; OpenAPI sets the
+    * others too.
     *
     * @param refFor
     *   Returns a reference (e.g. an OpenAPI `$ref`) to use instead of inlining an object type, or

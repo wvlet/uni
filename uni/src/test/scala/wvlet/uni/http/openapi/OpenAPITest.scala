@@ -49,6 +49,14 @@ object OpenAPITest:
       tags: Seq[String] = Seq.empty
   )
 
+  enum Shape:
+    case Circle(radius: Int)
+    case Dot
+
+  class ShapeController:
+    @Endpoint(HttpMethod.POST, "/shapes")
+    def add(shape: Shape): Unit = ()
+
   case class Page[A](items: Seq[A])
 
   object other:
@@ -258,6 +266,14 @@ class OpenAPITest extends UniTest:
     // Only primitive and String defaults are emitted
     at(req, "properties", "tags").asInstanceOf[JSONObject].get("default") shouldBe None
     str(doc, "paths", "/v1/users", "get", "parameters", 0, "schema", "format") shouldBe "int32"
+  }
+
+  test("name the discriminator field like the router's WeaverConfig") {
+    val router = Router.of[ShapeController]
+    OpenAPI.of(router).toJSON shouldContain "@type"
+    val json = OpenAPI.of(router, OpenAPIConfig().withDiscriminatorFieldName("kind")).toJSON
+    json shouldContain "\"kind\""
+    json.contains("@type") shouldBe false
   }
 
   test("render YAML") {
