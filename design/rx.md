@@ -22,6 +22,7 @@ This page owns the shape of Rx's public API and its delivery model. User-facing 
 - Where no thread may block, a run is held back by its `RxValve`. The sink closes it, and a source that finds it closed leaves its continuation there and returns.
 - An operator whose next input event replaces a nested stream (`flatMap`, `transformRx`, `recoverWith`) subscribes to its input through `HeldInput`. While the nested stream is paused at a valve further down, the input's events wait there and its sources pause, as they would behind a blocked thread. Otherwise the next value replaces a half-sent stream (`spec/lean/UniSpec/RxPause.lean`, a single-threaded model). Keep this rule in the operator: a rule on the sources misses values of merged sources, timers, and other threads.
 - The held events include the end, so a failure of the input arrives after the paused stream. A sink that stops at a failure must cancel the run or open its valve, or paused resources stay open.
+- A source that holds a connection or a file closes it in `RxSource.abandon`, too: a subscriber can stop without a cancel, and then nothing reads the rest.
 - A stream that waits for a slot of its own `parFlatMap` waits for asynchronous work. It is not paused in this sense, and the next value may replace it.
 - A new source that emits more than one value from one call checks `paused` before each. An operator that builds its own `RxRunner` passes the valve on.
 - A continuation resumes on a pool thread on the JVM and Native, since the timer thread or an event loop may be what opens the valve.

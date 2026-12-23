@@ -27,6 +27,9 @@ trait RxSource[A] extends Rx[A]:
     */
   private[rx] def nextUnless(cancelled: () => Boolean): Rx[RxEvent] = next
 
+  /** Called when a subscriber stops reading before the end, without a cancel */
+  private[uni] def abandon(): Unit = ()
+
   def stop(): Unit = add(OnCompletion)
 
   /**
