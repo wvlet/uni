@@ -102,6 +102,47 @@ class ResultCompareTest extends UniTest:
     ResultCompare.same(a.reverse, e, c) shouldBe true
   }
 
+  test("large groups of nearly equal rows match without comparing every pair") {
+    val n = 20000
+    // Each row equals only a few neighbors. The first column can't tell rows apart
+    val expected = (0 until n).map(i => (1.0, i * 1e-3))
+    val actual   = expected.map((a, b) => (a + 1e-13, b + 1e-13)).reverse
+    ResultCompare.diff(actual, expected) shouldBe None
+    // Neither can a column of NaN, which sorts together but isn't equal to itself
+    val withNaN = expected.map((_, b) => (Double.NaN, b))
+    ResultCompare.diff(withNaN.map((a, b) => (a, b + 1e-13)).reverse, withNaN) shouldBe None
+    // No row has a partner
+    ResultCompare.diff(expected.map((a, b) => (a, b + 1e3)), expected).isDefined shouldBe true
+    // All rows equal each other
+    val same = Seq.fill(n)(1.0)
+    ResultCompare.diff(same.map(_ + 1e-13), same) shouldBe None
+    ResultCompare.diff(same.map(_ + 1e-13) :+ 2.0, same :+ 3.0).isDefined shouldBe true
+  }
+
+  test("a long chain of swaps doesn't overflow the stack") {
+    // Row i equals the expected rows i and i + 1, and first gets i. The last row equals only 0, so
+    // every other row has to move on by one
+    val n        = 20000
+    val config   = ResultCompareConfig().withAbsTolerance(1.0).withRelTolerance(0.0)
+    val expected = (1.25 +: Seq.fill(n)(0.25)).zipWithIndex.map((x, i) => (i.toDouble, x))
+    val actual   = (0 until n).map(i => (i + 0.5, 0.25)) :+ (0.9, 2.15)
+    ResultCompare.diff(actual, expected, config) shouldBe None
+  }
+
+  test("matching agrees with a search over all pairings") {
+    val config = ResultCompareConfig().withAbsTolerance(1.0).withRelTolerance(0.0)
+    def close(a: (Double, Double), b: (Double, Double)) =
+      math.abs(a._1 - b._1) <= 1.0 && math.abs(a._2 - b._2) <= 1.0
+    val row = Gen.chooseNum(0, 3).zip(Gen.chooseNum(0, 3))
+    forAll(Gen.listOfN(5, row.zip(row))) { rows =>
+      // Never exactly equal, so that every row goes through the matching
+      val actual   = rows.map((a, _) => (a._1 * 0.7, a._2 * 0.7))
+      val expected = rows.map((_, e) => (e._1 * 0.7 + 0.01, e._2 * 0.7 + 0.01))
+      val pairs    = expected.permutations.exists(p => actual.zip(p).forall(close))
+      ResultCompare.diff(actual, expected, config).isEmpty shouldBe pairs
+    }
+  }
+
   test("nested values compare element-wise") {
     ResultCompare.valueEquals(Array(1, 2), Seq(1L, 2L)) shouldBe true
     ResultCompare.valueEquals(Seq(Seq(1.0)), List(Vector(1))) shouldBe true

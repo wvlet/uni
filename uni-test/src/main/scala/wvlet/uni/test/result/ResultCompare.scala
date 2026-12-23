@@ -199,6 +199,30 @@ object ResultCompare:
     case Exact(v: BigDecimal)
     case Floating(v: Double)
 
+  /**
+    * The indexes from 0 until `size` that are not removed yet, skipping long removed runs quickly
+    */
+  private class Remaining(next: Array[Int]):
+    def this(size: Int) = this(Array.range(0, size + 1))
+
+    def copy: Remaining = Remaining(next.clone())
+
+    /** The first remaining index at or after `i`, or the size when there is none */
+    def from(i: Int): Int =
+      var root = i
+      while next(root) != root do
+        root = next(root)
+      var k = i
+      while next(k) != root do
+        val following = next(k)
+        next(k) = root
+        k = following
+      root
+
+    def remove(i: Int): Unit = next(i) = i + 1
+
+  end Remaining
+
   private class Comparator(config: ResultCompareConfig):
     private def norm(v: Any): Any = config.normalize(v)
 
@@ -384,7 +408,7 @@ object ResultCompare:
         (groupsA.keySet ++ groupsE.keySet).foreach { k =>
           val as         = groupsA.getOrElse(k, IndexedSeq.empty)
           val es         = groupsE.getOrElse(k, IndexedSeq.empty)
-          val (unA, unE) = matching(as, es, (i, j) => equal(actual(i), expected(j)))
+          val (unA, unE) = matching(as, es, actual, expected)
           extra ++= unA
           missing ++= unE
         }
@@ -395,29 +419,173 @@ object ResultCompare:
 
     end bagDiff
 
-    /** Maximum bipartite matching (Kuhn); returns the unmatched elements of each side. */
+    /**
+      * Maximum bipartite matching; returns the unmatched elements of each side. Both sides are
+      * sorted by the number that leaves the fewest candidates, and a row is compared only with
+      * those within the tolerance of that number.
+      */
     private def matching(
         as: IndexedSeq[Int],
         es: IndexedSeq[Int],
-        eq: (Int, Int) => Boolean
+        actual: IndexedSeq[Any],
+        expected: IndexedSeq[Any]
     ): (Seq[Int], Seq[Int]) =
       if as.isEmpty || es.isEmpty then
         (as, es)
       else
-        val adj    = as.map(a => es.indices.filter(j => eq(a, es(j))).toArray)
-        val matchE = Array.fill(es.size)(-1)
-        def augment(ai: Int, seen: Array[Boolean]): Boolean = adj(ai).exists { j =>
-          !seen(j) && {
-            seen(j) = true
-            (matchE(j) < 0 || augment(matchE(j), seen)) && {
-              matchE(j) = ai
-              true
-            }
+        val numbersA = as.map(i => numbersOf(actual(i)))
+        val numbersE = es.map(i => numbersOf(expected(i)))
+        // All rows of a group have the same columns. Without any, every row is a candidate
+        val columns = numbersE.head.indices
+        val best    =
+          if columns.isEmpty then
+            Candidates(as.map(_ -> 0.0), es.map(_ -> 0.0))
+          else
+            columns
+              .iterator
+              .map(c => Candidates(as.zip(numbersA.map(_(c))), es.zip(numbersE.map(_(c)))))
+              .minBy(_.total)
+        import best.*
+        val matchA = Array.fill(rowsA.length)(-1)
+        val matchE = Array.fill(rowsE.length)(-1)
+
+        def isSame(ai: Int, ei: Int): Boolean = equal(actual(rowsA(ai)), expected(rowsE(ei)))
+
+        // Pair each row with the first free candidate, which is enough for most results
+        val free = Remaining(rowsE.length)
+        rowsA
+          .indices
+          .foreach { ai =>
+            var ei = free.from(startOf(ai))
+            while matchA(ai) < 0 && ei < endOf(ai) do
+              if isSame(ai, ei) then
+                matchA(ai) = ei
+                matchE(ei) = ai
+                free.remove(ei)
+              ei = free.from(ei + 1)
           }
-        }
-        as.indices.foreach(ai => augment(ai, Array.fill(es.size)(false)))
-        val matchedA = matchE.filter(_ >= 0).toSet
-        (as.indices.filterNot(matchedA.contains).map(as), es.indices.filter(matchE(_) < 0).map(es))
+
+        // Then look for a chain of swaps that frees a candidate (Kuhn), breadth first. Rows seen by
+        // a search that failed can't help a later one, so they are left out from then on
+        var useful    = Remaining(rowsE.length)
+        val reachedBy = Array.fill(rowsE.length)(-1)
+        rowsA
+          .indices
+          .filter(matchA(_) < 0)
+          // Most rows with no partner have no candidate at all. Lazy, as `useful` changes
+          .iterator
+          .filter(ai => useful.from(startOf(ai)) < endOf(ai))
+          .foreach { start =>
+            val unseen = useful.copy
+            val queue  = mutable.Queue(start)
+            var end    = -1
+            while end < 0 && queue.nonEmpty do
+              val ai = queue.dequeue()
+              var ei = unseen.from(startOf(ai))
+              while end < 0 && ei < endOf(ai) do
+                if isSame(ai, ei) then
+                  reachedBy(ei) = ai
+                  unseen.remove(ei)
+                  if matchE(ei) < 0 then
+                    end = ei
+                  else
+                    queue.enqueue(matchE(ei))
+                ei = unseen.from(ei + 1)
+            if end < 0 then
+              useful = unseen
+            while end >= 0 do
+              val ai       = reachedBy(end)
+              val previous = matchA(ai)
+              matchA(ai) = end
+              matchE(end) = ai
+              end = previous
+          }
+        (
+          rowsA.indices.filter(matchA(_) < 0).map(rowsA(_)),
+          rowsE.indices.filter(matchE(_) < 0).map(rowsE(_))
+        )
+
+    end matching
+
+    /**
+      * Rows of a group sorted by one number. The rows of `rowsE` that can equal the row `ai` of
+      * `rowsA` are from `startOf(ai)` until `endOf(ai)`.
+      */
+    private class Candidates(as: IndexedSeq[(Int, Double)], es: IndexedSeq[(Int, Double)]):
+      private val sortedA = as.sortBy(_._2)(using Ordering.Double.TotalOrdering)
+      private val sortedE = es.sortBy(_._2)(using Ordering.Double.TotalOrdering)
+      private val valuesE = sortedE.map(_._2).toArray
+
+      val rowsA: Array[Int]   = sortedA.map(_._1).toArray
+      val rowsE: Array[Int]   = sortedE.map(_._1).toArray
+      val startOf: Array[Int] =
+        sortedA.map((_, x) => firstIndex(valuesE, compareDouble(_, lowerBound(x)) >= 0)).toArray
+
+      val endOf: Array[Int] =
+        sortedA.map((_, x) => firstIndex(valuesE, compareDouble(_, upperBound(x)) > 0)).toArray
+
+      /** The number of pairs to compare at most */
+      def total: Long = rowsA.indices.iterator.map(i => (endOf(i) - startOf(i)).toLong).sum
+
+    end Candidates
+
+    /** The numbers of a row outside of maps and sets, whose entries have no order */
+    private def numbersOf(v: Any): IndexedSeq[Double] =
+      val u = unwrap(v)
+      number(u) match
+        case Some(n) =>
+          // + 0.0 turns -0.0 into 0.0, which sort apart
+          Vector(toDouble(n) + 0.0)
+        case None =>
+          elements(u) match
+            case Some(xs) =>
+              xs.flatMap(numbersOf)
+            case None =>
+              u match
+                case _: scala.collection.Map[?, ?] | _: scala.collection.Set[?] =>
+                  Vector.empty
+                case p: Product =>
+                  p.productIterator.flatMap(numbersOf).toVector
+                case _ =>
+                  Vector.empty
+
+    private def compareDouble(a: Double, b: Double): Int = java.lang.Double.compare(a, b)
+
+    // Numbers that can equal x are within these bounds. They are slightly wide for rounding errors,
+    // as numEqual has the last word
+    private def lowerBound(x: Double): Double =
+      if x.isNaN || x.isInfinite then
+        x
+      else
+        x - maxDistance(x)
+
+    private def upperBound(x: Double): Double =
+      if x.isNaN || x.isInfinite then
+        x
+      else
+        x + maxDistance(x)
+
+    private def maxDistance(x: Double): Double =
+      val rel = config.relTolerance
+      // Close to 1, the division below magnifies rounding errors
+      if rel > 0.999 then
+        Double.PositiveInfinity
+      else
+        // The tolerance is relative to the larger number, which can be the other one
+        math.max(config.absTolerance, rel * math.abs(x) / (1.0 - rel)) *
+          (1.0 + 1e-9) + math.abs(x) * 1e-15 + Double.MinPositiveValue * 4
+
+    /** The first index whose value satisfies `p`, which holds from some index on */
+    private def firstIndex(values: Array[Double], p: Double => Boolean): Int =
+      var lo = 0
+      var hi = values.length
+      while lo < hi do
+        val mid = (lo + hi) >>> 1
+        if p(values(mid)) then
+          hi = mid
+        else
+          lo = mid + 1
+      lo
 
     def orderedDiff(actual: IndexedSeq[Any], expected: IndexedSeq[Any]): Option[String] =
       actual.indices.find(i => i >= expected.size || !equal(actual(i), expected(i))) match
