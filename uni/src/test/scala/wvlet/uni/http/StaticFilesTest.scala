@@ -226,6 +226,21 @@ class StaticFilesTest extends UniTest:
     etagOf("/assets/version.txt") shouldNotBe before
   }
 
+  test("tell apart two versions of the same size that differ by less than a millisecond") {
+    if IOPath.isWindows then
+      skip("Scala Native on Windows reports file times in milliseconds")
+    val file = site / "assets" / "precise.txt"
+    // A single write can fall on a whole millisecond by chance
+    val nanos = (1 to 10).map { _ =>
+      FileSystem.writeString(file, "same size")
+      StaticFilesCompat.stat(file).lastModifiedNanos
+    }
+    nanos.exists(_ % 1000000L != 0) shouldBe true
+    val stat = StaticFilesCompat.stat(file)
+    StaticFiles.etag(stat) shouldNotBe
+      StaticFiles.etag(stat.copy(lastModifiedNanos = stat.lastModifiedNanos + 1000L))
+  }
+
   test("answer 304 without a body when If-None-Match matches") {
     val etag = etagOf("/assets/app.js")
     for value <- Seq(etag, s"W/${etag}", s"\"other\", ${etag}", "*") do

@@ -28,7 +28,11 @@ private[http] object StaticFilesCompat:
   /** The type, size, and mtime of `path` without following a symbolic link (lstat). */
   def stat(path: IOPath): StaticFileStat =
     val info = FileSystem.info(path)
-    StaticFileStat(info.fileType, info.size, info.lastModified.map(_.toEpochMilli).getOrElse(0L))
+    StaticFileStat(
+      info.fileType,
+      info.size,
+      info.lastModified.map(t => t.getEpochSecond * 1000000000L + t.getNano).getOrElse(0L)
+    )
 
   /** Whether the file can be opened for reading now. */
   def canRead(path: IOPath): Boolean =
