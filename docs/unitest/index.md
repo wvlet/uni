@@ -28,8 +28,8 @@ This page sets up UniTest, lists [assertions](#assertion-cheat-sheet) and
 
 ## 1. Set up
 
-Add UniTest to an sbt project that uses Scala 3 and JDK 25 or later (Uni targets the
-[latest LTS release](../guide/principles#latest-lts-jdk)):
+Add UniTest to an sbt project that uses Scala 3 and JDK 24 or later (prefer the
+[latest LTS release](../guide/principles#latest-lts-jdk), JDK 25):
 
 ```scala sbt
 // build.sbt

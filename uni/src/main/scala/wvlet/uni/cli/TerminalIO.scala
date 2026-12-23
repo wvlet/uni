@@ -31,8 +31,8 @@ object TerminalSize:
   * [[LineReader]] is built on it, and it can be used directly for full-screen or key-driven UIs.
   *
   * Backends:
-  *   - JVM: libc `termios` through the Foreign Function & Memory API (Java 22+). Older JVMs and
-  *     Windows read input line by line, as when stdin is not a terminal.
+  *   - JVM: libc `termios` through the Foreign Function & Memory API. Windows reads input line by
+  *     line, as when stdin is not a terminal.
   *   - Scala Native: libc `termios` through a small C shim. Windows reads line by line.
   *   - Scala.js: Node.js `process.stdin`/`process.stdout`. Not available in browsers.
   */

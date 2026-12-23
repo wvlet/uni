@@ -140,7 +140,7 @@ turns input bytes into `Key` events.
 
 | Platform | Raw mode and window size |
 |----------|--------------------------|
-| JVM | libc `termios` through the Foreign Function & Memory API. Needs Java 22 or later |
+| JVM | libc `termios` through the Foreign Function & Memory API |
 | Scala Native | libc `termios` through a small C shim bundled with Uni |
 | Scala.js | Node.js `process.stdin.setRawMode`. Not available in browsers |
 
@@ -148,9 +148,8 @@ In some cases, `LineReader` reads input line by line without editing and draws n
 
 - stdin or stdout isn't a terminal, such as a pipe, a file, or CI.
 - The program runs on Windows.
-- The JVM is older than 22.
 
-On Java 22 and later, run the JVM with `--enable-native-access=ALL-UNNAMED` to turn off the warning
+Run the JVM with `--enable-native-access=ALL-UNNAMED` to turn off the warning
 the JVM prints on the first native call.
 
 To test code built on `LineReader` without a terminal, use `TerminalIO.inMemory(...)`. It replays

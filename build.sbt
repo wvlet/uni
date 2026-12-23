@@ -34,6 +34,9 @@ val JS_JAVA_LOGGING_VERSION    = "1.0.0"
 val JUNIT_PLATFORM_VERSION     = "6.1.3"
 val SBT_TEST_INTERFACE_VERSION = "1.0"
 
+// The oldest JDK that Uni supports
+val MIN_JDK = "24"
+
 // Common build settings
 val buildSettings =
   Seq[Setting[?]](
@@ -61,6 +64,8 @@ val buildSettings =
         )
       ),
     scalacOptions ++= Seq("-deprecation", "-feature"),
+    // javac targets the JDK that runs the build by default
+    javacOptions ++= Seq("--release", MIN_JDK),
     Test / parallelExecution := false,
     // Use UniTest for testing
     libraryDependencies ++=
@@ -240,6 +245,8 @@ lazy val uni = crossProject(JVMPlatform, JSPlatform, NativePlatform)
       "Scala 3 utilities for JVM, Scala.js, and Scala Native: object wiring (Design), logging, JSON/MessagePack, object serialization (Weaver), Surface reflection, Rx, HTTP client and router, RPC, OpenAPI, MCP servers, typed LLM vendor APIs (Anthropic, OpenAI, Gemini, Bedrock), Parquet files and datasets (with Delta Lake and Iceberg tables), object storage (S3, GCS, Azure), retry and circuit breaker, CLI tools, and reactive DOM UI, UI components (uni-ui), and Electron for Scala.js"
   )
   .jvmSettings(
+    // An older JDK rejects these classes, instead of stalling on pinned virtual threads
+    scalacOptions ++= Seq("-java-output-version", MIN_JDK),
     jvmNativeSharedSources,
     // Optional: applications that add snappy-java get its native Snappy decoder (SnappyJava.java).
     // Provided keeps it out of uni's runtime dependencies; tests also check the codecs against it

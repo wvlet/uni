@@ -142,7 +142,7 @@ resize, rail clicks).
 
 ## Prerequisites
 
-- JDK 17+. The Vite plugins run the repository's `./sbt` in the repository root to link the
+- JDK 24+. The Vite plugins run the repository's `./sbt` in the repository root to link the
   Scala.js modules, so the example always builds against the Uni source next to it and needs no
   global sbt. On Windows, or in a copy outside the repository, they run the `sbt` on your `PATH`.
 - Node.js 22+ and `pnpm`

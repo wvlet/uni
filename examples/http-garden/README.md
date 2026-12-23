@@ -6,7 +6,7 @@ Differential tests for Uni's HTTP/1.1 request parsers with [HTTP Garden](https:/
 
 | Garden name | Server | How it starts |
 |-------------|--------|---------------|
-| `uni_jvm` | The built-in JVM server (JDK 24+) | `java` with the runtime classpath minus the Netty jars |
+| `uni_jvm` | The built-in JVM server | `java` with the runtime classpath minus the Netty jars |
 | `uni_native` | Scala Native's server | the `nativeLink` binary |
 | `uni_netty` | uni-netty | `java` with the full runtime classpath |
 

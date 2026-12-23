@@ -124,7 +124,7 @@ and combining controllers.
 ::: tip Every platform, no extra module
 The annotation router (`@Endpoint`, `Router.of`, `RouterHandler`) is part
 of `uni` and runs wherever `Http.server` does: the built-in server on the
-JVM (JDK 24+) and Scala Native, and Node.js on Scala.js. On the JVM, adding
+JVM and Scala Native, and Node.js on Scala.js. On the JVM, adding
 the optional `uni-netty` module serves the same handler on Netty.
 :::
 

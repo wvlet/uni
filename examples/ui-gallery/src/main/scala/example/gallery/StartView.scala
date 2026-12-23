@@ -199,7 +199,7 @@ class StartView(page: GuidePage, app: Story) extends RxElement:
         " for ",
         code("/"),
         ", and it refuses paths that would reach outside the folder. ",
-        "It runs on the JVM's built-in server, which needs JDK 24 or later:"
+        "It runs on the JVM's built-in server:"
       ),
       CodeBlock("server/src/main/scala/Server.scala", serverCode),
       p(

@@ -28,9 +28,8 @@ final class FiberCancelledException extends RuntimeException("Fiber was cancelle
 /**
   * A computation running concurrently on its own thread, written as plain blocking code.
   *
-  * Fibers run on [[wvlet.uni.rx.RxScheduler.blocking]]: a virtual thread on JDK 24+, a pooled
-  * platform thread on JDK 17-23 and on Scala Native. Available on the JVM and Scala Native;
-  * Scala.js code uses `RxFiber`.
+  * Fibers run on [[wvlet.uni.rx.RxScheduler.blocking]]: a virtual thread on the JVM, a pooled OS
+  * thread on Scala Native. Available on the JVM and Scala Native; Scala.js code uses `RxFiber`.
   *
   * {{{
   *   val a = Fiber { fetch(x) }

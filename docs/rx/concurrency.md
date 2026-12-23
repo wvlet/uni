@@ -219,7 +219,7 @@ import wvlet.uni.rx.RxScheduler
 // Platform-dependent default scheduler
 val default = RxScheduler.default
 
-// Blocking I/O scheduler (virtual threads on JDK 24+, a cached thread pool on older JVMs)
+// Blocking I/O scheduler (virtual threads on the JVM)
 val blocking = RxScheduler.blocking
 
 // Custom parallelism
@@ -248,6 +248,6 @@ periodic.cancel
 
 | Platform | Default scheduler | Blocking scheduler |
 |----------|------------------|--------------------|
-| JVM | Work-stealing thread pool | A virtual thread per task on JDK 24 and later. A cached thread pool on JDK 17 to 23 |
+| JVM | Work-stealing thread pool | A virtual thread per task |
 | Scala.js | Microtask queue | Same as the default. Scala.js has one thread |
 | Scala Native | Fixed-size thread pool | Fixed-size thread pool |

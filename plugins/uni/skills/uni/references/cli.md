@@ -144,10 +144,10 @@ div(styleAttr -> "height: 400px", view)
 The PTY needs the native `node-pty` addon, which the app installs and passes to
 `NodePty.spawn`; see the uni-harness example's Terminal tab.
 
-On the JVM (Java 22+) and Scala Native, `PosixPty.spawn` runs a program in a
+On the JVM and Scala Native, `PosixPty.spawn` runs a program in a
 real PTY on Linux and macOS, with no extra dependency. The program gets the PTY
 as its controlling terminal, so `stty size`, Ctrl-C, and SIGWINCH on `resize`
-work. On Windows and older JVMs it throws `UnsupportedOperationException`, so
+work. On Windows it throws `UnsupportedOperationException`, so
 check `PosixPty.isSupported` (or `unsupportedReason`):
 
 ```scala

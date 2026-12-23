@@ -2,8 +2,8 @@
 
 `Http.server` (`wvlet.uni.http.Http`, returns `HttpServerConfig`) runs the same
 server code on every platform with `uni` alone. On the JVM it uses a built-in
-server that needs JDK 24+, or Netty when the optional `uni-netty` is on the
-classpath (for Netty's tuning options or an older JDK). The built-in
+server, or Netty when the optional `uni-netty` is on the
+classpath (for Netty's tuning options). The built-in
 and Native servers apply Netty's request limits (request line 4 KB, headers 8 KB),
 decode chunked and gzip/deflate request bodies, and compress responses.
 It also takes the limits and timeouts every backend applies where it can:
@@ -22,7 +22,7 @@ limits, and timeouts are set only on `Http.server`. The backends:
 
 | Platform | Backend | Module | Options |
 |----------|---------|--------|---------|
-| JVM (JDK 24+) | built-in, virtual threads | `uni` | — |
+| JVM | built-in, virtual threads | `uni` | — |
 | JVM, `uni-netty` on the classpath | Netty | `uni-netty` | `wvlet.uni.http.netty.Netty.options` |
 | Scala.js (Node.js) | Node `http` | `uni` | — |
 | Scala Native | POSIX sockets | `uni` | `wvlet.uni.http.Native.options` |

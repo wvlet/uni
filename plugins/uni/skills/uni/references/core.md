@@ -201,8 +201,7 @@ val inTest = SettingStore
 ## Off-heap memory (Canvas)
 
 A `Canvas` takes `Long` offsets, so it can exceed 2 GB. Free off-heap memory with `close()`;
-Scala Native frees it only then. On the JVM, off-heap canvases need Java 22+
-(`Canvas.isOffHeapSupported`). New off-heap memory is not zero-filled when the JVM runs with
+Scala Native frees it only then. New off-heap memory is not zero-filled when the JVM runs with
 `--enable-native-access=ALL-UNNAMED` (Uni then uses `malloc`), so write before reading or call
 `fill(0)`. Allocate large canvases and `slice` them rather than allocating many small ones.
 

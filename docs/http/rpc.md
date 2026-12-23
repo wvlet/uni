@@ -113,7 +113,7 @@ Clients send only `limit`, and a body field named `attrs` is ignored. RPC method
 
 ## Serving RPC
 
-`withRPCHandler` serves a router with [`Http.server`](./server). It needs only the `uni` module on the JVM (JDK 24+), Scala.js, and Scala Native:
+`withRPCHandler` serves a router with [`Http.server`](./server). It needs only the `uni` module on the JVM, Scala.js, and Scala Native:
 
 ```scala
 import wvlet.uni.http.Http

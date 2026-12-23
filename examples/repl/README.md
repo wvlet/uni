@@ -45,7 +45,7 @@ result from your shell.
 ./sbt exampleReplJS/fastLinkJS
 node target/out/sjs1/scala-3.9.0/uni-example-repl/uni-example-repl-fastopt/main.js
 
-# JVM (Java 22 or later)
+# JVM
 ./sbt "export exampleReplJVM/Runtime/fullClasspath"   # prints the classpath
 java --enable-native-access=ALL-UNNAMED -cp <classpath> example.repl.MiniRepl
 ```

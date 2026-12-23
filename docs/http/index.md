@@ -3,7 +3,7 @@
 The `uni` module has an HTTP client, an HTTP server, and typed RPC for the JVM,
 Scala.js, and Scala Native. The client runs on the JVM
 (`java.net.http`), Scala.js (Fetch and Node.js), and Scala Native (libcurl). The
-server is built into `uni` on the JVM (JDK 24+) and Scala Native, uses Node.js
+server is built into `uni` on the JVM and Scala Native, uses Node.js
 `http` on Scala.js, and can run on Netty on the JVM with the optional `uni-netty`
 module.
 

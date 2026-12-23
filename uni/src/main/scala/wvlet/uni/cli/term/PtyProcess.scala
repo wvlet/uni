@@ -22,8 +22,8 @@ import java.io.IOException
   * A program running in a pseudo-terminal (PTY): what a [[TerminalEmulator]] talks to.
   *
   * Starting a PTY needs operating-system support that is not pure Scala, so backends live with the
-  * platform: `PosixPty` on the JVM (Java 22+) and Scala Native, for Linux and macOS, and on Node.js
-  * and Electron, `NodePty`, which wraps the `node-pty` package.
+  * platform: `PosixPty` on the JVM and Scala Native, for Linux and macOS, and on Node.js and
+  * Electron, `NodePty`, which wraps the `node-pty` package.
   */
 trait PtyProcess:
   /**

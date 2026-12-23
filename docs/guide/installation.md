@@ -2,8 +2,8 @@
 
 ## Requirements
 
-- JDK 25 or later on the JVM. Uni targets the latest LTS release of the JDK and above
-  ([why](./principles#latest-lts-jdk)).
+- JDK 24 or later on the JVM. Uni is built and tested on JDK 25, the latest LTS release,
+  so prefer it for new projects ([why](./principles#latest-lts-jdk)).
 - Scala 3.9 (LTS) or later. Uni's artifacts are compiled with Scala 3.9, and
   older compilers cannot read their TASTy.
 - sbt 1.9+ or sbt 2.x
@@ -23,11 +23,11 @@ libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__"
 ### HTTP server
 
 `uni` includes an HTTP server on every platform: a built-in server on the JVM
-(JDK 24+) and Scala Native, and Node.js `http` on Scala.js. The annotation
+and Scala Native, and Node.js `http` on Scala.js. The annotation
 router and RPC handlers are in `uni` too, so no extra module is needed.
 
-On the JVM, you can serve the same code on Netty, for Netty's tuning options or
-for a JDK older than 24. Add the Netty module, which depends on `uni`:
+On the JVM, you can serve the same code on Netty, for Netty's tuning options.
+Add the Netty module, which depends on `uni`:
 
 ```scala
 // Optional: serve Http.server on Netty (JVM only)

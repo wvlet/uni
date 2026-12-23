@@ -297,17 +297,8 @@ object Canvas:
     * Allocate a new off-heap canvas from the default allocator. Its contents are unspecified: they
     * may be zeros or bytes left by earlier use of the memory, so write before you read, or call
     * `fill(0)`. Release it with `close()`.
-    *
-    * @throws UnsupportedOperationException
-    *   if this platform cannot allocate off-heap memory (JVMs older than Java 22)
     */
   def newOffHeapCanvas(size: Long): Canvas = OffHeapMemoryAllocator.default.newCanvas(size)
-
-  /**
-    * True if [[newOffHeapCanvas]] works on this platform. It is false on JVMs older than Java 22,
-    * which lack the Foreign Function & Memory API.
-    */
-  def isOffHeapSupported: Boolean = CanvasCompat.unsupportedReason.isEmpty
 
   def wrap(arr: Array[Byte]): Canvas = wrap(arr, 0, arr.length)
 

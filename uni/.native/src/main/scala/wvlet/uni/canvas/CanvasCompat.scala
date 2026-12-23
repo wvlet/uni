@@ -20,8 +20,6 @@ import scala.scalanative.unsafe.*
 import scala.scalanative.unsigned.*
 
 private[canvas] object CanvasCompat:
-  val unsupportedReason: Option[String] = None
-
   def allocate(allocator: OffHeapMemoryAllocator, size: Long): Canvas =
     // malloc(0) may return null, so allocate at least one byte
     val ptr = stdlib.malloc(math.max(size, 1L).toUSize)

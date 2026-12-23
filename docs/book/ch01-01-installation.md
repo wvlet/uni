@@ -14,11 +14,11 @@ You need three things:
 
 | Tool | Minimum version | Why |
 |------|-----------------|-----|
-| JDK | 25 | Uni targets the latest LTS release or above, to make the most of a modern JVM. |
+| JDK | 24 | Uni runs blocking code on virtual threads, which work well from JDK 24. Prefer 25, the latest LTS. |
 | sbt | 1.9 | The build tool. Anything older may not know about current Scala.js / Native plugins. |
 | Scala 3 | 3.9 or newer | Uni is compiled with Scala 3.9 (the current LTS), and an older compiler cannot read its TASTy. |
 
-A JDK 25+ and sbt 1.9+ will pull the right Scala 3 compiler on demand.
+JDK 24+ and sbt 1.9+ will pull the right Scala 3 compiler on demand.
 
 ### Installing the JDK and sbt
 

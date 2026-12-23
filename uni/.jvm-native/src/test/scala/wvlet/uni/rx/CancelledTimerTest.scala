@@ -38,7 +38,7 @@ class CancelledTimerTest extends UniTest:
 
   for (name, newScheduler) <- Seq[(String, () => RxScheduler)](
       "parallel" -> (() => schedulerCompat.createScheduler(1)),
-      "blocking" -> (() => schedulerCompat.platformThreadBlockingScheduler())
+      "blocking" -> (() => schedulerCompat.newBlockingScheduler())
     )
   do
     test(s"the ${name} scheduler drops a cancelled task at once") {

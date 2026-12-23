@@ -211,7 +211,7 @@ the fiber with `IllegalStateException`.
 
 `wvlet.uni.control.Fiber` (JVM and Scala Native, not Scala.js) runs ordinary blocking
 code concurrently, with no `Rx`. Fibers run on `RxScheduler.blocking`: virtual threads
-on JDK 24+, pooled OS threads on JDK 17–23 and Native.
+on the JVM, pooled OS threads on Native.
 
 ```scala
 import wvlet.uni.control.Fiber

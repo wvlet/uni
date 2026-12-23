@@ -14,16 +14,6 @@
 package wvlet.uni.canvas
 
 private[canvas] object CanvasCompat:
-  // Loading FfmCanvas needs java.lang.foreign, so check the version first
-  val unsupportedReason: Option[String] =
-    val version = Runtime.version().feature()
-    if version < 22 then
-      Some(
-        s"Off-heap canvases on the JVM need Java 22 or later (the Foreign Function & Memory API), not Java ${version}"
-      )
-    else
-      None
-
   def allocate(allocator: OffHeapMemoryAllocator, size: Long): Canvas = FfmCanvas.allocate(
     allocator,
     size

@@ -23,8 +23,7 @@ Fibers run on `RxScheduler.blocking`, never on the compute pool `RxScheduler.def
 
 | Platform | Each running fiber is |
 |----------|-----------------------|
-| JVM, JDK 24 and later | A virtual thread, so thousands of blocked fibers are cheap |
-| JVM, JDK 17 to 23 | A pooled platform thread |
+| JVM | A virtual thread, so thousands of blocked fibers are cheap |
 | Scala Native | A pooled OS thread |
 
 ## Running many at once
@@ -76,7 +75,7 @@ An interrupt stops `Thread.sleep`, `join`, the JDK `HttpClient`, NIO channels,
 and socket reads on virtual threads. It doesn't stop these calls:
 
 - FFI calls, such as Scala Native's curl HTTP client or a native database driver
-- JDBC calls, or platform-thread socket reads before JDK 24
+- JDBC calls
 
 For those, register a hook that aborts the call. It runs on the thread that calls
 `cancel()`:

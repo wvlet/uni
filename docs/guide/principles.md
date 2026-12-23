@@ -24,9 +24,9 @@ Platform-specific code is isolated in `.jvm`, `.js`, and `.native` directories.
 
 ## Latest LTS JDK
 
-On the JVM, Uni targets the latest LTS release of the JDK or above, currently **JDK 25**.
-Uni is tested on that release, so it uses what a modern JDK offers instead of extra
-dependencies for older ones:
+On the JVM, Uni targets the latest LTS release of the JDK, currently **JDK 25**, and
+requires **JDK 24** or later. Uni is tested on that LTS release, so it uses what a modern
+JDK offers instead of extra dependencies for older ones:
 
 - **Virtual threads.** Blocking code stays simple and still scales. The built-in HTTP server
   runs one virtual thread per connection, with no Netty needed.
