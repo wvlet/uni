@@ -255,14 +255,14 @@ class ParquetDataset private[parquet] (
     * Whether this file of [[files]] read alone as a plain Parquet file, its columns matched by
     * name, holds the dataset's rows of the file: no delete removes its rows (Iceberg position or
     * equality deletes, deletion vectors), its columns have the dataset's names (no Iceberg column
-    * was renamed or dropped since it was written; row lineage columns aside), no column it lacks
-    * has an `initial-default`, and it holds every column the dataset needs from it. A dataset of
-    * `key=value` folders takes partition values from the folders, so its files are plain only
-    * without partitions; an Iceberg table's identity partition columns are in its files. Top-level
-    * and nested columns a file lacks are nulls in the dataset, and narrower types are widened, as
-    * [[schema]] describes. Lets a reader split such files into row groups and read them with
-    * [[ParquetFile]], reading only the other files through the dataset. Reads the file's footer
-    * synchronously (not in browsers), which the dataset then keeps for its own reads.
+    * or struct field was renamed or dropped since it was written; row lineage columns aside), no
+    * column it lacks has an `initial-default`, and it holds every column the dataset needs from it.
+    * A dataset of `key=value` folders takes partition values from the folders, so its files are
+    * plain only without partitions; an Iceberg table's identity partition columns are in its files.
+    * Top-level and nested columns a file lacks are nulls in the dataset, and narrower types are
+    * widened, as [[schema]] describes. Lets a reader split such files into row groups and read them
+    * with [[ParquetFile]], reading only the other files through the dataset. Reads the file's
+    * footer synchronously (not in browsers), which the dataset then keeps for its own reads.
     */
   def readsAsPlainFile(file: DatasetFile): Boolean =
     require(filePaths.contains(file.path), s"${file.path} is not a file of ${root}")
@@ -278,15 +278,27 @@ class ParquetDataset private[parquet] (
           cache(file, m)
           m
       val renamed = byFieldId(file, raw)
-      val tops    = topLevel(raw)
-      val names   = tops.map(raw.schema(_).name)
-      tops.forall(j =>
-        raw.schema(j).fieldId.exists(isReservedId) || renamed.schema(j).name == raw.schema(j).name
-      ) && (
+      val names   = topLevel(raw).map(raw.schema(_).name)
+      raw
+        .schema
+        .indices
+        .forall(j =>
+          raw.schema(j).fieldId.exists(isReservedId) || renamed.schema(j).name == raw.schema(j).name
+        ) &&
+      tableFields.forall { ts =>
+        // Files without field IDs keep the names of dropped fields
+        ParquetSchema
+          .fromElements(raw.schema)
+          .fields
+          .filterNot(_.fieldId.exists(isReservedId))
+          .forall(f => ts.find(_.name == f.name).exists(holdsOnlyTableFields(f, _)))
+      } && (
         partitionColumns.isEmpty ||
           tableFields.isDefined && partitionColumns.forall(c => names.contains(c.name))
       ) && requiredInFiles.forall(names.contains) && columnDefaults.keys.forall(names.contains)
     }
+
+  end readsAsPlainFile
 
   private lazy val filePaths: Set[String] = files.map(_.path).toSet
 
@@ -868,7 +880,8 @@ class ParquetDataset private[parquet] (
     val origins = scala.collection.mutable.HashMap.empty[String, String]
     // Every top-level name in the selected files, for checking filter and column names
     val allNames                        = scala.collection.mutable.LinkedHashSet.empty[String]
-    val tableNames: Option[Set[String]] = tableFields.map(_.map(_.name).toSet)
+    val tableByName                     = tableFields.map(_.map(f => f.name -> f).toMap)
+    val tableNames: Option[Set[String]] = tableByName.map(_.keySet)
     selected
       .zip(metas)
       .foreach { (s, meta) =>
@@ -883,6 +896,7 @@ class ParquetDataset private[parquet] (
         }
         fileFields
           .filter(f => tableNames.forall(_.contains(f.name)))
+          .map(f => tableByName.fold(f)(ts => asTable(f, ts(f.name))))
           .foreach { f =>
             allNames += f.name
             if !partitionKeys.contains(f.name) && wanted.forall(_.contains(f.name)) then
@@ -901,26 +915,6 @@ class ParquetDataset private[parquet] (
         withRepetition(f, Repetition.OPTIONAL)
       else
         f
-    // A table column widened after the files were written (int to long, float to double) reads
-    // with the table's type, so a later write binds to it
-    def promoted(fileField: ParquetField, tableField: ParquetField): ParquetField =
-      (fileField, tableField) match
-        case (f: ParquetField.Primitive, t: ParquetField.Primitive)
-            if f.physicalType != t.physicalType =>
-          try
-            // A scratch origins map: this is only a check, so the files' origins stay as they are
-            mergeField(
-              f,
-              t,
-              t.name,
-              s"the table schema of ${root}",
-              scala.collection.mutable.HashMap.empty
-            )
-          catch
-            case _: ParquetException =>
-              f
-        case _ =>
-          fileField
     val columns =
       tableFields match
         case Some(table) =>
@@ -931,7 +925,7 @@ class ParquetDataset private[parquet] (
               case Some(p) =>
                 Some(p)
               case None if wanted.forall(_.contains(t.name)) =>
-                Some(union.get(t.name).map(u => nullable(promoted(u, t))).getOrElse(nullable(t)))
+                Some(union.get(t.name).map(nullable).getOrElse(nullable(t)))
               case None =>
                 None
           }
@@ -1053,34 +1047,62 @@ class ParquetDataset private[parquet] (
     }
 
   /**
-    * For an Iceberg table, the footer with its top-level columns named as the table names their
-    * field IDs: a renamed column takes its current name, and a dropped one a name no column has.
+    * For an Iceberg table, the footer with its columns and struct fields named as the table names
+    * their field IDs: a renamed one takes its current name, and a dropped one a name no column has.
     * Column chunks follow the schema by position, so the names are all that changes.
     */
   private def byFieldId(file: DatasetFile, meta: FileMetaData): FileMetaData =
     if fieldIds.known.isEmpty || meta.schema.isEmpty then
       meta
     else
-      val tops = topLevel(meta)
+      def failByName(): Unit = fieldIds
+        .byNameError
+        .foreach(e => throw ParquetException(s"${file.path}: ${e}"))
       // Reserved IDs mark metadata columns, such as row lineage's `_row_id`, which stay hidden
-      if tops.forall(j =>
+      if topLevel(meta).forall(j =>
           meta.schema(j).fieldId.exists(id => fieldIds.known.contains(id) || isReservedId(id))
         )
       then
-        val renamed =
-          tops.foldLeft(meta.schema) { (els, j) =>
-            val id = els(j).fieldId.get
-            els.updated(
-              j,
-              els(j).copy(name =
-                fieldIds.current.getOrElse(id, IcebergTable.FieldIds.droppedName(id))
-              )
-            )
-          }
-        meta.copy(schema = renamed)
+        val names = meta.schema.map(_.name).toArray
+        var pos   = 1
+        // Both walk the schema elements in order, with `pos` at the one of `f`
+        def visitField(f: ParquetField): Unit =
+          f.fieldId match
+            case Some(id) =>
+              names(pos) = fieldIds.current.getOrElse(id, IcebergTable.FieldIds.droppedName(id))
+            case None =>
+              failByName()
+          visitType(f)
+        def visitType(f: ParquetField): Unit =
+          pos += 1
+          f match
+            case g: ParquetField.Group if isVariant(g) =>
+              g.children.foreach(skip)
+            case g: ParquetField.Group if Assembly.isList(g) =>
+              if isThreeLevel(g) then
+                pos += 1
+              else if g.children(0).name == s"${g.name}_tuple" then
+                // Marks the 2-level layout by the list's name, which may change here
+                names(pos) = TwoLevelElement
+              visitType(listElement(g))
+            case g: ParquetField.Group if Assembly.isMap(g) =>
+              pos += 1
+              g.children(0).asInstanceOf[ParquetField.Group].children.foreach(visitType)
+            case g: ParquetField.Group =>
+              g.children.foreach(visitField)
+            case _ =>
+        def skip(f: ParquetField): Unit =
+          pos += 1
+          f match
+            case g: ParquetField.Group =>
+              g.children.foreach(skip)
+            case _ =>
+        ParquetSchema.fromElements(meta.schema).fields.foreach(visitField)
+        meta.copy(schema = meta.schema.zip(names).map((e, name) => e.copy(name = name)))
       else
-        fieldIds.byNameError.foreach(e => throw ParquetException(s"${file.path}: ${e}"))
+        failByName()
         meta
+      end if
 
   end byFieldId
 
@@ -2809,6 +2831,72 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     end match
 
   end mergeField
+
+  /**
+    * A file's field as its table declares it: structs have exactly the table's fields, in the
+    * table's order, so fields the table dropped are hidden and ones the file lacks read as null,
+    * and a primitive the table widened after the file was written (int to long, float to double)
+    * has the wide type, so a later write binds to it. Types that don't fit stay as the file's.
+    */
+  private def asTable(f: ParquetField, t: ParquetField): ParquetField =
+    (f, t) match
+      case (p: ParquetField.Primitive, q: ParquetField.Primitive) =>
+        (numKind(p), numKind(q)) match
+          case (Some(x), Some(y)) if x != y && widensTo(x, y) =>
+            p.copy(
+              physicalType = q.physicalType,
+              typeLength = q.typeLength,
+              logicalType = q.logicalType
+            )
+          case _ =>
+            p
+      case (g: ParquetField.Group, h: ParquetField.Group) if isVariant(g) || isVariant(h) =>
+        g
+      case (g: ParquetField.Group, h: ParquetField.Group)
+          if Assembly.isList(g) && Assembly.isList(h) =>
+        val e = asTable(listElement(g), listElement(h))
+        g.copy(children =
+          IndexedSeq(
+            g.children(0) match
+              case r: ParquetField.Group if isThreeLevel(g) =>
+                r.copy(children = IndexedSeq(e))
+              case _ =>
+                // A struct left with one field would otherwise look like a 3-level list
+                withName(e, TwoLevelElement)
+          )
+        )
+      case (g: ParquetField.Group, h: ParquetField.Group)
+          if Assembly.isMap(g) && Assembly.isMap(h) =>
+        val kv = g.children(0).asInstanceOf[ParquetField.Group]
+        val tv = h.children(0).asInstanceOf[ParquetField.Group]
+        g.copy(children = IndexedSeq(kv.copy(children = kv.children.zip(tv.children).map(asTable))))
+      case (g: ParquetField.Group, h: ParquetField.Group) if !isCollection(g) && !isCollection(h) =>
+        g.copy(children =
+          h.children.map(c => g.field(c.name).map(asTable(_, c)).getOrElse(missingField(c)))
+        )
+      case _ =>
+        f
+
+  /** Whether every struct field of a file's field is in the table's, so none is hidden on read */
+  private def holdsOnlyTableFields(f: ParquetField, t: ParquetField): Boolean =
+    (f, t) match
+      case (g: ParquetField.Group, h: ParquetField.Group) if isVariant(g) || isVariant(h) =>
+        true
+      case (g: ParquetField.Group, h: ParquetField.Group)
+          if Assembly.isList(g) && Assembly.isList(h) =>
+        holdsOnlyTableFields(listElement(g), listElement(h))
+      case (g: ParquetField.Group, h: ParquetField.Group)
+          if Assembly.isMap(g) && Assembly.isMap(h) =>
+        def keyValue(m: ParquetField.Group) =
+          m.children(0).asInstanceOf[ParquetField.Group].children
+        keyValue(g).zip(keyValue(h)).forall(holdsOnlyTableFields)
+      case (g: ParquetField.Group, h: ParquetField.Group) if !isCollection(g) && !isCollection(h) =>
+        g.children.forall(c => h.field(c.name).exists(holdsOnlyTableFields(c, _)))
+      case _ =>
+        true
+
+  /** A repeated group's name that marks a 2-level list, whatever the group holds */
+  private val TwoLevelElement = "array"
 
   private def isCollection(g: ParquetField.Group): Boolean = Assembly.isList(g) || Assembly.isMap(g)
 
