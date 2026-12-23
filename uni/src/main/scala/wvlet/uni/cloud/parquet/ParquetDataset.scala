@@ -3089,7 +3089,9 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         else
           Math.addExact(offsets(i), width)
       i += 1
-    val data                                = new Array[Byte](offsets(n))
+    val data                = new Array[Byte](offsets(n))
+    def tooLarge(): Nothing =
+      throw ParquetException.corrupt(s"a value of ${q.name} doesn't fit its decimal precision")
     def putLong(value: Long, at: Int): Unit =
       var rest = value
       var j    = at + width - 1
@@ -3097,6 +3099,9 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         data(j) = rest.toByte
         rest = rest >> 8
         j -= 1
+      // What is left past the width is the sign of a value that fits
+      if rest != (data(at) >> 7).toLong then
+        tooLarge()
     def putBytes(b: Array[Byte], at: Int): Unit =
       val sign: Byte =
         if b.length > 0 && b(0) < 0 then
@@ -3107,7 +3112,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       if extra > 0 then
         // Longer than the precision needs: only repeated sign bytes may go
         if (0 until extra).exists(b(_) != sign) || (b(extra) < 0) != (sign < 0) then
-          throw ParquetException.corrupt(s"a value of ${q.name} doesn't fit its decimal precision")
+          tooLarge()
         System.arraycopy(b, extra, data, at, width)
       else
         java.util.Arrays.fill(data, at, at - extra, sign)

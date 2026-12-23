@@ -676,6 +676,35 @@ class DatasetTest extends UniTest:
     }
   }
 
+  test("refuse a decimal past its precision that the merged type can't hold") {
+    skipInBrowser()
+    val lt = Some(format.LogicalType.Decimal(2, 10))
+    def file(t: ParquetType.Primitive, column: ParquetField => ColumnVector): Array[Byte] =
+      val out    = java.io.ByteArrayOutputStream()
+      val schema = ParquetSchema.builder().required("d", t).build()
+      val writer = Parquet.newBatchWriter(out, schema)
+      writer.write(ColumnBatch(1, IndexedSeq(column(schema.fields.head))))
+      writer.close()
+      out.toByteArray
+    val fixed = file(
+      ParquetType.Primitive(format.PhysicalType.FIXED_LEN_BYTE_ARRAY, lt, 5),
+      ColumnVector.BinaryColumn(_, Array(0, 5), Array[Byte](-1, -1, -1, -1, -5), null)
+    )
+    def long(v: Long): Array[Byte] = file(
+      ParquetType.Primitive(format.PhysicalType.INT64, lt),
+      ColumnVector.LongColumn(_, Array(v), null)
+    )
+    withDataset(datasetDir("1.parquet" -> long(-9999999999L), "2.parquet" -> fixed)) { ds =>
+      ds.readRows().map(_("d")).toSeq shouldBe Seq(BigDecimal("-99999999.99"), BigDecimal("-0.05"))
+    }
+    Seq(1L << 40, 1L << 39).foreach { v =>
+      withDataset(datasetDir("1.parquet" -> long(v), "2.parquet" -> fixed)) { ds =>
+        intercept[ParquetException](ds.readRows().toSeq).getMessage shouldContain
+          "doesn't fit its decimal precision"
+      }
+    }
+  }
+
   test("keep type errors for changes that can lose values") {
     skipInBrowser()
     // INT64 doesn't widen to DOUBLE: values above 2^53 would round
