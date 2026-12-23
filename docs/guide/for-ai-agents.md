@@ -100,7 +100,7 @@ resolver. See [The wvlet Maven Repository](./installation#the-wvlet-maven-reposi
 |------|--------|-------------|
 | Object wiring | `wvlet.uni.design.Design` | `Design.newDesign.bindSingleton[A].build[A] { a => ... }` |
 | Logging | `wvlet.uni.log.LogSupport` | `class A extends LogSupport` then `info(...)`, `debug(...)` |
-| JSON / MessagePack codec | `wvlet.uni.weaver.Weaver` | `case class P(...) derives Weaver`, `Weaver.toJson(p)`, `Weaver.fromJson[P](json)`; `Instant`, `LocalDate` (ISO `"2026-11-21"`), `LocalTime` (ISO `"09:30:15"`), `UUID`, and `ULID` fields are built in on every platform |
+| JSON / MessagePack codec | `wvlet.uni.weaver.Weaver` | `case class P(...) derives Weaver`, `Weaver.toJson(p)`, `Weaver.fromJson[P](json)`; `Instant`, `LocalDate` (ISO `"2026-11-21"`), `LocalTime` (ISO `"09:30:15"`), `java.time.Duration` (ISO `"PT1H30M"`), `UUID`, and `ULID` fields are built in on every platform |
 | JSON tree | `wvlet.uni.json.JSON` | `JSON.parse(text)` |
 | YAML config / frontmatter | `wvlet.uni.text.yaml.{YAML, Frontmatter}` | `YAML.fromYaml[P](text)`, `YAML.parse(text)`, `Frontmatter.parse(md).as[P]`. To edit in place and keep comments: `YAML.parseDocument(text).set(path, v).toYaml` (`YAML.parseDocuments` and `YAML.writeStream` for `---` streams), `Frontmatter.parse(md).update(json).toText`. See [YAML](../text/yaml) |
 | Markdown to HTML | `wvlet.uni.text.markdown.{Markdown, MarkdownConfig}` | `Markdown.toHtml(md)` (raw HTML escaped by default), `Markdown.parse(md)` for the AST, `.frontmatterAs[P]` for a YAML header, and `.toMarkdown` to write an edited AST (including `frontmatter`) back losslessly. See [Markdown](../text/markdown) |

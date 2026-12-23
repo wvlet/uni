@@ -246,6 +246,7 @@ object Weaver:
     instantWeaver,
     localDateWeaver,
     localTimeWeaver,
+    javaDurationWeaver,
     uuidWeaver,
     uriWeaver,
     ulidWeaver,
@@ -432,6 +433,8 @@ object Weaver:
         localDateWeaver
       case s if s.rawType == classOf[LocalTime] =>
         localTimeWeaver
+      case s if s.rawType == classOf[java.time.Duration] =>
+        javaDurationWeaver
       case s if s.rawType == classOf[ULID] =>
         ulidWeaver
       case s if s.rawType == classOf[ElapsedTime] =>

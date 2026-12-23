@@ -1,6 +1,7 @@
 package wvlet.uni.weaver.codec
 
 import wvlet.uni.test.UniTest
+import wvlet.uni.test.check.Gen
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.codec.JvmWeaver.given
 import java.io.File
@@ -92,6 +93,21 @@ class JvmWeaverTest extends UniTest:
     json shouldBe "\"PT1M30S\""
     val v2 = Weaver.fromJson[Duration](json)
     v2 shouldBe v
+  }
+
+  test("Duration reads the same text as the JDK") {
+    val part = Gen.frequency(
+      6 -> Gen.oneOf("1", "23", "4", "0", "-", "+", ".5", "."),
+      6 -> Gen.oneOf("P", "PT", "T", "D", "H", "M", "S", "s")
+    )
+    def parsed(read: => Duration): Option[Duration] = scala.util.Try(read).toOption
+    forAll(Gen.listOf(part).map(xs => s"P${xs.mkString}")) { s =>
+      parsed(Weaver.fromJson[Duration](s"\"${s}\"")) shouldBe parsed(Duration.parse(s))
+    }
+    forAll(Gen.chooseNum(-99, 99), Gen.chooseNum(-99, 99), Gen.chooseNum(-99, 99)) { (h, m, s) =>
+      val text = s"-P${h}DT${m}M${s}.25S"
+      Weaver.fromJson[Duration](s"\"${text}\"") shouldBe Duration.parse(text)
+    }
   }
 
   test("Duration zero") {

@@ -72,6 +72,7 @@ A `Weaver[A]` instance has the same methods, and a few more:
   `Char`, `String`, `BigInt`, `BigDecimal`
 - Value types: `UUID`, `java.time.Instant`, `java.time.LocalDate` (an ISO-8601 string
   such as `"2026-11-21"`), `java.time.LocalTime` (an ISO-8601 string such as `"09:30:15"`),
+  `java.time.Duration` (an ISO-8601 string such as `"PT1H30M"`),
   [`ULID`](./utilities#ulid), [`ElapsedTime`](./utilities#elapsedtime),
   `scala.concurrent.duration.Duration`, `java.net.URI`
 - Parsed JSON: a [`JSONValue`](./json), `JSONObject`, or `JSONArray` field holds the JSON as is.
@@ -84,13 +85,13 @@ A `Weaver[A]` instance has the same methods, and a few more:
 
 ### JVM-only types
 
-On the JVM, import `JvmWeaver.given` for JDK types that Scala.js and Scala Native don't have:
+On the JVM, import `JvmWeaver.given` for JDK types that Scala.js or Scala Native doesn't have:
 
 ```scala
 import wvlet.uni.weaver.codec.JvmWeaver.given
 // adds: ZonedDateTime, OffsetDateTime, LocalDateTime,
-//       java.time.Duration, java.io.File, java.net.URL,
-//       java.nio.file.Path, java.util.Optional[A]
+//       java.io.File, java.net.URL, java.nio.file.Path,
+//       java.util.Optional[A]
 ```
 
 ## Enums and sealed traits
