@@ -1,0 +1,9 @@
+# Linking compiles the app, which copies uni-ui.css out of the uni jar
+> app/fullLinkJS
+$ exists app/web/uni-ui.css
+$ exists app/web/scala/main.js
+
+# Vite resolves the stylesheet's import and bundles both
+$ exec npm --prefix app/web ci --no-audit --no-fund
+$ exec npm --prefix app/web exec -- vite build app/web
+$ exec node app/web/check.mjs

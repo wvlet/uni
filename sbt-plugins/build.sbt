@@ -98,7 +98,11 @@ lazy val sbtUni = project
     description :=
       "sbt 2.x plugin for Uni: uniRestart/uniStop/uniStatus to run servers in the background during development, HTTP/RPC client code generation from service traits, and OpenAPI spec generation from Uni routers",
     scriptedLaunchOpts ++=
-      Seq(s"-Duni.version=${UNI_VERSION}", s"-Dscala.version=${UNI_SCALA_VERSION}"),
+      Seq(
+        s"-Duni.version=${UNI_VERSION}",
+        s"-Dscala.version=${UNI_SCALA_VERSION}",
+        s"-Dscalajs.version=${CROSSPROJECT_SCALAJS_VERSION}"
+      ),
     minimizePluginJavadoc(guide = "build/sbt-uni", sourceDir = "sbt-plugins/sbt-uni/src/main/scala")
   )
 
