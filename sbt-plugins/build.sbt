@@ -164,7 +164,7 @@ lazy val sbtUniJavadoc = project
 
 // The Java Playwright runtime. It bundles its own driver and downloads browsers on demand, so no
 // Node.js or npm package is required to run the tests.
-val PLAYWRIGHT_VERSION = "1.49.0"
+val PLAYWRIGHT_VERSION = "1.66.1"
 // The Scala.js JSEnv API (org.scalajs.jsenv.*). Versioned independently of the sbt-scalajs plugin.
 val SCALAJS_JS_ENVS_VERSION = "1.6.0"
 
