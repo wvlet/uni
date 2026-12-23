@@ -5,6 +5,7 @@ import wvlet.uni.cloud.parquet.ColumnVector.BinaryColumn
 import wvlet.uni.cloud.parquet.ColumnVector.BooleanColumn
 import wvlet.uni.cloud.parquet.ColumnVector.DoubleColumn
 import wvlet.uni.cloud.parquet.ColumnVector.LongColumn
+import wvlet.uni.cloud.parquet.format.TimeUnit
 import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.msgpack.spi.Value
 import wvlet.uni.msgpack.spi.Value.MapValue
@@ -101,6 +102,30 @@ class MPC1File private (
     readColumnBlock(column),
     columnIndex(column)
   )
+
+  /**
+    * Reads a column of MessagePack timestamps as `unit`s since the epoch, with nil rows as nulls.
+    * `getValue(i)` returns a row as a `java.time.Instant`.
+    */
+  def readTimestamps(name: String, unit: TimeUnit): LongColumn = readTimestamps(
+    columnOf(name),
+    unit
+  )
+
+  def readTimestamps(name: String): LongColumn = readTimestamps(name, TimeUnit.NANOS)
+
+  def readTimestamps(index: Int, unit: TimeUnit): LongColumn = readTimestamps(columnAt(index), unit)
+
+  def readTimestamps(index: Int): LongColumn = readTimestamps(index, TimeUnit.NANOS)
+
+  def readTimestamps(column: MPC1Column, unit: TimeUnit): LongColumn = MPC1Decoder.decodeTimestamps(
+    column.name,
+    readColumnBlock(column),
+    unit,
+    columnIndex(column)
+  )
+
+  def readTimestamps(column: MPC1Column): LongColumn = readTimestamps(column, TimeUnit.NANOS)
 
   /** Reads a float or integer column as unboxed doubles, with nil rows as nulls */
   def readDoubles(name: String): DoubleColumn = readDoubles(columnOf(name))

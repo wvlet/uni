@@ -8,6 +8,7 @@ import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.cloud.parquet.format.Repetition
+import wvlet.uni.cloud.parquet.format.TimeUnit
 import wvlet.uni.msgpack.impl.ByteArrayBuffer
 import wvlet.uni.msgpack.spi.Code
 import wvlet.uni.msgpack.spi.MessageException
@@ -36,11 +37,14 @@ enum MPC1ColumnType:
   /** Binaries, or binaries mixed with strings: read with `readBinaries` */
   case BINARY
 
+  /** MessagePack timestamps (extension type -1) only: read with `readTimestamps` */
+  case TIMESTAMP
+
   /** No row has a value (every row is nil, or there are no rows); any typed reader reads it */
   case NIL
 
   /**
-    * Arrays, maps, extension values (such as timestamps), or mixed types: read with `readColumn`
+    * Arrays, maps, extension values other than timestamps, or mixed types: read with `readColumn`
     */
   case ANY
 
@@ -54,9 +58,9 @@ end MPC1ColumnType
   * value of another type, is null. A mismatched value never fails the read, so a query over a
   * column with a stray value keeps running. Two widenings are allowed: `decodeDoubles` reads
   * integers, and `decodeBinaries` reads strings as their UTF-8 bytes. An unsigned 64-bit integer
-  * over `Long.MaxValue` is null for `decodeLongs`. [[columnType]] tells which reader keeps every
-  * value. Only a corrupt block (truncated, or holding the never-used byte 0xc1) fails, with an
-  * [[MPC1Exception]].
+  * over `Long.MaxValue` is null for `decodeLongs`, as is a timestamp out of the range of its unit
+  * for `decodeTimestamps`. [[columnType]] tells which reader keeps every value. Only a corrupt
+  * block (truncated, or holding the never-used byte 0xc1) fails, with an [[MPC1Exception]].
   *
   * The vectors are Parquet [[wvlet.uni.cloud.parquet.ColumnVector]]s of an optional field named
   * after the column, so they work with code that reads Parquet column batches. Their `nullFlags` is
@@ -72,10 +76,11 @@ object MPC1Decoder:
   private inline val TypeBool  = 4
   private inline val TypeStr   = 8
   private inline val TypeBin   = 16
+  private inline val TypeTime  = 32
 
   private inline val InitialCapacity = 1024
 
-  /** Finds the type of a column block by reading only the format byte of each value */
+  /** Finds the type of a column block by reading only the format of each value */
   def columnType(block: Array[Byte]): MPC1ColumnType =
     corrupt(""):
       val cursor = newCursor(block)
@@ -95,6 +100,8 @@ object MPC1Decoder:
             seen |= TypeStr
           case ValueType.BINARY =>
             seen |= TypeBin
+          case ValueType.EXTENSION if isTimestamp(cursor) =>
+            seen |= TypeTime
           case _ =>
             other = true
         if !other then
@@ -112,6 +119,8 @@ object MPC1Decoder:
         MPC1ColumnType.BOOLEAN
       else if seen == TypeStr then
         MPC1ColumnType.STRING
+      else if seen == TypeTime then
+        MPC1ColumnType.TIMESTAMP
       else if (seen & ~(TypeStr | TypeBin)) == 0 then
         MPC1ColumnType.BINARY
       else
@@ -155,6 +164,75 @@ object MPC1Decoder:
       )
 
   end decodeLongs
+
+  /**
+    * Decodes MessagePack timestamps as `unit`s since the epoch, rounded down. A column of
+    * nanoseconds holds the years 1678 to 2261; a timestamp out of the range of `unit` is null.
+    */
+  def decodeTimestamps(
+      name: String,
+      block: Array[Byte],
+      unit: TimeUnit = TimeUnit.NANOS,
+      columnIndex: Int = 0
+  ): LongColumn =
+    val perSecond: Long =
+      unit match
+        case TimeUnit.MILLIS =>
+          1000L
+        case TimeUnit.MICROS =>
+          1000000L
+        case TimeUnit.NANOS =>
+          1000000000L
+    val nanosPer   = 1000000000L / perSecond
+    val maxSeconds = Long.MaxValue / perSecond
+    corrupt(name):
+      val cursor = newCursor(block)
+      val nulls  = Nulls()
+      var values = new Array[Long](capacity(block))
+      var n      = 0
+      while cursor.position < block.length do
+        if n == values.length then
+          values = java.util.Arrays.copyOf(values, n * 2)
+        if MessageFormat.of(cursor.peekByte).valueType == ValueType.EXTENSION && isTimestamp(cursor)
+        then
+          // Read without an Instant, whose range is smaller than the format's
+          var seconds = 0L
+          var nanos   = 0L
+          OffsetUnpacker.unpackExtTypeHeader(cursor).byteLength match
+            case 4 =>
+              seconds = cursor.readInt & 0xffffffffL
+            case 8 =>
+              val v = cursor.readLong
+              seconds = v & 0x3ffffffffL
+              nanos = v >>> 34
+            case _ =>
+              nanos = cursor.readInt & 0xffffffffL
+              seconds = cursor.readLong
+          // Leaves out the seconds at the ends of the range, which fit only in part, and has room
+          // for the few seconds that an oversized nanosecond field can hold
+          if seconds <= -maxSeconds || seconds >= maxSeconds - 4 then
+            nulls.set(n)
+          else
+            values(n) = seconds * perSecond + nanos / nanosPer
+        else
+          skip(name, cursor)
+          nulls.set(n)
+        cursor.proceedCursor
+        n += 1
+      LongColumn(
+        field(name, PhysicalType.INT64, Some(LogicalType.Timestamp(true, unit)), columnIndex),
+        trim(values, n),
+        nulls.result(n)
+      )
+
+  end decodeTimestamps
+
+  /** Whether the extension value at the cursor, which stays there, is a well-formed timestamp */
+  private def isTimestamp(cursor: ReadCursor): Boolean =
+    val at     = ReadCursor(cursor.buf, cursor.position)
+    val header = OffsetUnpacker.unpackExtTypeHeader(at)
+    header.extType == Code.EXT_TIMESTAMP &&
+    (header.byteLength == 4 || header.byteLength == 8 || header.byteLength == 12)
 
   /** Decodes floats and integers as doubles */
   def decodeDoubles(name: String, block: Array[Byte], columnIndex: Int = 0): DoubleColumn =
