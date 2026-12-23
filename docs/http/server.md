@@ -404,7 +404,7 @@ Http
 HttpAccessLogFilter.addEntry(request, "user_id", user.id)
 ```
 
-- The log shows credential headers such as `authorization`, `cookie`, and `x-api-key` as `[redacted]`. Use `withRedactedHeaders(...)` and `withExcludedHeaders(...)` to change the lists.
+- The log shows credential headers such as `authorization`, `cookie`, `x-api-key`, `x-goog-api-key`, and `x-amz-security-token` as `[redacted]`. Use `withRedactedHeaders(...)` and `withExcludedHeaders(...)` to change the lists.
 - `@Endpoint` and RPC calls also log `rpc_method` and `rpc_args`. The log leaves out parameters marked `@secret` (`wvlet.uni.surface.secret`), and `noRpcArgs()` turns `rpc_args` off.
 - When a streamed response (SSE, `Response.byteStream`, or streaming RPC) ends, the filter writes a second entry to the stream writer. Its `stream_event_count` counts the chunks sent, which for streaming RPC include the end frame.
 - For Fluentd or another sink, implement `HttpAccessLogWriter.write(entry: Map[String, Any])`.

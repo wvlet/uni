@@ -75,6 +75,35 @@ class BrowserRedirectTest extends UniTest:
       cross shouldBe "GET|/echo||-"
   }
 
+  test("follow no redirect of a request with an API key") {
+    def check(name: String): Rx[Unit] =
+      def get(path: String)    = Request.get(path).addHeader(name, "k1")
+      def verify(e: Throwable) =
+        e shouldMatch { case e: HttpException =>
+          e.errorCode shouldBe HttpErrorCode.UnexpectedResponse
+          e.isRetryable shouldBe false
+          e.getMessage shouldContain name
+        }
+      for
+        direct <- client.send(get("/echo"))
+        // The page can't tell a redirect within the origin from one that leaves it
+        same   <- failureOf(client, get("/found"))
+        cross  <- failureOf(client, get("/cross"))
+        limit  <- failureOf(config.withMaxRedirects(20).newAsyncClient, get("/cross"))
+        stream <- client.sendStreaming(get("/cross")).transform(_.failed.get)
+        head   <- client.sendStreaming(get("/cross"), _ => ()).transform(_.failed.get)
+        sse    <- client.sendSSE(get("/cross")).transform(_.failed.get)
+      yield
+        direct.statusCode shouldBe 200
+        Seq(same, cross, limit, stream, head, sse).foreach(verify)
+
+    for
+      _ <- check("x-api-key")
+      _ <- check("x-goog-api-key")
+      _ <- check("x-amz-security-token")
+    yield ()
+  }
+
   test("follow a redirect of a streamed request") {
     client
       .sendStreaming(Request.get("/found"))
