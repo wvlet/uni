@@ -70,7 +70,7 @@ To change their colors, set `--uni-code-line-highlight` and `--uni-code-bracket-
 
 Mod-F opens a find bar at the editor's top right. The bar finds plain text and shows the match
 count. Case is ignored until you press the **Aa** button. Enter and Shift-Enter select the next
-and previous match.
+and previous match. The current match has an outline.
 
 Alt-Mod-F, or Ctrl-H outside macOS, also opens the replace row. **Replace** replaces the current
 match and selects the next one. **All** replaces every match in one undo step. A read-only editor
