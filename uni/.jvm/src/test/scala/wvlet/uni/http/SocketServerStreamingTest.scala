@@ -13,6 +13,7 @@
  */
 package wvlet.uni.http
 
+import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
 import java.io.{ByteArrayOutputStream, IOException, InputStream}
@@ -296,6 +297,32 @@ class SocketServerStreamingTest extends UniTest:
         readResponse(s.getInputStream).body shouldBe "4"
       finally
         s.close()
+    }
+  }
+
+  test("stream to an HTTP/1.0 client without chunks and close the connection") {
+    val events = Seq(ServerSentEvent.data("hello"), ServerSentEvent.data("world"))
+    val config = Http
+      .server
+      .withRxHandler { (req: Request) =>
+        if req.path == "/bytes" then
+          Rx.single(Response.byteStream(Rx.fromSeq(Seq("ab", "", "cd").map(_.getBytes))))
+        else
+          Rx.single(Response.eventStream(Rx.fromSeq(events)))
+      }
+    withServer(config) { server =>
+      for (path, body) <- Seq("/events" -> "data: hello\n\ndata: world\n\n", "/bytes" -> "abcd") do
+        val s = connect(server)
+        try
+          send(s, s"GET ${path} HTTP/1.0\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n")
+          val text  = String(s.getInputStream.readAllBytes(), StandardCharsets.ISO_8859_1)
+          val split = text.indexOf("\r\n\r\n")
+          val head  = text.substring(0, split).toLowerCase
+          head shouldNotContain "transfer-encoding"
+          head shouldContain "connection: close"
+          text.substring(split + 4) shouldBe body
+        finally
+          s.close()
     }
   }
 

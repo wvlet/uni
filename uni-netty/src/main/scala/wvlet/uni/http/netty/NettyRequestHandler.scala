@@ -114,7 +114,9 @@ class NettyRequestHandler(
               handleWebSocketUpgrade(ctx, nettyRequest, request, route)
             case None =>
               val response = handler.handle(request)
-              runRxResponse(ctx, response, keepAlive)
+              // An HTTP/1.0 client can't read chunks
+              val chunked = nettyRequest.protocolVersion().isKeepAliveDefault
+              runRxResponse(ctx, response, keepAlive, chunked)
     catch
       case e: Exception =>
         if HttpServerSecurity.isClientError(e) then
@@ -334,7 +336,8 @@ class NettyRequestHandler(
   private def runRxResponse(
       ctx: ChannelHandlerContext,
       rx: Rx[Response],
-      keepAlive: Boolean
+      keepAlive: Boolean,
+      chunked: Boolean
   ): Unit =
     // runOnce can still report OnCompletion after the first OnNext; answer only the first event so
     // a completed handler never appends a 404 to the response (or to an SSE stream) it already sent
@@ -345,7 +348,7 @@ class NettyRequestHandler(
           val resp = response.asInstanceOf[Response]
           try
             if resp.isStreamed then
-              sendStreamedResponse(ctx, resp)
+              sendStreamedResponse(ctx, resp, chunked)
             else
               sendResponse(ctx, resp, keepAlive)
           catch
@@ -367,7 +370,11 @@ class NettyRequestHandler(
 
   end runRxResponse
 
-  private def sendStreamedResponse(ctx: ChannelHandlerContext, response: Response): Unit =
+  private def sendStreamedResponse(
+      ctx: ChannelHandlerContext,
+      response: Response,
+      chunked: Boolean
+  ): Unit =
     if !streamLimiter.tryAcquire() then
       warn(s"Too many concurrent streams (limit ${streamLimiter.limit}); rejecting with 503")
       sendResponse(ctx, Response.serviceUnavailable, keepAlive = false)
@@ -376,13 +383,12 @@ class NettyRequestHandler(
     val releaseSlot: ChannelFutureListener = _ => streamLimiter.release()
     ctx.channel().closeFuture().addListener(releaseSlot)
 
-    // Send initial SSE response headers with chunked transfer encoding
+    // Send initial SSE response headers. Without chunks, closing the connection ends the body
     val nettyResponse = DefaultHttpResponse(
       HttpVersion.HTTP_1_1,
       HttpResponseStatus.valueOf(response.status.code)
     )
     nettyResponse.headers().set(HttpHeaderNames.CONTENT_TYPE, response.streamedContentType)
-    nettyResponse.headers().set(HttpHeaderNames.TRANSFER_ENCODING, HttpHeaderValues.CHUNKED)
     nettyResponse.headers().set(HttpHeaderNames.CACHE_CONTROL, HttpHeaderValues.NO_CACHE)
     // The channel is closed after the last chunk of the stream, so the connection must not be reused
     nettyResponse.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE)
@@ -398,6 +404,10 @@ class NettyRequestHandler(
         then
           nettyResponse.headers().set(name, value)
       }
+    if chunked then
+      nettyResponse.headers().set(HttpHeaderNames.TRANSFER_ENCODING, HttpHeaderValues.CHUNKED)
+    else
+      nettyResponse.headers().remove(HttpHeaderNames.TRANSFER_ENCODING)
 
     // Remove the content compressor for SSE to prevent buffering/encoding issues
     // with chunked streaming responses written from non-event-loop threads.

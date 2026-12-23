@@ -361,6 +361,24 @@ class NativeServerTest extends UniTest:
       }
   }
 
+  test("should stream to an HTTP/1.0 client without chunks and close the connection") {
+    import wvlet.uni.rx.Rx
+    val events = Seq(ServerSentEvent.data("hello"), ServerSentEvent.data("world"))
+    NativeServerConfig()
+      .withRxHandler(_ => Rx.single(Response.eventStream(Rx.fromSeq(events))))
+      .withPort(0)
+      .start { server =>
+        val response = request(
+          server.localPort,
+          "GET /events HTTP/1.0\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n"
+        )
+        response.status shouldBe 200
+        response.headers.get("transfer-encoding") shouldBe None
+        response.headers.get("connection") shouldBe Some("close")
+        response.body shouldBe "data: hello\n\ndata: world\n\n"
+      }
+  }
+
   test("should not stream a body for HEAD on an SSE endpoint") {
     import wvlet.uni.rx.Rx
     NativeServerConfig()

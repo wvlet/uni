@@ -228,6 +228,8 @@ val response = Response.byteStream(
 - If the `Rx` fails, the server closes the connection without ending the body, so the client sees a
   failure and not a short body.
 - The body is not compressed, and it takes a `withMaxStreamingConnections` slot while it is sent.
+- An HTTP/1.0 client gets the body (and Server-Sent Events) without chunked encoding, and the closed
+  connection marks its end.
 - A filter that wraps the streamed body handles `response.chunks` when `response.isByteStream`, and
   `response.events` when `response.isEventStream`. Streaming RPC uses either, depending on the client.
 
