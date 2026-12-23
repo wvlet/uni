@@ -335,6 +335,9 @@ finally ds.close()
 
 - **Partitions.** Each `key=value` folder becomes a column after the files' columns. A filter on
   partition columns skips the files that can't match without opening them.
+- **Columns without footers.** `ds.schema` reads the footer of every file. For an Iceberg or Delta
+  table, `ds.declaredSchema` gives the columns from the table's metadata without opening a data
+  file; it is `None` for other datasets.
 - **Partition types.** A dataset that `Parquet.writeDataset` wrote reads its partitions back with
   their types. For other data, partition values are strings unless you declare a type:
 

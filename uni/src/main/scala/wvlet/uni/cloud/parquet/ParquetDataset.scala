@@ -174,14 +174,20 @@ class ParquetDataset private[parquet] (
     * The columns of an Iceberg table as its schema declares them, with their required flags (which
     * [[schema]] relaxes for partition columns), for writing rows back to the table
     */
-  private[cloud] def tableSchema: ParquetSchema = tableFields
-    // Built from the table's fields alone, so no file footer is read
-    .map(fs =>
-      ParquetSchema(
-        ParquetField.Group("schema", Repetition.REQUIRED, None, Seq.empty, 0, 0, fs.toIndexedSeq)
-      )
+  private[cloud] def tableSchema: ParquetSchema = declaredSchema.getOrElse(schema)
+
+  /**
+    * The columns that an Iceberg or Delta table's metadata declares, in table order, without
+    * reading any file: for planning a read whose filters skip files, whose footers [[schema]] would
+    * read too. None for a dataset whose columns are known only from its files. The names and their
+    * order are those of [[schema]]; a column has the type the table declares, though a file may
+    * store it differently (an INT96 timestamp), and keeps the table's required flag
+    */
+  def declaredSchema: Option[ParquetSchema] = tableFields.map(fs =>
+    ParquetSchema(
+      ParquetField.Group("schema", Repetition.REQUIRED, None, Seq.empty, 0, 0, fs.toIndexedSeq)
     )
-    .getOrElse(schema)
+  )
 
   /**
     * The files a read with these options opens: all of them, minus those whose partition values
