@@ -1,5 +1,5 @@
 ---
-description: "Test error paths in UniTest without noisy output: captureLogs, captureStdout, and captureStderr."
+description: "Test error paths in UniTest without noisy output: captureLogs, captureLogsAsync, captureStdout, and captureStderr."
 ---
 
 # Testing Error Paths
@@ -43,7 +43,37 @@ A record with an exception adds a line with the exception, so `logs.warnings sho
 
 It leaves out records from threads that run another suite, so suites that run in parallel keep their own output. `captureLogs[A] { ... }` captures only the logger of `A` and its children. Use it for long blocks, so that records of unrelated code stay visible.
 
-If the block throws, `captureLogs` prints the captured records. The block must be synchronous. A block that returns a `Future` or `Rx` fails, because the async code would run after the capture ends.
+If the block throws, `captureLogs` prints the captured records.
+
+## Asynchronous code
+
+`captureLogs` ends when its block returns, so it refuses a block that returns an `Rx` or `Future`. For these, use `captureLogsAsync`. It captures until the `Rx` emits its first value or the `Future` completes, and returns an `Rx[CapturedLogs]`. Return that `Rx` from the test:
+
+```scala test
+import wvlet.uni.log.LogSupport
+import wvlet.uni.rx.Rx
+import java.util.concurrent.TimeUnit
+
+class Poller extends LogSupport:
+  def poll(): Rx[Int] = Rx
+    .delay(10, TimeUnit.MILLISECONDS)
+    .map { _ =>
+      warn("No answer, using the last value")
+      1
+    }
+
+test("warn when the server doesn't answer") {
+  captureLogsAsync {
+    Poller().poll().map(_ shouldBe 1)
+  }.map { logs =>
+    logs.warnings shouldContain "No answer"
+  }
+}
+```
+
+It chooses the records like `captureLogs`, and `captureLogsAsync[A] { ... }` captures only the logger of `A` and its children. If the `Rx` or `Future` fails, it prints the captured records. On Scala.js all code runs on one thread, so the capture also takes records of other code that runs in the meantime.
+
+## Console output
 
 `captureStdout` and `captureStderr` return what the block printed to `Console.out` and `Console.err`:
 

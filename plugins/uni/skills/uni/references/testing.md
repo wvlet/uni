@@ -163,7 +163,8 @@ test("a failing handler returns 500 and logs the error") {
 - Captures the test's thread and threads that run no suite (server workers,
   `Future` pools); never another suite's thread. Log levels are unchanged.
 - `captureLogs[A] { ... }` captures only the logger of `A` and its children.
-- The block must be synchronous; returning a `Future` or `Rx` from it fails.
+- The block must be synchronous. For a block that returns an `Rx` or `Future`,
+  return `captureLogsAsync { ... }.map { logs => ... }` from the test.
 - `captureStdout { ... }` / `captureStderr { ... }` return what the block printed
   with `println` / `Console.err` (not Java's `System.out`).
 - Prefer these over `Logger.of[X].suppressWarnings { ... }`, which changes a

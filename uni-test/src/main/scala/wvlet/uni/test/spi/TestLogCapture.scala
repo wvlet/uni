@@ -75,19 +75,21 @@ private[test] object TestLogCapture:
 
     /**
       * Stop capturing. With `replay`, the captured records are sent to the handlers they would have
-      * reached without the capture, so a failing test still shows them.
+      * reached without the capture, so a failing test still shows them. Closing again only returns
+      * the records.
       */
     def close(replay: Boolean): Seq[jl.LogRecord] =
       TestLogCapture.synchronized {
         captures = captures.filterNot(_ eq this)
       }
-      val captured = buf.synchronized {
+      val (captured, first) = buf.synchronized {
+        val first = !closed
         closed = true
-        buf.toSeq
+        (buf.toSeq, first)
       }
       try
         // Through publish, so an enclosing capture still takes the records
-        if replay then
+        if replay && first then
           captured.foreach(router.publish)
       finally release()
       captured
