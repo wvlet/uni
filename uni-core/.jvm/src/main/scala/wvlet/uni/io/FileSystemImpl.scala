@@ -315,9 +315,17 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
   /**
     * Walks the tree in pre-order like Files.walk, but skips entries deleted concurrently during the
-    * walk instead of failing with NoSuchFileException.
+    * walk instead of failing with NoSuchFileException. A root that is a symbolic link is followed,
+    * and its entries keep the link's path. Links below the root are not followed.
     */
   private def walkTolerant(root: Path, maxDepth: Int): Seq[Path] =
+    if Files.isSymbolicLink(root) then
+      val target = root.toRealPath()
+      walkFolder(target, maxDepth).map(p => root.resolve(target.relativize(p)))
+    else
+      walkFolder(root, maxDepth)
+
+  private def walkFolder(root: Path, maxDepth: Int): Seq[Path] =
     val result = Seq.newBuilder[Path]
     Files.walkFileTree(
       root,
@@ -351,7 +359,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
     )
     result.result()
 
-  end walkTolerant
+  end walkFolder
 
   override def createDirectory(path: IOPath): Unit =
     FileErrors.guard(path, forWrite = true, opensFile = false)(

@@ -66,4 +66,22 @@ class IOSymlinkTest extends UniTest:
     FileSystem.readSymlink(linkDir) shouldBe targetDir
   }
 
+  test("list the folder that a symbolic link points to, under the link's path") {
+    requireSymlinkSupport()
+    val target = testDir / "listed-dir"
+    FileSystem.writeString(target / "a.txt", "a")
+    FileSystem.writeString(target / "sub" / "b.txt", "b")
+    val link  = testDir / "listed-link"
+    val chain = testDir / "listed-link-to-link"
+    FileSystem.createSymlink(link, target)
+    FileSystem.createSymlink(chain, link)
+
+    Seq(link, chain).foreach { root =>
+      FileSystem.list(root).map(_.path).sorted shouldBe
+        Seq(root / "a.txt", root / "sub").map(_.path)
+      FileSystem.list(root, ListOptions(recursive = true)).map(_.path).sorted shouldBe
+        Seq(root / "a.txt", root / "sub", root / "sub" / "b.txt").map(_.path)
+    }
+  }
+
 end IOSymlinkTest
