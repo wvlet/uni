@@ -44,8 +44,9 @@ import scala.util.{Failure, Success}
   * filters. With a disabled [[wvlet.uni.telemetry.Telemetry]] it passes requests through untouched.
   *
   * WebSocket upgrades don't run server filters, but a server with this filter still traces them:
-  * the span covers the handshake, including the route's own filter, and ends with status 101 or the
-  * rejection's status.
+  * the span covers the route's own filter, and ends with status 101 or the rejection's status. The
+  * server can still refuse an upgrade that the filter allowed, such as one over the streaming
+  * limit.
   */
 class TelemetryFilter(telemetry: Telemetry) extends RxHttpFilter:
 
@@ -131,7 +132,13 @@ class TelemetryFilter(telemetry: Telemetry) extends RxHttpFilter:
       .single(())
       .flatMap { _ =>
         if answered.compareAndSet(false, true) then
-          call.setStatus(HttpStatus.NotFound_404)
+          call.setStatus(
+            // An upgrade filter without a response rejects the upgrade
+            if upgradePath.isDefined then
+              HttpStatus.Forbidden_403
+            else
+              HttpStatus.NotFound_404
+          )
           call.end(None)
         Rx.empty[Response]
       }

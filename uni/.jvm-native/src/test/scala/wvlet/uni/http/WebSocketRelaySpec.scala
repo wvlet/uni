@@ -160,7 +160,9 @@ abstract class WebSocketRelaySpec extends UniTest:
           "/closed",
           _ => new WebSocketHandler {},
           rejectWith(Rx.single(Response.unauthorized))
-        )
+        ),
+        WebSocketRoute("/empty", _ => new WebSocketHandler {}, rejectWith(Rx.empty[Response]))
+          .withCloseOnRejection()
       ),
       Seq(TelemetryFilter(Telemetry().withExporter(spans)), other)
     )
@@ -168,8 +170,11 @@ abstract class WebSocketRelaySpec extends UniTest:
       connect(Request.get(s"ws://localhost:${server.localPort}/ws"), Recorder()).close()
       tryConnect(Request.get(s"ws://localhost:${server.localPort}/closed"), Recorder())
         .isLeft shouldBe true
-      spans.spans.map(_.name) shouldBe Seq("GET /ws", "GET /closed")
-      spans.spans.map(_.attributes("http.response.status_code")) shouldBe Seq(101L, 401L)
+      val empty = Recorder()
+      connect(Request.get(s"ws://localhost:${server.localPort}/empty"), empty)
+      empty.nextStatus()._1 shouldBe 4403
+      spans.spans.map(_.name) shouldBe Seq("GET /ws", "GET /closed", "GET /empty")
+      spans.spans.map(_.attributes("http.response.status_code")) shouldBe Seq(101L, 401L, 403L)
       spans.spans.head.kind shouldBe SpanKind.Server
       spans.spans.head.attributes("http.route") shouldBe "/ws"
       otherCalls.get() shouldBe 0

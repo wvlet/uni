@@ -257,7 +257,7 @@ conventions:
 
 | Metric | Unit | Attributes |
 |--------|------|------------|
-| `http.server.request.duration` | s | `http.request.method`, `http.route` (for `@Endpoint` methods), `rpc.system`, `rpc.service`, and `rpc.method` (for RPC calls), `http.response.status_code`, `error.type` |
+| `http.server.request.duration` | s | `http.request.method`, `http.route` (for `@Endpoint` methods and WebSocket upgrades), `rpc.system`, `rpc.service`, and `rpc.method` (for RPC calls), `http.response.status_code`, `error.type` |
 | `http.client.request.duration` | s | `http.request.method`, `server.address`, `server.port`, `http.response.status_code`, `error.type` |
 | `mcp.server.operation.duration` | s | `mcp.method.name`, `gen_ai.operation.name`, `gen_ai.tool.name`, `network.transport`, `rpc.status_code`, `error.type` |
 | `mcp.client.operation.duration` | s | the same, plus `server.address` and `server.port` |
@@ -311,7 +311,8 @@ does the request's `TelemetryFilter.CurrentSpan` attribute.
   `Telemetry.withSpan(span) { ... }`.
 - **A WebSocket span covers only the upgrade.** It is named by the route's path,
   includes the route's own filter, and ends with status 101 or the rejection's
-  status. Messages get no spans. The upgrade is traced only when the
+  status. A server that refuses an upgrade after the filter allowed it, such as
+  one over the streaming limit, still records 101. Messages get no spans. The upgrade is traced only when the
   `TelemetryFilter` is itself one of the server's filters, not when it is part of
   a filter composed with `andThen`.
 - **A JVM agent and Uni share trace ids, not parent links.** They don't see each
