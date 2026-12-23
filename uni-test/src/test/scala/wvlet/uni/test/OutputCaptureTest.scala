@@ -119,6 +119,7 @@ class OutputCaptureTest extends UniTest:
         }
         .map(_ shouldNotBe "unexpected success")
     }.map { outer =>
+      outer.records.size shouldBe 1
       outer.warnings shouldContain "handler failed"
     }
 

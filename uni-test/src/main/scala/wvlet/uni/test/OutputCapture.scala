@@ -135,6 +135,7 @@ trait OutputCapture:
               (f, Cancelable.empty)
             case rx: RxOps[?] =>
               RxTestRunner.subscribeFirst(rx)
+        c.detach()
         val logs = result.transform { r =>
           val records = c.close(replay = r.isFailure)
           r.map(_ => CapturedLogs(records.map(toLogRecord)))
