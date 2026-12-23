@@ -552,7 +552,7 @@ jobs:
       # OS-level libraries. Pin to the same version as the Playwright runtime so the cached build
       # matches; --with-deps also installs those libraries.
       - name: Install Playwright Chromium
-        run: pnpm dlx playwright@1.49.0 install --with-deps chromium
+        run: pnpm dlx playwright@1.66.1 install --with-deps chromium
       - name: Build and scripted-test the plugin (runs Scala.js tests in headless Chromium)
         working-directory: sbt-plugins
         run: sbt "jsenv/publishLocal; sbtUniPlaywright/publishLocal; sbtUniPlaywright/scripted"
