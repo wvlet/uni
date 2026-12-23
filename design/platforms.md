@@ -6,6 +6,7 @@ This page owns the traps of shared code that compiles everywhere but fails on on
 
 - Numbers are JS numbers: `(0: Any) match { case f: Float => }` matches an `Int`, and an integral `Double` matches `case i: Int`. When a value is stored as `Any`, branch on a type you already know (a Parquet `PhysicalType`, a schema, a Weaver), not on its runtime class.
 - scalajs-java-time has no `LocalTime.parse`. Shared code that calls it fails at link time, in unrelated suites. Use `PrimitiveWeaver.parseLocalTime`, and run a Scala.js `testOnly` before using any other `java.time` parse method in shared code.
+- `SecureRandom.getInstance` never falls back to `scala.util.Random`: without a crypto source, the first draw throws `UnsupportedOperationException`. `java.security.SecureRandom` throws in its constructor, so open it lazily (`JSSecureRandom`), or loading `ULID` or `NanoId` would fail for code that only parses IDs.
 - `System.arraycopy` on `Array[Byte]` allocates a typed-array view per call. In per-value hot paths, copy runs of up to 32 bytes with a loop, or read the buffer in place.
 - Cold code has the smallest stack: a recursive decoder that passes warm can overflow on its first call. Test a depth limit with one first call in a fresh process on every platform. A limit on depth alone does not bound offset-based formats whose children share bytes; also charge a byte budget.
 

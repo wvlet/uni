@@ -57,6 +57,10 @@ import wvlet.uni.util.UUIDv4
 val id: java.util.UUID = UUIDv4.newUUID()
 ```
 
+## Runtimes without a crypto source
+
+`ULID`, `UUIDv7`, `UUIDv4`, and `NanoId` draw from the secure random generator of the platform. Browsers and current Node.js versions always have one. On a JavaScript runtime with neither `crypto.getRandomValues` nor the Node.js `crypto` module, generating an ID throws an `UnsupportedOperationException` instead of returning a predictable one. Parsing IDs still works. If predictable IDs are acceptable there, call `ULID.useNonSecureRandomULIDGenerator` or pass a `Random` to `UUIDv7.createGenerator`.
+
 ## Base62
 
 `Base62` encodes a 128-bit value as a 22-character, URL-safe string in the `0-9A-Za-z` alphabet. The encoded strings sort in the same order as the values. For UUIDv7 IDs, call `UUIDv7.toBase62` and `UUIDv7.fromBase62`.
