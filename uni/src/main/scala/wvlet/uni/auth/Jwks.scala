@@ -14,17 +14,22 @@
 package wvlet.uni.auth
 
 import wvlet.uni.http.Http
+import wvlet.uni.http.HttpContent
 import wvlet.uni.http.HttpClientConfig
 import wvlet.uni.http.HttpException
 import wvlet.uni.http.HttpHeader
+import wvlet.uni.http.HttpResponse
 import wvlet.uni.http.HttpServerSecurity
 import wvlet.uni.http.Request
+import wvlet.uni.rx.Cancelable
 import wvlet.uni.rx.OnCompletion
 import wvlet.uni.rx.OnFailure
 import wvlet.uni.rx.OnNext
 import wvlet.uni.rx.Rx
 import wvlet.uni.rx.RxRunner
+import wvlet.uni.rx.RxScheduler
 
+import java.io.ByteArrayOutputStream
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.concurrent.Promise
@@ -279,16 +284,53 @@ private[uni] object AuthHttp:
     if !isSecure(uri) then
       throw IllegalArgumentException(s"The ${what} must use HTTPS (plain HTTP only to loopback)")
 
-  /** GETs a JSON document: its body and its Cache-Control header */
-  def getJson(uri: String, what: String): Rx[(String, Option[String])] = asyncClient
-    .send(Request.get(uri).addHeader(HttpHeader.Accept, "application/json"))
-    .map { resp =>
-      if !resp.isSuccessful then
-        throw RemoteKeySet.fetchFailed(s"${what} request answered HTTP ${resp.statusCode}")
-      // withMaxResponseBytes is not enforced by every channel, so check what arrived
-      if resp.content.length > MaxBodyBytes then
-        throw RemoteKeySet.fetchFailed(s"${what} is larger than ${MaxBodyBytes} bytes")
-      (resp.contentAsString.getOrElse(""), resp.header(HttpHeader.CacheControl))
+  /**
+    * GETs a JSON document: its body and its Cache-Control header. Reading stops when the body
+    * exceeds [[MaxBodyBytes]]. `timeoutMillis` limits the whole call, since a streamed body has no
+    * timeout of its own.
+    */
+  def getJson(
+      uri: String,
+      what: String,
+      timeoutMillis: Long = client.readTimeoutMillis
+  ): Rx[(String, Option[String])] = Rx
+    .single(())
+    .flatMap { _ =>
+      var head: HttpResponse = null
+      val body               = ByteArrayOutputStream()
+      asyncClient
+        .sendStreaming(
+          Request.get(uri).addHeader(HttpHeader.Accept, "application/json"),
+          resp =>
+            if !resp.isSuccessful then
+              throw RemoteKeySet.fetchFailed(s"${what} request answered HTTP ${resp.statusCode}")
+            head = resp
+        )
+        .map { chunk =>
+          body.write(chunk, 0, chunk.length)
+          body.size
+        }
+        // Cancels the download, which a failure thrown here would not do
+        .takeThrough(_ > MaxBodyBytes)
+        .lastOption
+        .toRx
+        .timeout(timeoutMillis)
+        .map { _ =>
+          if body.size > MaxBodyBytes then
+            throw RemoteKeySet.fetchFailed(s"${what} is larger than ${MaxBodyBytes} bytes")
+          val content = HttpContent.fromBytes(body.toByteArray, head.headers)
+          (content.toContentString, head.header(HttpHeader.CacheControl))
+        }
+    }
+    .recoverWith { case e: Rx.TimeoutException =>
+      // The timer thread serves the whole process, so don't run the waiting callers on it
+      Rx.AsyncOp[(String, Option[String])](
+        callback =>
+          RxScheduler.blocking.execute(() => callback(Failure(e)))
+          Cancelable.empty
+        ,
+        "AuthHttp.timeout"
+      )
     }
     .recover {
       case e: JwtException =>
