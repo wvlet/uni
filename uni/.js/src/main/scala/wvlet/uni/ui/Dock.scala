@@ -389,7 +389,7 @@ class Dock private (
 
   // --- Detached windows --------------------------------------------------------------------------
 
-  // `root` holds the panel in the window, where agents look for its components too
+  // `root` is the window's body, where agents look for the panel's components and its dialogs
   private class Popup(val window: dom.Window, val root: dom.Element, val stop: () => Unit)
 
   // In the order the windows opened, the order agents list them in
@@ -508,7 +508,7 @@ class Dock private (
     win.addEventListener("pagehide", onHide)
     Popup(
       win,
-      host,
+      doc.body,
       () =>
         observer.disconnect()
         win.removeEventListener("pagehide", onHide)

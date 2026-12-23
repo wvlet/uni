@@ -18,6 +18,7 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.{Rx, RxVar}
+import wvlet.uni.ui.agent.{ActStatus, UiAgent}
 import wvlet.uni.ui.base.InputHistory
 
 import java.util.concurrent.TimeUnit
@@ -223,6 +224,62 @@ class DetachedWindowTest extends DomTestSupport:
         open.get shouldBe false
         (w.document.activeElement eq opener) shouldBe true
         find(w, ".uni-dock__window").hasAttribute("inert") shouldBe false
+      }
+    }
+  }
+
+  test("an agent reaches a dialog open in a detached window") {
+    val open  = Rx.variable(true)
+    val agent = UiAgent.install()
+    detached(Dialog(open, content = div("Sure?")).withTitle("Remove")) { _ =>
+      settle()
+        .flatMap { _ =>
+          val ref = agent.query(kind = Some("dialog")).map(_.ref)
+          ref.size shouldBe 1
+          agent.act(ref.head, "close")
+        }
+        .map { r =>
+          r.status shouldBe ActStatus.Applied
+          open.get shouldBe false
+          agent.uninstall()
+        }
+    }
+  }
+
+  test("a press in the page leaves a detached window's dialog open and closes its popover") {
+    val dialog  = Rx.variable(true)
+    val popover = Rx.variable(true)
+    detached(Dialog(dialog, content = div("Sure?")).withTitle("Remove")) { w =>
+      mount(Popover(popover, trigger = Button("More"), content = div("Details")))
+      def press(win: dom.Window, target: dom.Element): Unit = target.dispatchEvent(
+        event(win, "PointerEvent", "pointerdown", js.Dynamic.literal(bubbles = true))
+      )
+      settle().map { _ =>
+        press(dom.window, dom.document.body)
+        dialog.get shouldBe true
+        popover.get shouldBe false
+        // Its own backdrop still dismisses it
+        press(w, w.document.body)
+        dialog.get shouldBe false
+      }
+    }
+  }
+
+  test("a command palette in a detached window scrolls to the highlighted row") {
+    val open = Rx.variable(true)
+    detached(
+      CommandPalette(open, Rx.const((1 to 60).map(i => Command(s"c${i}", s"Command ${i}"))))
+    ) { w =>
+      settle().map { _ =>
+        val field = find(w, "input")
+        (1 to 40).foreach(_ => keyDown(w, field, "ArrowDown"))
+        val row = find(w, ".uni-palette__item[data-active=true]")
+        row.textContent shouldContain "Command 41"
+        val list = find(w, "[role=listbox]")
+        (list.scrollTop > 0) shouldBe true
+        (row.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1) shouldBe
+          true
+        open := false
       }
     }
   }
