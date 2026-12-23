@@ -48,6 +48,10 @@ class CollisionSafeMapTest extends UniTest:
     // Found among other names
     val mixed = (0 until 500).map(i => s"k${i}" -> i) ++ (0 to max).map(i => colliding(i) -> i)
     tree(CollisionSafeMap.from(mixed)) shouldBe true
+    // One key of another type doesn't turn the check off
+    val any = CollisionSafeMap.from[Any, Int]((1L -> -1) +: mixed)
+    tree(any) shouldBe true
+    any.get(1L) shouldBe Some(-1)
   }
 
   test("keep the order of entries that don't collide") {
@@ -95,6 +99,10 @@ class CollisionSafeMapTest extends UniTest:
     // The weaver of a map found through its Surface
     Weaver.fromSurface(Surface.of[Map[String, Int]]).fromJson(s) shouldMatch { case m: Map[?, ?] =>
       m.size shouldBe many
+    }
+    Weaver.fromSurface(Surface.of[java.util.Map[String, Int]]).fromJson(s) shouldMatch {
+      case m: java.util.Map[?, ?] =>
+        m.size shouldBe many
     }
   }
 

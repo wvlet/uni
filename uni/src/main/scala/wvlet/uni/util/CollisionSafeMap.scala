@@ -26,32 +26,37 @@ private[uni] object CollisionSafeMap:
     else
       VectorMap.from(entries)
 
-  /** Whether all keys are strings, and more than MaxShared of them share a hash code */
+  /** A mutable java.util.Map; only the JVM's HashMap handles shared hash codes on its own */
+  def mutableJavaMap[K, V](entries: scala.collection.Seq[(K, V)]): java.util.Map[K, V] =
+    val m =
+      if collides(entries) then
+        java.util.TreeMap[K, V](ordering[K])
+      else
+        java.util.HashMap[K, V](entries.size)
+    entries.foreach((k, v) => m.put(k, v))
+    m
+
+  /** Whether more than MaxShared string keys share a hash code */
   private def collides(entries: scala.collection.Seq[(Any, Any)]): Boolean =
     val n = entries.size
     if n <= MaxShared then
       false
     else
       val hashes  = new Array[Int](n)
-      val it      = entries.iterator
-      var i       = 0
-      var strings = true
-      while strings && it.hasNext do
-        it.next()._1 match
-          case s: String =>
-            hashes(i) = s.hashCode
-            i += 1
-          case _ =>
-            strings = false
-      strings && {
-        java.util.Arrays.sort(hashes)
-        var k = MaxShared
-        while k < n && hashes(k) != hashes(k - MaxShared) do
-          k += 1
-        k < n
+      var strings = 0
+      entries.foreach {
+        case (s: String, _) =>
+          hashes(strings) = s.hashCode
+          strings += 1
+        case _ =>
       }
+      java.util.Arrays.sort(hashes, 0, strings)
+      var k = MaxShared
+      while k < strings && hashes(k) != hashes(k - MaxShared) do
+        k += 1
+      k < strings
 
-  // The map starts with string keys only, but a Map[Any, V] may be asked for, or given, others
+  // A Map[Any, V] may also hold, or be asked for, keys that aren't strings
   private def ordering[K]: Ordering[K] = AnyKeyOrdering.asInstanceOf[Ordering[K]]
 
   private object AnyKeyOrdering extends Ordering[Any]:
