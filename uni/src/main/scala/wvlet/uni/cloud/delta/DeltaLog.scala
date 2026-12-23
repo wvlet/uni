@@ -106,8 +106,10 @@ private[cloud] object DeltaLog:
   case class LogPlan(version: Long, checkpoint: Seq[Listed], commits: Seq[Listed]):
     def files: Seq[Listed] = checkpoint ++ commits
 
-  /** Reader features that Uni applies, or that don't change which rows or columns a read returns */
-  /** The features that both reads and writes support */
+  /**
+    * Reader features that both reads and writes support: Uni applies them, or they don't change
+    * which rows or columns a read returns
+    */
   val SupportedReaderFeatures = Set(
     "deletionVectors",
     "timestampNtz",

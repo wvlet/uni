@@ -30,38 +30,47 @@ private[cloud] final class DeltaStats(
 ):
   import DeltaStats.*
 
-  def of(path: String): Option[DatasetFile.Stats] = stats
-    .get(path)
-    .flatMap { json =>
-      try
-        JSON.parse(json) match
-          case o: JSONObject =>
-            integer(o.get("numRecords")).filter(_ >= 0).map(n => DatasetFile.Stats(n, columnsOf(o)))
-          case _ =>
-            None
-      catch
-        case NonFatal(_) =>
-          None
+  /** The file's statistics of these columns; None when it has none a filter on them can use */
+  def of(path: String, names: Set[String]): Option[DatasetFile.Stats] =
+    val wanted = fields.collect {
+      case p: ParquetField.Primitive if names.contains(p.name) =>
+        p
     }
+    if wanted.isEmpty then
+      None
+    else
+      stats
+        .get(path)
+        .flatMap { json =>
+          attempt(
+            JSON.parse(json) match
+              case o: JSONObject =>
+                integer(o.get("numRecords"))
+                  .filter(_ >= 0)
+                  .map(n => DatasetFile.Stats(n, columnsOf(o, wanted)))
+              case _ =>
+                None
+          )
+        }
 
-  private def columnsOf(o: JSONObject): Map[String, DatasetFile.ColumnStats] =
-    def section(name: String): Map[String, JSONValue] =
-      o.get(name) match
-        case Some(JSONObject(kvs)) =>
-          kvs.toMap
-        case _ =>
-          Map.empty
-    val mins  = section("minValues")
-    val maxes = section("maxValues")
-    val nulls = section("nullCount")
-    fields
-      .collect { case p: ParquetField.Primitive =>
+  private def columnsOf(
+      o: JSONObject,
+      wanted: IndexedSeq[ParquetField.Primitive]
+  ): Map[String, DatasetFile.ColumnStats] =
+    def value(section: String, key: String): Option[JSONValue] = o
+      .get(section)
+      .collect { case s: JSONObject =>
+        s
+      }
+      .flatMap(_.get(key))
+    wanted
+      .map { p =>
         val key = columns.root.byName.get(p.name).fold(p.name)(_.physicalName)
         p.name ->
           DatasetFile.ColumnStats(
-            mins.get(key).flatMap(bound(p, _, upper = false)),
-            maxes.get(key).flatMap(bound(p, _, upper = true)),
-            integer(nulls.get(key))
+            value("minValues", key).flatMap(v => attempt(bound(p, v, upper = false))),
+            value("maxValues", key).flatMap(v => attempt(bound(p, v, upper = true))),
+            integer(value("nullCount", key))
           )
       }
       .toMap
@@ -77,6 +86,14 @@ private[cloud] object DeltaStats:
 
   private val Timestamp =
     """(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?)(Z|[+-]\d{2}:\d{2})?""".r
+
+  /** None for text that doesn't parse, or a value out of range */
+  private def attempt[A](body: => Option[A]): Option[A] =
+    try
+      body
+    catch
+      case NonFatal(_) =>
+        None
 
   private def integer(v: Option[JSONValue]): Option[Long] = v.collect { case JSONLong(n) =>
     n

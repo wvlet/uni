@@ -5,8 +5,9 @@ import wvlet.uni.json.JSON.*
 
 /**
   * How the columns of a Delta table's data files map to the table's, at any depth. Without column
-  * mapping, files use the table's names, though a writer may have used another case. With it, they
-  * use physical names that never change (mode `name`) or are matched by field ID (mode `id`).
+  * mapping, files use the table's names. With it, they use physical names that never change (mode
+  * `name`) or are matched by field ID (mode `id`). A writer may have used another case for a name,
+  * also before column mapping was turned on, which keeps the names of that time as physical names.
   */
 private[cloud] final class DeltaColumns(val mode: DeltaColumns.Mode, val root: DeltaColumns.Struct):
   import DeltaColumns.*
@@ -21,10 +22,9 @@ private[cloud] final class DeltaColumns(val mode: DeltaColumns.Mode, val root: D
       struct match
         case s: Struct =>
           mode match
-            case Mode.None =>
-              s.byName.get(f.name).orElse(s.byLowerCase.get(f.name.toLowerCase))
-            case Mode.Name =>
-              s.byPhysicalName.get(f.name)
+            // Without mapping, the physical names are the table's names
+            case Mode.None | Mode.Name =>
+              s.byPhysicalName.get(f.name).orElse(s.byLowerCase.get(f.name.toLowerCase))
             case Mode.Id =>
               f.fieldId.flatMap(s.byId.get)
         case _ =>
@@ -56,8 +56,10 @@ private[cloud] object DeltaColumns:
     override def inner(name: String): Node = parts.getOrElse(name, Leaf)
 
   final class Struct(val fields: IndexedSeq[Field]) extends Node:
-    lazy val byName: Map[String, Field]         = fields.map(f => f.name -> f).toMap
-    lazy val byLowerCase: Map[String, Field]    = fields.map(f => f.name.toLowerCase -> f).toMap
+    lazy val byName: Map[String, Field]      = fields.map(f => f.name -> f).toMap
+    lazy val byLowerCase: Map[String, Field] =
+      fields.map(f => f.physicalName.toLowerCase -> f).toMap
+
     lazy val byPhysicalName: Map[String, Field] = fields.map(f => f.physicalName -> f).toMap
     lazy val byId: Map[Int, Field]              = fields.flatMap(f => f.id.map(_ -> f)).toMap
 

@@ -755,6 +755,9 @@ class ParquetDataset private[parquet] (
                 Some(None)
               case Right(r) =>
                 Some(Some(r))
+      val filterNames = (options.rowGroupFilter.toSeq ++ options.filter)
+        .flatMap(_.columnNames)
+        .toSet
       val pruner = StatsPruner.of(
         tableFields,
         options.rowGroupFilter.toSeq ++ options.filter,
@@ -768,7 +771,10 @@ class ParquetDataset private[parquet] (
             ParquetFilter
               .both(r, row)
               .forall { f =>
-                file.stats.orElse(deltaStats.flatMap(_.of(file.path))).forall(p.mayMatch(f, _))
+                file
+                  .stats
+                  .orElse(deltaStats.flatMap(_.of(file.path, filterNames)))
+                  .forall(p.mayMatch(f, _))
               }
           )
         yield Selected(file, r, row)
@@ -2072,9 +2078,13 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
             .fields
         )
       catch
-        case _: ParquetException
+        // The conversion also refuses what Parquet files written by Uni can't hold, such as a map
+        // with struct keys
+        case _: ParquetException | _: IllegalArgumentException
             if files.nonEmpty && snapshot.columnMapping == DeltaColumns.Mode.None =>
           None
+        case e: IllegalArgumentException =>
+          throw ParquetException(s"Can't read the columns of ${tableRoot}: ${e.getMessage}", e)
     val stats = dataFields.map { fs =>
       DeltaStats(fs, mapped, resolved.flatMap((path, a) => a.stats.map(path -> _)).toMap)
     }

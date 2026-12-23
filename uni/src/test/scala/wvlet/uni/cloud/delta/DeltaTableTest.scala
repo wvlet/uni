@@ -262,6 +262,11 @@ class DeltaTableTest extends UniTest:
     mayRead(dates, col("d") === LocalDate.of(2026, 12, 6)) shouldBe false
     // A float's max may leave out NaN
     mayRead(range("x", "1.0", "2.0"), col("x") > 5.0) shouldBe true
+    // A value of another column that doesn't parse
+    mayRead(
+      """{"numRecords":3,"minValues":{"id":1,"d":"x"},"maxValues":{"id":3,"d":"x"}}""",
+      col("id") === 4L
+    ) shouldBe false
     // Every value is null
     val nulls = """{"numRecords":3,"nullCount":{"id":3,"x":3}}"""
     mayRead(nulls, col("id") === 1L) shouldBe false
@@ -335,6 +340,44 @@ class DeltaTableTest extends UniTest:
       finally
         v1.close()
     }
+  }
+
+  test("a column type that Uni can't write doesn't stop reads of a table") {
+    val a      = points(1)
+    val schema = pointSchema.replace(
+      "\"fields\":[",
+      """"fields":[{"name":"m","type":{"type":"map","keyType":{"type":"struct","fields":[{"name":"k","type":"integer","nullable":true,"metadata":{}}]},"valueType":"string","valueContainsNull":true},"nullable":true,"metadata":{}},"""
+    )
+    val dir = tableDir(
+      "a.parquet" -> a,
+      commit(0)   ->
+        utf8(Seq(protocolLine(1), metaLine(schema), addLine("a.parquet", a.length)).mkString("\n"))
+    )
+    val ds = Parquet.dataset(dir.path)
+    try
+      ds.readRows(ParquetReadOptions.default.withColumns("id", "v")).toSeq shouldBe
+        Seq(Map("id" -> 1, "v" -> 1.5))
+    finally ds.close()
+  }
+
+  test("physical names match a file that has them in another case") {
+    val a      = points(1)
+    val schema = pointSchema.replace(
+      """{"name":"id","type":"integer","nullable":true,"metadata":{}}""",
+      """{"name":"key","type":"integer","nullable":true,"metadata":{"delta.columnMapping.id":1,"delta.columnMapping.physicalName":"ID"}}"""
+    )
+    schema shouldContain "physicalName"
+    val meta = metaLine(schema).replace(
+      "\"configuration\":{}",
+      "\"configuration\":{\"delta.columnMapping.mode\":\"name\"}"
+    )
+    val dir = tableDir(
+      "a.parquet" -> a,
+      commit(0)   -> utf8(Seq(protocolLine(2), meta, addLine("a.parquet", a.length)).mkString("\n"))
+    )
+    val ds = Parquet.dataset(dir.path)
+    try ds.readRows().toSeq shouldBe Seq(Map("key" -> 1, "v" -> 1.5))
+    finally ds.close()
   }
 
   test("column mapping by ID needs field IDs, and an unknown mode is refused") {
