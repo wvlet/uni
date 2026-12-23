@@ -104,7 +104,9 @@ class WideDecimalFilterTest extends UniTest:
         BigDecimal("-1e40"),
         BigDecimal("1e999999999"),
         BigDecimal("-1e999999999"),
-        BigDecimal("1e-999999999")
+        BigDecimal("1e-999999999"),
+        BigDecimal("1e2147483647"),
+        BigDecimal("-1e2147483645")
       )
       val ops = Seq[(String, ParquetFilter.Column => BigDecimal => ParquetFilter, Int => Boolean)](
         ("===", c => c === _, _ == 0),
@@ -142,6 +144,26 @@ class WideDecimalFilterTest extends UniTest:
       rowGroups(bytes, col("d") > 199) shouldBe Seq(all.last)
       rowGroups(bytes, col("d") > 1000) shouldBe Seq.empty
       rowGroups(bytes, col("d") > "1e50") shouldBe Seq.empty
+  }
+
+  test("compare values beyond the declared precision, whatever the footer declares") {
+    val bytes = write(variableLength, Seq(Some(BigDecimal("12345.67")), Some(BigDecimal(1))))
+    for precision <- Seq(3, Int.MaxValue) do
+      val file =
+        withFooter(bytes) { m =>
+          m.copy(schema =
+            m.schema
+              .map(e =>
+                if e.name == "d" then
+                  e.copy(logicalType = Some(LogicalType.Decimal(2, precision)))
+                else
+                  e
+              )
+          )
+        }
+      ids(file, col("d") < 100000, late = true) shouldBe Seq(0, 1)
+      ids(file, col("d") >= "12345.67", late = true) shouldBe Seq(0)
+      ids(file, col("d") === "1e999999999", late = true) shouldBe Seq.empty
   }
 
   test("ignore the bounds of binary decimals written by Arrow C++ before 4.0.0") {

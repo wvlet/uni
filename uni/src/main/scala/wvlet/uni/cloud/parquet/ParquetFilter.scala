@@ -432,6 +432,9 @@ object ParquetFilter:
     /** [[Time]] for a DECIMAL stored as bytes: `floor` is a big-endian two's complement integer */
     case Wide(floor: Array[Byte], rest: Int)
 
+    /** A literal above (1) or below (-1) every value of a DECIMAL stored as bytes */
+    case Beyond(signum: Int)
+
     /** An INT96 timestamp */
     case Moment(v: Instant)
 
@@ -632,32 +635,14 @@ object ParquetFilter:
     def key(v: Any): Either[String, Key] = decimalLiteral(v).map(decimalKey)
 
     private def decimalKey(x: BigDecimal): Key =
-      val unscaled = x.bigDecimal.scaleByPowerOfTen(scale)
-      // The digits left of the point, found before setScale, which would build every digit of a
-      // literal such as 1e999999999 or divide by 10^999999999 for 1e-999999999
-      val intDigits = unscaled.precision() - unscaled.scale()
-      if unscaled.signum() == 0 then
-        Key.Time(0L, 0)
-      else if intDigits > 19 then
-        beyond(unscaled.signum())
-      else if intDigits <= 0 then
-        // Strictly between -1 and 1, and not 0
-        if unscaled.signum() > 0 then
-          Key.Time(0L, 1)
-        else
-          Key.Time(-1L, 1)
-      else
-        val floor = unscaled.setScale(0, java.math.RoundingMode.FLOOR)
-        val rest  =
-          if floor.compareTo(unscaled) != 0 then
-            1
-          else
-            0
-        val f = floor.toBigInteger
-        if f.bitLength() < 64 then
-          Key.Time(f.longValue(), rest)
-        else
-          beyond(f.signum())
+      // Every Long has at most 19 digits
+      unscaled(x, scale, maxDigits = 19) match
+        case Right((floor, rest)) if floor.bitLength() < 64 =>
+          Key.Time(floor.longValue(), rest)
+        case Right((floor, _)) =>
+          beyond(floor.signum())
+        case Left(signum) =>
+          beyond(signum)
 
     // Beyond every INT64 value: above or below all of them
     private def beyond(signum: Int): Key =
@@ -717,62 +702,55 @@ object ParquetFilter:
     d.toRight("a BigDecimal, an integer, or a decimal string such as \"0.05\"")
 
   /**
+    * `x` as an unscaled value of a column with this scale: its floor, and 1 when `x` lies above the
+    * floor, else 0. Left is the sign of an `x` with more than `maxDigits` integer digits, whose
+    * digits (a billion for 1e999999999) are never built.
+    */
+  private def unscaled(
+      x: BigDecimal,
+      scale: Int,
+      maxDigits: Int
+  ): Either[Int, (java.math.BigInteger, Int)] =
+    val d         = x.bigDecimal
+    val intDigits = d.precision().toLong - d.scale() + scale
+    if d.signum() == 0 then
+      Right((java.math.BigInteger.ZERO, 0))
+    else if intDigits > maxDigits then
+      Left(d.signum())
+    else if intDigits <= 0 then
+      // Strictly between -1 and 1, and not 0
+      if d.signum() > 0 then
+        Right((java.math.BigInteger.ZERO, 1))
+      else
+        Right((java.math.BigInteger.ONE.negate(), 1))
+    else
+      val v     = d.scaleByPowerOfTen(scale)
+      val floor = v.setScale(0, java.math.RoundingMode.FLOOR)
+      val rest  =
+        if floor.compareTo(v) != 0 then
+          1
+        else
+          0
+      Right((floor.toBigInteger, rest))
+
+  end unscaled
+
+  /**
     * DECIMAL stored as BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY: big-endian two's complement unscaled
     * values, compared as [[DecimalOrder]] does
     *
     * @param typeLength
     *   the bytes of a value, or 0 when values have any length
     */
-  private[parquet] final class WideDecimalOrder(
-      val precision: Int,
-      val scale: Int,
-      val typeLength: Int
-  ) extends ColumnOrder:
-    def key(v: Any): Either[String, Key] = decimalLiteral(v).map(wideKey)
-
-    private def wideKey(x: BigDecimal): Key =
-      val unscaled  = x.bigDecimal.scaleByPowerOfTen(scale)
-      val intDigits = unscaled.precision().toLong - unscaled.scale()
-      if unscaled.signum() == 0 then
-        wide(java.math.BigInteger.ZERO, 0)
-      else if intDigits > precision then
-        // Beyond every value of the column. Also keeps 1e999999999 from building all its digits
-        val limit = java.math.BigInteger.TEN.pow(precision)
-        wide(
-          if unscaled.signum() > 0 then
-            limit
-          else
-            limit.negate()
-          ,
-          0
-        )
-      else if intDigits <= 0 then
-        // Strictly between -1 and 1, and not 0
-        wide(
-          if unscaled.signum() > 0 then
-            java.math.BigInteger.ZERO
-          else
-            java.math.BigInteger.ONE.negate()
-          ,
-          1
-        )
-      else
-        val floor = unscaled.setScale(0, java.math.RoundingMode.FLOOR)
-        wide(
-          floor.toBigInteger,
-          if floor.compareTo(unscaled) != 0 then
-            1
-          else
-            0
-        )
-      end if
-
-    end wideKey
-
-    private def wide(floor: java.math.BigInteger, rest: Int): Key = Key.Wide(
-      floor.toByteArray,
-      rest
-    )
+  private[parquet] final class WideDecimalOrder(val scale: Int, val typeLength: Int)
+      extends ColumnOrder:
+    def key(v: Any): Either[String, Key] = decimalLiteral(v).map { x =>
+      unscaled(x, scale, maxDigits = 4096) match
+        case Right((floor, rest)) =>
+          Key.Wide(floor.toByteArray, rest)
+        case Left(signum) =>
+          Key.Beyond(signum)
+    }
 
     def decode(b: Array[Byte]): Option[Any] =
       Option.when(
@@ -792,6 +770,8 @@ object ParquetFilter:
         case Key.Wide(floor, rest) =>
           val x = a.asInstanceOf[Array[Byte]]
           compareWide(x, 0, x.length, floor, rest)
+        case Key.Beyond(signum) =>
+          -signum
         case _ =>
           throw IllegalStateException(s"Unexpected key ${k}")
 
@@ -955,11 +935,10 @@ object ParquetFilter:
         Some(DecimalOrder(p.physicalType, scale))
       case (
             PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY,
-            Some(LogicalType.Decimal(scale, precision))
-          ) if precision > 0 =>
+            Some(LogicalType.Decimal(scale, _))
+          ) =>
         Some(
           WideDecimalOrder(
-            precision,
             scale,
             if p.physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY then
               p.typeLength
@@ -1521,6 +1500,8 @@ object ParquetFilter:
           binaryRows(c, mask, position, nulls, rows, n)(compareBytes(_, _, _, k))
         case (c: BinaryColumn, Key.Wide(floor, rest)) =>
           binaryRows(c, mask, position, nulls, rows, n)(compareWide(_, _, _, floor, rest))
+        case (c: BinaryColumn, Key.Beyond(signum)) =>
+          keep(rows, n, position, nulls)(_ => accepts(mask, -signum))
         case (c: BinaryColumn, Key.Moment(k)) =>
           keep(rows, n, position, nulls) { i =>
             c.length(i) == 12 &&

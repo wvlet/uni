@@ -24,7 +24,8 @@ case class Statistics(
     isMaxExact: Option[Boolean] = None,
     /**
       * True when min and max come from the deprecated fields, which older writers filled using
-      * signed byte comparison. They are reliable for numbers but not for strings.
+      * signed byte comparison. They are reliable for numeric physical types, but not for byte
+      * arrays.
       */
     isLegacyMinMax: Boolean = false
 )

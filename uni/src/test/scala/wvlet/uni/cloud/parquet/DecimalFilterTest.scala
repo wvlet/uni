@@ -100,6 +100,8 @@ class DecimalFilterTest extends UniTest:
     ids(col("qty") < "-1e999999999") shouldBe Seq.empty
     ids(col("disc") > "1e-999999999") shouldBe expected(_.disc.exists(_ > 0))
     ids(col("disc") > "-1e-999999999") shouldBe expected(_.disc.isDefined)
+    ids(col("qty") < BigDecimal("1e2147483645")).size shouldBe rows.size
+    ids(col("qty") > BigDecimal("-1e2147483647")).size shouldBe rows.size
     ids(col("disc") === "0E-7") shouldBe expected(_.disc.contains(BigDecimal(0)))
   }
 
