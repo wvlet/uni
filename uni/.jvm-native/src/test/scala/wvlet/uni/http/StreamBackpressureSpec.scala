@@ -309,6 +309,25 @@ abstract class StreamBackpressureSpec extends UniTest:
       server.stop()
   }
 
+  test("close an SSE source when the client refuses a line over its limit") {
+    val feed = Feed()
+    val line = "x" * (ServerSentEventParser.DefaultMaxLineLength + 1)
+    withStream(
+      Rx.fromResource(feed)(f => Iterator.single("first") ++ Iterator.single(line) ++ f.values)
+    ) { server =>
+      val http = Http.client.withBaseUri(s"http://127.0.0.1:${server.localPort}").newAsyncClient
+      try
+        val seen = AtomicInteger(0)
+        endOf(http.sendSSE(Request.get("/")).tap(_ => seen.incrementAndGet())) shouldMatch {
+          case Some(_: ServerSentEventParser.EventTooLargeException) =>
+        }
+        seen.get() shouldBe 1
+        feed.awaitClosed() shouldBe true
+      finally
+        http.close()
+    }
+  }
+
   private def withResponse[A](response: Response)(body: HttpAsyncClient => A): A =
     val server = startServer(_ => Rx.single(response))
     val http   = Http.client.withBaseUri(s"http://127.0.0.1:${server.localPort}").newAsyncClient
