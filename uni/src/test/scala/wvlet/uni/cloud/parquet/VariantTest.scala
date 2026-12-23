@@ -200,6 +200,11 @@ class VariantTest extends UniTest:
       )
   }
 
+  test("reject a TIME that wraps into the valid range") {
+    // Primitive 17 is micros in a day; 2^61 micros wrap to 0 ns
+    rejects(bytes(17 << 2, 0, 0, 0, 0, 0, 0, 0, 0x20)) shouldContain "outside one day"
+  }
+
   test("reject metadata that reaches into the next row") {
     val value = bytes(2, 1, 0, 0, 1, 0)
     decodeFirst(bytes(1, 1, 0, 1, 'a') -> value) shouldBe Map("a" -> null)

@@ -114,7 +114,7 @@ private[parquet] final class RowPacker(binaryAsString: Boolean):
       case Some(LogicalType.Date) =>
         p.packString(LocalDate.ofEpochDay(v.toLong).toString)
       case Some(LogicalType.Time(_, _)) =>
-        p.packString(LogicalValues.localTime(v.toLong * 1000000L).toString)
+        p.packString(LogicalValues.localTime(v.toLong, TimeUnit.MILLIS).toString)
       case Some(LogicalType.Decimal(scale, _)) =>
         p.packString(BigDecimal(BigInt(v), scale).toString)
       case Some(LogicalType.Integer(32, false)) =>
@@ -131,15 +131,7 @@ private[parquet] final class RowPacker(binaryAsString: Boolean):
       case Some(LogicalType.Timestamp(_, unit)) =>
         p.packTimestamp(LogicalValues.timestamp(v, unit))
       case Some(LogicalType.Time(_, unit)) =>
-        val nanos =
-          unit match
-            case TimeUnit.MILLIS =>
-              v * 1000000L
-            case TimeUnit.MICROS =>
-              v * 1000L
-            case TimeUnit.NANOS =>
-              v
-        p.packString(LogicalValues.localTime(nanos).toString)
+        p.packString(LogicalValues.localTime(v, unit).toString)
       case Some(LogicalType.Decimal(scale, _)) =>
         p.packString(BigDecimal(BigInt(v), scale).toString)
       case Some(LogicalType.Integer(64, false)) if v < 0 =>

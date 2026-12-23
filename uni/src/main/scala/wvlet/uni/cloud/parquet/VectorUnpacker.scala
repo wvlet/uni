@@ -661,11 +661,11 @@ private[parquet] object VectorUnpacker:
         case CDate =>
           dateString(ints(i))
         case CTimeInt =>
-          LogicalValues.localTime(ints(i).toLong * 1000000L).toString
+          LogicalValues.localTime(ints(i).toLong, TimeUnit.MILLIS).toString
         case CDecimalInt =>
           BigDecimal(BigInt(ints(i)), scale).toString
         case CTimeLong =>
-          LogicalValues.localTime(nanos(longs(i))).toString
+          LogicalValues.localTime(longs(i), unit).toString
         case CDecimalLong =>
           BigDecimal(BigInt(longs(i)), scale).toString
         case CULong =>
@@ -696,15 +696,6 @@ private[parquet] object VectorUnpacker:
       bin.length(i),
       java.nio.charset.StandardCharsets.UTF_8
     )
-
-    private def nanos(v: Long): Long =
-      unit match
-        case TimeUnit.MILLIS =>
-          v * 1000000L
-        case TimeUnit.MICROS =>
-          v * 1000L
-        case TimeUnit.NANOS =>
-          v
 
     def instant(i: Int): Instant =
       if code == CTimestamp then

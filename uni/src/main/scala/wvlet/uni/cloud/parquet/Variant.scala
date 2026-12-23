@@ -392,7 +392,7 @@ private[parquet] object Variant:
       case 16 =>
         String(b, p + 4, Bytes.intLE(b, p), UTF_8)
       case 17 =>
-        LogicalValues.localTime(Bytes.longLE(b, p) * 1000L)
+        LogicalValues.localTime(Bytes.longLE(b, p), format.TimeUnit.MICROS)
       case 18 | 19 =>
         LogicalValues.timestamp(Bytes.longLE(b, p), format.TimeUnit.NANOS)
       case 20 =>
