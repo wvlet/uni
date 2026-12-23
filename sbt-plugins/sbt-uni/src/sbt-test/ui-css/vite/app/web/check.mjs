@@ -1,11 +1,11 @@
 // Checks that the stylesheet and the app are both in Vite's build
 import { readdirSync, readFileSync } from 'node:fs'
 
-const dir = 'dist/assets'
+const dir = new URL('./dist/assets/', import.meta.url)
 const read = (ext) =>
   readdirSync(dir)
     .filter((f) => f.endsWith(ext))
-    .map((f) => readFileSync(`${dir}/${f}`, 'utf8'))
+    .map((f) => readFileSync(new URL(f, dir), 'utf8'))
     .join('\n')
 
 for (const [ext, text] of [
