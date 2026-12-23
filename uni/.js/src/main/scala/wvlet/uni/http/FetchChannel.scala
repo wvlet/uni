@@ -218,11 +218,14 @@ private[http] object FetchChannel:
   private val BrowserMaxRedirects = 20
 
   /**
-    * True when `fetch` is a browser's. An Electron renderer with Node integration sets
-    * `process.versions.node` too, but its `fetch` is Chromium's.
+    * True when `fetch` is a browser's. Electron's renderers and workers can have Node integration,
+    * which sets `process.versions.node`, but their `fetch` is Chromium's.
     */
   private def isBrowserFetch: Boolean =
-    !NodeModules.isNode || js.Dynamic.global.process.`type`.asInstanceOf[Any] == "renderer"
+    !NodeModules.isNode || {
+      val processType: Any = js.Dynamic.global.process.`type`
+      Set[Any]("renderer", "worker", "service-worker").contains(processType)
+    }
 
   /**
     * Browsers before Chrome 119, Firefox 111, and Safari 16.1 forward `Authorization` to another
