@@ -472,9 +472,11 @@ trait FileSystemBase:
     * Each [[FileInfo]] has the path, file type, size, last-modified time (at millisecond
     * precision), POSIX permissions where the platform has them, and `isHidden` (the name starts
     * with a dot). Symbolic links are not followed: a link is reported as [[FileType.SymbolicLink]]
-    * with the size and time of the link itself. Access checks, owner, group, and the access and
-    * creation times are left out: `isReadable` and `isWritable` are true, and `isExecutable`
-    * reflects the execute bits of the permissions. Call [[info]] for those fields.
+    * with the size and time of the link itself. On Windows, a directory junction or another reparse
+    * point is [[FileType.Other]] (Node.js reports a junction as a symbolic link). Access checks,
+    * owner, group, and the access and creation times are left out: `isReadable` and `isWritable`
+    * are true, and `isExecutable` reflects the execute bits of the permissions. Call [[info]] for
+    * those fields.
     *
     * A missing path or a path that is not a directory gives an empty list, as [[list]] does. An
     * entry deleted during the listing is left out.

@@ -357,7 +357,8 @@ val sources = entries.filter(_.isFile).map(e => e.fileName -> e.size)
 ```
 
 Each entry has the path, type, size, modification time (in milliseconds), and POSIX permissions.
-Symbolic links are not followed. For access checks, owner, and group, call `info`.
+Symbolic links are not followed. On Windows, a directory junction has the type `Other`, or
+`SymbolicLink` on Node.js. For access checks, owner, and group, call `info`.
 
 ## Async operations
 

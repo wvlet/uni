@@ -517,7 +517,7 @@ Http
 It works on the JVM, Node.js, and Scala Native. Add `StaticFiles` after an
 authentication filter to protect the files, or before it to keep them public.
 
-- A path that could leave the root, a symbolic link, or a dotfile gets a plain 404. `.well-known/` is served, and `withDotfiles(true)` serves other dotfiles. There are no directory listings.
+- A path that could leave the root, a symbolic link, a Windows directory junction, or a dotfile gets a plain 404. `.well-known/` is served, and `withDotfiles(true)` serves other dotfiles. There are no directory listings.
 - Unknown extensions are served as `application/octet-stream` with `nosniff`. Add a type with `withContentType("glb", ContentType("model/gltf-binary"))`.
 - Files get an `ETag` and `Cache-Control: no-cache`. Change the policy with `withCacheControl("max-age=3600")` or `noCacheControl`.
 - Range requests get `206 Partial Content`, so a `<video>` can seek and a download can resume. Several ranges come as `multipart/byteranges` when there are at most 16, they don't overlap, and they have at most 1 MiB in total; otherwise the response is the whole file.

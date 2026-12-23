@@ -13,7 +13,7 @@
  */
 package wvlet.uni.http
 
-import wvlet.uni.io.{FileSystem, IOPath}
+import wvlet.uni.io.{FileSystem, IO, IOPath}
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
@@ -145,6 +145,17 @@ class StaticFilesTest extends UniTest:
     body("/linked/secret.txt") shouldBe None
     // Even a link that stays inside the root is refused
     body("/app-link.js") shouldBe None
+  }
+
+  test("refuse directory junctions below the root") {
+    FileSystem.isFile(site / "index.html") shouldBe true // sets IOPath.isWindows
+    if !IOPath.isWindows then
+      skip("Junctions exist only on Windows")
+    // Unlike a symbolic link, a junction needs no special permission. mklink reads / as an option
+    def windowsPath(p: IOPath) = p.path.replace('/', '\\')
+    IO.call("cmd", "/C", "mklink", "/J", windowsPath(site / "joined"), windowsPath(base))
+    FileSystem.exists(site / "joined" / "secret.txt") shouldBe true
+    body("/joined/secret.txt") shouldBe None
   }
 
   test("allow the root itself to be a symbolic link") {
