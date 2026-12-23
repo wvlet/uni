@@ -49,6 +49,7 @@ import wvlet.uni.util.Sha256
 import wvlet.uni.util.URLEncoder
 import wvlet.uni.weaver.Weaver
 
+import java.util.concurrent.atomic.AtomicReference
 import scala.util.control.NonFatal
 
 /**
@@ -474,8 +475,10 @@ class IcebergRestCatalog private[uni] (
   private[cloud] def tableOptions(options: ParquetDatasetWriteOptions): ParquetDatasetWriteOptions =
     options.withTableFormat(ParquetTableFormat.Iceberg)
 
-  /** The target of a write to an existing table */
-  private def tableTarget(id: IcebergTableId): DatasetTarget = targetOf(loadTable(id))
+  /** The target of an operation on an existing table, which starts from the table loaded here */
+  private def tableTarget(id: IcebergTableId): DatasetTarget =
+    val table = loadTable(id)
+    targetOf(table, Some(table))
 
   /**
     * The target of a dataset write: the table, or, when it doesn't exist, a staged create whose
@@ -494,8 +497,15 @@ class IcebergRestCatalog private[uni] (
           createTableRequest(id, schema, options, None, stage = true)
     targetOf(table)
 
-  /** The table's location as an object store target, with the catalog to commit through */
-  private def targetOf(table: IcebergLoadedTable): DatasetTarget =
+  /**
+    * The table's location as an object store target, with the catalog to commit through. `loaded`
+    * is what the target's first load returns without a request; a commit on it still fails when the
+    * table has changed since.
+    */
+  private def targetOf(
+      table: IcebergLoadedTable,
+      loaded: Option[IcebergLoadedTable] = None
+  ): DatasetTarget =
     val location = IcebergRestCatalog
       .str(table.metadata, "location")
       .map(_.stripSuffix("/"))
@@ -530,7 +540,7 @@ class IcebergRestCatalog private[uni] (
       store,
       ParquetDataset.objectRoot(location),
       ownsStore = true,
-      Some(RestTable(table.id))
+      Some(RestTable(table.id, loaded))
     )
 
   end targetOf
@@ -583,12 +593,16 @@ class IcebergRestCatalog private[uni] (
     loadedTable(id, json(s"create table ${id}", sendWrite(req)))
 
   /** A table whose metadata the writer loads from and commits to this catalog */
-  private class RestTable(id: IcebergTableId) extends IcebergCatalogTable:
+  private class RestTable(id: IcebergTableId, loaded: Option[IcebergLoadedTable])
+      extends IcebergCatalogTable:
+    // Used once: a load after a lost race or an unclear commit has to ask the catalog
+    private val firstLoad = AtomicReference(loaded)
+
     def name: String = id.toString
 
     def load(): Option[(String, JSONObject)] =
       try
-        val t = loadTable(id)
+        val t = firstLoad.getAndSet(None).getOrElse(loadTable(id))
         Some(metadataLocation(t) -> t.metadata)
       catch
         case e: CloudException if e.code == CloudErrorCode.NotFound =>
