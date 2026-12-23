@@ -75,13 +75,13 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
       case _ =>
         delimiter
 
-  private var chunk: String                     = ""
-  private var idx: Int                          = 0
-  private var resumeChunks: List[(String, Int)] = Nil
-  private var offset: Long                      = 0L
-  private var line: Int                         = 1
-  private var column: Int                       = 1
-  private var started                           = false
+  private var chunk: Array[Char]                     = Array.emptyCharArray
+  private var idx: Int                               = 0
+  private var resumeChunks: List[(Array[Char], Int)] = Nil
+  private var offset: Long                           = 0L
+  private var line: Int                              = 1
+  private var column: Int                            = 1
+  private var started                                = false
 
   // The field count every record must have, set by the first record (or the columns)
   private var expectedFields: Int =
@@ -94,8 +94,8 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
   private val raw       = java.lang.StringBuilder()
   private val quotedRaw = java.lang.StringBuilder()
 
-  // The fields of the current record. Each record takes over these arrays when they are full, so
-  // they start at the size of the previous record.
+  // The fields of the current record. A record takes over the array of values when it is full, so the
+  // next one starts at that size. The null flags are allocated for a record that has a null.
   private var values: Array[String]        = new Array[String](8)
   private var nulls: Array[Boolean] | Null = null
   private var fieldCount: Int              = 0
@@ -115,14 +115,14 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
         chunk = c
         idx = i
       else
-        chunk = chunks.next()
+        chunk = chunks.next().toCharArray
         idx = 0
     idx < chunk.length
 
   private def pushBack(text: String, atLine: Int, atColumn: Int, atOffset: Long): Unit =
     if idx < chunk.length then
       resumeChunks = (chunk, idx) :: resumeChunks
-    chunk = text
+    chunk = text.toCharArray
     idx = 0
     line = atLine
     column = atColumn
@@ -130,7 +130,7 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
 
   private def peek: Int =
     if fill() then
-      chunk.charAt(idx)
+      chunk(idx)
     else
       -1
 
@@ -138,7 +138,7 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     if !fill() then
       -1
     else
-      val c = chunk.charAt(idx)
+      val c = chunk(idx)
       idx += 1
       offset += 1
       if c == '\n' then
@@ -225,6 +225,9 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
       nulls.nn(i) = true
     fieldCount = i + 1
 
+  // `substring` would share the whole chunk with the field on Scala Native
+  private def textOf(start: Int, end: Int): String = String(chunk, start, end - start)
+
   private def takeText(sb: java.lang.StringBuilder): String =
     val text = sb.toString
     sb.setLength(0)
@@ -248,7 +251,7 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     val maxStop = a.max(b).max('\r')
     var i       = from
     while i < n && {
-        val c = text.charAt(i)
+        val c = text(i)
         c > maxStop || (c != a && c != b && c != '\n' && c != '\r')
       }
     do
@@ -300,18 +303,15 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     val text  =
       if end < chunk.length then
         skipTo(end)
-        chunk.substring(start, end)
+        textOf(start, end)
       else
         // The field may continue in the next chunk
-        while fill() && {
-            val e = runEnd(idx, delimiter, unquotedStop)
-            value.append(chunk, idx, e)
-            skipTo(e)
-            e == chunk.length
-          }
-        do
-          (
-        )
+        var continues = true
+        while continues && fill() do
+          val e = runEnd(idx, delimiter, unquotedStop)
+          value.append(chunk, idx, e - idx)
+          skipTo(e)
+          continues = e == chunk.length
         takeText(value)
     val c = peek
     if !isTerminator(c) then
@@ -327,11 +327,10 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     val start = idx + 1
     val end   = runEnd(start, quote, quote)
     // The common case: one run, with the closing quote and the terminator in the same chunk
-    if end + 1 < chunk.length && chunk.charAt(end) == quote && isTerminator(chunk.charAt(end + 1))
-    then
-      endField(chunk.substring(start, end), false)
+    if end + 1 < chunk.length && chunk(end) == quote && isTerminator(chunk(end + 1)) then
+      endField(textOf(start, end), false)
       skipTo(end + 1)
-      terminator(chunk.charAt(idx))
+      terminator(chunk(idx))
     else
       readLongQuotedField()
 
@@ -351,9 +350,9 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     while !closed && !eof do
       if fill() then
         val end = runEnd(idx, quote, quote)
-        value.append(chunk, idx, end)
+        value.append(chunk, idx, end - idx)
         if lenient then
-          quotedRaw.append(chunk, idx, end)
+          quotedRaw.append(chunk, idx, end - idx)
         skipTo(end)
       val c = advance()
       if c == -1 then
@@ -392,12 +391,12 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
     fill()
     val start = idx
     val end   = runEnd(start, delimiter, unquotedStop)
-    if end < chunk.length && chunk.charAt(end) != '\\' then
-      val text = chunk.substring(start, end)
+    if end < chunk.length && chunk(end) != '\\' then
+      val text = textOf(start, end)
       skipTo(end)
       fieldHadContent = !text.isEmpty
       endField(text, matchesNull(text))
-      terminator(chunk.charAt(idx))
+      terminator(chunk(idx))
     else
       readEscapedField()
 
@@ -421,8 +420,8 @@ private[csv] final class CSVParser(format: CSVFormat, chunks: Iterator[String]):
           value.append(CSVParser.unescape(e.toChar))
       else
         val end = runEnd(idx, delimiter, unquotedStop)
-        raw.append(chunk, idx, end)
-        value.append(chunk, idx, end)
+        raw.append(chunk, idx, end - idx)
+        value.append(chunk, idx, end - idx)
         skipTo(end)
       c = peek
     fieldHadContent = raw.length > 0

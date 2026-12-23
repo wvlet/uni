@@ -9,10 +9,10 @@ Lane: Express (internal change, no public API or behavior change).
 
 ## Design
 
-- Scan the current chunk to the next stop character and take the run as one substring. Only fields that span chunks, or hold escapes, go through a string builder.
+- Scan the current chunk to the next stop character and copy the run at once. Only fields that span chunks, or hold escapes, go through a string builder.
 - Runs never hold a line break, so the column and offset advance once per run and error positions stay the same.
 - Hand each record its field array instead of copying from a buffer, and allocate the null flags only when a field is null.
-- Keep chunks as strings. A copy into a char array gained nothing on the JVM and about 15% on Native, which doesn't pay for a second buffer.
+- Scan each chunk as a char array and copy every field out of it. On Scala Native, `substring` shares its parent's buffer, so one kept field would keep a whole chunk in memory.
 
 ## Verification
 
