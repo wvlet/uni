@@ -177,6 +177,8 @@ def totalRows(in: java.io.InputStream): Long =
 - OPTIONAL fields are nullable.
 - Strings are always plain utf8, so pandas gets `object` or `string` columns, not `category`.
 - A VARIANT column throws `ArrowException` when you create the writer.
+- A decimal with more digits than its declared precision throws `ArrowException`, since readers such
+  as pyarrow reject it. Null rows are not checked.
 - A batch that doesn't fit the schema throws `ArrowException` before the writer writes any of its
   bytes. Examples are a missing column, a null in a required column, and a value outside an int8
   column.

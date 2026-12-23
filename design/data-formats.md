@@ -76,6 +76,7 @@ Files from a bucket are input from whoever can write to it. A crafted file fails
 ## Fixtures and cross-checks
 
 - Arrow reader fixtures come from `uni/src/test/resources/arrow/pyarrow/make_reader_fixtures.py` (pyarrow 26.0.1), each with a `.json` file of the values pyarrow sees. The vendored `generated_datetime` and `generated_nested` files hold date64 and fixed_size_list, which the reader rejects, so those types' coverage comes from the pyarrow fixtures.
+- Arrow's `generated_decimal` file holds values over their declared precision. The reader keeps them, and `ArrowWriter` refuses them, as pyarrow's `validate(full=True)` does, so compare that file without writing it back.
 - pyarrow shows Arrow buffer alignment only through `pa.memory_map`: `ipc.open_stream` on a Python file copies the buffers into its own memory, so their addresses say nothing about the bytes Uni wrote.
 - CI reads Uni-written Parquet back with DuckDB and pyarrow (`uni/scripts/check-writer-with-*`). Known reader limits: pyarrow hides INTERVAL and geo min/max, DuckDB crashes on INTERVAL bounds and can't open BSON columns, and pyarrow reads FLBA(12) TIMESTAMP only when it fits 64 bits.
 - Variant and geometry fixtures come from `uni/src/test/resources/parquet/duckdb/make_variant_geometry.sql`. DuckDB writes the GEOMETRY annotation only with `GEOPARQUET_VERSION 'V2'`, has no GEOGRAPHY type (edit the Iceberg metadata instead), and shreds VARIANT by default.

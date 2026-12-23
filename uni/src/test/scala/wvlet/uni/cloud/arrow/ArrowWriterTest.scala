@@ -3,6 +3,7 @@ package wvlet.uni.cloud.arrow
 import wvlet.uni.cloud.arrow.ArrowTestReader.*
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.cloud.parquet.ColumnBatch
+import wvlet.uni.cloud.parquet.ColumnVector
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.Parquet
 import wvlet.uni.cloud.parquet.ParquetColumn
@@ -75,8 +76,8 @@ object ArrowSamples:
   def batches(): Seq[ColumnBatch] =
     parquet.readBatches(ParquetReadOptions.default.withBatchSize(128)).toSeq
 
-  private def prim(pt: PhysicalType, lt: LogicalType, len: Int = 0): ParquetType.Primitive =
-    ParquetType.Primitive(pt, Some(lt), len)
+  def prim(pt: PhysicalType, lt: LogicalType, len: Int = 0): ParquetType.Primitive = ParquetType
+    .Primitive(pt, Some(lt), len)
 
   /** The DECIMAL(40, 0) value of the types batch */
   val big: BigInt = -(BigInt(10).pow(39) + 7)
@@ -370,6 +371,97 @@ class ArrowWriterTest extends UniTest:
     out.size() shouldBe 0
     // A plain binary column is fine
     Arrow.newStreamWriter(out, schema).close()
+  }
+
+  test("check decimals against their precision") {
+    def ten(p: Int): BigInt = BigInt(10).pow(p)
+    def column(f: ParquetField, values: Seq[BigInt], nulls: Array[Boolean]): ColumnVector =
+      f.asInstanceOf[ParquetField.Primitive].physicalType match
+        case PhysicalType.INT32 =>
+          IntColumn(f, values.map(_.toInt).toArray, nulls)
+        case PhysicalType.INT64 =>
+          LongColumn(f, values.map(_.toLong).toArray, nulls)
+        case _ =>
+          val bytes = values.map(_.toByteArray)
+          BinaryColumn(f, bytes.scanLeft(0)(_ + _.length).toArray, bytes.flatten.toArray, nulls)
+    def write(
+        s: ArrowSchema,
+        values: Seq[BigInt],
+        nulls: Array[Boolean] = null
+    ): Seq[Map[String, Any]] =
+      val batch = ColumnBatch(values.size, IndexedSeq(column(s.toParquet.fields(0), values, nulls)))
+      ArrowTestReader.readStream(Arrow.toStreamBytes(s, Seq(batch))).rows
+
+    for (p, bits) <- Seq(
+        1  -> 32,
+        9  -> 32,
+        9  -> 64,
+        18 -> 64,
+        9  -> 128,
+        18 -> 128,
+        19 -> 128,
+        37 -> 128,
+        38 -> 128,
+        18 -> 256,
+        39 -> 256,
+        76 -> 256
+      )
+    do
+      val s = ArrowSchema(
+        IndexedSeq(ArrowField("d", ArrowType.Decimal(p, 0, bits), nullable = true))
+      )
+      val max = ten(p) - 1
+      write(s, Seq(max, -max, 0)).map(_("d")) shouldBe Seq(max, -max, BigInt(0))
+      for bad <- Seq(ten(p), -ten(p)) do
+        val e = intercept[ArrowException](write(s, Seq(1, bad)))
+        e.getMessage shouldContain s"row 1 holds the unscaled value ${bad}"
+        e.getMessage shouldContain s"decimal${bits}(${p}, 0)"
+        // What a null row holds doesn't matter
+        write(s, Seq(1, bad), Array(false, true)).map(_("d")) shouldBe Seq(BigInt(1), null)
+  }
+
+  test("check INT32 decimals, and binary ones with extra sign bytes") {
+    val schema = ParquetSchema
+      .builder()
+      .required("i", decimal(4, 2))
+      .required("b", prim(PhysicalType.BYTE_ARRAY, LogicalType.Decimal(0, 20)))
+      .build()
+    def write(i: Int, b: BigInt): Seq[Map[String, Any]] =
+      val padded =
+        Array.fill[Byte](20)(
+          if b < 0 then
+            -1
+          else
+            0
+        ) ++ b.toByteArray
+      val batch = ColumnBatch(
+        1,
+        IndexedSeq(
+          IntColumn(schema.fields(0), Array(i), null),
+          BinaryColumn(schema.fields(1), Array(0, padded.length), padded, null)
+        )
+      )
+      ArrowTestReader.readStream(Arrow.toStreamBytes(schema, Seq(batch))).rows
+    val max = BigInt(10).pow(20) - 1
+    for sign <- Seq(1, -1) do
+      write(9999 * sign, max * sign) shouldBe
+        Seq(Map("i" -> BigInt(9999 * sign), "b" -> max * sign))
+      intercept[ArrowException](write(10000 * sign, 0)).getMessage shouldContain "decimal128(4, 2)"
+      intercept[ArrowException](write(0, (max + 1) * sign)).getMessage shouldContain
+        "decimal128(20, 0)"
+  }
+
+  test("skip the precision check of a required decimal under a null struct") {
+    val schema = ParquetSchema
+      .builder()
+      .optional("s", ParquetType.struct(ParquetColumn.required("d", decimal(9, 2))))
+      .build()
+    val g     = schema.fields(0).asInstanceOf[ParquetField.Group]
+    val nulls = Array(false, true)
+    val child = IntColumn(g.children(0), Array(1, Int.MaxValue), nulls)
+    val batch = ColumnBatch(2, IndexedSeq(StructColumn(g, 2, IndexedSeq(child), nulls)))
+    ArrowTestReader.readStream(Arrow.toStreamBytes(schema, Seq(batch))).rows.map(_("s")) shouldBe
+      Seq(Map("d" -> BigInt(1)), null)
   }
 
   test("reject a batch that does not fit, keeping the earlier batches whole") {

@@ -89,7 +89,7 @@ class ArrowFixedWidthTest extends UniTest:
           LongColumn(f("dec32"), dec32, ns),
           LongColumn(f("dec64"), dec64, ns),
           LongColumn(f("dec128"), dec64, ns),
-          LongColumn(f("dec256"), i64, ns),
+          LongColumn(f("dec256"), dec64, ns),
           BinaryColumn(f("s"), offsets, data, ns)
         )
       )
@@ -108,7 +108,7 @@ class ArrowFixedWidthTest extends UniTest:
       checkColumn(b.column("dec32"), n, i => BigInt(dec32(i)))
       checkColumn(b.column("dec64"), n, i => BigInt(dec64(i)))
       checkColumn(b.column("dec128"), n, i => BigInt(dec64(i)))
-      checkColumn(b.column("dec256"), n, i => BigInt(i64(i)))
+      checkColumn(b.column("dec256"), n, i => BigInt(dec64(i)))
       checkColumn(b.column("s"), n, i => strs(i))
     }
 
