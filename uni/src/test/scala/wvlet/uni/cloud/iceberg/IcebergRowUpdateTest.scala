@@ -330,4 +330,22 @@ class IcebergRowUpdateTest extends UniTest with IcebergTableFixtures:
     ids(root) shouldBe Seq(5L, 6L, 20L, 40L)
   }
 
+  test("count the partitions of added and removed data and delete files") {
+    def changed(root: String): Option[String] = summary(root, "changed-partition-count")
+    val root                                  = create()
+    changed(root) shouldBe Some("2")
+    // The delete file is in one partition, and the updated row moves to another
+    Iceberg.updateRows(root, col("id") === 1L)(_.updated("dt", d2)) shouldBe 1L
+    changed(root) shouldBe Some("2")
+    Iceberg.deleteRows(root, col("id") === 5L) shouldBe 1L
+    changed(root) shouldBe Some("1")
+    // New rows in one partition replace the files of two
+    Parquet.writeDataset(
+      root,
+      sales.take(1).map(_.copy(dt = d2.plusDays(1))),
+      ParquetDatasetWriteOptions.default.withMode(ParquetWriteMode.Overwrite)
+    )
+    changed(root) shouldBe Some("3")
+  }
+
 end IcebergRowUpdateTest
