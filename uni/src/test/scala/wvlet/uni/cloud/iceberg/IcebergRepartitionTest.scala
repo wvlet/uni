@@ -9,7 +9,6 @@ import wvlet.uni.weaver.Weaver
 
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 
 case class RepartitionRow(id: Long, name: Option[String], at: Option[Instant], day: LocalDate)
     derives Weaver
@@ -114,7 +113,7 @@ class IcebergRepartitionTest extends UniTest with IcebergTableFixtures:
       rs.foreach { r =>
         p shouldBe
           Map(
-            "p0" -> r.at.map(_.atOffset(ZoneOffset.UTC).toLocalDate.toEpochDay.toInt).orNull[Any],
+            "p0" -> r.at.map(t => Math.floorDiv(t.getEpochSecond, 86400L).toInt).orNull[Any],
             "p1" -> r.name.map(_.take(2)).orNull,
             "p2" -> IcebergBucket.of(r.id, 2),
             "p3" -> Math.floorDiv(r.id, 200L) * 200L,
