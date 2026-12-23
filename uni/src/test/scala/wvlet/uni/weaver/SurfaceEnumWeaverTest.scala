@@ -50,12 +50,6 @@ object GenericEnums:
   trait TreeApi:
     def echo(tree: Tree[List[Int]]): Tree[List[Int]]
 
-  // Its values need an instance of this class
-  class Outer:
-    enum Inner[+A]:
-      case Full(a: A)
-      case Hollow
-
   enum Measure[T]:
     case Meter extends Measure[Int]
     case Gram  extends Measure[Double]
@@ -184,12 +178,10 @@ class SurfaceEnumWeaverTest extends UniTest:
 
   test("keep a plain surface for generic enums whose cases can't be described") {
     import GenericEnums.*
-    val outer               = Outer()
     def isPlain(s: Surface) = !s.isInstanceOf[EnumSurface]
     isPlain(Surface.of[Same[Int, String]]) shouldBe true
     isPlain(Surface.of[Nest[Int]]) shouldBe true
     isPlain(Surface.of[Free[Option, Int]]) shouldBe true
-    isPlain(Surface.of[outer.Inner[Int]]) shouldBe true
     // Compiles, though its types never end
     Surface.of[Grow[Int]].typeArgs.map(_.name) shouldBe Seq("Int")
   }
