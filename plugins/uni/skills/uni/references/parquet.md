@@ -266,7 +266,7 @@ def typedDataset(root: String) = Parquet.dataset(
   latest version (`withVersion(n)` for time travel), with partition columns typed by the table
   schema (string, byte/short/integer, long, date; others need `withPartitionType(key,
   ParquetType.STRING)`). Deletion vectors are applied, so deleted rows are left out, and column
-  mapping (by name or ID) reads under the current names; v2 checkpoints fail by name. Filters skip
+  mapping (by name or ID) reads under the current names. V2 checkpoints read too. Filters skip
   files by the log's `add.stats`.
   `withTableFormat(ParquetTableFormat.Files)` reads the raw files; `ParquetTableFormat.Delta`
   requires a log.
@@ -313,8 +313,8 @@ def typedDataset(root: String) = Parquet.dataset(
   written files. One table per commit; blocking (JVM, Native, Node.js).
 - Tables that Unity Catalog governs (Databricks or open source) read through
   `wvlet.uni.cloud.unity.UnityCatalog(UnityCatalogConfig().withUri("https://<workspace>")
-  .withToken(pat))` (or `withOAuthM2M(clientId, secret)`; `withS3Region(r)`, since vended AWS keys
-  carry no region): `listCatalogs()`, `listSchemas(c)`, `listTables(c, s)`, `getTable("c.s.t")`,
+  .withToken(pat))` (or `withOAuthM2M(clientId, secret)`; `withS3Region(r)` is optional, since
+  the bucket's region is detected with one more request): `listCatalogs()`, `listSchemas(c)`, `listTables(c, s)`, `getTable("c.s.t")`,
   and `dataset("c.s.t")`. Delta tables read through the Delta log and Parquet tables as files, with
   temporary READ credentials (S3, GCS, Azure SAS) fetched again before they expire; Iceberg and
   UniForm tables read through `icebergCatalog(c)`, Unity Catalog's Iceberg REST endpoint.

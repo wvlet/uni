@@ -2007,24 +2007,22 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   /** A dataset of a Delta table's live rows at the planned version */
   private[parquet] def deltaDataset(
       root: String,
-      plan: DeltaLog.LogPlan,
-      fetched: Seq[Array[Byte]],
+      log: DeltaLog.Fetched,
       options: ParquetDatasetOptions,
       store: Option[ObjectStore],
       ownsStore: Boolean
   ): ParquetDataset =
-    val (deletes, build) = deltaTable(root, plan, fetched, options, store, ownsStore)
+    val (deletes, build) = deltaTable(root, log, options, store, ownsStore)
     build(ParallelMap(deletes, options.prefetch)(fetchBytes(_, store)))
 
   private[parquet] def deltaDatasetAsync(
       root: String,
-      plan: DeltaLog.LogPlan,
-      fetched: Seq[Array[Byte]],
+      log: DeltaLog.Fetched,
       options: ParquetDatasetOptions,
       store: ObjectStore,
       ownsStore: Boolean
   ): Rx[ParquetDataset] =
-    val (deletes, build) = deltaTable(root, plan, fetched, options, Some(store), ownsStore)
+    val (deletes, build) = deltaTable(root, log, options, Some(store), ownsStore)
     fetchAllAsync(deletes, options.prefetch) { p =>
       store
         .getAsync(ObjectUri.parse(p))
@@ -2036,14 +2034,13 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   /** The deletion vector files a Delta table needs, and its dataset given their bytes */
   private def deltaTable(
       root: String,
-      plan: DeltaLog.LogPlan,
-      fetched: Seq[Array[Byte]],
+      log: DeltaLog.Fetched,
       options: ParquetDatasetOptions,
       store: Option[ObjectStore],
       ownsStore: Boolean
   ): (IndexedSeq[String], IndexedSeq[Array[Byte]] => ParquetDataset) =
     val tableRoot = rootNameOf(root)
-    val snapshot  = DeltaLog.replay(tableRoot, plan, fetched)
+    val snapshot  = DeltaLog.replay(tableRoot, log.plan, log.bytes)
     val fields    = DeltaLog.fields(snapshot.schema)
     val keys      = snapshot.partitionColumns
     val mapped    = DeltaColumns.of(snapshot.schema, snapshot.columnMapping)
@@ -2274,21 +2271,45 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       plan: DeltaLog.LogPlan,
       store: Option[ObjectStore],
       prefetch: Int
-  ): Seq[Array[Byte]] =
-    ParallelMap(plan.files.toIndexedSeq, prefetch) { l =>
-      store match
-        case Some(s) =>
-          s.get(ObjectUri.parse(l.path))
-        case None =>
-          FileSystem.readBytes(IOPath.parse(l.path))
-    }
+  ): DeltaLog.Fetched =
+    def fetch(files: Seq[Listed]): Seq[Array[Byte]] =
+      ParallelMap(files.toIndexedSeq, prefetch) { l =>
+        store match
+          case Some(s) =>
+            s.get(ObjectUri.parse(l.path))
+          case None =>
+            FileSystem.readBytes(IOPath.parse(l.path))
+      }
+    val bytes    = fetch(plan.files)
+    val sidecars = DeltaLog.sidecars(plan, bytes)
+    withSidecars(plan, bytes, sidecars, fetch(sidecars))
 
   private[parquet] def fetchLogAsync(
       plan: DeltaLog.LogPlan,
       store: ObjectStore,
       prefetch: Int
-  ): Rx[Seq[Array[Byte]]] =
-    RxParallel.parSequenceN(prefetch)(plan.files.map(l => store.getAsync(ObjectUri.parse(l.path))))
+  ): Rx[DeltaLog.Fetched] =
+    def fetch(files: Seq[Listed]): Rx[Seq[Array[Byte]]] =
+      if files.isEmpty then
+        Rx.single(Seq.empty)
+      else
+        RxParallel.parSequenceN(prefetch)(files.map(l => store.getAsync(ObjectUri.parse(l.path))))
+    fetch(plan.files).flatMap { bytes =>
+      val sidecars = DeltaLog.sidecars(plan, bytes)
+      fetch(sidecars).map(withSidecars(plan, bytes, sidecars, _))
+    }
+
+  private def withSidecars(
+      plan: DeltaLog.LogPlan,
+      bytes: Seq[Array[Byte]],
+      sidecars: Seq[Listed],
+      sidecarBytes: Seq[Array[Byte]]
+  ): DeltaLog.Fetched =
+    val (checkpoint, commits) = bytes.splitAt(plan.checkpoint.size)
+    DeltaLog.Fetched(
+      plan.copy(checkpoint = plan.checkpoint ++ sidecars),
+      checkpoint ++ sidecarBytes ++ commits
+    )
 
   private[parquet] def underLog(listed: Seq[Listed]): Seq[Listed] = under(DeltaLog.LogDir, listed)
 
@@ -2681,7 +2702,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     }
 
   /** Decodes the `%XX` escapes Hive and Spark write in partition folder names */
-  private[parquet] def unescape(s: String): String =
+  private[cloud] def unescape(s: String): String =
     if !s.contains('%') then
       s
     else

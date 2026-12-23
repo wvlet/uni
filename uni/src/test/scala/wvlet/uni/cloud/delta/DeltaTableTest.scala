@@ -21,6 +21,8 @@ case class DeltaEvent(id: Long, name: String, dt: Option[LocalDate], country: St
 
 case class DeltaPoint(id: Int, v: Double) derives Weaver
 
+case class DeltaIdName(id: Long, name: String) derives Weaver
+
 case class DeltaAdded(id: Int, v: Double, added: String) derives Weaver
 
 // The columns of a Delta checkpoint that the reader uses, for generated checkpoints
@@ -317,10 +319,7 @@ class DeltaTableTest extends UniTest:
   test("read tables with column mapping by name and by ID") {
     // Rows that Spark reads, after columns, struct fields, and the partition column were renamed,
     // dropped, and added again under old names
-    val expected = String(
-      FileSystem.readBytes(TestFiles.path("delta/mapped_expected.jsonl")),
-      StandardCharsets.UTF_8
-    ).trim.split("\n").toSeq.map(line => withoutNulls(JSON.parse(line)))
+    val expected = expectedRows("mapped_expected.jsonl")
     Seq("mapped_name", "mapped_id").foreach { name =>
       val ds = Parquet.dataset(fixture(name))
       try
@@ -387,6 +386,112 @@ class DeltaTableTest extends UniTest:
     try ds.readRows().toSeq shouldBe Seq(Map("key" -> 1, "v" -> 1.5))
     finally ds.close()
   }
+
+  test("read v2 checkpoints with sidecar files") {
+    val expected = expectedRows("v2_expected.jsonl")
+    Seq("v2_json", "v2_parquet").foreach { name =>
+      val ds = Parquet.dataset(fixture(name))
+      try ds.readJson().map(withoutNulls).toSeq shouldBeInAnyOrder expected
+      finally ds.close()
+      // Version 5 is the checkpoint alone: its adds and tombstones are in two sidecars
+      val v5 = Parquet.dataset(fixture(name), ParquetDatasetOptions.default.withVersion(5))
+      try v5.readRows().map(_("id")).toSeq shouldBeInAnyOrder Seq(0L, 2L, 3L)
+      finally v5.close()
+      intercept[ParquetException] {
+        Parquet.dataset(fixture(name), ParquetDatasetOptions.default.withVersion(4))
+      }.getMessage shouldContain "The readable versions are 5 to 6"
+    }
+  }
+
+  test("find the sidecars of a v2 checkpoint whatever its name, and beside other checkpoints") {
+    def idsOf(files: Seq[(String, Array[Byte])]): Seq[Any] =
+      val ds = Parquet.dataset(tableDir(files*).path)
+      try ds.readRows().map(_("id")).toSeq
+      finally ds.close()
+    val live    = Seq(0L, 2L, 3L, 4L)
+    val classic = "_delta_log/00000000000000000005.checkpoint.parquet"
+    val part    = "_delta_log/00000000000000000005.checkpoint.0000000001.0000000002.parquet"
+    // A classic name may hold v2 content too
+    idsOf(
+      fixtureFiles("v2_parquet").map((p, b) =>
+        (
+          if p.contains(".checkpoint.") && !p.contains("_sidecars") then
+            classic
+          else
+            p
+        ) -> b
+      )
+    ) shouldBeInAnyOrder live
+    // An incomplete multi-part checkpoint doesn't count
+    idsOf(fixtureFiles("v2_json") :+ (part -> utf8("x"))) shouldBeInAnyOrder live
+    // Sidecar paths are URI-encoded
+    idsOf(
+      fixtureFiles("v2_json").map { (p, b) =>
+        if p.contains("_sidecars") then
+          p.replace("_sidecars/", "_sidecars/a b") -> b
+        else
+          p ->
+            utf8OrBytes(p, b)(
+              _.replace("{\"sidecar\":{\"path\":\"", "{\"sidecar\":{\"path\":\"a%20b")
+            )
+      }
+    ) shouldBeInAnyOrder live
+  }
+
+  test("a damaged or misleading v2 checkpoint fails and names the file") {
+    def failure(edit: String => String): String =
+      val files = fixtureFiles("v2_json").map { (p, b) =>
+        p -> (
+          if p.contains(".checkpoint.") then
+            utf8OrBytes(p, b)(edit)
+          else
+            b
+        )
+      }
+      intercept[ParquetException](Parquet.dataset(tableDir(files*).path)).getMessage
+    failure(s => s.substring(0, s.length / 2)) shouldContain "Can't read the Delta checkpoint"
+    failure(_.replace("{\"path\":\"", "{\"path\":\"..%2F")) shouldContain "refers to the sidecar"
+  }
+
+  test("read a v2 checkpoint in an object store asynchronously") {
+    storeWith("v2_json").flatMap { store =>
+      Parquet
+        .datasetAsync(store, bucketRoot)
+        .flatMap(_.readAllRowsAsync())
+        .map(_.map(_("id")) shouldBeInAnyOrder Seq(0L, 2L, 3L, 4L))
+    }
+  }
+
+  test("a write to a table with a v2 checkpoint fails and names it") {
+    // Also when the protocol no longer has the feature, whose old checkpoint may remain
+    val root =
+      tableDir(
+        fixtureFiles("v2_json").map { (p, bytes) =>
+          p -> utf8OrBytes(p, bytes)(_.replace("v2Checkpoint", "vacuumProtocolCheck"))
+        }*
+      ).path
+    Seq(root, tableDir(fixtureFiles("v2_parquet")*).path).foreach { r =>
+      intercept[ParquetException] {
+        Parquet.writeDataset(
+          r,
+          Seq(DeltaIdName(9L, "n9")),
+          ParquetDatasetWriteOptions.default.withMode(ParquetWriteMode.Append)
+        )
+      }.getMessage shouldContain "v2Checkpoint"
+    }
+  }
+
+  private def utf8OrBytes(path: String, bytes: Array[Byte])(edit: String => String): Array[Byte] =
+    if path.endsWith(".json") then
+      utf8(edit(String(bytes, StandardCharsets.UTF_8)))
+    else
+      bytes
+
+  /** The rows Spark reads, from a file of one JSON object per line */
+  private def expectedRows(file: String): Seq[JSONValue] = String(
+    FileSystem.readBytes(TestFiles.path(s"delta/${file}")),
+    StandardCharsets.UTF_8
+  ).trim.split("\n").toSeq.map(line => withoutNulls(JSON.parse(line)))
 
   test("column mapping by ID needs field IDs, and an unknown mode is refused") {
     val a                   = points(1)
@@ -517,9 +622,9 @@ class DeltaTableTest extends UniTest:
           utf8(Seq(protocol, metaLine(pointSchema), addLine("a.parquet", a.length)).mkString("\n"))
       ).path
     val v2 = intercept[ParquetException] {
-      Parquet.dataset(table(protocolLine(3, Seq("deletionVectors", "v2Checkpoint"))))
+      Parquet.dataset(table(protocolLine(3, Seq("deletionVectors", "catalogManaged"))))
     }
-    v2.getMessage shouldContain "doesn't support: v2Checkpoint"
+    v2.getMessage shouldContain "doesn't support: catalogManaged"
     // Features that don't change reads are fine, and column mapping is off without its property
     Seq(protocolLine(2), protocolLine(3, Seq("timestampNtz", "deletionVectors", "columnMapping")))
       .foreach { protocol =>
@@ -540,7 +645,7 @@ class DeltaTableTest extends UniTest:
               "\n"
             )
           ),
-        commit(1) -> utf8(protocolLine(3, Seq("v2Checkpoint")))
+        commit(1) -> utf8(protocolLine(3, Seq("catalogManaged")))
       ).path
     intercept[ParquetException](Parquet.dataset(root))
     val v0 = Parquet.dataset(root, ParquetDatasetOptions.default.withVersion(0))

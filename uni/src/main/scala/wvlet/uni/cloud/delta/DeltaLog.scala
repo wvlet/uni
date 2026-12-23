@@ -4,6 +4,7 @@ import wvlet.uni.cloud.parquet.*
 
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
+import wvlet.uni.json.JSONParseException
 import wvlet.uni.cloud.parquet.ParquetDataset.Listed
 import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
@@ -107,6 +108,12 @@ private[cloud] object DeltaLog:
     def files: Seq[Listed] = checkpoint ++ commits
 
   /**
+    * A log's files for a read: `bytes` holds those of `plan.files` in order. The checkpoint of
+    * `plan` includes the sidecar files that a v2 checkpoint refers to.
+    */
+  case class Fetched(plan: LogPlan, bytes: Seq[Array[Byte]])
+
+  /**
     * Reader features that both reads and writes support: Uni applies them, or they don't change
     * which rows or columns a read returns
     */
@@ -123,6 +130,12 @@ private[cloud] object DeltaLog:
   private val CheckpointFile = """(\d{20})\.checkpoint\.parquet""".r
   private val CheckpointPart = """(\d{20})\.checkpoint\.(\d{10})\.(\d{10})\.parquet""".r
 
+  private val UuidCheckpoint = """(\d{20})\.checkpoint\.[0-9a-fA-F-]{36}\.(?:json|parquet)""".r
+  private val Sidecars       = "_sidecars"
+
+  /** Features that reads support and writes refuse */
+  private val ReadOnlyFeatures = Set(ColumnMapping, "v2Checkpoint")
+
   /** Whether a listing below a root has a `_delta_log/` folder directly under it */
   def isTable(listed: Seq[Listed]): Boolean = listed.exists(l =>
     l.segments.size == 2 && l.segments.head == LogDir
@@ -133,6 +146,7 @@ private[cloud] object DeltaLog:
     val commits = mutable.TreeMap.empty[Long, Listed]
     val single  = mutable.TreeMap.empty[Long, Listed]
     val parts   = mutable.TreeMap.empty[(Long, Int), mutable.TreeMap[Int, Listed]]
+    val uuids   = mutable.TreeMap.empty[Long, Listed]
     log.foreach { l =>
       l.segments.last match
         case CommitFile(v) =>
@@ -141,14 +155,20 @@ private[cloud] object DeltaLog:
           single(v.toLong) = l
         case CheckpointPart(v, part, n) =>
           parts.getOrElseUpdate((v.toLong, n.toInt), mutable.TreeMap.empty)(part.toInt) = l
+        case UuidCheckpoint(v) =>
+          uuids(v.toLong) = l
         case _ =>
-        // _last_checkpoint, compacted logs, CRC files, and v2 checkpoints (refused by protocol)
+        // _last_checkpoint, compacted logs, and CRC files
     }
     // A multi-part checkpoint counts only when every part is listed
     val checkpoints = mutable.TreeMap.empty[Long, Seq[Listed]]
+    // Checkpoints of one version hold the same state; one without sidecars needs fewer requests
+    uuids.foreach((v, l) => checkpoints(v) = Seq(l))
+    val whole = mutable.Set.empty[Long]
     parts.foreach { case ((v, n), ps) =>
-      if ps.size == n && ps.keySet == (1 to n).toSet && !checkpoints.contains(v) then
+      if ps.size == n && ps.keySet == (1 to n).toSet && !whole.contains(v) then
         checkpoints(v) = ps.values.toSeq
+        whole += v
     }
     single.foreach((v, l) => checkpoints(v) = Seq(l))
     if commits.isEmpty && checkpoints.isEmpty then
@@ -242,9 +262,14 @@ private[cloud] object DeltaLog:
       .checkpoint
       .zip(cpBytes)
       .foreach { (l, bytes) =>
-        checkpointActions(l, bytes, "protocol", "metaData", "add", "remove")(
-          apply(_, l.path, checkpoint = true)
-        )
+        checkpointActions(l, bytes, "protocol", "metaData", "add", "remove", "sidecar") { action =>
+          // Without its sidecars, a checkpoint would look like a table with fewer files
+          if sidecar(l, action).exists(s => !plan.checkpoint.exists(_.path == s.path)) then
+            throw ParquetException(
+              "it keeps its files in sidecars (v2Checkpoint), which Uni reads but doesn't write"
+            )
+          apply(action, l.path, checkpoint = true)
+        }
       }
     plan
       .commits
@@ -291,6 +316,28 @@ private[cloud] object DeltaLog:
 
   end replay
 
+  /** The sidecar files that the v2 checkpoints of a plan refer to, given the checkpoints' bytes */
+  def sidecars(plan: LogPlan, checkpointBytes: Seq[Array[Byte]]): Seq[Listed] = plan
+    .checkpoint
+    .zip(checkpointBytes)
+    .flatMap { (l, bytes) =>
+      val found = Seq.newBuilder[Listed]
+      checkpointActions(l, bytes, "sidecar")(found ++= sidecar(l, _))
+      found.result()
+    }
+
+  /** The sidecar file an action of the checkpoint `l` refers to */
+  private def sidecar(l: Listed, action: JSONObject): Option[Listed] = action
+    .get("sidecar")
+    .collect { case s: JSONObject =>
+      // Always in this folder, though the path may be given in full. It is URI-encoded.
+      val name = ParquetDataset.unescape(string(s, "path", l.path).split('/').last)
+      if name.isEmpty || name.contains('/') || ParquetDataset.hasDotSegment(name) then
+        throw ParquetException(s"it refers to the sidecar ${name}")
+      val folder = l.path.substring(0, l.path.length - l.segments.last.length)
+      Listed(s"${folder}${Sidecars}/${name}", long(s, "sizeInBytes"), Seq(LogDir, Sidecars, name))
+    }
+
   /**
     * Passes each row of a checkpoint file to `f`, with the columns of `kinds` that the file has.
     * Page CRCs are always checked: damage would change which files are live, and a writer would
@@ -300,16 +347,20 @@ private[cloud] object DeltaLog:
       f: JSONObject => Unit
   ): Unit =
     try
-      val file = Parquet.open(bytes)
-      try
-        val cols = kinds.filter(file.schema.field(_).isDefined)
-        file
-          .readJson(ParquetReadOptions.default.withVerifyChecksums(true).withColumns(cols*))
-          .foreach(f)
-      finally
-        file.close()
+      if l.segments.last.endsWith(".json") then
+        actions(bytes, l.path).filter(a => kinds.exists(a.get(_).isDefined)).foreach(f)
+      else
+        val file = Parquet.open(bytes)
+        try
+          val cols = kinds.filter(file.schema.field(_).isDefined)
+          if cols.nonEmpty then
+            file
+              .readJson(ParquetReadOptions.default.withVerifyChecksums(true).withColumns(cols*))
+              .foreach(f)
+        finally
+          file.close()
     catch
-      case e: ParquetException =>
+      case e: (ParquetException | JSONParseException) =>
         throw ParquetException(s"Can't read the Delta checkpoint ${l.path}: ${e.getMessage}", e)
 
   /** The whole file and `txn` actions of `plan.files`, for a checkpoint; `fetched` as in replay */
@@ -374,7 +425,7 @@ private[cloud] object DeltaLog:
       case 1 | 2 =>
       case 3     =>
         val unknown = readerFeatures(p).filterNot(f =>
-          SupportedReaderFeatures.contains(f) || f == ColumnMapping
+          SupportedReaderFeatures.contains(f) || ReadOnlyFeatures.contains(f)
         )
         if unknown.nonEmpty then
           unsupported(tableRoot, unknown.mkString(", "))

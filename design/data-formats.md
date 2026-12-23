@@ -25,6 +25,7 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 
 - `DeltaColumns` maps a data file's footer to the table's names, at any depth: by name ignoring case, by physical name, or by field ID. `ParquetDataset.withTableNames` applies it before anything else reads the footer, as `byFieldId` does for Iceberg. Partition values and statistics are under physical names in both mapping modes.
 - `DeltaStats` leaves out any bound that isn't sure to hold. Writers cut timestamps to milliseconds, so a max gets 999 microseconds more. They cut strings to 32 characters, and the U+FFFD that Spark appends to a cut max sorts below characters beyond U+FFFF, so such a max is taken as every string with that prefix. Floats (NaN) and decimals (JSON numbers) have null counts only.
+- A v2 checkpoint names its sidecars inside, so a read fetches them in a second round (`DeltaLog.sidecars`). A checkpoint whose sidecars weren't fetched must fail, never read as a table with fewer files; `DeltaLog.replay` checks that.
 - A dataset's `tableFields` need column indexes in schema order (`ParquetDataset.schemaOf`), since file skipping finds a column's statistics by index.
 
 ## Delta writes
@@ -91,6 +92,7 @@ Files from a bucket are input from whoever can write to it. A crafted file fails
 - Variant and geometry fixtures come from `uni/src/test/resources/parquet/duckdb/make_variant_geometry.sql`. DuckDB writes the GEOMETRY annotation only with `GEOPARQUET_VERSION 'V2'`, has no GEOGRAPHY type (edit the Iceberg metadata instead), and shreds VARIANT by default.
 - Iceberg v3 fixtures come from `uni/src/test/resources/parquet/iceberg/make_iceberg_v3.py`: DuckDB writes Iceberg only through a REST catalog, so the script runs Iceberg's `RESTCatalogServer` test fixture on JDK 21 (JDK 25 fails in HadoopFileIO), and pre-creates each table's `metadata/` folder. pyiceberg can't write v3. Equality deletes are added by hand after DuckDB's commits.
 - The Delta fixtures with column mapping (`mapped_name`, `mapped_id`, and the rows Spark reads in `mapped_expected.jsonl`) come from `make_delta_mapping.py`, which needs JDK 17 or 21.
+- The Delta fixtures with v2 checkpoints (`v2_json`, `v2_parquet`) come from `make_delta_v2_checkpoint.py`, with the same JDK. Their logs start at the checkpoint, so a read can't pass without its sidecars.
 - The Delta fixture with deletion vectors (`delta/dv`, and Spark's rows of each version in `dv_expected.jsonl`) comes from `uni/src/test/resources/parquet/delta/make_delta_dv.py`; its `all` mode also writes larger tables and a shallow clone, for comparing by hand. The protocol's JSON example of an inline vector holds an older bitmap format (magic 1681511376) that Uni refuses, so inline test vectors are built from the specified format.
 - The `nested` fixture (`make_iceberg_nested.py`) changes struct fields inside a struct, a list, and a map; `nested_expected.json` holds the rows pyiceberg reads.
 - Regenerating Iceberg fixtures rewrites every fixture's UUIDs; copy only the fixture you changed.
