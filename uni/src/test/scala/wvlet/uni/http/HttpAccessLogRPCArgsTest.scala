@@ -208,6 +208,19 @@ class HttpAccessLogRPCArgsTest extends UniTest:
     HttpAccessLogWriter.toJson(entry).contains("hidden") shouldBe false
   }
 
+  test("keep every entry of a large Map whose keys look the same") {
+    val method   = Surface.methodsOf[MapKeys].find(_.name == "maps").get
+    val n        = 20000
+    val accounts = (1 to n).map(i => Account(1, s"hidden${i}") -> "a").toMap
+    val entry    = RPCArgsLog.entries(
+      HttpAccessLogFilter.RPCCall("api", "impl", method, Seq(Map.empty, accounts)),
+      withArgs = true
+    )
+    val args = entry("rpc_args").asInstanceOf[Map[String, Any]]
+    args("byAccount").asInstanceOf[Map[?, ?]].size shouldBe n
+    HttpAccessLogWriter.toJson(entry).contains("hidden") shouldBe false
+  }
+
   test("log values that can't be inspected as their class name") {
     val method = Surface.methodsOf[Values].find(_.name == "values").get
     val id     = ULID.newULID

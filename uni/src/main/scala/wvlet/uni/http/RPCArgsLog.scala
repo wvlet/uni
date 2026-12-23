@@ -17,7 +17,7 @@ import wvlet.uni.surface.{Parameter, Surface}
 import wvlet.uni.util.ULID
 import wvlet.uni.weaver.codec.AnyWeaver
 
-import scala.collection.immutable.ListMap
+import scala.collection.immutable.{ListMap, VectorMap}
 import scala.collection.mutable
 import scala.util.control.NonFatal
 
@@ -85,7 +85,7 @@ private[http] object RPCArgsLog:
         mapKeys(typeArg(s, 0), m.keys.toSeq, depth + 1)
           .zip(m.values)
           .map((k, x) => k -> value(valueSurface, x, depth + 1))
-          .to(ListMap)
+          .to(VectorMap)
       case seq: Seq[?] =>
         val elem = typeArg(s, 0)
         seq.map(value(elem, _, depth + 1))
@@ -104,6 +104,8 @@ private[http] object RPCArgsLog:
     */
   private def mapKeys(s: Surface, keys: Seq[Any], depth: Int): Seq[Any] =
     val used = mutable.Set.empty[String]
+    // The next number to try for each name, so that many equal names don't rescan from 2
+    val nextNumber = mutable.Map.empty[String, Int]
     keys
       .filter(isScalar)
       .foreach { k =>
@@ -119,7 +121,12 @@ private[http] object RPCArgsLog:
               text
             case other =>
               AnyWeaver.default.toJson(other)
-        (name +: LazyList.from(2).map(i => s"${name} #${i}")).find(used.add).get
+        var unique = name
+        while !used.add(unique) do
+          val n = nextNumber.getOrElse(name, 2)
+          nextNumber(name) = n + 1
+          unique = s"${name} #${n}"
+        unique
     }
 
   private def typeArg(s: Surface, i: Int): Surface =
