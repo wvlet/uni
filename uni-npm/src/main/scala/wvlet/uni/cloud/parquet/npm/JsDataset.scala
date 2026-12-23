@@ -5,6 +5,7 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.cloud.storage.ObjectStore
 
 import java.time.LocalDate
+import java.time.LocalTime
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.scalajs.js
@@ -51,10 +52,13 @@ object JsDataset:
       Some(d.toLong)
 
   private val partitionTypeNames: Map[String, ParquetType.Primitive] = Map(
-    "string" -> ParquetType.STRING,
-    "int32"  -> ParquetType.INT32,
-    "int64"  -> ParquetType.INT64,
-    "date"   -> ParquetType.DATE
+    "string"      -> ParquetType.STRING,
+    "int32"       -> ParquetType.INT32,
+    "int64"       -> ParquetType.INT64,
+    "date"        -> ParquetType.DATE,
+    "time-millis" -> ParquetType.TIME_MILLIS,
+    "time-micros" -> ParquetType.TIME_MICROS,
+    "time-nanos"  -> ParquetType.TIME_NANOS
   )
 
   private[npm] def datasetOptions(o: js.Dynamic): ParquetDatasetOptions =
@@ -67,7 +71,9 @@ object JsDataset:
         .foreach { (key, t) =>
           val tpe = partitionTypeNames.getOrElse(
             t.toString,
-            fail(s"Unknown partition type \"${t}\" for ${key}. Use string, int32, int64, or date")
+            fail(
+              s"Unknown partition type \"${t}\" for ${key}. Use string, int32, int64, date, time-millis, time-micros, or time-nanos"
+            )
           )
           opts = opts.withPartitionType(key, tpe)
         }
@@ -265,7 +271,7 @@ object JsDataset:
 
   // ---- JS values ----
 
-  /** A partition value as JS sees it: the read mapping for STRING, INT32, INT64, and DATE */
+  /** A partition value as JS sees it: the read mapping for its type */
   private[npm] def partitionValue(v: Any): js.Any =
     v match
       case null =>
@@ -278,6 +284,8 @@ object JsDataset:
         JsValues.bigint(l)
       case d: LocalDate =>
         new js.Date(d.toEpochDay.toDouble * 86400000.0)
+      case t: LocalTime =>
+        JsValues.timeString(t.toNanoOfDay)
       case other =>
         other.toString
 

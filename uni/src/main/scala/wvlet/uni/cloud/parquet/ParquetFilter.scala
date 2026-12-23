@@ -5,9 +5,11 @@ import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.format.*
 import wvlet.uni.cloud.parquet.io.ByteReader
 import wvlet.uni.cloud.parquet.writer.ColumnStats
+import wvlet.uni.weaver.codec.PrimitiveWeaver
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 /**
   * A predicate on columns, used two ways:
@@ -420,9 +422,9 @@ object ParquetFilter:
     case Num(v: Long)
 
     /**
-      * An Instant in a TIMESTAMP column's unit, or a number as a DECIMAL column's unscaled value:
-      * `floor`, plus `rest` = 1 when the literal lies just above it, -1 just below it (only when it
-      * is beyond the column's range), and 0 when it is exact
+      * An Instant or LocalTime in the column's unit, or a number as a DECIMAL column's unscaled
+      * value: `floor`, plus `rest` = 1 when the literal lies just above it, -1 just below it (only
+      * when it is beyond the column's range), and 0 when it is exact
       */
     case Time(floor: Long, rest: Int)
 
@@ -566,8 +568,77 @@ object ParquetFilter:
 
   end IntOrder
 
+  /** INT32 or INT64 values in signed order whose literals become a [[Key.Time]] */
+  private[parquet] sealed abstract class ScaledOrder(val physical: PhysicalType)
+      extends ColumnOrder:
+    def decode(b: Array[Byte]): Option[Any] =
+      physical match
+        case PhysicalType.INT32 if b.length == 4 =>
+          Some(Bytes.intLE(b, 0).toLong)
+        case PhysicalType.INT64 if b.length == 8 =>
+          Some(Bytes.longLE(b, 0))
+        case _ =>
+          None
+
+    def cmp(a: Any, b: Any): Int = java
+      .lang
+      .Long
+      .compare(a.asInstanceOf[Long], b.asInstanceOf[Long])
+
+    def cmpKey(a: Any, k: Key): Int =
+      k match
+        case Key.Time(floor, rest) =>
+          compareTime(a.asInstanceOf[Long], floor, rest)
+        case _ =>
+          throw IllegalStateException(s"Unexpected key ${k}")
+
+  end ScaledOrder
+
+  /**
+    * TIME in any unit, compared exactly with a LocalTime. A literal finer than the unit lies
+    * between two values.
+    */
+  private[parquet] final class TimeOfDayOrder(physical: PhysicalType, val unit: TimeUnit)
+      extends ScaledOrder(physical):
+    private val nanosPerUnit = LogicalValues.nanosPerUnit(unit)
+
+    def key(v: Any): Either[String, Key] =
+      val expected = "a LocalTime or an ISO time string such as 09:30:00"
+      v match
+        case t: LocalTime =>
+          Right(timeKey(t))
+        case s: String =>
+          try
+            Right(timeKey(PrimitiveWeaver.parseLocalTime(s)))
+          catch
+            case _: java.time.DateTimeException =>
+              Left(expected)
+        case _ =>
+          Left(expected)
+
+    private def timeKey(t: LocalTime): Key =
+      val nanos = t.toNanoOfDay
+      Key.Time(
+        nanos / nanosPerUnit,
+        if nanos % nanosPerUnit != 0 then
+          1
+        else
+          0
+      )
+
+    // A bound outside one day is corrupt
+    override def decode(b: Array[Byte]): Option[Any] = super
+      .decode(b)
+      .filter { v =>
+        val x = v.asInstanceOf[Long]
+        x >= 0 && x < LogicalValues.NanosPerDay / nanosPerUnit
+      }
+
+  end TimeOfDayOrder
+
   /** INT64 TIMESTAMP in any unit, compared exactly with an Instant */
-  private[parquet] final class TimeOrder(val unit: TimeUnit) extends ColumnOrder:
+  private[parquet] final class TimeOrder(val unit: TimeUnit)
+      extends ScaledOrder(PhysicalType.INT64):
     def key(v: Any): Either[String, Key] =
       v match
         case t: Instant =>
@@ -605,24 +676,6 @@ object ParquetFilter:
           else
             Key.Time(Long.MinValue, -1)
 
-    def decode(b: Array[Byte]): Option[Any] =
-      if b.length == 8 then
-        Some(Bytes.longLE(b, 0))
-      else
-        None
-
-    def cmp(a: Any, b: Any): Int = java
-      .lang
-      .Long
-      .compare(a.asInstanceOf[Long], b.asInstanceOf[Long])
-
-    def cmpKey(a: Any, k: Key): Int =
-      k match
-        case Key.Time(floor, rest) =>
-          compareTime(a.asInstanceOf[Long], floor, rest)
-        case _ =>
-          throw IllegalStateException(s"Unexpected key ${k}")
-
   end TimeOrder
 
   /**
@@ -630,8 +683,8 @@ object ParquetFilter:
     * fractional digits than the column's scale lies between two unscaled values, so its key is a
     * [[Key.Time]]-style floor and rest, as for an Instant finer than a timestamp's unit.
     */
-  private[parquet] final class DecimalOrder(val physical: PhysicalType, val scale: Int)
-      extends ColumnOrder:
+  private[parquet] final class DecimalOrder(physical: PhysicalType, val scale: Int)
+      extends ScaledOrder(physical):
     def key(v: Any): Either[String, Key] = decimalLiteral(v).map(decimalKey)
 
     private def decimalKey(x: BigDecimal): Key =
@@ -650,27 +703,6 @@ object ParquetFilter:
         Key.Time(Long.MaxValue, 1)
       else
         Key.Time(Long.MinValue, -1)
-
-    def decode(b: Array[Byte]): Option[Any] =
-      physical match
-        case PhysicalType.INT32 if b.length == 4 =>
-          Some(Bytes.intLE(b, 0).toLong)
-        case PhysicalType.INT64 if b.length == 8 =>
-          Some(Bytes.longLE(b, 0))
-        case _ =>
-          None
-
-    def cmp(a: Any, b: Any): Int = java
-      .lang
-      .Long
-      .compare(a.asInstanceOf[Long], b.asInstanceOf[Long])
-
-    def cmpKey(a: Any, k: Key): Int =
-      k match
-        case Key.Time(floor, rest) =>
-          compareTime(a.asInstanceOf[Long], floor, rest)
-        case _ =>
-          throw IllegalStateException(s"Unexpected key ${k}")
 
   end DecimalOrder
 
@@ -910,7 +942,7 @@ object ParquetFilter:
     compareBytes(x, 0, x.length, b.getBytes(java.nio.charset.StandardCharsets.UTF_8))
 
   /**
-    * How a column compares, or None for types filters don't understand, such as TIME
+    * How a column compares, or None for types filters don't understand, such as UUID
     */
   private[parquet] def order(
       p: ParquetField.Primitive,
@@ -931,6 +963,13 @@ object ParquetFilter:
         Some(IntOrder(PhysicalType.INT64, 64, isDate = false))
       case (PhysicalType.INT64, Some(LogicalType.Timestamp(_, unit))) =>
         Some(TimeOrder(unit))
+      case (PhysicalType.INT32, Some(LogicalType.Time(_, unit @ TimeUnit.MILLIS))) =>
+        Some(TimeOfDayOrder(PhysicalType.INT32, unit))
+      case (
+            PhysicalType.INT64,
+            Some(LogicalType.Time(_, unit @ (TimeUnit.MICROS | TimeUnit.NANOS)))
+          ) =>
+        Some(TimeOfDayOrder(PhysicalType.INT64, unit))
       case (PhysicalType.INT32 | PhysicalType.INT64, Some(LogicalType.Decimal(scale, _))) =>
         Some(DecimalOrder(p.physicalType, scale))
       case (
@@ -1095,8 +1134,8 @@ object ParquetFilter:
 
       /**
         * The values in the inclusive range [lo, hi] (empty when lo > hi) of the order's Long
-        * domain: integers, DATE days, BOOLEAN as 0 or 1, TIMESTAMP units, and unscaled DECIMALs.
-        * Unsigned 64-bit values are compared with the sign bit flipped.
+        * domain: integers, DATE days, BOOLEAN as 0 or 1, TIME and TIMESTAMP units, and unscaled
+        * DECIMALs. Unsigned 64-bit values are compared with the sign bit flipped.
         */
       case Range(order: ColumnOrder, lo: Long, hi: Long)
 
@@ -1451,13 +1490,13 @@ object ParquetFilter:
             else
               f
           }
-        case (c: LongColumn, _: TimeOrder | _: DecimalOrder) =>
+        case (c: LongColumn, _: ScaledOrder) =>
           val a = c.values
           keep(rows, n, position, nulls) { i =>
             val x = a(i)
             x >= lo && x <= hi
           }
-        case (c: IntColumn, _: DecimalOrder) =>
+        case (c: IntColumn, _: ScaledOrder) =>
           val a = c.values
           keep(rows, n, position, nulls) { i =>
             val x = a(i).toLong

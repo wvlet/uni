@@ -1,6 +1,7 @@
 package wvlet.uni.cloud.parquet.npm
 
 import wvlet.uni.cloud.parquet.MemoryObjectStore
+import wvlet.uni.cloud.parquet.ParquetType
 import wvlet.uni.cloud.AwsCredentials
 import wvlet.uni.cloud.AzureCredentials
 import wvlet.uni.test.UniTest
@@ -99,6 +100,15 @@ class JsDatasetTest extends UniTest:
         ids(lrows) shouldBe Seq("1", "2", "3")
         lrows(0).asInstanceOf[js.Dynamic].dt.isInstanceOf[js.Date] shouldBe true
     }
+  }
+
+  test("map TIME partitions") {
+    val options = JsDataset.datasetOptions(
+      js.Dynamic.literal(partitionTypes = js.Dynamic.literal(slot = "time-micros"))
+    )
+    options.partitionTypes shouldBe Map("slot" -> ParquetType.TIME_MICROS)
+    // As a TIME column of a file reads
+    JsDataset.partitionValue(java.time.LocalTime.of(9, 30)) shouldBe "09:30:00.000000000"
   }
 
   test("map storage options to store configs") {

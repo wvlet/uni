@@ -19,10 +19,12 @@ import wvlet.uni.cloud.storage.ObjectStore
 import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.cloud.storage.VendedStorage
 import wvlet.uni.weaver.Weaver
+import wvlet.uni.weaver.codec.PrimitiveWeaver
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
+import java.time.LocalTime
 import scala.collection.immutable.VectorMap
 
 /**
@@ -2724,6 +2726,16 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           catch
             case _: java.time.DateTimeException =>
               fail("a DATE (yyyy-MM-dd)")
+        case Kind.Time(unit) =>
+          def notTime = fail(s"a TIME in ${unit} (hh:mm[:ss[.fraction]])")
+          try
+            val t = PrimitiveWeaver.parseLocalTime(v)
+            if t.toNanoOfDay % LogicalValues.nanosPerUnit(unit) != 0 then
+              notTime
+            t
+          catch
+            case _: java.time.DateTimeException =>
+              notTime
 
   private enum Kind:
     case Str,
@@ -2731,10 +2743,14 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       I64,
       Date
 
+    case Time(unit: TimeUnit)
+
   private def partitionKind(c: ParquetField.Primitive): Kind =
     (c.physicalType, c.logicalType) match
       case (PhysicalType.INT32, Some(LogicalType.Date)) =>
         Kind.Date
+      case (_, Some(LogicalType.Time(_, unit))) =>
+        Kind.Time(unit)
       case (PhysicalType.INT32, _) =>
         Kind.I32
       case (PhysicalType.INT64, _) =>
@@ -2796,6 +2812,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
                 case (a: Long, b: Long) =>
                   a.compareTo(b)
                 case (a: LocalDate, b: LocalDate) =>
+                  a.compareTo(b)
+                case (a: LocalTime, b: LocalTime) =>
                   a.compareTo(b)
                 case _ =>
                   throw IllegalStateException(s"Cannot compare ${pv} with ${lit}")
@@ -2889,6 +2907,18 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
                 fail("DATE")
           case _ =>
             fail("DATE")
+      case Kind.Time(_) =>
+        v match
+          case t: LocalTime =>
+            t
+          case s: String =>
+            try
+              PrimitiveWeaver.parseLocalTime(s)
+            catch
+              case _: java.time.DateTimeException =>
+                fail("TIME")
+          case _ =>
+            fail("TIME")
     end match
 
   end literal
@@ -3478,6 +3508,17 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           LongColumn(f, Array.fill(n)(l), null)
         case d: LocalDate =>
           IntColumn(f, Array.fill(n)(d.toEpochDay.toInt), null)
+        case t: LocalTime =>
+          val units =
+            f.logicalType match
+              case Some(LogicalType.Time(_, unit)) =>
+                t.toNanoOfDay / LogicalValues.nanosPerUnit(unit)
+              case other =>
+                throw IllegalStateException(s"Partition column ${f.name} is not a TIME: ${other}")
+          if f.physicalType == PhysicalType.INT32 then
+            IntColumn(f, Array.fill(n)(units.toInt), null)
+          else
+            LongColumn(f, Array.fill(n)(units), null)
         case other =>
           throw IllegalStateException(s"Unexpected partition value ${other}")
 
