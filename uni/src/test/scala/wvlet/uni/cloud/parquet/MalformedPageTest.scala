@@ -248,7 +248,45 @@ class MalformedPageTest extends UniTest:
     sizes(Int.MaxValue, default) shouldBe Seq(3000)
     sizes(2500 * 1000, default) shouldBe Seq(2000, 1000)
     sizes(1500 * 1000, default) shouldBe Seq(1000, 1000, 1000)
-    sizes(Int.MaxValue, default.withMaxDecodedBytes(1500 * 1000)) shouldBe Seq(1000, 1000, 1000)
+    val budget = default.withMaxDecodedBytes(1500 * 1000)
+    sizes(Int.MaxValue, budget) shouldBe Seq(1000, 1000, 1000)
+    // Rows handed out no longer count, so what is left of a page fits with the next one
+    sizes(Int.MaxValue, budget.withBatchSize(600)) shouldBe Seq.fill(5)(600)
+    sizes(1500 * 1000, default.withBatchSize(600)) shouldBe Seq.fill(5)(600)
+    // Or it doesn't, and the batch ends with the page
+    sizes(1100 * 1000, default.withBatchSize(600)) shouldBe Seq(600, 400, 600, 400, 600, 400)
+  }
+
+  test("a nullable column keeps its nulls in place when a batch ends before a page") {
+    // Batches end inside pages, so the held page's nulls move with the rows
+    val rows = (0 until 3000).map { i =>
+      Map[String, Any](
+        "v" -> (
+          if i % 7 == 3 then
+            null
+          else
+            i.toLong
+        )
+      )
+    }
+    val schema  = ParquetSchema.builder().optional("v", ParquetType.INT64).build()
+    val out     = java.io.ByteArrayOutputStream()
+    val options = ParquetWriteOptions.default.noDictionary().withPageSize(4 * 1024)
+    val w       = Parquet.newRecordWriter(out, schema, options)
+    try rows.foreach(w.write(_))
+    finally w.close()
+    for
+      limit <- Seq(700, 1100, 1500)
+      size  <- Seq(150, 300, 601)
+    do
+      val f = Parquet.open(out.toByteArray)
+      try
+        f.batchHardLimit = limit
+        val batches = f.readBatches(ParquetReadOptions.default.withBatchSize(size)).toSeq
+        val read    = batches.flatMap(b => (0 until b.numRows).map(b.columns(0).getValue(_)))
+        read shouldBe rows.map(_("v"))
+      finally
+        f.close()
   }
 
   test("null list elements count what assembling them costs against maxDecodedBytes") {

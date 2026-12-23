@@ -161,7 +161,8 @@ private[parquet] object DeltaDecoder:
   def maxByteArrayBytes(buf: Array[Byte], start: Int, end: Int, n: Int): Long =
     var prefixes = 0L
     unpack(buf, start, end, n)(_ => ()) { (_, p) =>
-      if p < 0 || p > Int.MaxValue then
+      // A prefix repeats bytes that earlier suffixes in the page brought in
+      if p < 0 || p > end - start then
         throw ParquetException.corrupt(s"DELTA_BYTE_ARRAY prefix length ${p} is out of range")
       prefixes += p
     }
@@ -199,7 +200,7 @@ private[parquet] object DeltaDecoder:
       decoded += len
       if decoded > maxDataBytes then
         throw ParquetException(
-          s"a DELTA_BYTE_ARRAY page decodes to more than ${maxDataBytes} bytes, the rest of the maxDecodedBytes budget. Use ParquetReadOptions.withMaxDecodedBytes to read a trusted file with larger pages"
+          s"a DELTA_BYTE_ARRAY page decodes to more than maxDecodedBytes (${maxDataBytes}). Use ParquetReadOptions.withMaxDecodedBytes to read a trusted file with larger pages"
         )
       out.ensureData(len)
       val start = out.dataSize

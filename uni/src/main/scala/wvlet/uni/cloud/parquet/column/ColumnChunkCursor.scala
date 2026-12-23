@@ -287,10 +287,14 @@ private[parquet] final class ColumnChunkCursor(
             s"column ${field.pathString} ends after ${levelsRead} of ${total} values"
           )
         result = complete
-      else if complete > 0 && (pendingBytes >= softLimit || overflows(held)) then
-        result = complete
       else
-        commit()
+        if overflows(held) then
+          // Rows already handed out must not count against the limits
+          compact()
+        if complete > 0 && (pendingBytes >= softLimit || overflows(held)) then
+          result = complete
+        else
+          commit()
     result
 
   /** Hands out the first `rows` complete rows and keeps the rest */
@@ -381,6 +385,7 @@ private[parquet] final class ColumnChunkCursor(
         System.arraycopy(nulls, base, nulls, 0, n)
         // Keep the mask false past the entries, so later pages only flag their nulls
         java.util.Arrays.fill(nulls, n, levelEnd, false)
+        shiftNullPositions(base)
       values.dropFirst(valueBase)
       committed -= base
       levelEnd = n
@@ -451,11 +456,14 @@ private[parquet] final class ColumnChunkCursor(
     else
       val a = new Array[Boolean](math.max(n, capacity))
       System.arraycopy(nulls, from, a, 0, n)
-      var i = 0
-      while i < nullMask.count do
-        nullMask.positions(i) -= from
-        i += 1
+      shiftNullPositions(from)
       a
+
+  private def shiftNullPositions(from: Int): Unit =
+    var i = 0
+    while i < nullMask.count do
+      nullMask.positions(i) -= from
+      i += 1
 
   private def shiftLevels(levels: Array[Byte], from: Int, n: Int): Unit =
     if levels != null then
