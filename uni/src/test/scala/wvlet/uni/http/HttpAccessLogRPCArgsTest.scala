@@ -35,6 +35,22 @@ object HttpAccessLogRPCArgsTest:
       byName: Map[String, Message] = Map.empty
   )
 
+  case class Region(cloud: String, zone: Int)
+
+  case class Account(
+      id: Int,
+      @secret
+      token: String
+  )
+
+  trait MapKeys:
+    def maps(
+        byRegion: Map[Region, Int],
+        byAccount: Map[Account, String],
+        byBlock: Map[Block, Int],
+        byId: Map[Int, String]
+    ): Unit
+
   sealed trait Block
   case class TextBlock(
       @secret
@@ -158,6 +174,38 @@ class HttpAccessLogRPCArgsTest extends UniTest:
     val e = call("login", """{"user":"leo","password":"p"}""", HttpAccessLogConfig().noRpcArgs())
     e("rpc_method") shouldBe "login"
     e.contains("rpc_args") shouldBe false
+  }
+
+  test("keep Map entries with different keys apart") {
+    val method = Surface.methodsOf[MapKeys].find(_.name == "maps").get
+    val entry  = RPCArgsLog.entries(
+      HttpAccessLogFilter.RPCCall(
+        "api",
+        "impl",
+        method,
+        Seq(
+          Map(Region("aws", 1) -> 10, Region("gcp", 2) -> 20),
+          // The first two keys differ only in the @secret field
+          Map(
+            Account(1, "hidden1") -> "a",
+            Account(1, "hidden2") -> "b",
+            Account(2, "hidden3") -> "c"
+          ),
+          Map(TextBlock("hidden4") -> 1, TextBlock("hidden5") -> 2),
+          Map(1                    -> "x", 2                  -> "y")
+        )
+      ),
+      withArgs = true
+    )
+    val args = entry("rpc_args").asInstanceOf[Map[String, Any]]
+    args("byRegion") shouldBe
+      Map("""{"cloud":"aws","zone":1}""" -> 10, """{"cloud":"gcp","zone":2}""" -> 20)
+    args("byAccount") shouldBe
+      Map("""{"id":1}""" -> "a", """{"id":1} #2""" -> "b", """{"id":2}""" -> "c")
+    val block = classOf[TextBlock].getName
+    args("byBlock") shouldBe Map(block -> 1, s"${block} #2" -> 2)
+    args("byId") shouldBe Map(1 -> "x", 2 -> "y")
+    HttpAccessLogWriter.toJson(entry).contains("hidden") shouldBe false
   }
 
   test("log values that can't be inspected as their class name") {
