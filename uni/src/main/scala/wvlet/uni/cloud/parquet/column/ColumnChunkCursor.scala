@@ -5,6 +5,7 @@ import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.ParquetReadOptions
 import wvlet.uni.cloud.parquet.codec.Codecs
 import wvlet.uni.cloud.parquet.encoding.BitPacking
+import wvlet.uni.cloud.parquet.encoding.DeltaDecoder
 import wvlet.uni.cloud.parquet.encoding.NullMask
 import wvlet.uni.cloud.parquet.encoding.RleBitPackedDecoder
 import wvlet.uni.cloud.parquet.encoding.ValueDecoder
@@ -143,7 +144,7 @@ private[parquet] final class ColumnChunkCursor(
       val end: Int
   ):
     /** An upper bound of the bytes its values add to a binary column's data array, else 0 */
-    val dataBytes: Long =
+    lazy val dataBytes: Long =
       values match
         case _: BinaryBuffer =>
           encoding match
@@ -153,6 +154,8 @@ private[parquet] final class ColumnChunkCursor(
                   nonNull.toLong * d.maxLength
                 case _ =>
                   0L
+            case Encoding.DELTA_BYTE_ARRAY if nonNull > 0 =>
+              DeltaDecoder.maxByteArrayBytes(buf, start, end, nonNull)
             case _ =>
               (end - start).toLong
         case _ =>
@@ -284,10 +287,14 @@ private[parquet] final class ColumnChunkCursor(
             s"column ${field.pathString} ends after ${levelsRead} of ${total} values"
           )
         result = complete
-      else if complete > 0 && (pendingBytes >= softLimit || overflows(held)) then
-        result = complete
       else
-        commit()
+        if overflows(held) then
+          // Rows already handed out must not count against the limits
+          compact()
+        if complete > 0 && (pendingBytes >= softLimit || overflows(held)) then
+          result = complete
+        else
+          commit()
     result
 
   /** Hands out the first `rows` complete rows and keeps the rest */
@@ -378,6 +385,7 @@ private[parquet] final class ColumnChunkCursor(
         System.arraycopy(nulls, base, nulls, 0, n)
         // Keep the mask false past the entries, so later pages only flag their nulls
         java.util.Arrays.fill(nulls, n, levelEnd, false)
+        shiftNullPositions(base)
       values.dropFirst(valueBase)
       committed -= base
       levelEnd = n
@@ -448,11 +456,14 @@ private[parquet] final class ColumnChunkCursor(
     else
       val a = new Array[Boolean](math.max(n, capacity))
       System.arraycopy(nulls, from, a, 0, n)
-      var i = 0
-      while i < nullMask.count do
-        nullMask.positions(i) -= from
-        i += 1
+      shiftNullPositions(from)
       a
+
+  private def shiftNullPositions(from: Int): Unit =
+    var i = 0
+    while i < nullMask.count do
+      nullMask.positions(i) -= from
+      i += 1
 
   private def shiftLevels(levels: Array[Byte], from: Int, n: Int): Unit =
     if levels != null then
@@ -636,9 +647,7 @@ private[parquet] final class ColumnChunkCursor(
       h.nonNull,
       values,
       dictionary,
-      indices,
-      // DELTA_BYTE_ARRAY values can outgrow the page's bytes, which dataBytes assumes they don't
-      maxDecodedBytes - pendingBytes - (added - h.dataBytes)
+      indices
     )
     if rowSlots then
       val written =

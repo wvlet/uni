@@ -228,6 +228,67 @@ class MalformedPageTest extends UniTest:
       .getMessage shouldContain "maxDecodedBytes"
   }
 
+  test("a DELTA_BYTE_ARRAY page that doesn't fit with the rows before it ends the batch") {
+    // Each page decodes 2 KB to 1 MB
+    val page = dataPage(1000, Encoding.DELTA_BYTE_ARRAY, prefixBomb(1000, 1000))
+    val file = withChunk(strFile, 3000, page ++ page ++ page)
+    def sizes(hardLimit: Long, options: ParquetReadOptions): Seq[Int] =
+      val f = Parquet.open(file)
+      try
+        f.batchHardLimit = hardLimit
+        f.readBatches(options)
+          .map { b =>
+            b.columns(0).getValue(b.numRows - 1) shouldBe "x" * 1000
+            b.numRows
+          }
+          .toSeq
+      finally
+        f.close()
+    val default = ParquetReadOptions.default
+    sizes(Int.MaxValue, default) shouldBe Seq(3000)
+    sizes(2500 * 1000, default) shouldBe Seq(2000, 1000)
+    sizes(1500 * 1000, default) shouldBe Seq(1000, 1000, 1000)
+    val budget = default.withMaxDecodedBytes(1500 * 1000)
+    sizes(Int.MaxValue, budget) shouldBe Seq(1000, 1000, 1000)
+    // Rows handed out no longer count, so what is left of a page fits with the next one
+    sizes(Int.MaxValue, budget.withBatchSize(600)) shouldBe Seq.fill(5)(600)
+    sizes(1500 * 1000, default.withBatchSize(600)) shouldBe Seq.fill(5)(600)
+    // Or it doesn't, and the batch ends with the page
+    sizes(1100 * 1000, default.withBatchSize(600)) shouldBe Seq(600, 400, 600, 400, 600, 400)
+  }
+
+  test("a nullable column keeps its nulls in place when a batch ends before a page") {
+    // Batches end inside pages, so the held page's nulls move with the rows
+    val rows = (0 until 3000).map { i =>
+      Map[String, Any](
+        "v" -> (
+          if i % 7 == 3 then
+            null
+          else
+            i.toLong
+        )
+      )
+    }
+    val schema  = ParquetSchema.builder().optional("v", ParquetType.INT64).build()
+    val out     = java.io.ByteArrayOutputStream()
+    val options = ParquetWriteOptions.default.noDictionary().withPageSize(4 * 1024)
+    val w       = Parquet.newRecordWriter(out, schema, options)
+    try rows.foreach(w.write(_))
+    finally w.close()
+    for
+      limit <- Seq(700, 1100, 1500)
+      size  <- Seq(150, 300, 601)
+    do
+      val f = Parquet.open(out.toByteArray)
+      try
+        f.batchHardLimit = limit
+        val batches = f.readBatches(ParquetReadOptions.default.withBatchSize(size)).toSeq
+        val read    = batches.flatMap(b => (0 until b.numRows).map(b.columns(0).getValue(_)))
+        read shouldBe rows.map(_("v"))
+      finally
+        f.close()
+  }
+
   test("null list elements count what assembling them costs against maxDecodedBytes") {
     // Each 30-byte page is a row of 2^20 null elements: 2 MiB of levels, but about 27 MiB once
     // Assembly gives each element a value slot, a null flag, and its indexes
