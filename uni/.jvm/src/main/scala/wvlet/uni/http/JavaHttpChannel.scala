@@ -299,9 +299,13 @@ class JavaHttpAsyncChannel extends HttpAsyncChannel:
 
   override def sendStreaming(request: Request, config: HttpClientConfig): Rx[Array[Byte]] =
     streamChunks { transfer =>
-      transfer
-        .await(javaClient.sendAsync(buildRequest(request, config), BodyHandlers.ofInputStream()))
-        .body()
+      val httpResp = transfer.await(
+        javaClient.sendAsync(buildRequest(request, config), BodyHandlers.ofInputStream())
+      )
+      if config.follows(HttpStatus.ofCode(httpResp.statusCode())) then
+        httpResp.body().close()
+        throw HttpException.fromResponse(readResponseHead(httpResp))
+      httpResp.body()
     }
 
   override def sendStreaming(

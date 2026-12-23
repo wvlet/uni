@@ -108,7 +108,8 @@ trait HttpAsyncClient extends AutoCloseable:
     *
     * `onResponse` is called with the status and headers (without the body) before any chunk. For a
     * non-2xx status, the Rx fails with an [[HttpException]] that carries the response and its body,
-    * and emits no chunk. The request is sent once, without retry.
+    * and emits no chunk. Redirects are followed as in [[send]], and `onResponse` gets only the
+    * final response. The request is not retried.
     *
     * The default implementation buffers the body with [[send]] and emits it as one chunk. A client
     * that can read the body as it arrives overrides it, as Uni's own clients do.
@@ -126,7 +127,7 @@ trait HttpAsyncClient extends AutoCloseable:
     *     `onCompletion` at the end of the stream
     *   - Fails with an [[HttpException]] carrying the response (status, headers, and error body)
     *     for a non-2xx status, after calling `onError`
-    *   - Sends the request once, without retry
+    *   - Follows redirects as [[send]] does, and doesn't retry
     *   - Returns an Rx stream of parsed ServerSentEvent objects
     *
     * Example:

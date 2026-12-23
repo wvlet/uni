@@ -97,7 +97,7 @@ private[http] class DefaultHttpSyncClient(val config: HttpClientConfig, channel:
   ): HttpResponse =
     val response = sendWithRetry(request, trace)
 
-    if config.followRedirects && response.status.isFollowableRedirect then
+    if config.follows(response.status) then
       handleRedirect(request, response, redirectCount, trace)
     else
       response
@@ -124,24 +124,11 @@ private[http] class DefaultHttpSyncClient(val config: HttpClientConfig, channel:
       redirectCount: Int,
       trace: HttpClientTrace
   ): HttpResponse =
-    if redirectCount >= config.maxRedirects then
-      throw HttpException(
-        s"Too many redirects (max: ${config.maxRedirects})",
-        HttpErrorCode.TooManyRedirects
-      )
-
-    response.location match
-      case Some(location) =>
-        sendWithRedirectHandling(
-          DefaultHttpClient.redirectRequest(originalRequest, response.status, location),
-          redirectCount + 1,
-          trace
-        )
-      case None =>
-        throw HttpException(
-          "Redirect response missing Location header",
-          HttpErrorCode.InvalidResponse
-        )
+    DefaultHttpClient.nextRequest(config, originalRequest, response, redirectCount) match
+      case Right(next) =>
+        sendWithRedirectHandling(next, redirectCount + 1, trace)
+      case Left(e) =>
+        throw e
 
   end handleRedirect
 
@@ -189,39 +176,68 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
       )
 
   override def sendStreaming(request: HttpRequest): Rx[Array[Byte]] =
-    val resolvedRequest = prepareRequest(request)
-    if config.telemetry.isEnabled then
-      traced(resolvedRequest) { trace =>
-        trace.onAttempt()
-        trace.endWithStream(
-          applyAsyncFilter(trace.request).flatMap(channel.sendStreaming(_, config))
-        )
-      }
-    else
-      applyAsyncFilter(resolvedRequest).flatMap(channel.sendStreaming(_, config))
+    streaming(request)((trace, req) =>
+      streamWithRedirects(req, redirectCount = 0, trace)(channel.sendStreaming(_, config))
+    )
 
   override def sendStreaming(
       request: HttpRequest,
       onResponse: HttpResponse => Unit
   ): Rx[Array[Byte]] =
+    streaming(request)((trace, req) =>
+      streamWithHead(
+        req,
+        trace,
+        response =>
+          trace.onResponse(response)
+          onResponse(response)
+      )
+    )
+
+  /** Prepare a streaming request and trace it when telemetry is enabled */
+  private def streaming[A](request: HttpRequest)(
+      body: (HttpClientTrace, HttpRequest) => Rx[A]
+  ): Rx[A] =
     val resolvedRequest = prepareRequest(request)
     if config.telemetry.isEnabled then
-      traced(resolvedRequest) { trace =>
-        trace.onAttempt()
-        trace.endWithStream(
-          applyAsyncFilter(trace.request).flatMap(
-            channel.sendStreaming(
-              _,
-              config,
-              response =>
-                trace.onResponse(response)
-                onResponse(response)
-            )
-          )
-        )
-      }
+      traced(resolvedRequest)(trace => trace.endWithStream(body(trace, trace.request)))
     else
-      applyAsyncFilter(resolvedRequest).flatMap(channel.sendStreaming(_, config, onResponse))
+      body(HttpClientTrace.none(resolvedRequest), resolvedRequest)
+
+  /** Stream the body, reporting the head of the response that isn't followed */
+  private def streamWithHead(
+      request: HttpRequest,
+      trace: HttpClientTrace,
+      onResponse: HttpResponse => Unit
+  ): Rx[Array[Byte]] =
+    streamWithRedirects(request, redirectCount = 0, trace)(
+      channel.sendStreaming(
+        _,
+        config,
+        response =>
+          if !config.follows(response.status) then
+            onResponse(response)
+      )
+    )
+
+  /**
+    * Stream the response of `request`, following redirects by the rules of [[send]]. A channel ends
+    * a redirected stream with an HttpException that carries the redirect, before any chunk.
+    */
+  private def streamWithRedirects(request: HttpRequest, redirectCount: Int, trace: HttpClientTrace)(
+      stream: HttpRequest => Rx[Array[Byte]]
+  ): Rx[Array[Byte]] =
+    trace.onAttempt()
+    applyAsyncFilter(request).flatMap { filtered =>
+      stream(filtered).recoverWith {
+        case e: HttpException if e.response.exists(r => config.follows(r.status)) =>
+          DefaultHttpClient.nextRequest(config, request, e.response.get, redirectCount) match
+            case Right(next) =>
+              streamWithRedirects(next, redirectCount + 1, trace)(stream)
+            case Left(e) =>
+              Rx.exception(e)
+      }
+    }
 
   /**
     * Start the client span when the returned Rx runs, with the span current on the calling thread
@@ -250,33 +266,23 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
       else
         request.withAcceptEventStream
 
-    val resolvedRequest = prepareRequest(sseRequest)
-    if config.telemetry.isEnabled then
-      traced(resolvedRequest) { trace =>
-        trace.onAttempt()
-        trace.endWithStream(applyAsyncFilter(trace.request).flatMap(sseEvents(_, trace.onResponse)))
-      }
-    else
-      applyAsyncFilter(resolvedRequest).flatMap(sseEvents(_, _ => ()))
+    streaming(sseRequest)((trace, req) => sseEvents(req, trace))
 
   end sendSSE
 
-  private def sseEvents(
-      request: HttpRequest,
-      onConnect: HttpResponse => Unit
-  ): Rx[ServerSentEvent] =
+  private def sseEvents(request: HttpRequest, trace: HttpClientTrace): Rx[ServerSentEvent] =
     val handler = request.eventHandler
     // An error does not end the stream, so its completion may follow. It was reported already
     val failed = AtomicBoolean(false)
     // Not retried: a stream that has started cannot be replayed without sending the request again.
     // UTF-8 is used per the SSE specification.
-    val chunks = channel.sendStreaming(
+    val chunks = streamWithHead(
       request,
-      config,
+      trace,
       response =>
         // The stream may be run again
         failed.set(false)
-        onConnect(response)
+        trace.onResponse(response)
         handler.onConnect(response)
     )
     ServerSentEventParser
@@ -308,7 +314,7 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
       redirectCount: Int,
       trace: HttpClientTrace
   ): Rx[HttpResponse] = sendWithRetry(request, trace).flatMap { response =>
-    if config.followRedirects && response.status.isFollowableRedirect then
+    if config.follows(response.status) then
       handleRedirect(request, response, redirectCount, trace)
     else
       Rx.single(response)
@@ -335,28 +341,11 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
       redirectCount: Int,
       trace: HttpClientTrace
   ): Rx[HttpResponse] =
-    if redirectCount >= config.maxRedirects then
-      Rx.exception(
-        HttpException(
-          s"Too many redirects (max: ${config.maxRedirects})",
-          HttpErrorCode.TooManyRedirects
-        )
-      )
-    else
-      response.location match
-        case Some(location) =>
-          sendWithRedirectHandling(
-            DefaultHttpClient.redirectRequest(originalRequest, response.status, location),
-            redirectCount + 1,
-            trace
-          )
-        case None =>
-          Rx.exception(
-            HttpException(
-              "Redirect response missing Location header",
-              HttpErrorCode.InvalidResponse
-            )
-          )
+    DefaultHttpClient.nextRequest(config, originalRequest, response, redirectCount) match
+      case Right(next) =>
+        sendWithRedirectHandling(next, redirectCount + 1, trace)
+      case Left(e) =>
+        Rx.exception(e)
 
   override def noRetry: HttpAsyncClient = DefaultHttpAsyncClient(config.noRetry, channel)
 
@@ -375,6 +364,28 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
 end DefaultHttpAsyncClient
 
 private[http] object DefaultHttpClient:
+  /** The request that follows the redirect `response`, or why it can't be followed */
+  def nextRequest(
+      config: HttpClientConfig,
+      original: HttpRequest,
+      response: HttpResponse,
+      redirectCount: Int
+  ): Either[HttpException, HttpRequest] =
+    if redirectCount >= config.maxRedirects then
+      Left(
+        HttpException(
+          s"Too many redirects (max: ${config.maxRedirects})",
+          HttpErrorCode.TooManyRedirects
+        )
+      )
+    else
+      response
+        .location
+        .map(redirectRequest(original, response.status, _))
+        .toRight(
+          HttpException("Redirect response missing Location header", HttpErrorCode.InvalidResponse)
+        )
+
   /**
     * The request that follows a redirect. As in the Fetch standard, a POST answered with 301/302
     * and any method but GET or HEAD answered with 303 become a GET without the body.
@@ -403,6 +414,8 @@ private[http] object DefaultHttpClient:
     HttpHeader.ContentLanguage,
     HttpHeader.ContentLocation
   )
+
+end DefaultHttpClient
 
 private[http] object DefaultHttpSyncClient:
   def apply(config: HttpClientConfig, channel: HttpChannel): DefaultHttpSyncClient =

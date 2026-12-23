@@ -56,7 +56,8 @@ class CurlChannel extends HttpChannel:
   /**
     * Run a request through the multi interface, passing body bytes to `emit` as they arrive.
     * `onResponse` gets the status and headers before the first chunk. When `failOnError` is set, a
-    * non-2xx body is read fully and thrown as an [[HttpException]] instead of being emitted.
+    * non-2xx body is read fully and thrown as an [[HttpException]] instead of being emitted. A
+    * redirect that the client follows is always thrown.
     *
     * Returns early, closing the connection, once `isCancelled` turns true; it is checked at least
     * every [[StreamPollMillis]]. Curl callbacks only fill malloc'd buffers, and this thread copies
@@ -89,6 +90,8 @@ class CurlChannel extends HttpChannel:
           def deliverHead(): Unit  =
             head = readHead(curl, headerBuffer)
             onResponse(head)
+            if !failOnError && config.follows(head.status) then
+              throw HttpException.fromResponse(head)
           def drainBody(): Unit =
             if head != null && streamsBody && bodyBuffer._2 > 0L then
               emit(takeBufferData(bodyBuffer))

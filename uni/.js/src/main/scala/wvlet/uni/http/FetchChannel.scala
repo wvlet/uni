@@ -46,7 +46,13 @@ class FetchChannel extends HttpAsyncChannel:
 
   override def sendStreaming(request: HttpRequest, config: HttpClientConfig): Rx[Array[Byte]] =
     streamResponse(request, config) { (resp, source) =>
-      readChunks(resp, source)
+      val head = readResponseHead(resp)
+      if config.follows(head.status) then
+        if resp.body != null then
+          resp.body.cancel()
+        source.setException(HttpException.fromResponse(head))
+      else
+        readChunks(resp, source)
     }
 
   /**
