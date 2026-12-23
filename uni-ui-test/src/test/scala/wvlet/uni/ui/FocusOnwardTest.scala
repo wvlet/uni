@@ -14,7 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
-import wvlet.uni.dom.all.{cls, div}
+import wvlet.uni.dom.all.{cls, div, styleAttr}
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.*
 import wvlet.uni.dom.testing.*
@@ -69,6 +69,31 @@ class FocusOnwardTest extends DomTestSupport:
     )
     confirmFrom(2).map { _ =>
       rows.get shouldBe Seq(1, 3)
+      active.classList.contains("row-3") shouldBe true
+    }
+  }
+
+  test("controls that CSS hides don't shift where focus goes") {
+    val rows   = Rx.variable(Seq(1, 2, 3, 4))
+    val target = Rx.variable(0)
+    val open   = Rx.variable(false)
+    // The deleted row holds controls that are hidden by themselves and with their parent
+    def hidden(r: Int): Seq[DomNode] =
+      if r == 2 then
+        Seq(
+          Button("Undo")(styleAttr -> "display: none"),
+          div(styleAttr            -> "display: none", Button("Redo")),
+          div(styleAttr            -> "visibility: hidden", Button("Edit"))
+        )
+      else
+        Seq.empty
+    mount(
+      div(
+        div(cls -> "list", rows.map(_.map(r => div(hidden(r), rowButton(r, target, open))))),
+        confirmDialog(open, rows, target)
+      )
+    )
+    confirmFrom(2).map { _ =>
       active.classList.contains("row-3") shouldBe true
     }
   }

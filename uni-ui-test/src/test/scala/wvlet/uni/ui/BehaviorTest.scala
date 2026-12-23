@@ -420,6 +420,35 @@ class BehaviorTest extends DomTestSupport:
     order.get shouldBe Seq("a", "b", "c")
   }
 
+  test("reorder steps past a mounted item that CSS hides") {
+    val order   = Rx.variable(Seq("a", "b", "c", "d"))
+    val reorder = Reorder(order)
+    val styles  = Map(
+      "b" -> "display: none",
+      // No box of its own, but its content shows
+      "d" -> "display: contents"
+    )
+    mount(
+      ul(
+        order.each(identity)(t =>
+          li(
+            cls       -> s"item-${t}",
+            styleAttr -> styles.getOrElse(t, ""),
+            tabindex  -> "0",
+            reorder.item(t),
+            t
+          )
+        )
+      )
+    )
+    settle().map { _ =>
+      fireEvent.keyDown(find(".item-a"), "ArrowDown", altKey = true)
+      order.get shouldBe Seq("b", "c", "a", "d")
+      fireEvent.keyDown(find(".item-a"), "ArrowDown", altKey = true)
+      order.get shouldBe Seq("b", "c", "d", "a")
+    }
+  }
+
   test("a canceled reorder keeps the order") {
     val order   = Rx.variable(Seq("a", "b"))
     val reorder = Reorder(order).onChange(_.cancel())

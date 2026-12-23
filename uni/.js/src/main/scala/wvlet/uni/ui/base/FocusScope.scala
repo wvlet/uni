@@ -150,8 +150,8 @@ private[ui] object FocusReturn:
 end FocusReturn
 
 /**
-  * Where a focusable element sits: its ancestors, and how many focusable elements precede it in
-  * each. Recorded while the element is in the document, so that once it is removed,
+  * Where a focusable element sits: its ancestors, and how many focusable elements that show precede
+  * it in each. Recorded while the element is in the document, so that once it is removed,
   * [[FocusPlace.resolve]] can find what took its place, even when its neighbors were rendered again
   * along with it.
   */
@@ -166,14 +166,10 @@ private[ui] class FocusPlace(levels: Seq[(dom.Element, Int)]):
     .iterator
     .filter((a, _) => a.isConnected)
     .map { (a, index) =>
-      val candidates = FocusPlace
-        .candidates(a)
-        .filter(h => allowed(h) && h.closest("[inert]") == null)
-      // The first visible one from the index on, else the last visible one before it
+      val candidates = FocusPlace.candidates(a).filter(allowed)
       candidates
-        .drop(index)
-        .find(FocusPlace.visible)
-        .orElse(candidates.take(index).reverseIterator.find(FocusPlace.visible))
+        .lift(index)
+        .orElse(candidates.lastOption)
         .orElse(
           a match
             case AnyRealm.HTMLElement(h)
@@ -190,18 +186,13 @@ private[ui] class FocusPlace(levels: Seq[(dom.Element, Int)]):
 end FocusPlace
 
 private[ui] object FocusPlace:
-  // Without the visibility check of Focus.getFocusableElements, which reads a computed style per
-  // element: a place is recorded over the whole page each time an overlay opens
   private def candidates(container: dom.Element): Seq[dom.HTMLElement] = container
     .querySelectorAll(Focus.focusableSelector)
     .toSeq
-    .collect { case AnyRealm.HTMLElement(h) =>
-      h
+    .collect {
+      case AnyRealm.HTMLElement(h) if Visibility.isShown(h) && h.closest("[inert]") == null =>
+        h
     }
-
-  private def visible(el: dom.HTMLElement): Boolean =
-    val style = AnyRealm.windowOf(el).getComputedStyle(el)
-    style.display != "none" && style.visibility != "hidden"
 
   private def parentOf(e: dom.Element): Option[dom.Element] =
     e.parentNode match
