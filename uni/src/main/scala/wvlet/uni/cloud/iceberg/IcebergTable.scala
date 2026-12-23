@@ -79,14 +79,15 @@ private[cloud] object IcebergTable:
   )
 
   /**
-    * How data files map to the table's columns. Files whose top-level columns carry field IDs the
-    * table has known are read by ID: a column takes its current name, and a dropped one is hidden.
-    * Other files are read by name, which fails when the table renamed a column or added one back.
+    * How data files map to the table's columns and struct fields. Files whose top-level columns
+    * carry field IDs the table has known are read by ID: a column takes its current name, and a
+    * dropped one is hidden. Other files are read by name, which fails when the table renamed a
+    * column or added one back.
     */
   case class FieldIds(
-      /** The current top-level column name of each field ID */
+      /** The current name of each top-level column and struct field, by field ID */
       current: Map[Int, String],
-      /** Every top-level field ID of any schema */
+      /** Every top-level and struct field ID of any schema */
       known: Set[Int],
       /** Why the table can't be read by name, if it can't */
       byNameError: Option[String]
@@ -285,7 +286,7 @@ private[cloud] object IcebergTable:
             .toMap
         case _ =>
           Map.empty[String, String]
-    val knownIds = schemas.values.flatten.flatMap(long(_, "id")).map(_.toInt).toSet
+    val knownIds = schemas.values.flatMap(namesById).map(_._1).toSet
     val specs    = specsOf(m)
 
     val current   = long(m, "current-snapshot-id").filter(_ >= 0)
@@ -302,7 +303,7 @@ private[cloud] object IcebergTable:
       .map(_.toInt)
       .getOrElse(schemas.keys.headOption.getOrElse(0))
     def idsOf(fields: IndexedSeq[JSONObject]): FieldIds = FieldIds(
-      fields.flatMap(f => long(f, "id").map(_.toInt -> string(f, "name").getOrElse(""))).toMap,
+      namesById(fields).toMap,
       knownIds,
       byNameError
     )
@@ -1110,6 +1111,34 @@ private[cloud] object IcebergTable:
   private def nameOf(fields: IndexedSeq[JSONObject], id: Int): Option[String] = fields
     .find(f => long(f, "id").contains(id.toLong))
     .flatMap(string(_, "name"))
+
+  /** The field ID and name of these fields and of every struct field below them */
+  private def namesById(fields: IndexedSeq[JSONObject]): IndexedSeq[(Int, String)] =
+    def below(t: Option[JSONValue]): IndexedSeq[(Int, String)] =
+      t match
+        case Some(o: JSONObject) =>
+          string(o, "type") match
+            case Some("struct") =>
+              o.get("fields") match
+                case Some(JSONArray(fs)) =>
+                  namesById(
+                    fs.collect { case f: JSONObject =>
+                      f
+                    }
+                  )
+                case _ =>
+                  IndexedSeq.empty
+            case Some("list") =>
+              below(o.get("element"))
+            case Some("map") =>
+              below(o.get("key")) ++ below(o.get("value"))
+            case _ =>
+              IndexedSeq.empty
+        case _ =>
+          IndexedSeq.empty
+    fields.flatMap(f =>
+      long(f, "id").map(_.toInt -> string(f, "name").getOrElse("")) ++ below(f.get("type"))
+    )
 
   /**
     * Files without field IDs are matched by name, so a field id must keep its name in every schema,

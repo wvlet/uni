@@ -1,0 +1,53 @@
+[
+ {
+  "id": 1,
+  "s": {
+   "x": 1,
+   "new": "o",
+   "again": null
+  },
+  "items": [
+   {
+    "x": 1,
+    "new": "o",
+    "again": null
+   },
+   null
+  ],
+  "attrs": {
+   "k": {
+    "x": 1,
+    "new": "o",
+    "again": null
+   }
+  }
+ },
+ {
+  "id": 2,
+  "s": null,
+  "items": [],
+  "attrs": {}
+ },
+ {
+  "id": 3,
+  "s": {
+   "x": 1099511627776,
+   "new": "n",
+   "again": "second"
+  },
+  "items": [
+   {
+    "x": 1099511627776,
+    "new": "n",
+    "again": "second"
+   }
+  ],
+  "attrs": {
+   "k": {
+    "x": 1099511627776,
+    "new": "n",
+    "again": "second"
+   }
+  }
+ }
+]

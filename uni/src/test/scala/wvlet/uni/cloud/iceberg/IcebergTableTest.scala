@@ -209,6 +209,39 @@ class IcebergTableTest extends UniTest:
       ds.close()
   }
 
+  test("read struct fields by field ID: renamed, dropped, added again, and widened") {
+    val expected = JSON.parse(
+      text(FileSystem.readBytes(TestFiles.path("iceberg/nested_expected.json")))
+    )
+    val ds = Parquet.dataset(fixture("nested"))
+    try
+      ds.schema.columns.map(_.pathString).filter(_.startsWith("s.")) shouldBe
+        IndexedSeq("s.x", "s.new", "s.again")
+      // Rows as pyiceberg reads them
+      val rows = ds.readJson().toSeq.sortBy(_.get("id").map(_.toJSON))
+      JSONArray(rows.toIndexedSeq).toJSON shouldBe expected.toJSON
+      def ids(f: ParquetFilter): Seq[Any] =
+        ds.readRows(ParquetReadOptions.default.withFilter(f)).map(_("id")).toSeq
+      ids(ParquetFilter.col("s.new") === "o") shouldBe Seq(1L)
+      ids(ParquetFilter.col("s.again") === "first") shouldBe Seq.empty
+      ids(ParquetFilter.col("s.x") > 1L) shouldBe Seq(3L)
+      intercept[IllegalArgumentException](ids(ParquetFilter.col("s.gone") === "g"))
+    finally
+      ds.close()
+  }
+
+  test("read nested columns when no file has the current struct fields") {
+    // Every struct field of the file that remains was widened, renamed, or dropped
+    val ds = Parquet.dataset(fixture("nested"))
+    try
+      val old = ds.withFiles(ds.files.filter(f => !ds.readsAsPlainFile(f)))
+      old.files.size shouldBe 1
+      val row = old.readRows().find(_("id") == 1L).get
+      row("s") shouldBe Map("x" -> 1L, "new" -> "o", "again" -> null)
+    finally
+      ds.close()
+  }
+
   test("tell which data files read as plain Parquet files") {
     def plain(name: String): Seq[Boolean] =
       val ds = Parquet.dataset(fixture(name))
@@ -223,6 +256,8 @@ class IcebergTableTest extends UniTest:
     // A renamed column, and a file still holding a dropped one
     plain("renamed").contains(false) shouldBe true
     plain("evolved").contains(false) shouldBe true
+    // Struct fields renamed and dropped after the first file, and not after the second
+    plain("nested").sorted shouldBe Seq(false, true)
   }
 
   test("a column that stopped being a partition is read from the files") {
