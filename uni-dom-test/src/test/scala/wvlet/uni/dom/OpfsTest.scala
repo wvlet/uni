@@ -239,10 +239,11 @@ object OpfsCases extends OpfsCaseList:
     val original = proto.move
     val reached  = scala.concurrent.Promise[Unit]()
     var finish   = () => ()
-    val move: js.ThisFunction1[js.Dynamic, js.Any, js.Any] =
-      (handle, name) =>
+    // Both arguments are needed, as in Safari
+    val move: js.ThisFunction2[js.Dynamic, js.Any, js.Any, js.Any] =
+      (handle, dir, name) =>
         js.Promise[Any] { (resolve, reject) =>
-          finish = () => resolve(original.call(handle, name).asInstanceOf[js.Thenable[Any]])
+          finish = () => resolve(original.call(handle, dir, name).asInstanceOf[js.Thenable[Any]])
           reached.trySuccess(())
         }
     proto.move = move
@@ -289,7 +290,11 @@ object OpfsCases extends OpfsCaseList:
         _     <- Opfs.delete(s"${d}/s/f")
         _     <- Opfs.writeString(s"${d}/s/.g.uni-new", "partial")
         empty <- Opfs.delete(s"${d}/s")
+        // A folder with such a name is the user's own
+        _    <- Opfs.writeString(s"${d}/t/.x.uni-new/data", "x")
+        full <- failure(Opfs.delete(s"${d}/t"))
       yield
+        full.isDefined shouldBe true
         made shouldBe false
         text shouldBe "x"
         empty shouldBe true

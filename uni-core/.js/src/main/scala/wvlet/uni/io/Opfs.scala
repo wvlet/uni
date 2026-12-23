@@ -49,8 +49,8 @@ import scala.util.Success
   * of a file goes to a hidden `.<name>.uni-new` file next to it, which gets the real name once it
   * is complete. If the page is closed before that, or the browser doesn't let the hidden file be
   * removed after a failed write, it remains until the next first write of the file or the deletion
-  * of its folder. [[list]] leaves such files out. The browser may evict files when space runs low,
-  * unless `navigator.storage.persist()` was granted.
+  * of its folder. [[list]] leaves files with such names out, so don't use them for your own. The
+  * browser may evict files when space runs low, unless `navigator.storage.persist()` was granted.
   */
 object Opfs:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
@@ -71,8 +71,9 @@ object Opfs:
   /** File systems limit a name to 255 bytes, so a longer name than this gets no hidden file */
   private val MaxNameBytes = 200
 
-  private def isNewFile(name: String): Boolean =
-    name.startsWith(".") && name.endsWith(NewFileSuffix)
+  private def isNewFile(handle: js.Dynamic): Boolean =
+    val name = handle.name.asInstanceOf[String]
+    !isFolder(handle) && name.startsWith(".") && name.endsWith(NewFileSuffix)
 
   /** True if this browser context can read and write the origin private file system */
   def isSupported: Boolean = missingFeature.orElse(missingWritable).isEmpty
@@ -223,7 +224,7 @@ object Opfs:
             Future.successful(Seq.empty)
           else
             entries(dir).flatMap { all =>
-              val children = all.filterNot(c => isNewFile(c.name.asInstanceOf[String]))
+              val children = all.filterNot(isNewFile)
               children.foldLeft(Future.successful(Seq.empty[IOPath])) { (acc, child) =>
                 acc.flatMap { found =>
                   // Built from segments, so a name is never parsed as a path
@@ -665,7 +666,10 @@ object Opfs:
             await[js.Dynamic](dir.getFileHandle(newName, js.Dynamic.literal(create = true)))
       written =
         if existing.isEmpty && newName != name then
-          body(handle, true).flatMap(r => retryLocked(await[Any](handle.move(name))).map(_ => r))
+          // Safari's move has no form without the folder
+          body(handle, true).flatMap(r =>
+            retryLocked(await[Any](handle.move(dir, name))).map(_ => r)
+          )
         else
           body(handle, existing.isEmpty)
       result <- written.recoverWith { case e =>
@@ -738,7 +742,7 @@ object Opfs:
               if recursive || !isFolder(handle) then
                 Future.successful(recursive)
               else
-                entries(handle).map(_.forall(c => isNewFile(c.name.asInstanceOf[String])))
+                entries(handle).map(_.forall(isNewFile))
             dir <- folder(path.segments.init, create = false)
             _   <- await[Unit](dir.removeEntry(path.fileName, js.Dynamic.literal(recursive = all)))
           yield true

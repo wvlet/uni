@@ -433,7 +433,7 @@ val gone = Opfs.deleteRecursively("notes")
   `Opfs`.
 - A failed write keeps the old content. A new file appears once its first write completes, so closing
   the page midway leaves no partial file. The content is kept in a hidden `.<name>.uni-new` file until
-  then, which `list` leaves out.
+  then. `list` leaves files with such names out, so don't use them for your own files.
 - Browsers may evict the files when space runs low. Request `navigator.storage.persist()` to keep them.
 - `Opfs.isSupported` is false outside secure contexts (HTTPS or localhost), in Node.js, and in browsers
   without `createWritable`, such as older versions of Safari.
