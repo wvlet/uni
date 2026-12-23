@@ -44,6 +44,9 @@ val rawFiles = Parquet.dataset(
   so deleted rows never come back.
 - **Versions.** `withVersion(n)` reads version `n` while the log still holds a checkpoint at or
   before it and every commit after it. Otherwise the error names the readable range.
+- **Damaged checkpoints.** The page checksums (CRCs) of checkpoint files are always checked, by reads
+  and writes. If one doesn't match, the call fails with a `ParquetException` that names the file,
+  since damage there would change which data files belong to the table.
 - **Format.** `withTableFormat(ParquetTableFormat.Files)` reads every Parquet file under a table
   root as plain files, deleted rows included. If the table has `deletion_vector_*.bin` files, add
   `withFileExtension(".parquet")` to skip them. `withVersion` and `ParquetTableFormat.Delta` need

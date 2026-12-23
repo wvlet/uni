@@ -230,16 +230,9 @@ private[cloud] object DeltaLog:
       .checkpoint
       .zip(cpBytes)
       .foreach { (l, bytes) =>
-        val file = Parquet.open(bytes)
-        try
-          val cols = Seq("protocol", "metaData", "add", "remove").filter(
-            file.schema.field(_).isDefined
-          )
-          file
-            .readJson(ParquetReadOptions.default.withColumns(cols*))
-            .foreach(apply(_, l.path, checkpoint = true))
-        finally
-          file.close()
+        checkpointActions(l, bytes, "protocol", "metaData", "add", "remove")(
+          apply(_, l.path, checkpoint = true)
+        )
       }
     plan
       .commits
@@ -273,18 +266,35 @@ private[cloud] object DeltaLog:
 
   end replay
 
+  /**
+    * Passes each row of a checkpoint file to `f`, with the columns of `kinds` that the file has.
+    * Page CRCs are always checked: damage would change which files are live, and a writer would
+    * copy it into the next checkpoint.
+    */
+  private def checkpointActions(l: Listed, bytes: Array[Byte], kinds: String*)(
+      f: JSONObject => Unit
+  ): Unit =
+    try
+      val file = Parquet.open(bytes)
+      try
+        val cols = kinds.filter(file.schema.field(_).isDefined)
+        file
+          .readJson(ParquetReadOptions.default.withVerifyChecksums(true).withColumns(cols*))
+          .foreach(f)
+      finally
+        file.close()
+    catch
+      case e: ParquetException =>
+        throw ParquetException(s"Can't read the Delta checkpoint ${l.path}: ${e.getMessage}", e)
+
   /** The whole file and `txn` actions of `plan.files`, for a checkpoint; `fetched` as in replay */
   def logState(plan: LogPlan, fetched: Seq[Array[Byte]]): LogState =
     val state                  = LogState()
     val (cpBytes, commitBytes) = fetched.splitAt(plan.checkpoint.size)
-    cpBytes.foreach { bytes =>
-      val file = Parquet.open(bytes)
-      try
-        val cols = Seq("add", "remove", "txn").filter(file.schema.field(_).isDefined)
-        file.readJson(ParquetReadOptions.default.withColumns(cols*)).foreach(state.apply)
-      finally
-        file.close()
-    }
+    plan
+      .checkpoint
+      .zip(cpBytes)
+      .foreach((l, bytes) => checkpointActions(l, bytes, "add", "remove", "txn")(state.apply))
     plan.commits.zip(commitBytes).foreach((l, bytes) => actions(bytes, l.path).foreach(state.apply))
     state
 
