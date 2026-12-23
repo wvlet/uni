@@ -34,38 +34,13 @@ private[rx] object schedulerCompat:
   lazy val defaultScheduler: RxScheduler = createScheduler(Runtime.getRuntime.availableProcessors())
 
   /**
-    * Scheduler for blocking operations: virtual threads on JDK 24+, a cached platform thread pool
-    * on older JVMs.
+    * Scheduler for blocking operations, which runs each task on a new virtual thread
     */
-  lazy val blockingScheduler: RxScheduler =
-    if useVirtualThreads(Runtime.version().feature()) then
-      virtualThreadBlockingScheduler()
-    else
-      platformThreadBlockingScheduler()
+  lazy val blockingScheduler: RxScheduler = newBlockingScheduler()
 
-  /**
-    * Whether the blocking scheduler runs on virtual threads for the given JDK feature version.
-    *
-    * JDK 21-23 pin a virtual thread to its carrier while it blocks inside `synchronized`, and once
-    * every carrier is pinned all virtual threads stop. JDK 24 (JEP 491) removes that pinning, so
-    * virtual threads are used only from JDK 24.
-    */
-  private[rx] def useVirtualThreads(jdkFeatureVersion: Int): Boolean = jdkFeatureVersion >= 24
-
-  /**
-    * A blocking scheduler that runs each task on a new virtual thread. Requires JDK 21+.
-    */
-  private[rx] def virtualThreadBlockingScheduler(): RxScheduler =
+  private[rx] def newBlockingScheduler(): RxScheduler =
     new BlockingScheduler(
       Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("rx-blocking-", 1).factory())
-    )
-
-  /**
-    * A blocking scheduler backed by a cached pool of platform daemon threads.
-    */
-  private[rx] def platformThreadBlockingScheduler(): RxScheduler =
-    new BlockingScheduler(
-      Executors.newCachedThreadPool(ThreadUtil.newDaemonThreadFactory("rx-blocking"))
     )
 
   /**

@@ -73,7 +73,7 @@ dispatcher uses `.withDetailedErrors(true)` (development only; auth errors and
 
 ## 3. Serve it
 
-Every platform, with `uni` alone (on the JVM, the built-in server needs JDK 24+;
+Every platform, with `uni` alone (on the JVM,
 `uni-netty` on the classpath serves the same code on Netty):
 
 ```scala

@@ -17,8 +17,6 @@ import scala.scalajs.js
 import scala.scalajs.js.annotation.JSGlobal
 
 private[canvas] object CanvasCompat:
-  val unsupportedReason: Option[String] = None
-
   // Frees the memory of canvases that become unreachable without close()
   private lazy val registry = js.FinalizationRegistry[MemoryOwner, Allocation, Any] {
     (a: Allocation) =>

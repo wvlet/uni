@@ -20,10 +20,9 @@ class CanvasTest extends UniTest:
   // Run a check on a heap canvas and, where supported, an off-heap canvas
   private def withCanvases(size: Int)(body: Canvas => Unit): Unit =
     body(Canvas.newCanvas(size))
-    if Canvas.isOffHeapSupported then
-      val c = Canvas.newOffHeapCanvas(size)
-      try body(c)
-      finally c.close()
+    val c = Canvas.newOffHeapCanvas(size)
+    try body(c)
+    finally c.close()
 
   private def check(c: Canvas): Unit =
     c.writeByte(0, 1.toByte)
@@ -185,13 +184,7 @@ class CanvasTest extends UniTest:
   }
 
   test("copy bytes between canvases of any kind") {
-    val canvases =
-      Seq(() => Canvas.newCanvas(16)) ++ (
-        if Canvas.isOffHeapSupported then
-          Seq(() => Canvas.newOffHeapCanvas(16))
-        else
-          Nil
-      )
+    val canvases = Seq(() => Canvas.newCanvas(16), () => Canvas.newOffHeapCanvas(16))
     for
       newSrc  <- canvases
       newDest <- canvases
@@ -247,11 +240,6 @@ class CanvasTest extends UniTest:
   }
 
   test("track and free off-heap memory") {
-    if !Canvas.isOffHeapSupported then
-      intercept[UnsupportedOperationException] {
-        Canvas.newOffHeapCanvas(8)
-      }
-      skip("Off-heap canvases need Java 22 or later on the JVM")
     val allocator = OffHeapMemoryAllocator()
     val c1        = allocator.newCanvas(100)
     val c2        = allocator.newCanvas(28)
@@ -274,8 +262,6 @@ class CanvasTest extends UniTest:
   }
 
   test("allocate an empty off-heap canvas") {
-    if !Canvas.isOffHeapSupported then
-      skip("Off-heap canvases need Java 22 or later on the JVM")
     val c = Canvas.newOffHeapCanvas(0)
     c.size shouldBe 0L
     c.toByteArray.length shouldBe 0
@@ -316,8 +302,6 @@ class CanvasTest extends UniTest:
   }
 
   test("reject fill and bulk copies after close") {
-    if !Canvas.isOffHeapSupported then
-      skip("Off-heap canvases need Java 22 or later on the JVM")
     val c = Canvas.newOffHeapCanvas(16)
     c.close()
     intercept[IllegalStateException] {

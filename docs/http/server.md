@@ -1,6 +1,6 @@
 # REST server
 
-`Http.server` runs an HTTP server on the JVM (JDK 24+), Scala.js (Node.js), and
+`Http.server` runs an HTTP server on the JVM, Scala.js (Node.js), and
 Scala Native, all from the `uni` module. Handlers, filters, the annotation
 router, [RPC](./rpc), [Server-Sent Events](./sse), and [WebSocket routes](#websocket)
 are the same on every platform. Only backend tuning options differ. On the JVM,
@@ -46,7 +46,7 @@ Http
 
 | Platform | Backend for `Http.server` | Backend-only options |
 |----------|---------------------------|----------------------------------|
-| **JVM** | Netty when `uni-netty` is on the classpath, otherwise the built-in server (JDK 24+) | `Netty.options` (`wvlet.uni.http.netty.Netty`) |
+| **JVM** | Netty when `uni-netty` is on the classpath, otherwise the built-in server | `Netty.options` (`wvlet.uni.http.netty.Netty`) |
 | **Scala.js** | Node.js `http` | — (all settings are shared) |
 | **Scala Native** | native sockets | `Native.options` (`wvlet.uni.http.Native`) |
 

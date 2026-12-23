@@ -37,32 +37,12 @@ class BlockingSchedulerTest extends UniTest:
     done.await(10, TimeUnit.SECONDS) shouldBe true
     threads.asScala.toSeq
 
-  test("use virtual threads only from JDK 24") {
-    schedulerCompat.useVirtualThreads(17) shouldBe false
-    schedulerCompat.useVirtualThreads(21) shouldBe false
-    schedulerCompat.useVirtualThreads(23) shouldBe false
-    schedulerCompat.useVirtualThreads(24) shouldBe true
-    schedulerCompat.useVirtualThreads(25) shouldBe true
-  }
-
-  test("RxScheduler.blocking picks the thread kind for the running JDK") {
-    val expectVirtual = schedulerCompat.useVirtualThreads(Runtime.version().feature())
-    val threads       = runTasks(RxScheduler.blocking, 4)
-    threads.forall(_.isVirtual == expectVirtual) shouldBe true
-  }
-
-  test("platform-thread scheduler runs tasks on daemon platform threads") {
-    val scheduler = schedulerCompat.platformThreadBlockingScheduler()
-    try
-      val threads = runTasks(scheduler, 4)
-      threads.forall(t => !t.isVirtual && t.isDaemon) shouldBe true
-      threads.forall(_.getName.startsWith("rx-blocking")) shouldBe true
-    finally
-      scheduler.shutdown()
+  test("RxScheduler.blocking runs tasks on virtual threads") {
+    runTasks(RxScheduler.blocking, 4).forall(_.isVirtual) shouldBe true
   }
 
   test("virtual-thread scheduler runs each task on a named virtual thread") {
-    val scheduler = schedulerCompat.virtualThreadBlockingScheduler()
+    val scheduler = schedulerCompat.newBlockingScheduler()
     try
       val threads = runTasks(scheduler, 4)
       threads.forall(_.isVirtual) shouldBe true
@@ -72,7 +52,7 @@ class BlockingSchedulerTest extends UniTest:
   }
 
   test("virtual-thread scheduler runs many sleeping tasks concurrently") {
-    val scheduler = schedulerCompat.virtualThreadBlockingScheduler()
+    val scheduler = schedulerCompat.newBlockingScheduler()
     try
       val start = System.nanoTime()
       // 1000 tasks sleeping 200ms each would take minutes if they ran one at a time
@@ -84,7 +64,7 @@ class BlockingSchedulerTest extends UniTest:
   }
 
   test("virtual-thread scheduler runs delayed tasks on virtual threads") {
-    val scheduler = schedulerCompat.virtualThreadBlockingScheduler()
+    val scheduler = schedulerCompat.newBlockingScheduler()
     try
       val ran       = CountDownLatch(1)
       var isVirtual = false

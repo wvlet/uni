@@ -39,18 +39,10 @@ class OffHeapMemoryAllocator extends AutoCloseable:
   /**
     * Allocate a new off-heap canvas of `size` bytes. Its contents are unspecified (zeros or bytes
     * left by earlier use of the memory); call `fill(0)` when you need zeros.
-    *
-    * @throws UnsupportedOperationException
-    *   if this platform cannot allocate off-heap memory (JVMs older than Java 22)
     */
   def newCanvas(size: Long): Canvas =
     if size < 0 then
       throw IllegalArgumentException(s"Canvas size must not be negative: ${size}")
-    CanvasCompat
-      .unsupportedReason
-      .foreach { reason =>
-        throw UnsupportedOperationException(reason)
-      }
     CanvasCompat.allocate(this, size)
 
   /**

@@ -23,17 +23,16 @@ import java.util.concurrent.TimeUnit
 import scala.collection.mutable.ArrayBuffer
 
 /**
-  * Starts programs in a pseudo-terminal on Linux and macOS, from the JVM (Java 22 or later) and
-  * Scala Native.
+  * Starts programs in a pseudo-terminal on Linux and macOS, from the JVM and Scala Native.
   *
   * The program runs in its own session with the PTY as its controlling terminal, so `isatty`,
   * `stty size`, job control, Ctrl-C, and SIGWINCH on [[PtyProcess.resize]] behave as in a real
-  * terminal. On the JVM, libc is called through the Foreign Function & Memory API; Java 24 and
-  * later print a warning on the first native call unless the JVM runs with
+  * terminal. On the JVM, libc is called through the Foreign Function & Memory API, and the JVM
+  * prints a warning on the first native call unless it runs with
   * `--enable-native-access=ALL-UNNAMED`.
   *
-  * On Windows and on JVMs before Java 22, [[spawn]] throws `UnsupportedOperationException`; check
-  * [[isSupported]] first. On Node.js and Electron (Scala.js), use `NodePty` instead.
+  * On Windows, [[spawn]] throws `UnsupportedOperationException`; check [[isSupported]] first. On
+  * Node.js and Electron (Scala.js), use `NodePty` instead.
   * {{{
   *   val terminal = TerminalEmulator(80, 24)
   *   val shell    = PosixPty.spawn("/bin/bash", Seq("-l"), PtyOptions().withSize(80, 24))

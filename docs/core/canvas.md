@@ -87,13 +87,9 @@ your application, where you know the sizes and the memory budget.
 
 | Platform | Off-heap canvas | Freed without `close()` |
 |----------|-----------------|-------------------------|
-| JVM (Java 22+) | Yes | Yes, after GC |
-| JVM (Java 17 to 21) | No. `newOffHeapCanvas` throws `UnsupportedOperationException` | Not applicable |
+| JVM | Yes | Yes, after GC |
 | Scala.js | Yes | Yes, after GC |
 | Scala Native | Yes | No. Call `close()`, or close the allocator |
-
-`Canvas.isOffHeapSupported` tells you whether `newOffHeapCanvas` works on the current platform.
-Heap canvases work everywhere.
 
 On Scala Native, don't close a canvas while another thread still reads or writes it. Native can
 then read freed memory.

@@ -28,7 +28,7 @@ proofs, and APIs for AI agents. Use the arrows to page through, or
 
 A Scala trait is the API. `derives Weaver` gives `Order` its JSON codec, `LogSupport`
 logs with the source location, `Design` builds the service, and `RPCRouter` serves every
-method of the trait on the JVM (JDK 24+), Node.js, or Scala Native:
+method of the trait on the JVM, Node.js, or Scala Native:
 
 ```scala
 import wvlet.uni.design.Design

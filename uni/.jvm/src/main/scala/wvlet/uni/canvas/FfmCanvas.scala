@@ -21,9 +21,9 @@ import java.lang.ref.Reference
 import java.nio.ByteOrder
 
 /**
-  * An off-heap canvas over a `MemorySegment` of the Foreign Function & Memory API (Java 22+). The
-  * segment checks every access: out-of-range offsets throw `IndexOutOfBoundsException`, and access
-  * after `close()` throws `IllegalStateException`.
+  * An off-heap canvas over a `MemorySegment` of the Foreign Function & Memory API. The segment
+  * checks every access: out-of-range offsets throw `IndexOutOfBoundsException`, and access after
+  * `close()` throws `IllegalStateException`.
   */
 private[canvas] final class FfmCanvas(
     private[canvas] val segment: MemorySegment,

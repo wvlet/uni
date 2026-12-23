@@ -289,9 +289,9 @@ case class HttpServerConfig(
   )
 
   /**
-    * Start the server on this platform's backend. On the JVM without uni-netty, the built-in server
-    * needs JDK 24 or later and fails with `IllegalStateException` on older JDKs. On Scala.js the
-    * bind is asynchronous: use [[startAndAwait]] or `whenReady` before reading `localPort`.
+    * Start the server on this platform's backend. On the JVM without uni-netty, that is the
+    * built-in server. On Scala.js the bind is asynchronous: use [[startAndAwait]] or `whenReady`
+    * before reading `localPort`.
     */
   override def start(): HttpServer = HttpCompat.startServer(this)
 

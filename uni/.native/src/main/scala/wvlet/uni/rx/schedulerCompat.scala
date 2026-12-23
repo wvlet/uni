@@ -29,9 +29,9 @@ private[rx] object schedulerCompat:
 
   lazy val defaultScheduler: RxScheduler = createScheduler(Runtime.getRuntime.availableProcessors())
 
-  lazy val blockingScheduler: RxScheduler = platformThreadBlockingScheduler()
+  lazy val blockingScheduler: RxScheduler = newBlockingScheduler()
 
-  private[rx] def platformThreadBlockingScheduler(): RxScheduler = NativeBlockingScheduler()
+  private[rx] def newBlockingScheduler(): RxScheduler = NativeBlockingScheduler()
 
   def createScheduler(parallelism: Int): RxScheduler = new NativeScheduler(parallelism)
 

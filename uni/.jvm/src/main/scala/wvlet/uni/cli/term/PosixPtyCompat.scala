@@ -28,16 +28,9 @@ private[term] object PosixPtyCompat:
     else
       None
 
-  // Loading JvmPtyOps needs java.lang.foreign, so check the version first
   private lazy val loaded: Either[String, PosixPtyOps] =
     if os.isEmpty then
       Left(s"PosixPty supports Linux and macOS only, not ${System.getProperty("os.name")}")
-    else if Runtime.version().feature() < 22 then
-      Left(
-        s"PosixPty on the JVM needs Java 22 or later (the Foreign Function & Memory API), not Java ${Runtime
-            .version()
-            .feature()}"
-      )
     else
       try
         Right(JvmPtyOps(os.contains(Os.MacOS)))
@@ -55,10 +48,10 @@ private[term] object PosixPtyCompat:
 end PosixPtyCompat
 
 /**
-  * PTY calls to libc through the Foreign Function & Memory API (Java 22+). The same steps as
-  * `uni_pty_shim.c` on Scala Native: `posix_openpt`, then `posix_spawnp` with `POSIX_SPAWN_SETSID`
-  * and the slave opened as fd 0, which makes it the child's controlling terminal. A JVM must not
-  * `fork()`, since the child would run Java code in a copy of a multithreaded process.
+  * PTY calls to libc through the Foreign Function & Memory API. The same steps as `uni_pty_shim.c`
+  * on Scala Native: `posix_openpt`, then `posix_spawnp` with `POSIX_SPAWN_SETSID` and the slave
+  * opened as fd 0, which makes it the child's controlling terminal. A JVM must not `fork()`, since
+  * the child would run Java code in a copy of a multithreaded process.
   *
   * The opaque `posix_spawnattr_t`, `posix_spawn_file_actions_t`, and `sigset_t` are only allocated
   * (large enough for both OSes) and passed to their libc initializers, never read field by field.

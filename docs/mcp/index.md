@@ -188,8 +188,7 @@ Http.server.withPort(8080).withRxHandler(mcp.httpHandler).start()
 Http.server.withPort(8080).withRxHandler(mcp.httpHandler).start()
 ```
 
-On the JVM, `Http.server` uses Uni's built-in server, which needs JDK 24 or
-later. To use Netty, add `uni-netty`:
+On the JVM, `Http.server` uses Uni's built-in server. To use Netty, add `uni-netty`:
 
 ```scala
 libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"

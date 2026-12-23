@@ -24,15 +24,14 @@ private[cli] object TerminalIOCompat:
 
 /**
   * The process's terminal on the JVM. Raw mode and the window size use libc through the Foreign
-  * Function & Memory API, which needs Java 22 or later; on older JVMs and on Windows, input is read
-  * line by line.
+  * Function & Memory API. On Windows, input is read line by line.
   *
-  * Java 24 and later print a warning on the first native call unless the JVM runs with
+  * The JVM prints a warning on the first native call unless it runs with
   * `--enable-native-access=ALL-UNNAMED` (or the module name).
   */
 private[cli] class JvmTerminalIO extends TerminalIO with LogSupport:
   private val posix: Option[PosixTerminal] =
-    if Runtime.version().feature() >= 22 && !CliEnv.isWindows then
+    if !CliEnv.isWindows then
       try
         Some(PosixTerminal())
       catch
@@ -101,8 +100,7 @@ private[cli] class JvmTerminalIO extends TerminalIO with LogSupport:
 end JvmTerminalIO
 
 /**
-  * libc terminal calls through the Foreign Function & Memory API (Java 22+). Loading this class on
-  * an older JVM fails, so [[JvmTerminalIO]] checks the Java version first.
+  * libc terminal calls through the Foreign Function & Memory API.
   *
   * `cfmakeraw` sets the raw-mode flags, so this code never reads `struct termios` fields, whose
   * layout and flag values differ between Linux and macOS. The struct is only copied as bytes.

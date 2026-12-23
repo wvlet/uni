@@ -27,7 +27,7 @@ sequenceDiagram
 
 ## Prerequisites
 
-- JDK 11 or later, and `sbt` on your `PATH`. The Scala.js Vite plugin runs `sbt`.
+- JDK 24 or later, and `sbt` on your `PATH`. The Scala.js Vite plugin runs `sbt`.
 - Node.js 20 or later, and `pnpm` or npm.
 
 ## Step 1: the sbt build

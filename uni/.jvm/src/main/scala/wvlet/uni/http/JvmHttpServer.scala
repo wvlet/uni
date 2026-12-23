@@ -44,12 +44,6 @@ end JvmHttpServer
 
 private[http] object JvmHttpServer:
 
-  /**
-    * Virtual threads stop pinning their carrier in `synchronized` from JDK 24 (JEP 491). Before
-    * that, a few connections blocked inside `synchronized` could stall every other connection.
-    */
-  final val MinJdkVersion = 24
-
   def start(config: HttpServerConfig): JvmHttpServer =
     val server = JvmHttpServer(config)
     server.start()

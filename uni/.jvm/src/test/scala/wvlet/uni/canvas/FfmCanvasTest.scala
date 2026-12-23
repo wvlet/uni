@@ -18,10 +18,6 @@ import wvlet.uni.test.UniTest
 import java.util.concurrent.CountDownLatch
 
 class FfmCanvasTest extends UniTest:
-  private def requireFfm(): Unit =
-    if !Canvas.isOffHeapSupported then
-      skip("Off-heap canvases need Java 22 or later on the JVM")
-
   // Both allocation paths: malloc (when native access is enabled) and the zero-filling arena
   private def paths: Seq[(String, Boolean)] =
     val fallback = Seq("arena" -> false)
@@ -34,7 +30,6 @@ class FfmCanvasTest extends UniTest:
     FfmCanvas.allocate(allocator, size, useMalloc)
 
   test("use malloc when the JVM enables native access") {
-    requireFfm()
     // ./sbt runs with --enable-native-access=ALL-UNNAMED, so CI covers the malloc path
     debug(s"malloc: ${FfmCanvas.usesMalloc}")
     val enabled   = classOf[FfmCanvas].getModule.isNativeAccessEnabled
@@ -43,7 +38,6 @@ class FfmCanvasTest extends UniTest:
   }
 
   test("read, write, and track memory on every allocation path") {
-    requireFfm()
     paths.foreach { (_, useMalloc) =>
       val allocator = OffHeapMemoryAllocator()
       val c         = allocate(allocator, 1 << 20, useMalloc)
@@ -67,7 +61,6 @@ class FfmCanvasTest extends UniTest:
   }
 
   test("allocate empty canvases on every path") {
-    requireFfm()
     paths.foreach { (_, useMalloc) =>
       val c = allocate(OffHeapMemoryAllocator.default, 0, useMalloc)
       c.size shouldBe 0L
@@ -76,7 +69,6 @@ class FfmCanvasTest extends UniTest:
   }
 
   test("close by the allocator frees malloc memory") {
-    requireFfm()
     paths.foreach { (_, useMalloc) =>
       val allocator = OffHeapMemoryAllocator()
       val cs        = (0 until 10).map(_ => allocate(allocator, 4096, useMalloc))
@@ -92,7 +84,6 @@ class FfmCanvasTest extends UniTest:
   }
 
   test("a close racing with readers on other threads never crashes the JVM") {
-    requireFfm()
     paths.foreach { (_, useMalloc) =>
       (0 until 20).foreach { _ =>
         val c       = allocate(OffHeapMemoryAllocator.default, 1 << 16, useMalloc)

@@ -35,7 +35,7 @@ transport (`wvlet.uni.electron`) carries the JSON envelope across the process bo
 
 ## Prerequisites
 
-- JDK 11+ and `sbt` on your `PATH` (the Scala.js plugin shells out to `sbt`)
+- JDK 24+ and `sbt` on your `PATH` (the Scala.js plugin shells out to `sbt`)
 - Node.js 18+ and `pnpm` (or npm)
 - A locally published Uni snapshot for Scala.js:
 

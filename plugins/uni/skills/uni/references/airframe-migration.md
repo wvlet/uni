@@ -14,7 +14,7 @@ during a migration.
 | `wvlet.airframe.http.netty.Netty.server` | `wvlet.uni.http.netty.Netty.server` (JVM only), or `Http.server` for cross-platform code |
 | `wvlet.airframe.http.filter.Cors` (`Cors.Policy`, `Cors.newFilter`) | `wvlet.uni.http.CorsFilter(CorsPolicy())`, added with `Http.server.withFilter` |
 | `wvlet.airframe.http.RPCStatus` / `RPCException` | `wvlet.uni.http.ServiceStatus` / `ServiceException`: same status names and codes, shared by RPC, Electron IPC, and MCP |
-| `wvlet.airframe.canvas.Canvas` | `wvlet.uni.canvas.Canvas`: `release` is `close()`, values are little-endian on every platform, and off-heap canvases need Java 22+ on the JVM |
+| `wvlet.airframe.canvas.Canvas` | `wvlet.uni.canvas.Canvas`: `release` is `close()`, and values are little-endian on every platform |
 | `wvlet.airframe.control.Retry` | `wvlet.uni.control.Retry` |
 | airframe-parquet `Parquet.newReader[A]` / `newReader[Map[String, Any]]` / `newReader[Json]` | `wvlet.uni.cloud.parquet.Parquet.readAs[A](path)` / `readRows(path)` / `readJson(path)`, returning a `Seq`, not a reader whose `read()` returns null at the end |
 | airframe-parquet `Parquet.newWriter[A](path)` / `newRecordWriter(path, schema)` | `Parquet.write(path, rows)` or `Parquet.newWriter[A](path)` for case classes with `derives Weaver`; `Parquet.newRecordWriter(path, schema)` for maps and JSON |

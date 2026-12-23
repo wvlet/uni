@@ -32,7 +32,6 @@ import java.util.Optional;
  * Arena.allocate} instead.
  *
  * <p>Written in Java so the downcalls use {@code invokeExact} with exact types and no boxing.
- * Load this class only on Java 22 or later.
  */
 final class NativeMalloc {
   private NativeMalloc() {}

@@ -33,8 +33,7 @@ Claude Code users can install the Uni skill, which teaches the agent idiomatic U
 /plugin install uni@uni
 ```
 
-On the JVM, Uni targets the latest LTS release of the JDK or above (currently JDK 25) to maximize
-the developer experience.
+On the JVM, Uni requires JDK 24 or later and is tested on the latest LTS release, JDK 25.
 
 ## Uni and Airframe
 
@@ -111,7 +110,7 @@ JSON/MessagePack, HTTP, and more.
 ### Running an HTTP server
 
 `Http.server` is part of `uni` and runs the same code on every platform: a
-built-in server on the JVM (JDK 24+) and Scala Native, and Node.js on Scala.js:
+built-in server on the JVM and Scala Native, and Node.js on Scala.js:
 
 ```scala
 import wvlet.uni.http.{Request, Response}
