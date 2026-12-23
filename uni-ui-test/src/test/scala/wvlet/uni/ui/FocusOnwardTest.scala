@@ -98,6 +98,73 @@ class FocusOnwardTest extends DomTestSupport:
     }
   }
 
+  test("controls that show only in the hovered row don't shift where focus goes") {
+    val rows    = Rx.variable(Seq(1, 2, 3, 4, 5))
+    val hovered = Rx.variable(2)
+    val target  = Rx.variable(0)
+    val open    = Rx.variable(false)
+    mount(
+      div(
+        div(
+          cls -> "list",
+          rows.map(
+            _.map(r =>
+              div(
+                Button("Check")(cls -> s"check-${r}"),
+                div(
+                  styleAttr ->
+                    hovered.map(h =>
+                      if h == r then
+                        ""
+                      else
+                        "display: none"
+                    ),
+                  Button("Edit"),
+                  rowButton(r, target, open)
+                )
+              )
+            )
+          )
+        ),
+        confirmDialog(open, rows, target)
+      )
+    )
+    confirmFrom(2).map { _ =>
+      active.classList.contains("check-3") shouldBe true
+    }
+  }
+
+  test("a dialog opened from another that is gone gives focus to the end of the page") {
+    val edit    = Rx.variable(true)
+    val confirm = Rx.variable(false)
+    mount(
+      div(
+        Button("First")(cls -> "first"),
+        Button("Last")(cls  -> "last"),
+        Dialog(
+          edit,
+          content = Seq(Button("Delete").onClick(() => confirm := true)(cls -> "delete"))
+        ),
+        AlertDialog(confirm, title = "Delete?").danger.onConfirm(() => edit := false)
+      )
+    )
+    settle()
+      .flatMap { _ =>
+        // The page is inert when the second dialog records where focus was
+        find(".first").closest("[inert]") shouldNotBe null
+        find(".delete").focus()
+        fireEvent.click(find(".delete"))
+        settle()
+      }
+      .flatMap { _ =>
+        fireEvent.click(find(".uni-button--danger"))
+        settle()
+      }
+      .map { _ =>
+        active.classList.contains("last") shouldBe true
+      }
+  }
+
   test("focus goes to the next row in a keyed list too") {
     val rows   = Rx.variable(Seq(1, 2, 3))
     val target = Rx.variable(0)

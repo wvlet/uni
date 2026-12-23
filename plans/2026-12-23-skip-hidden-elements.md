@@ -15,7 +15,9 @@
 Lane: Express, two fixes with a clear diagnosis.
 
 - Both use one check, the browser's `checkVisibility`. It also sees an element whose parent is hidden, which a computed style doesn't show.
-- The recorded place counts only the elements that show, so hidden ones no longer shift it.
+- The recorded place is the row that held the opener, counted by the elements that show before it, and the opener's position in that row.
+- Focus goes to the matching control of the row now in that place. Hidden controls keep their position within a row, because many rows show them only on hover.
+- Inert elements count too: the page is inert while a dialog is open, and live again when focus returns.
 
 ## Not changed: elements added to `<body>` while a dialog is open
 
