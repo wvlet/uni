@@ -37,7 +37,8 @@ enum EntryState(val name: String):
   * @param previous
   *   the value before the change, as text; `<redacted>` for a secret field
   * @param reversible
-  *   false for changes that undo leaves alone: overlay `open` state and secret values
+  *   false for changes that undo leaves alone: overlay `open` state, the `expanded` rows of a tree,
+  *   and secret values
   * @param stage
   *   the label of the [[UiStage]] the change joined, if any
   */
@@ -219,7 +220,7 @@ class UiHistory private (limit: Int):
 
   private def append(r: AgentRegistry.Reported): Unit =
     val d          = r.details
-    val reversible = !r.secret && d.key != "open"
+    val reversible = !r.secret && !UiHistory.notUndone(d.key)
     seq += 1
     val rec = Record(
       seq,
@@ -320,6 +321,8 @@ class UiHistory private (limit: Int):
   private def unsupportedReason(r: Record): String =
     if r.entry.key == "open" then
       "Opening and closing overlays is not undone"
+    else if r.entry.key == "expanded" then
+      "Opening and closing tree rows is not undone"
     else
       "Secret values are not kept"
 
@@ -377,5 +380,8 @@ class UiHistory private (limit: Int):
 end UiHistory
 
 object UiHistory:
+  // Undoing `expanded` could hide rows that were selected since
+  private val notUndone = Set("open", "expanded")
+
   /** Starts recording the changes components make, keeping the latest `limit`. */
   def record(limit: Int = 500): UiHistory = UiHistory(limit)

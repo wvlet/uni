@@ -15,7 +15,7 @@ package wvlet.uni.ui.agent
 
 import org.scalajs.dom
 import wvlet.uni.dom.SizeRange
-import wvlet.uni.dom.all.{cls, div, each, tabindex}
+import wvlet.uni.dom.all.{cls, div, each, span, styleAttr, tabindex}
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.{Rx, RxVar}
@@ -474,6 +474,66 @@ class UiHistoryTest extends DomTestSupport:
       history.undo(history.entries.last).status shouldBe UndoStatus.Conflict
       history.close()
     }
+  }
+
+  test("a table's sort is undone through the table, and is missing once it unmounts") {
+    val sort = Rx.variable[Option[SortBy]](None)
+    val m    = mount(
+      DataTable(
+        Rx.const(Seq(1, 2)),
+        key = identity,
+        columns = Seq(Column[Int]("n", "N", cell = i => span(i.toString)).sortBy(identity))
+      ).withLabel("Table").withSort(sort)
+    )
+    val agent   = install()
+    val history = UiHistory.record()
+    agent
+      .act("table:table", "sort", Some("n descending"))
+      .map { _ =>
+        history.entries.map(e => (e.ref, e.key, e.value)) shouldBe
+          Seq((Some("table:table"), "sort", "n descending"))
+        history.undo(history.entries.last).status shouldBe UndoStatus.Reverted
+        sort.get shouldBe None
+        agent.act("table:table", "sort", Some("n ascending"))
+        m.unmount()
+        history.undo(history.entries.last).status shouldBe UndoStatus.Missing
+        sort.get shouldBe Some(SortBy("n"))
+        history.close()
+        agent.uninstall()
+      }
+  }
+
+  test("closing or opening a tree row is not undone") {
+    val expanded = Rx.variable(Set.empty[String])
+    val m        = mount(
+      Tree[String, String](
+        Rx.const(Seq("src")),
+        children = Map("src" -> Seq("a")).getOrElse(_, Nil),
+        key = identity,
+        render = s => span(s)
+      ).withExpanded(expanded)(styleAttr -> "height: 100px")
+    )
+    val history = UiHistory.record()
+    settle().map { _ =>
+      val tree = m.get("[role=tree]").asInstanceOf[dom.HTMLElement]
+      tree.focus()
+      fireEvent.keyDown(tree, "ArrowRight")
+      expanded.get shouldBe Set("src")
+      history.entries.map(e => (e.key, e.reversible)) shouldBe Seq("expanded" -> false)
+      history.undo(history.entries.last).status shouldBe UndoStatus.Unsupported
+      expanded.get shouldBe Set("src")
+      history.close()
+    }
+  }
+
+  test("a secret stays out of the history when its field unmounts as it changes") {
+    val pin        = Rx.variable("")
+    var m: Mounted = null
+    m = mount(Input(pin).withLabel("Pin").withType("password").onChange(_ => m.unmount()))
+    val history = UiHistory.record()
+    typeInto("Pin", "123456")
+    history.entries.map(e => (e.value, e.reversible)) shouldBe Seq("<redacted>" -> false)
+    history.close()
   }
 
 end UiHistoryTest

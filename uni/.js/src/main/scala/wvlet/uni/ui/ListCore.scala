@@ -114,7 +114,9 @@ private[ui] class ListCore[A, K](
     footerActive: RxVar[Boolean] = Rx.variable(false),
     footerCellId: String = "",
     autoHeightRows: Option[Int] = None,
-    rowHeightOf: Option[A => Int] = None
+    rowHeightOf: Option[A => Int] = None,
+    // Other state the component around this list writes, such as a table's sort
+    alsoWrites: Seq[RxVar[?]] = Nil
 ) extends RxElement:
 
   private val listId = Ids.next("uni-list")
@@ -581,7 +583,7 @@ private[ui] class ListCore[A, K](
             Some(s.variable)
           case ListSelection.Off() =>
             None
-      ).toSeq ++ reorderable.toSeq
+      ).toSeq ++ reorderable ++ alsoWrites
 
     // A cell is named by its row's label and its column's header: "list · Method"
     private def cellLabel(c: CellKey[?]): String =
@@ -607,6 +609,8 @@ private[ui] class ListCore[A, K](
           rangeLabel(r)
         case r: CellRange[?] =>
           rangeLabel(r)
+        case Some(s: SortBy) =>
+          s"${s.column} ${s.direction.toString.toLowerCase}"
         case _ =>
           formatKeys(v)
 

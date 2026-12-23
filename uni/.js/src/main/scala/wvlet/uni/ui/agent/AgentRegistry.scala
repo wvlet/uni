@@ -399,10 +399,11 @@ private[ui] object AgentRegistry:
       val target: RxVar[Any],
       val details: ChangeDetails[Any],
       val handler: ChangeHandler,
-      val owner: Option[Owner],
+      origin: Origin,
       val gesture: Option[AnyRef]
   ):
-    val secret: Boolean = owner.exists(o => AgentDom.isSecret(o.element))
+    def owner: Option[Owner] = origin.owner
+    def secret: Boolean      = origin.secret
 
     /** `v` as text for agents and history: formatted by the owner, or redacted when secret. */
     def text(v: Any): String =
@@ -441,23 +442,35 @@ private[ui] object AgentRegistry:
     _.element.isConnected
   )
 
+  /** The component that owns a variable, and how it was mounted just before a change. */
+  private[ui] class Origin(val owner: Option[Owner]):
+    val hidden: Boolean = owner.exists(o => AgentDom.isHidden(o.element))
+    val secret: Boolean = owner.exists(o => AgentDom.isSecret(o.element))
+
+  def originOf(target: RxVar[?]): Origin = Origin(
+    if listeners.isEmpty && recorders.isEmpty then
+      None
+    else
+      Option(byState.get(target))
+  )
+
   /** Called by `ChangeGate` once the app's handler has seen a change to `target`. */
   def report(
       target: RxVar[?],
       d: ChangeDetails[Any],
       handler: ChangeHandler,
+      origin: Origin,
       gesture: Option[AnyRef]
   ): Unit =
     tracked.foreach(_ += d)
     if !d.canceled && (listeners.nonEmpty || recorders.nonEmpty) then
-      val owner = Option(byState.get(target))
       // A component inside `UiAgent.hidden` stays out of the feed, as it does out of snapshots
-      if !owner.exists(o => AgentDom.isHidden(o.element)) then
-        val r = Reported(target.asInstanceOf[RxVar[Any]], d, handler, owner, gesture)
+      if !origin.hidden then
+        val r = Reported(target.asInstanceOf[RxVar[Any]], d, handler, origin, gesture)
         notify(recorders.toSeq, r, "UiHistory")
         if listeners.nonEmpty then
           // Only components agents see are named in the feed
-          val entry = owner.flatMap(_.agent)
+          val entry = origin.owner.flatMap(_.agent)
           seq += 1
           val change = UiChange(
             seq,

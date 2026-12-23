@@ -294,7 +294,8 @@ class Tree[A, K] private (
     agentKind = "tree",
     itemLabel = rowLabel.map(f => (r: TreeRow[A, K]) => f(r.item)),
     agentConfirm = agentConfirm.map(f => (r: TreeRow[A, K]) => f(r.item)),
-    rowHeightOf = rowHeights.map(f => (r: TreeRow[A, K]) => f(r.item))
+    rowHeightOf = rowHeights.map(f => (r: TreeRow[A, K]) => f(r.item)),
+    alsoWrites = Seq(expanded)
   )
 
 end Tree
