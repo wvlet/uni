@@ -46,9 +46,9 @@ import scala.scalajs.js
   * into their rows.
   *
   * Put [[Reorder.grip]] in an item, or [[Reorder.handle]] on an element of your own, to start drags
-  * only from that element. A touch press starts a drag only from such a grip, so swiping an item
-  * scrolls the page as usual. Space, Enter, and letter keys are left alone, so [[Selection]] and
-  * [[Typeahead]] work on the same items.
+  * only from that element. Swiping an item scrolls the page as usual, so without a grip a touch
+  * drags an item after a long press. Space, Enter, and letter keys are left alone, so [[Selection]]
+  * and [[Typeahead]] work on the same items.
   *
   * @param label
   *   the name of an item in announcements, such as "Moved Review to position 1 of 3"
@@ -73,8 +73,10 @@ class Reorder[K] private[ui] (
   private var dragStart: (Double, Double)   = (0, 0)
   private var dragPointer: (Double, Double) = (0, 0)
   private var dragActive: Boolean           = false
-  private var dragMoved: Boolean            = false
-  private var suppressClick: Boolean        = false
+  private var pickedUp: Boolean             = false
+  // Whether the pointer passed the threshold: a picked-up item stays until then
+  private var dragMoved: Boolean                = false
+  private var suppressClick: Boolean            = false
   private var scroller: Option[dom.HTMLElement] = None
   private var dragRtl: Boolean                  = false
   private var scrollFrame: Option[Int]          = None
@@ -116,7 +118,7 @@ class Reorder[K] private[ui] (
     shownTest = Some(f)
     this
 
-  /** The item being dragged, once the pointer moved past the drag threshold. */
+  /** The item being dragged, once the pointer moved past the drag threshold or held it by touch. */
   def dragging: Rx[Option[K]] = draggedVar
 
   /** Every item the drag moves: the selection when a selected item is dragged. Empty otherwise. */
@@ -214,12 +216,13 @@ class Reorder[K] private[ui] (
     ),
     PointerDrag(
       onMove = (dx, dy) => moveDrag(k, dx, dy),
-      onStart = startDrag,
+      onStart = e => startDrag(k, e),
       onEnd = () => endDrag(k, commit = true),
       // Escape moves nothing
       onCancel = Some(_ => endDrag(k, commit = false)),
       // One drag at a time: a second finger on another item doesn't start another
-      canStart = e => !dragActive && isEnabled && Reorder.canStart(e)
+      canStart = e => !dragActive && isEnabled && Reorder.canStart(e),
+      hold = Some(Reorder.needsHold)
     ).bind
   )
 
@@ -276,25 +279,34 @@ class Reorder[K] private[ui] (
 
   // --- Pointer drag ------------------------------------------------------------------------------
 
-  private def startDrag(e: dom.PointerEvent): Unit =
+  private def startDrag(k: K, e: dom.PointerEvent): Unit =
     dragActive = true
     dragStart = (e.clientX, e.clientY)
     dragPointer = dragStart
+    pickedUp = false
     dragMoved = false
+    if Reorder.needsHold(e) then
+      // The fading item tells the user that the long press worked
+      pickUp(k)
+
+  private def pickUp(k: K): Unit =
+    pickedUp = true
+    // Read once per drag, not on every click or move: the item may unmount as the list scrolls
+    elements
+      .get(k)
+      .foreach { el =>
+        scroller = Reorder.scrollContainer(el, orientation)
+        dragRtl = orientation == Orientation.Horizontal && TextDirection.isRtl(el)
+      }
+    draggedVar      := Some(k)
+    draggedGroupVar := groupOf(k)
 
   private def moveDrag(k: K, dx: Double, dy: Double): Unit =
     dragPointer = (dragStart._1 + dx, dragStart._2 + dy)
     if !dragMoved && math.hypot(dx, dy) >= Reorder.dragThreshold then
       dragMoved = true
-      // Read once per drag, not on every click or move: the item may unmount as the list scrolls
-      elements
-        .get(k)
-        .foreach { el =>
-          scroller = Reorder.scrollContainer(el, orientation)
-          dragRtl = orientation == Orientation.Horizontal && TextDirection.isRtl(el)
-        }
-      draggedVar      := Some(k)
-      draggedGroupVar := groupOf(k)
+      if !pickedUp then
+        pickUp(k)
     if dragMoved then
       updateDrop()
       if scrollFrame.isEmpty && autoscrollSpeed != 0 then
@@ -391,12 +403,14 @@ class Reorder[K] private[ui] (
     stopScroll()
     dragActive = false
     // After a cancel, PointerDrag swallows the click itself
-    if dragMoved && commit then
+    if pickedUp && commit then
       suppressClick = true
       dom.window.setTimeout(() => suppressClick = false, 0)
       val group = draggedGroupVar.get
+      // Reordering may have been turned off since the press
       dropVar
         .get
+        .filter(_ => isEnabled)
         .foreach { at =>
           val o = store.current
           moveAll(
@@ -408,6 +422,7 @@ class Reorder[K] private[ui] (
     dropVar         := None
     draggedVar      := None
     draggedGroupVar := Set.empty
+    pickedUp = false
     dragMoved = false
     scroller = None
     dragRtl = false
@@ -483,9 +498,9 @@ object Reorder:
   val handle: DomNode = DomAttribute("data-reorder-handle", "true")
 
   /**
-    * A grip icon to put inside a [[Reorder.item]]: drags start from it, including touch drags,
-    * which elsewhere on the item scroll instead. It is hidden from screen readers, which move items
-    * with the keys, and hidden while reordering is off.
+    * A grip icon to put inside a [[Reorder.item]]: drags start only from it, and a touch on it
+    * drags at once instead of after a long press. It is hidden from screen readers, which move
+    * items with the keys, and hidden while reordering is off.
     *
     * {{{
     *   li(tabindex -> "0", reorder.item(t), Reorder.grip, t)
@@ -493,16 +508,25 @@ object Reorder:
     */
   def grip: DomNode = span(cls -> "uni-reorder-grip", ariaHidden -> "true", handle, "⋮⋮")
 
-  // With a handle in the item, only presses on it drag; presses on a field never do. A touch press
-  // outside a handle scrolls, so it never drags.
+  // With a handle in the item, only presses on it drag; presses on a field never do
   private def canStart(e: dom.PointerEvent): Boolean =
     (e.target, e.currentTarget) match
       case (t: dom.Element, item: dom.Element) =>
-        val fromHandle = Option(t.closest("[data-reorder-handle]")).exists(item.contains)
         val hasHandle  = item.querySelector("[data-reorder-handle]") != null
-        fromHandle || (!hasHandle && !inField(t) && e.pointerType != "touch")
+        val fromHandle = Option(t.closest("[data-reorder-handle]")).exists(item.contains)
+        fromHandle || (!hasHandle && !inField(t))
       case _ =>
         true
+
+  // A touch outside a handle may be a scroll. [[canStart]] lets one through only without a handle.
+  private def needsHold(e: dom.PointerEvent): Boolean =
+    e.pointerType == "touch" && (
+      e.target match
+        case AnyRealm.Element(t) =>
+          t.closest("[data-reorder-handle]") == null
+        case _ =>
+          true
+    )
 
   // Keys and presses in a text field belong to the field
   private def inField(t: dom.EventTarget): Boolean =

@@ -1135,6 +1135,15 @@
     touch-action: none;
   }
 
+  /* A long press on an item without a grip drags it, so it must not select the text */
+  @media (pointer: coarse) {
+    [data-reorder-item]:not([data-reorder-off='true'], :has([data-reorder-handle])) {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+  }
+
   /* A ready-made grip: a hit area large enough for a finger */
   .uni-reorder-grip {
     display: inline-flex;

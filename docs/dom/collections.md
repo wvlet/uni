@@ -95,7 +95,8 @@ The live table below shows its source in the **Code** tab:
 - **Reordering.** `.withReorder(itemsVar)` on a list or table lets the user move rows, as
   [`Reorder`](./behaviors#reorder) does. Drag a row, or press Alt+ArrowUp, Alt+ArrowDown, Alt+Home,
   or Alt+End. `onChange` sees each move with the key `order`. With `.withMultiSelect`, the
-  selected rows move as one block. Put `Reorder.grip` in a row so touch users can drag it. A table
+  selected rows move as one block. On a touch screen, a long press drags a row; put
+  `Reorder.grip` in it to drag at once. A table
   can't be reordered while a column sort is applied. An AI agent can move a row with the `move`
   action. See [Agents](./agents).
 - **State.** Selection, open tree rows, the sort, and the order are `RxVar` values that you pass in.

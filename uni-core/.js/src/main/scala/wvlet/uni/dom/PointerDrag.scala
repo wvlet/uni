@@ -42,7 +42,7 @@ import scala.scalajs.js
   * @param onStart
   *   called when a drag starts, with the `pointerdown` event
   * @param onEnd
-  *   called when a drag ends by release, or by `pointercancel` when there is no `onCancel`
+  *   called when a drag ends by release, or by anything but Escape when there is no `onCancel`
   * @param cursor
   *   a CSS cursor (e.g. "col-resize") shown on the whole page while dragging, so it does not
   *   flicker as the pointer leaves the handle. The previous cursor is restored when the drag ends.
@@ -51,8 +51,13 @@ import scala.scalajs.js
   *   whether a `pointerdown` may start a drag, such as only one on a grip inside the element. A
   *   refused press keeps its default action (focus, text selection).
   * @param onCancel
-  *   called when Escape or `pointercancel` cancels a drag, with that `keydown` or `pointercancel`
-  *   event. Without it, Escape is ignored
+  *   called when Escape, `pointercancel`, or a context menu (see `hold`) cancels a drag, with that
+  *   `keydown`, `pointercancel`, or `contextmenu` event. Without it, Escape is ignored
+  * @param hold
+  *   which presses start a drag only after staying in place for [[PointerDrag.holdMillis]], such as
+  *   touches on an element that also scrolls: a swipe then scrolls, and a long press drags. The
+  *   element needs no `touch-action` for them. An app's own context menu that opens on the long
+  *   press ends the drag as a cancel
   */
 class PointerDrag(
     onMove: (Double, Double) => Unit,
@@ -60,7 +65,8 @@ class PointerDrag(
     onEnd: () => Unit = () => (),
     cursor: String = "",
     canStart: dom.PointerEvent => Boolean = _ => true,
-    onCancel: Option[dom.Event => Unit] = None
+    onCancel: Option[dom.Event => Unit] = None,
+    hold: Option[dom.PointerEvent => Boolean] = None
 ):
   private val draggingVar: RxVar[Boolean] = Rx.variable(false)
 
@@ -70,16 +76,14 @@ class PointerDrag(
   /** Whether a drag is in progress, read synchronously. */
   def isDragging: Boolean = draggingVar.get
 
-  private def start(e: dom.PointerEvent): Unit =
+  private var stopWaiting: () => Unit = () => ()
+  // Whether the current touch became a drag by holding
+  private var heldTouch: Boolean = false
+
+  private def press(e: dom.PointerEvent): Unit =
     // Only the primary button (left mouse button, touch, or pen contact) drags
     if e.button == 0 && !draggingVar.get && canStart(e) then
-      // Keep the browser from selecting text or starting a native drag
-      e.preventDefault()
-      val startX = e.clientX
-      val startY = e.clientY
-      // Follow only the pointer that started the drag, so a second finger does not move it
-      val pointerId = e.pointerId
-      val handle    = e.currentTarget
+      val handle = e.currentTarget
       // The handle's own window, such as one a Dock panel was detached into
       val win =
         handle match
@@ -87,72 +91,185 @@ class PointerDrag(
             AnyRealm.windowOf(n)
           case _ =>
             dom.window
-      val body       = win.document.body
-      val prevCursor = body.style.cursor
-      draggingVar := true
+      heldTouch = false
+      if hold.exists(_(e)) then
+        // Not a second finger, whose press ended the first one's wait
+        if e.isPrimary then
+          stopWaiting()
+          stopWaiting =
+            PointerDrag.afterHold(win, e) { () =>
+              heldTouch = true
+              start(e, handle, win, held = true)
+            }
+      else
+        // Keep the browser from selecting text or starting a native drag
+        e.preventDefault()
+        start(e, handle, win, held = false)
+
+  private def start(
+      e: dom.PointerEvent,
+      handle: dom.EventTarget,
+      win: dom.Window,
+      held: Boolean
+  ): Unit =
+    val startX = e.clientX
+    val startY = e.clientY
+    // Follow only the pointer that started the drag, so a second finger does not move it
+    val pointerId  = e.pointerId
+    val body       = win.document.body
+    val prevCursor = body.style.cursor
+    draggingVar := true
+    if cursor.nonEmpty then
+      body.style.cursor = cursor
+    PointerDrag.capture(handle, pointerId)
+    onStart(e)
+    lazy val move: js.Function1[dom.PointerEvent, Unit] =
+      (ev: dom.PointerEvent) =>
+        if ev.pointerId == pointerId then
+          onMove(ev.clientX - startX, ev.clientY - startY)
+    def finish(callback: () => Unit, releaseCapture: Boolean = true): Unit =
+      win.removeEventListener("pointermove", move)
+      win.removeEventListener("pointerup", end)
+      win.removeEventListener("pointercancel", end)
+      win.removeEventListener("keydown", escape, useCapture = true)
+      win.removeEventListener("contextmenu", menu)
+      // Before `dragging` turns false, so a cancel's writes still belong to this drag
+      callback()
+      if releaseCapture then
+        PointerDrag.release(handle, pointerId)
       if cursor.nonEmpty then
-        body.style.cursor = cursor
-      PointerDrag.capture(handle, pointerId)
-      onStart(e)
-      lazy val move: js.Function1[dom.PointerEvent, Unit] =
-        (ev: dom.PointerEvent) =>
-          if ev.pointerId == pointerId then
-            onMove(ev.clientX - startX, ev.clientY - startY)
-      def finish(callback: () => Unit, releaseCapture: Boolean = true): Unit =
-        win.removeEventListener("pointermove", move)
-        win.removeEventListener("pointerup", end)
-        win.removeEventListener("pointercancel", end)
-        win.removeEventListener("keydown", escape, useCapture = true)
-        // Before `dragging` turns false, so a cancel's writes still belong to this drag
-        callback()
-        if releaseCapture then
-          PointerDrag.release(handle, pointerId)
-        if cursor.nonEmpty then
-          body.style.cursor = prevCursor
-        draggingVar := false
-      lazy val end: js.Function1[dom.PointerEvent, Unit] =
-        (ev: dom.PointerEvent) =>
-          if ev.pointerId == pointerId then
-            onCancel match
-              case Some(cancel) if ev.`type` == "pointercancel" =>
-                finish(() => cancel(ev))
-              case _ =>
-                finish(() => ())
-                onEnd()
-      lazy val escape: js.Function1[dom.KeyboardEvent, Unit] =
-        (ev: dom.KeyboardEvent) =>
-          onCancel.foreach { cancel =>
-            if ev.key == "Escape" && !Keyboard.isComposing(ev) then
-              // Not also an overlay's dismiss or a list's clear-selection
-              ev.preventDefault()
-              ev.stopPropagation()
-              // Keep the capture, so the release is seen even outside the window; it ends with it
-              finish(() => cancel(ev), releaseCapture = false)
-              PointerDrag.swallowClickAfterRelease(win, pointerId)
-          }
-      win.addEventListener("pointermove", move)
-      win.addEventListener("pointerup", end)
-      win.addEventListener("pointercancel", end)
-      if onCancel.isDefined then
-        // Capture, so the drag sees Escape before any element or overlay does
-        win.addEventListener("keydown", escape, useCapture = true)
+        body.style.cursor = prevCursor
+      draggingVar := false
+    // Anything but a release cancels
+    def stop(ev: dom.Event): Unit =
+      onCancel match
+        case Some(cancel) if ev.`type` != "pointerup" =>
+          finish(() => cancel(ev))
+        case _ =>
+          finish(() => ())
+          onEnd()
+    lazy val end: js.Function1[dom.PointerEvent, Unit] =
+      (ev: dom.PointerEvent) =>
+        if ev.pointerId == pointerId then
+          stop(ev)
+    lazy val escape: js.Function1[dom.KeyboardEvent, Unit] =
+      (ev: dom.KeyboardEvent) =>
+        onCancel.foreach { cancel =>
+          if ev.key == "Escape" && !Keyboard.isComposing(ev) then
+            // Not also an overlay's dismiss or a list's clear-selection
+            ev.preventDefault()
+            ev.stopPropagation()
+            // Keep the capture, so the release is seen even outside the window; it ends with it
+            finish(() => cancel(ev), releaseCapture = false)
+            PointerDrag.swallowClickAfterRelease(win, pointerId)
+        }
+    // A long press also asks for a menu: an app's own one opens instead of the drag, and the
+    // browser's would take the touch over
+    lazy val menu: js.Function1[dom.Event, Unit] =
+      (ev: dom.Event) =>
+        if ev.defaultPrevented then
+          stop(ev)
+        else
+          ev.preventDefault()
+    if held then
+      win.addEventListener("contextmenu", menu)
+    win.addEventListener("pointermove", move)
+    win.addEventListener("pointerup", end)
+    win.addEventListener("pointercancel", end)
+    if onCancel.isDefined then
+      // Capture, so the drag sees Escape before any element or overlay does
+      win.addEventListener("keydown", escape, useCapture = true)
+
+  end start
 
   /**
     * The modifier to put on the handle element. Add `touch-action: none` to the handle (e.g.
-    * Tailwind's `touch-none`) so touch drags are not taken over by scrolling.
+    * Tailwind's `touch-none`) so touch drags are not taken over by scrolling, except for touches
+    * that `hold`.
     */
-  def bind: DomNode = EventListenerBinding(
-    "pointerdown",
-    {
-      case AnyRealm.PointerEvent(e) =>
-        start(e)
-      case _ =>
-    }
-  )
+  def bind: DomNode =
+    val down = EventListenerBinding(
+      "pointerdown",
+      {
+        case AnyRealm.PointerEvent(e) =>
+          press(e)
+        case _ =>
+      }
+    )
+    if hold.isEmpty then
+      down
+    else
+      DomNode.group(down, OnMount(keepTouch))
+
+  // A held touch neither scrolls nor, when it ends, clicks
+  private val onTouch: js.Function1[dom.Event, Unit] =
+    e =>
+      if heldTouch && e.cancelable then
+        e.preventDefault()
+
+  // The browser asks only listeners that were there when the touch started. These stay when the
+  // element unmounts, as a list that scrolls during a drag may drop the dragged item.
+  private def keepTouch(el: dom.HTMLElement): Cancelable =
+    Seq("touchmove", "touchend").foreach(
+      el.addEventListener(
+        _,
+        onTouch,
+        new dom.EventListenerOptions:
+          passive = false
+      )
+    )
+    Cancelable(() => stopWaiting())
 
 end PointerDrag
 
 object PointerDrag:
+  /** How long a press stays in place before it starts a drag that waits for a `hold`. */
+  val holdMillis: Double = 400
+
+  // How far, in CSS pixels, a finger may drift while it holds
+  private val holdSlop: Double = 10
+
+  // Runs `begin` once the press `e` has stayed in place. Returns what ends the wait
+  private def afterHold(win: dom.Window, e: dom.PointerEvent)(begin: () => Unit): () => Unit =
+    var timer                                           = 0
+    lazy val move: js.Function1[dom.PointerEvent, Unit] =
+      ev =>
+        if ev.pointerId == e.pointerId &&
+          math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > holdSlop
+        then
+          stop()
+    // Any release or further press, such as the second finger of a pinch
+    lazy val other: js.Function1[dom.PointerEvent, Unit] = _ => stop()
+    // The browser may see the long press first. An app's own menu then opens instead of the drag.
+    lazy val menu: js.Function1[dom.Event, Unit] =
+      ev =>
+        stop()
+        if !ev.defaultPrevented then
+          ev.preventDefault()
+          begin()
+    def stop(): Unit =
+      win.clearTimeout(timer)
+      win.removeEventListener("contextmenu", menu)
+      win.removeEventListener("pointermove", move, useCapture = true)
+      Seq("pointerup", "pointercancel", "pointerdown").foreach(
+        win.removeEventListener(_, other, useCapture = true)
+      )
+    win.addEventListener("contextmenu", menu)
+    win.addEventListener("pointermove", move, useCapture = true)
+    Seq("pointerup", "pointercancel", "pointerdown").foreach(
+      win.addEventListener(_, other, useCapture = true)
+    )
+    timer = win.setTimeout(
+      () =>
+        stop()
+        begin()
+      ,
+      holdMillis
+    )
+    () => stop()
+
+  end afterHold
+
   private def capture(target: dom.EventTarget, pointerId: Double): Unit = callCapture(
     target,
     "setPointerCapture",
