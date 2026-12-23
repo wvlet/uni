@@ -24,6 +24,17 @@ import scala.scalajs.reflect.Reflect
 private[test] object compat:
 
   /**
+    * Scala.js's System.getenv always returns null. Node.js has the variables; a browser has none.
+    */
+  def env(name: String): Option[String] =
+    if js.typeOf(js.Dynamic.global.process) == "object" &&
+      !js.isUndefined(js.Dynamic.global.process.env)
+    then
+      js.Dynamic.global.process.env.asInstanceOf[js.Dictionary[String]].get(name)
+    else
+      None
+
+  /**
     * Platform-specific matcher for js.Object comparison. Based on airspec's JsObjectMatcher.
     */
   def platformSpecificMatcher: PartialFunction[(Any, Any), MatchResult] =

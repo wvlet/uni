@@ -22,6 +22,8 @@ import scala.scalanative.reflect.Reflect
   */
 private[test] object compat:
 
+  def env(name: String): Option[String] = Option(System.getenv(name))
+
   /**
     * Platform-specific matcher for equality checks. On Native, there's no special handling needed,
     * so we return an empty PartialFunction.
