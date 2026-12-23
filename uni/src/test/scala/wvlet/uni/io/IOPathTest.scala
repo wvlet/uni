@@ -217,6 +217,31 @@ class IOPathTest extends UniTest:
     file.startsWith(IOPath.parse("\\\\server\\other")) shouldBe false
   }
 
+  test("the case of a drive or a UNC share doesn't matter when comparing locations") {
+    val file  = IOPath.parse("C:\\data\\x.csv")
+    val share = IOPath.parse("\\\\Server\\Share\\dir\\x.csv")
+    file.startsWith(IOPath.parse("c:\\data")) shouldBe true
+    file.endsWith(IOPath.parse("c:\\data\\x.csv")) shouldBe true
+    IOPath.parse("c:data\\x").startsWith(IOPath.parse("C:data")) shouldBe true
+    IOPath.parse("c:data\\x").endsWith(IOPath.parse("C:data\\x")) shouldBe true
+    share.startsWith(IOPath.parse("\\\\server\\share")) shouldBe true
+    share.endsWith(IOPath.parse("\\\\server\\share\\dir\\x.csv")) shouldBe true
+    share.relativeTo(IOPath.parse("\\\\SERVER\\share\\dir")).posixPath shouldBe "x.csv"
+    // Folder names keep their case, and equality is exact
+    file.startsWith(IOPath.parse("C:\\Data")) shouldBe false
+    share.startsWith(IOPath.parse("\\\\server\\share\\Dir")) shouldBe false
+    file.startsWith(IOPath.parse("D:\\data")) shouldBe false
+    file shouldNotBe IOPath.parse("c:\\data\\x.csv")
+    // On Linux and macOS, a folder name can have a colon
+    IOPath.parse("/a:b/x").startsWith(IOPath.parse("/A:b")) shouldBe false
+  }
+
+  test("relativeTo another UNC share returns the path itself") {
+    val file = IOPath.parse("\\\\server\\share\\x.csv")
+    file.relativeTo(IOPath.parse("\\\\server\\other")) shouldBe file
+    file.relativeTo(IOPath.parse("/dir")) shouldBe file
+  }
+
   test("a // path is a UNC path only on Windows") {
     val p = IOPath.parse("//data/t")
     // Touch FileSystem first: it sets IOPath.isWindows when it initializes
