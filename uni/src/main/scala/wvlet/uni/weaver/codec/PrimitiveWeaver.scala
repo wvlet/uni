@@ -1,5 +1,6 @@
 package wvlet.uni.weaver.codec
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.msgpack.spi.Packer
 import wvlet.uni.msgpack.spi.Unpacker
 import wvlet.uni.msgpack.spi.ValueType
@@ -489,7 +490,7 @@ object PrimitiveWeaver:
           case ValueType.MAP =>
             CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
               case Some(buffer) =>
-                context.setObject(buffer.asInstanceOf[ListBuffer[(K, V)]].toMap)
+                context.setObject(CollisionSafeMap.from(buffer))
               case None => // Error already set in unpackMapToBuffer
           case ValueType.NIL =>
             safeUnpackNil(context, u)
@@ -535,7 +536,7 @@ object PrimitiveWeaver:
           case ValueType.MAP =>
             CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
               case Some(buffer) =>
-                context.setObject(buffer.asInstanceOf[ListBuffer[(K, V)]].toMap.asJava)
+                context.setObject(CollisionSafeMap.from(buffer).asJava)
               case None =>
           case ValueType.NIL =>
             safeUnpackNil(context, u)

@@ -1,11 +1,11 @@
 package wvlet.uni.cloud.parquet
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.io.codec.Bytes
 import wvlet.uni.cloud.parquet.ColumnVector.*
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.LocalDate
-import scala.collection.immutable.VectorMap
 
 /**
   * Decodes VARIANT values, as the Parquet Variant encoding and shredding specs define them, into
@@ -115,7 +115,7 @@ private[parquet] object Variant:
                         .field
                         .pathString} has a value that isn't an object"
                   )
-            VectorMap.from(fields.result().sortBy(_._1))
+            CollisionSafeMap.ordered(fields.result().sortBy(_._1))
           case l: ListColumn =>
             requireNoValue(value)
             checkDepth(depth)
@@ -290,13 +290,13 @@ private[parquet] object Variant:
       val ids     = p + 1 + countSize
       val offsets = ids + n * idSize
       val values  = offsets + (n + 1) * offsetSize
-      val fields  = VectorMap.newBuilder[String, Any]
+      val fields  = IndexedSeq.newBuilder[(String, Any)]
       var k       = 0
       while k < n do
         val name = meta.name(uint(b, ids + k * idSize, idSize))
         fields += name -> value(child(values, offsets + k * offsetSize, offsetSize), depth + 1)
         k += 1
-      fields.result()
+      CollisionSafeMap.ordered(fields.result())
 
     private def array(p: Int, vh: Int, depth: Int): Any =
       checkDepth(depth)

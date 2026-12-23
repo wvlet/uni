@@ -1,5 +1,6 @@
 package wvlet.uni.weaver.codec
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.msgpack.spi.Code
 import wvlet.uni.msgpack.spi.Packer
 import wvlet.uni.msgpack.spi.Unpacker
@@ -196,7 +197,7 @@ class AnyWeaverImpl(knownWeavers: Map[Class[?], Weaver[?]]) extends Weaver[Any]:
         buffer += (key -> value)
         i += 1
       end while
-      context.setObject(buffer.toMap)
+      context.setObject(CollisionSafeMap.from(buffer))
     catch
       case e: Exception =>
         context.setError(e)
