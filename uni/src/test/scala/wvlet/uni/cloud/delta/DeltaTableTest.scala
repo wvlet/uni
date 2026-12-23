@@ -1,5 +1,6 @@
 package wvlet.uni.cloud.delta
 
+import wvlet.uni.cloud.{CloudErrorCode, CloudException}
 import wvlet.uni.cloud.parquet.*
 
 import wvlet.uni.io.FileSystem
@@ -8,7 +9,7 @@ import wvlet.uni.io.IOPath
 import wvlet.uni.json.JSON.JSONString
 import wvlet.uni.cloud.parquet.ParquetFilter.*
 import wvlet.uni.rx.Rx
-import wvlet.uni.cloud.storage.ObjectUri
+import wvlet.uni.cloud.storage.{ObjectInfo, ObjectUri}
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
@@ -118,6 +119,33 @@ class DeltaTableTest extends UniTest:
     // The removed file is read too, so ids 1 and 3 show up twice
     try ds.readRows().map(_("id")).toSeq shouldBeInAnyOrder Seq(1L, 1L, 2L, 3L, 3L, 4L, 5L, 6L)
     finally ds.close()
+  }
+
+  test("refuse a partition folder below a table root") {
+    val table = fixture("partitioned")
+    val files = ParquetDatasetOptions.default.withTableFormat(ParquetTableFormat.Files)
+    // The folder also holds the file that `DELETE WHERE id = 2` removed
+    Seq("dt=2026-11-19", "dt=2026-11-19/country=JP/").foreach { folder =>
+      val message = intercept[ParquetException](Parquet.dataset(s"${table}/${folder}")).getMessage
+      message shouldMatch {
+        case s"${_} is a partition folder of the Delta table ${t}/partitioned/, ${_}" =>
+      }
+      val ds = Parquet.dataset(s"${table}/${folder}", files)
+      try ds.readRows().map(_("id")).toSeq shouldBeInAnyOrder Seq(1L, 1L, 2L, 3L, 3L)
+      finally ds.close()
+    }
+    // A table whose own folder looks like a partition
+    val regional = tableDir(fixtureFiles("partitioned").map((p, b) => s"region=us/${p}" -> b)*)
+    intercept[ParquetException] {
+      Parquet.dataset(regional.resolve("region=us/dt=2026-11-19").path)
+    }.getMessage shouldContain "/region=us/, whose log"
+    // One file, and partition folders of no table
+    val file = Parquet.dataset(Parquet.dataset(table).files.head.path)
+    try file.files.size shouldBe 1
+    finally file.close()
+    val plain = Parquet.dataset(tableDir("dt=1/a.parquet" -> points(1)).resolve("dt=1").path)
+    try plain.readRows().map(_("id")).toSeq shouldBe Seq(1)
+    finally plain.close()
   }
 
   test("prune files by partition values") {
@@ -342,6 +370,34 @@ class DeltaTableTest extends UniTest:
         }
         .map(_ shouldBe Seq(1L, 3L, 4L, 5L, 6L))
     }
+  }
+
+  test("refuse a partition folder below a table root in an object store") {
+    storeWith("partitioned").flatMap { store =>
+      Parquet
+        .datasetAsync(store, s"${bucketRoot}/dt=2026-11-19")
+        .transform { result =>
+          result.failed.get.getMessage shouldContain
+            s"is a partition folder of the Delta table ${bucketRoot}/"
+        }
+    }
+  }
+
+  test("read a partition folder when the log can't be listed") {
+    val store =
+      new MemoryObjectStore():
+        override def listAsync(uri: ObjectUri, recursive: Boolean): Rx[Seq[ObjectInfo]] =
+          if uri.key.contains("_delta_log") then
+            Rx.exception(CloudException(CloudErrorCode.AccessDenied, "not allowed"))
+          else
+            super.listAsync(uri, recursive)
+    store
+      .putAsync(ObjectUri.parse(s"${bucketRoot}/dt=1/a.parquet"), points(1), "")
+      .flatMap(_ => Parquet.datasetAsync(store, s"${bucketRoot}/dt=1"))
+      .map { ds =>
+        ds.files.size shouldBe 1
+        ds.close()
+      }
   }
 
   test("list only the log with withTableFormat(Delta)") {

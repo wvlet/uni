@@ -42,6 +42,10 @@ val rawFiles = Parquet.dataset(
   file are left out, before any filter. Databricks turns deletion vectors on by default. The vectors
   load when the dataset opens. If one is missing, damaged, or doesn't match the log, the open fails,
   so deleted rows never come back.
+- **Partition folders.** Opening a folder such as `events/dt=2026-11-20/` of a table fails and names
+  the table's root, since only the log there tells which files are live. Read the root with a filter
+  on the partition column instead. When the credentials can't list the root's `_delta_log/`, the
+  folder reads as plain files, with a warning.
 - **Versions.** `withVersion(n)` reads version `n` while the log still holds a checkpoint at or
   before it and every commit after it. Otherwise the error names the readable range.
 - **Damaged checkpoints.** The page checksums (CRCs) of checkpoint files are always checked, by reads

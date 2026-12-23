@@ -217,6 +217,7 @@ object Parquet:
             )
           else
             ParquetDataset.requireFiles(options, root)
+            ParquetDataset.checkNotInDelta(path, options)
             ParquetDataset.build(
               path.path,
               listed,
@@ -298,6 +299,8 @@ object Parquet:
       )
     else
       ParquetDataset.requireFiles(options, root)
+      if plainRoot then
+        ParquetDataset.checkNotInDelta(store, uri, options)
       ParquetDataset.build(
         uri.toString,
         listed.filter(l => matches(l.segments)),
@@ -484,8 +487,13 @@ object Parquet:
             )
         else
           ParquetDataset.requireFiles(options, root)
-          ParquetDataset
-            .readMetadataAsync(listed, options, store)
+          val checked =
+            if plainRoot then
+              ParquetDataset.checkNotInDeltaAsync(store, uri, options)
+            else
+              Rx.single(())
+          checked
+            .flatMap(_ => ParquetDataset.readMetadataAsync(listed, options, store))
             .map(metadata =>
               ParquetDataset.build(
                 uri.toString,
