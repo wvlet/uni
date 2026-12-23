@@ -1544,7 +1544,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       rowIds: IndexedSeq[Any]
   )
 
-  private[parquet] final val DefaultPartition = "__HIVE_DEFAULT_PARTITION__"
+  private[cloud] final val DefaultPartition = "__HIVE_DEFAULT_PARTITION__"
 
   /** Adds the file to an error's message, once */
   private[parquet] def fileError(file: DatasetFile, e: Throwable): Throwable =

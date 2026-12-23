@@ -300,6 +300,10 @@ temporary files next to the data files, merged, and deleted. `noSorting()` keeps
 order of the files read. Appends don't sort by the table's order. When Uni can't compute a sort
 order, such as one on a nested field, compaction logs a warning and doesn't sort.
 
+Each rewritten file keeps its partition spec and value. After another engine has changed the
+table's partitioning, `withRepartitioning(true)` also rewrites every file of an older spec, whatever
+its size, into the partitions of the current spec, so partition filters skip those files too.
+
 Compaction checks the page checksums (CRCs) of the data files it rewrites. When one doesn't match,
 the call fails with a `ParquetException` and commits nothing. Without this check, the damaged values
 would be copied into a new file with valid checksums, and later reads couldn't detect the damage.

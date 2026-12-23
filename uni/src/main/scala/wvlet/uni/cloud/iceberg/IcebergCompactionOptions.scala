@@ -36,6 +36,9 @@ import wvlet.uni.cloud.parquet.*
   * @param maxSortBytes
   *   the memory budget for the rows held for sorting. A group with more rows is sorted in parts,
   *   written as temporary files next to the new files, and merged.
+  * @param repartitioning
+  *   rewrite every file of an older partition spec into the partitions of the current one, whatever
+  *   its size. When false, each rewritten file keeps its spec and partition.
   */
 case class IcebergCompactionOptions(
     targetFileSize: Option[Long] = None,
@@ -47,7 +50,8 @@ case class IcebergCompactionOptions(
     writeOptions: ParquetWriteOptions = ParquetWriteOptions.default,
     verifyChecksums: Boolean = true,
     sorting: Boolean = true,
-    maxSortBytes: Long = 256L * 1024 * 1024
+    maxSortBytes: Long = 256L * 1024 * 1024,
+    repartitioning: Boolean = false
 ):
   def withTargetFileSize(bytes: Long): IcebergCompactionOptions =
     require(bytes > 0, s"targetFileSize must be positive: ${bytes}")
@@ -96,6 +100,11 @@ case class IcebergCompactionOptions(
   def withMaxSortBytes(bytes: Long): IcebergCompactionOptions =
     require(bytes > 0, s"maxSortBytes must be positive: ${bytes}")
     copy(maxSortBytes = bytes)
+
+  /** Whether to move the rows of older partition specs to the current spec */
+  def withRepartitioning(enabled: Boolean): IcebergCompactionOptions = copy(repartitioning =
+    enabled
+  )
 
 end IcebergCompactionOptions
 

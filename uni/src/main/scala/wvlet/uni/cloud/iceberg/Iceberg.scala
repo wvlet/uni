@@ -663,8 +663,9 @@ object Iceberg extends LogSupport:
 
   /**
     * Writes the rows of each group of files to new files of the target size, next to the group's
-    * first file, with the row-lineage columns in a format version 3 table. Paths go to `written` as
-    * each file opens, so a failure can delete them.
+    * first file, and those of `plan.repartitioned` to the partitions of the current spec, with the
+    * row-lineage columns in a format version 3 table. Paths go to `written` as each file opens, so
+    * a failure can delete them.
     */
   private[cloud] def rewriteGroups(
       target: DatasetTarget,
@@ -692,106 +693,144 @@ object Iceberg extends LogSupport:
                   .rootName} without its sort order, as ${reason}. The rows keep the order of the files read"
             )
             None
-    val byPath  = ds.files.map(f => f.path -> f).toMap
-    val out     = IndexedSeq.newBuilder[IcebergWrite.CompactedFile]
-    val writeId = IcebergWrite.newWriteId()
-    var count   = 0
-    plan
-      .groups
-      .foreach { group =>
-        val head   = group.head
-        val folder = IcebergWrite
-          .folderOf(layout, t, head.uri)
-          .getOrElse(IcebergWrite.dataFolder(layout, t))
-        var open: Option[(FileWriter, String)] = None
-        def finish(): Unit                     =
-          open.foreach { (w, path) =>
-            w.close()
-            val f = IcebergWrite
-              .DataFile
-              .of(schema, path, VectorMap.empty, w.numRows, w.bytesWritten, w.rowGroupMetas)
-            out +=
-              IcebergWrite.CompactedFile(
-                head,
-                IcebergWrite.dataFileRecord(
-                  f,
-                  IcebergWrite.uriOf(layout, t, path),
-                  head.partition,
-                  sorting.map(_._1)
-                )
+    val byPath   = ds.files.map(f => f.path -> f).toMap
+    val out      = IndexedSeq.newBuilder[IcebergWrite.CompactedFile]
+    val writeId  = IcebergWrite.newWriteId()
+    val fileSort = sorting.map((_, keys) => IcebergWrite.sortBy(schema, keys))
+    var count    = 0
+    // Rewrites files of one partition, or, given the current spec, moves their rows to its partitions
+    def rewrite(
+        group: IndexedSeq[IcebergWrite.LiveData],
+        moveTo: Option[IcebergWrite.CurrentSpec]
+    ): Unit =
+      val head = group.head
+      val spec = moveTo.map(_.spec).getOrElse(head.spec)
+      val root = IcebergWrite.dataFolder(layout, t)
+      // Where the next file goes; it changes only when rows move to the current spec
+      var partition = head.partition
+      var folder    = moveTo
+        .map(_ => root)
+        .orElse(IcebergWrite.folderOf(layout, t, head.uri))
+        .getOrElse(root)
+      var open: Option[(FileWriter, String)] = None
+      def finish(): Unit                     =
+        open.foreach { (w, path) =>
+          w.close()
+          val f = IcebergWrite
+            .DataFile
+            .of(schema, path, VectorMap.empty, w.numRows, w.bytesWritten, w.rowGroupMetas)
+          out +=
+            IcebergWrite.CompactedFile(
+              spec,
+              IcebergWrite.dataFileRecord(
+                f,
+                IcebergWrite.uriOf(layout, t, path),
+                partition,
+                sorting.map(_._1)
               )
-          }
-          open = None
-        def writer(): FileWriter =
-          open match
-            case Some((w, _)) =>
-              w
-            case None =>
-              val path = s"${folder}${writeId}-compacted-${count}.parquet"
-              count += 1
-              written += path
-              val w = FileWriter(
-                schema,
-                options.writeOptions,
-                () => DatasetWriterCore.openOutputSync(target, path),
-                sorting.map(_._2.sortingColumns).getOrElse(IndexedSeq.empty)
-              )
-              open = Some((w, path))
-              w
-        // Rows of checked vectors in schema order
-        def writeRows(vectors: Array[ColumnVector], numRows: Int): Unit =
-          // In slices, so a file is cut near the target size within a large batch
-          var from = 0
-          while from < numRows do
-            val to = math.min(numRows, from + SizeCheckRows)
-            val w  = writer()
-            w.writeColumns(to - from)((ws, a, b) => shredder.write(vectors, ws, from + a, from + b))
-            if w.estimatedSize >= maxSize then
-              finish()
-            from = to
-        val sorter = sorting.map((_, sort) =>
-          CompactionRuns(
-            target,
-            s"${folder}${writeId}-sort-${count}",
-            schema,
-            shredder,
-            sort,
-            options
-          )(written, b => writeRows(b.columns.toArray, b.numRows))
-        )
-        try
-          group.foreach { f =>
-            val file = byPath.getOrElse(
-              f.key,
-              throw ParquetException(s"${f.key} is not a data file of ${target.rootName}")
             )
-            // Rows keep their lineage: stored values, or the source file's inherited ones
-            val inherited =
-              Option.when(lineage)(ParquetDataset.Inherited(f.firstRowId, Some(f.sequence)))
-            ds.foreachLiveBatch(file, inherited, options.verifyChecksums) { (b, rowLineage) =>
-              val batch = rowLineage
-                .map(l => b.copy(columns = b.columns ++ lineageColumns(schema, l)))
-                .getOrElse(b)
-              val vectors = shredder.check(batch)
-              try
-                sorter match
-                  case Some(s) =>
-                    s.runs.add(ColumnBatch(batch.numRows, vectors.toIndexedSeq))
-                  case None =>
-                    writeRows(vectors, batch.numRows)
-              finally shredder.release()
-            }
+        }
+        open = None
+      def writer(): FileWriter =
+        open match
+          case Some((w, _)) =>
+            w
+          case None =>
+            val path = s"${folder}${writeId}-compacted-${count}.parquet"
+            count += 1
+            written += path
+            val w = FileWriter(
+              schema,
+              options.writeOptions,
+              () => DatasetWriterCore.openOutputSync(target, path),
+              fileSort.map(_.sortingColumns).getOrElse(IndexedSeq.empty)
+            )
+            open = Some((w, path))
+            w
+      // Rows of checked vectors in schema order
+      def writeRows(vectors: Array[ColumnVector], start: Int, end: Int): Unit =
+        // In slices, so a file is cut near the target size within a large batch
+        var from = start
+        while from < end do
+          val to = math.min(end, from + SizeCheckRows)
+          val w  = writer()
+          w.writeColumns(to - from)((ws, a, b) => shredder.write(vectors, ws, from + a, from + b))
+          if w.estimatedSize >= maxSize then
+            finish()
+          from = to
+      // Rows sorted by partition: each new partition starts a file
+      def writePartitions(current: IcebergWrite.CurrentSpec): ColumnBatch => Unit =
+        val byPartition        = IcebergWrite.sortBy(schema, current.keys)
+        var values: Array[Any] = null
+        b =>
+          val vectors = b.columns.toArray
+          var from    = 0
+          var i       = 0
+          while i < b.numRows do
+            val v = byPartition.keysOf(b.columns, i)
+            if values == null || byPartition.compare(values, v) != 0 then
+              writeRows(vectors, from, i)
+              finish()
+              from = i
+              values = v
+              partition = current.record(v)
+              folder = s"${root}${current.folder(v)}"
+            i += 1
+          writeRows(vectors, from, b.numRows)
+      def runs(sort: DatasetSort)(emit: ColumnBatch => Unit) =
+        CompactionRuns(
+          target,
+          s"${folder}${writeId}-sort-${count}",
+          schema,
+          shredder,
+          sort,
+          options
+        )(written, emit)
+      val sorter =
+        moveTo match
+          case Some(current) =>
+            // Sorting by partition first leaves one file open at a time
+            val keys = current.keys ++ sorting.toSeq.flatMap(_._2)
+            Some(runs(IcebergWrite.sortBy(schema, keys))(writePartitions(current)))
+          case None =>
+            fileSort.map(runs(_)(b => writeRows(b.columns.toArray, 0, b.numRows)))
+      try
+        group.foreach { f =>
+          val file = byPath.getOrElse(
+            f.key,
+            throw ParquetException(s"${f.key} is not a data file of ${target.rootName}")
+          )
+          // Rows keep their lineage: stored values, or the source file's inherited ones
+          val inherited =
+            Option.when(lineage)(ParquetDataset.Inherited(f.firstRowId, Some(f.sequence)))
+          ds.foreachLiveBatch(file, inherited, options.verifyChecksums) { (b, rowLineage) =>
+            val batch = rowLineage
+              .map(l => b.copy(columns = b.columns ++ lineageColumns(schema, l)))
+              .getOrElse(b)
+            val vectors = shredder.check(batch)
+            try
+              sorter match
+                case Some(s) =>
+                  s.runs.add(ColumnBatch(batch.numRows, vectors.toIndexedSeq))
+                case None =>
+                  writeRows(vectors, 0, batch.numRows)
+            finally shredder.release()
           }
-          sorter.foreach(_.runs.finish())
-          finish()
-        catch
-          case NonFatal(e) =>
-            open.foreach((w, _) => w.abort())
-            throw e
-        finally
-          sorter.foreach(_.close())
-        end try
-      }
+        }
+        sorter.foreach(_.runs.finish())
+        finish()
+      catch
+        case NonFatal(e) =>
+          open.foreach((w, _) => w.abort())
+          throw e
+      finally
+        sorter.foreach(_.close())
+      end try
+    end rewrite
+    // Checked before any file is written
+    val current = Option.when(plan.repartitioned.nonEmpty)(IcebergWrite.currentSpec(t, schema))
+    plan.groups.foreach(rewrite(_, None))
+    current.foreach(c => rewrite(plan.repartitioned, Some(c)))
     out.result()
 
   end rewriteGroups
