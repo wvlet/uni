@@ -149,12 +149,11 @@ private[io] object FileSystemNative extends FileSystemBase:
 
   // MSVC's CRT has no lstat, getpwuid, or getgrgid
   private def windowsInfo(path: IOPath): FileInfo =
-    val file     = toJavaFile(path)
-    val fileType = windowsFileType(file)
-    // File.exists follows links, and the JVM finds a junction whose target is gone
-    if fileType != FileType.Other && !file.exists() then
+    val file = toJavaFile(path)
+    if !file.exists() then
       FileInfo.notFound(path)
     else
+      val fileType = windowsFileType(file)
       FileInfo(
         path = path,
         fileType = fileType,
