@@ -86,6 +86,8 @@ object UiTelemetrySink:
         JSONDouble(d)
       case b: Boolean =>
         JSONBoolean(b)
+      case a: Seq[String] =>
+        JSONArray(a.map(JSONString(_)).toIndexedSeq)
 
 end UiTelemetrySink
 
@@ -192,6 +194,8 @@ private class DatadogRumSink(rum: () => js.UndefOr[js.Dynamic]) extends UiTeleme
                     d
                   case b: Boolean =>
                     b
+                  case a: Seq[String] =>
+                    js.Array(a*)
             }
           context("session.id") = batch.sessionId
           r.addAction(subject.fold(e.name)(s => s"${e.name} ${s}"), context)

@@ -124,6 +124,8 @@ private[uni] object OperationTrace:
         span.setAttribute(key, d)
       case b: Boolean =>
         span.setAttribute(key, b)
+      case a: Seq[String] =>
+        span.setAttribute(key, a)
 
   /** Split a `Host` header or URI authority into host and port, keeping IPv6 brackets off. */
   def splitHostPort(authority: String): (String, Option[Int]) =

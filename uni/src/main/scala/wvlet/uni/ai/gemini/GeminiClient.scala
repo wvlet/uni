@@ -5,6 +5,8 @@ import wvlet.uni.http.HttpAsyncClient
 import wvlet.uni.rx.Rx
 import wvlet.uni.cloud.GoogleCredentialsProvider
 
+import scala.collection.mutable
+
 /** Where Gemini is served */
 enum GeminiHost:
   /** Google AI Studio (Gemini API) with an API key */
@@ -102,11 +104,19 @@ class GeminiClient(
       g.flatMap(_.topP)
     )
 
-  // Each chunk of a stream carries the usage so far; the last one is final
-  private def observe(trace: LlmCallTrace, r: GenerateContentResponse): Unit =
+  // Each chunk of a stream carries the usage so far; the last one is final. The finish reason of
+  // each candidate arrives in its own last chunk, so `reasons` collects them
+  private def observe(
+      reasons: mutable.TreeMap[Int, String]
+  )(trace: LlmCallTrace, r: GenerateContentResponse): Unit =
     trace.response(r.responseId.getOrElse(""), r.modelVersion.getOrElse(""))
     r.usageMetadata.foreach(u => trace.setUsage(GeminiConverter.toLlmUsage(u)))
-    trace.setFinishReasons(r.candidates.flatMap(_.finishReason))
+    r.candidates
+      .zipWithIndex
+      .foreach { (c, i) =>
+        c.finishReason.foreach(reasons(c.index.getOrElse(i)) = _)
+      }
+    trace.setFinishReasons(reasons.values.toSeq)
 
   def generateContent(model: String, r: GenerateContentRequest): Rx[GenerateContentResponse] =
     LlmTelemetry.traced(
@@ -119,7 +129,9 @@ class GeminiClient(
           auth ++ config.headers
         )
       }
-    )(req => LlmHttp.postJson(http, req).map(JsonCodec[GenerateContentResponse].decode))(observe)
+    )(req => LlmHttp.postJson(http, req).map(JsonCodec[GenerateContentResponse].decode))(
+      observe(mutable.TreeMap.empty)
+    )
 
   /** Stream response chunks; each chunk holds only the new parts */
   def streamGenerateContent(model: String, r: GenerateContentRequest): Rx[GenerateContentResponse] =
@@ -138,7 +150,7 @@ class GeminiClient(
         .postSSE(http, req)
         .filter(_.data.nonEmpty)
         .map(GenerateContentResponse.fromServerSentEvent)
-    }(observe)
+    }(observe(mutable.TreeMap.empty))
 
   private def modelOf(r: LlmRequest): String =
     if r.model.nonEmpty then

@@ -223,6 +223,10 @@ object OtlpJson:
         JSONObject(Seq("doubleValue" -> JSONDouble(d)))
       case b: Boolean =>
         JSONObject(Seq("boolValue" -> JSONBoolean(b)))
+      case a: Seq[String] =>
+        JSONObject(
+          Seq("arrayValue" -> JSONObject(Seq("values" -> JSONArray(a.map(anyValue).toIndexedSeq))))
+        )
 
   private def int64(v: Long): JSONString = JSONString(v.toString)
 

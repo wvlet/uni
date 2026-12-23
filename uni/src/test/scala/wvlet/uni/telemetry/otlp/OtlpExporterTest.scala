@@ -56,7 +56,13 @@ class OtlpExporterTest extends UniTest:
     SpanKind.Server,
     1000L,
     3000L,
-    Map("http.response.status_code" -> 200L, "rpc.method" -> "get", "ratio" -> 0.5, "ok" -> true),
+    Map(
+      "http.response.status_code" -> 200L,
+      "rpc.method"                -> "get",
+      "ratio"                     -> 0.5,
+      "ok"                        -> true,
+      "reasons"                   -> Seq("stop", "length")
+    ),
     Seq(SpanEvent("exception", 2000L, Map("exception.type" -> "E"))),
     SpanStatus.Error,
     Some("boom"),
@@ -86,6 +92,9 @@ class OtlpExporterTest extends UniTest:
     str(field(attr(attrs, "rpc.method"), "stringValue")) shouldBe "get"
     field(attr(attrs, "ratio"), "doubleValue") shouldBe JSONDouble(0.5)
     field(attr(attrs, "ok"), "boolValue") shouldBe JSONBoolean(true)
+    arr(field(field(attr(attrs, "reasons"), "arrayValue"), "values")).map(v =>
+      str(field(v, "stringValue"))
+    ) shouldBe Seq("stop", "length")
     str(field(arr(field(s, "events")).head, "name")) shouldBe "exception"
     field(field(s, "status"), "code") shouldBe JSONLong(2)
     str(field(field(s, "status"), "message")) shouldBe "boom"

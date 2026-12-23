@@ -81,9 +81,8 @@ private[ai] class LlmCallTrace(telemetry: Telemetry, span: Span)
 
   override protected def onEnd(): Unit =
     responseId.foreach(setAttribute("gen_ai.response.id", _))
-    // Attribute values are scalars here, so several choices are joined
     if finishReasons.nonEmpty then
-      setAttribute("gen_ai.response.finish_reasons", finishReasons.mkString(","))
+      setAttribute("gen_ai.response.finish_reasons", finishReasons)
     usage.foreach { u =>
       setAttribute("gen_ai.usage.input_tokens", u.inputTokens)
       setAttribute("gen_ai.usage.output_tokens", u.outputTokens)
