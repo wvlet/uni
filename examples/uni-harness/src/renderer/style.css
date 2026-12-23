@@ -14,6 +14,18 @@
 @source './index.html';
 @source '../../renderer/src/main/scala';
 
+/* Dark is on: the OS preference, unless Settings picked Light; or Settings picked Dark */
+@custom-variant app-dark {
+  @media (prefers-color-scheme: dark) {
+    &:not([data-theme='light']) {
+      @slot;
+    }
+  }
+  &[data-theme='dark'] {
+    @slot;
+  }
+}
+
 /*
  * Uni's palette: the teal of the docs site and the logo, with the logo's silver mane as the
  * neutral accent. Utilities such as `bg-panel` and `text-brand` read these variables, so one set
@@ -32,6 +44,7 @@
   --color-brand: var(--h-brand);
   --color-brand-2: var(--h-brand-2);
   --color-brand-soft: var(--h-brand-soft);
+  --color-brand-fg: var(--uni-accent-fg);
   --color-glow: #08bdcb;
   --color-silver: #b7b9b4;
   --color-rail: var(--h-rail);
@@ -60,32 +73,45 @@
   --h-primary-1: #2e7685;
   --h-primary-2: #3c99ad;
   --h-rail-fg: #5b7176;
+  --h-bubble-shadow: var(--h-brand);
   --h-aurora-1: rgb(60 153 173 / 0.20);
   --h-aurora-2: rgb(8 189 203 / 0.12);
   --h-aurora-3: rgb(183 185 180 / 0.25);
 }
 
-/* Dark: the OS preference, unless Settings picked Light; or Settings picked Dark */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --h-rail: #050f12;
+/*
+ * Dark colors of the harness: uni-ui's teal, lighter, with clearer steps between the layers. They
+ * override uni-ui's own dark tokens in this app only.
+ * Keep --uni-canvas in step with `darkCanvas` in src/main/index.js, and --uni-surface with
+ * `TerminalPane.darkTheme`.
+ */
+:root {
+  @variant app-dark {
+    --uni-canvas: #12242a;
+    --uni-surface: #172d34;
+    --uni-panel: rgb(23 45 52 / 0.62);
+    --uni-raised: #1e3841;
+    --uni-line: rgb(159 201 209 / 0.18);
+    --uni-fg: #e6f1f3;
+    --uni-muted: #adc3c8;
+    --uni-faint: #98b0b5;
+    --uni-accent: #4fc0d8;
+    --uni-accent-2: #7ad5e7;
+    --uni-accent-fg: #0b1a1e;
+    --uni-accent-soft: rgb(79 192 216 / 0.12);
+    --uni-danger: #fb9550;
+    --uni-danger-soft: rgb(251 149 80 / 0.15);
+    --uni-tooltip-fg: #12242a;
+    --color-red-500: #ff8f8f;
+    --h-rail: #0d1c21;
+    --h-rail-fg: #98b0b5;
     --h-primary-1: #176877;
-    --h-primary-2: #1f93ab;
-    --h-rail-fg: #6f9097;
+    --h-primary-2: #1b7d92;
+    --h-bubble-shadow: rgb(6 17 20 / 0.7);
     --h-aurora-1: rgb(37 167 193 / 0.18);
-    --h-aurora-2: rgb(8 189 203 / 0.10);
+    --h-aurora-2: rgb(8 189 203 / 0.1);
     --h-aurora-3: rgb(110 123 117 / 0.16);
   }
-}
-
-:root[data-theme='dark'] {
-  --h-rail: #050f12;
-  --h-primary-1: #176877;
-  --h-primary-2: #1f93ab;
-  --h-rail-fg: #6f9097;
-  --h-aurora-1: rgb(37 167 193 / 0.18);
-  --h-aurora-2: rgb(8 189 203 / 0.10);
-  --h-aurora-3: rgb(110 123 117 / 0.16);
 }
 
 html,
@@ -145,7 +171,7 @@ body {
   background: linear-gradient(135deg, var(--h-primary-1), var(--h-primary-2));
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.18) inset,
-    0 8px 24px -12px var(--h-brand);
+    0 8px 24px -12px var(--h-bubble-shadow);
 }
 
 /* The composer: a glass card whose border turns into the brand gradient on focus */

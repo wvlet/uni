@@ -194,6 +194,14 @@ object TerminalPane:
       term.write("\u001b[?1049l")
     term.write("\u001b[!p")
 
+  // Uni's dark theme on --uni-surface of style.css. The color is written out because programs ask the
+  // terminal for its background, and a CSS variable is no answer. Bright black, which programs use
+  // for dim text, is lighter to stay readable on it.
+  private[renderer] val darkTheme: TerminalTheme = TerminalTheme
+    .uniDark
+    .withBackground("#172d34")
+    .withAnsi(TerminalTheme.uniDark.ansi.updated(0, "#38545c").updated(8, "#8fa9af"))
+
   /** Keep a terminal in the app's light or dark mode. */
   def followTheme(view: TerminalView, appTheme: Rx[ColorScheme]): Cancelable = appTheme
     .join(MediaQuery.prefersDarkMode)
@@ -208,7 +216,7 @@ object TerminalPane:
             true
       view.setTheme(
         if dark then
-          TerminalTheme.uniDark
+          darkTheme
         else
           TerminalTheme.uniLight
       )
