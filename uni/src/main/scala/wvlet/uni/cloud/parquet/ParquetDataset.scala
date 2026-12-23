@@ -13,8 +13,11 @@ import wvlet.uni.cloud.parquet.column.ValueBuffer
 import wvlet.uni.cloud.parquet.format.*
 import wvlet.uni.rx.Rx
 import wvlet.uni.rx.RxParallel
+import wvlet.uni.cloud.storage.AzureObjectStore
+import wvlet.uni.cloud.storage.CachedObjectStore
 import wvlet.uni.cloud.storage.ObjectStore
 import wvlet.uni.cloud.storage.ObjectUri
+import wvlet.uni.cloud.storage.VendedStorage
 import wvlet.uni.weaver.Weaver
 
 import java.io.IOException
@@ -1992,8 +1995,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           )
         partitionColumn(k, tpe, i)
       }
-    val resolved = snapshot.files.map(a => deltaFilePath(tableRoot, a.path, store.isDefined) -> a)
-    val deletes  = deltaDeletes(tableRoot, resolved, store.isDefined)
+    val resolved = snapshot.files.map(a => deltaFilePath(tableRoot, a.path, store) -> a)
+    val deletes  = deltaDeletes(tableRoot, resolved, store)
     val files    = resolved
       .map { (path, a) =>
         DatasetFile(
@@ -2042,7 +2045,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   private def deltaDeletes(
       tableRoot: String,
       files: IndexedSeq[(String, DeltaLog.AddFile)],
-      objects: Boolean
+      store: Option[ObjectStore]
   ): DeltaDeletionVector.Pending =
     val vectors = files.flatMap { (path, a) =>
       a.deletionVector.map(DeltaDeletionVector.DataFile(path, _, a.numRecords))
@@ -2064,18 +2067,19 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       relative =
         p =>
           val path = s"${tableRoot}${checkedPath(tableRoot, p, p)}"
-          if objects then
+          if store.isDefined then
             path
           else
             localPath(path)
       ,
-      absolute = deltaFilePath(tableRoot, _, objects)
+      absolute = deltaFilePath(tableRoot, _, store)
     )
 
   end deltaDeletes
 
   /** A data file's path or URI, from the relative or absolute URI that the log records */
-  private def deltaFilePath(tableRoot: String, p: String, objects: Boolean): String =
+  private def deltaFilePath(tableRoot: String, p: String, store: Option[ObjectStore]): String =
+    val objects = store.isDefined
     if p.contains("://") || p.startsWith("file:") then
       def outside = ParquetException(
         s"The Delta table ${tableRoot} lists ${p}, which is not in the same ${
@@ -2090,7 +2094,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           if p.startsWith("s3a://") || p.startsWith("s3n://") then
             s"s3${p.substring(3)}"
           else
-            p
+            azurePath(tableRoot, p, store).getOrElse(p)
         val uri =
           try
             ObjectUri.parse(normalized)
@@ -2114,6 +2118,23 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       s"${tableRoot}${checkedPath(tableRoot, p, unescape(p))}"
     else
       localPath(s"${tableRoot}${checkedPath(tableRoot, p, unescape(p))}")
+    end if
+
+  end deltaFilePath
+
+  /**
+    * An `abfss://container@account...` URI as the table's `az://container/...`, when `store` reads
+    * that account. An `az://` URI names no account, so another account's file must not become one
+    */
+  private def azurePath(tableRoot: String, p: String, store: Option[ObjectStore]): Option[String] =
+    store.map(CachedObjectStore.originOf) match
+      case Some(azure: AzureObjectStore) =>
+        VendedStorage
+          .azureLocation(p)
+          .filter(_.account.equalsIgnoreCase(azure.account))
+          .map(l => s"${ObjectUri.parse(tableRoot).scheme}${l.root.stripPrefix("az")}")
+      case _ =>
+        None
 
   /**
     * `path` (decoded from `listed`, a path in table metadata) when it has no `.` or `..` segment.
