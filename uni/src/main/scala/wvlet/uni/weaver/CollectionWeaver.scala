@@ -1,5 +1,6 @@
 package wvlet.uni.weaver
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.msgpack.spi.Packer
 import wvlet.uni.msgpack.spi.Unpacker
 import wvlet.uni.msgpack.spi.ValueType
@@ -103,7 +104,7 @@ class MapWeaver(keyWeaver: Weaver[?], valueWeaver: Weaver[?]) extends Weaver[Map
       case ValueType.MAP =>
         CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
           case Some(buffer) =>
-            context.setObject(buffer.toMap)
+            context.setObject(CollisionSafeMap.from(buffer))
           case None => // Error already set
       case ValueType.NIL =>
         u.unpackNil
@@ -197,11 +198,7 @@ class JavaMapWeaver(keyWeaver: Weaver[?], valueWeaver: Weaver[?])
       case ValueType.MAP =>
         CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
           case Some(buffer) =>
-            val map = java.util.HashMap[Any, Any](buffer.size)
-            buffer.foreach { case (k, v) =>
-              map.put(k, v)
-            }
-            context.setObject(map)
+            context.setObject(CollisionSafeMap.mutableJavaMap(buffer))
           case None => // Error already set
       case ValueType.NIL =>
         u.unpackNil

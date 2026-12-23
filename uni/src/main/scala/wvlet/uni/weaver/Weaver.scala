@@ -1,5 +1,6 @@
 package wvlet.uni.weaver
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.json.JSON.{JSONArray, JSONObject, JSONValue}
 import wvlet.uni.msgpack.impl.PureScalaBufferPacker
 import wvlet.uni.msgpack.spi.JsonByteWriter
@@ -77,10 +78,7 @@ trait Weaver[A]:
       throw context.getError.get
     context.getLastValue match
       case m: Map[?, ?] =>
-        m.map { (k, v) =>
-            k.toString -> v
-          }
-          .toMap
+        CollisionSafeMap.from(m.iterator.map((k, v) => k.toString -> v).toSeq)
       case other =>
         throw IllegalArgumentException(
           s"toMap expected a map representation, but got ${Option(other)

@@ -13,6 +13,7 @@
  */
 package wvlet.uni.http.rpc
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.http.{ServiceException, ServiceStatus}
 import wvlet.uni.http.Request
 import wvlet.uni.http.RequestAttributes
@@ -120,7 +121,7 @@ final class MethodCodec(val method: MethodSurface, val weaverConfig: WeaverConfi
           case obj: JSONObject =>
             obj.get("request") match
               case Some(req: JSONObject) =>
-                decodeFromMap(req.v.toMap, methodOwner, attributes)
+                decodeFromMap(CollisionSafeMap.from(req.v), methodOwner, attributes)
               case Some(_) =>
                 throw ServiceStatus
                   .INVALID_REQUEST_U1

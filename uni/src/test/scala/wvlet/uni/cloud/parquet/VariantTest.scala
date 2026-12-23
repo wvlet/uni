@@ -4,6 +4,7 @@ import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.test.UniTest
+import wvlet.uni.util.CollisionSafeMapTest
 import wvlet.uni.weaver.codec.AnyWeaver
 
 object VariantTest:
@@ -70,6 +71,26 @@ object VariantTest:
         out(p + 6 + k) = (size >>> (8 * k)).toByte
     out
 
+  /** (metadata, value) of an object with these fields, all null, using 4-byte ids and offsets */
+  def nullFields(names: Seq[String]): (Array[Byte], Array[Byte]) =
+    val meta  = java.io.ByteArrayOutputStream()
+    val value = java.io.ByteArrayOutputStream()
+
+    def int(out: java.io.ByteArrayOutputStream, v: Int): Unit =
+      for k <- 0 until 4 do
+        out.write(v >>> (8 * k))
+
+    meta.write(0xc1)
+    int(meta, names.size)
+    names.scanLeft(0)(_ + _.length).foreach(int(meta, _))
+    names.foreach(n => meta.write(n.getBytes("UTF-8")))
+    value.write(0x7e)
+    int(value, names.size)
+    names.indices.foreach(int(value, _))
+    (0 to names.size).foreach(int(value, _))
+    names.foreach(_ => value.write(0))
+    (meta.toByteArray, value.toByteArray)
+
 end VariantTest
 
 /** Corrupt and hostile VARIANT values */
@@ -94,6 +115,21 @@ class VariantTest extends UniTest:
             fail(s"unexpected ${other}")
       d += 1
     d
+
+  test("decode objects whose names share a hash code in linear time") {
+    // Takes over 10 seconds on every platform when each pair of names is compared
+    val names = (0 until 30000).map(CollisionSafeMapTest.colliding)
+    decodeFirst(nullFields(names)) shouldMatch { case m: Map[?, ?] =>
+      m.keys.toSeq shouldBe names
+    }
+  }
+
+  test("keep the field order of objects") {
+    val names = (0 until 100).map(i => s"k${99 - i}")
+    decodeFirst(nullFields(names)) shouldMatch { case m: Map[?, ?] =>
+      m.keys.toSeq shouldBe names
+    }
+  }
 
   test("decode values nested up to the depth limit, which consumers can process") {
     for (names, value) <- Seq(

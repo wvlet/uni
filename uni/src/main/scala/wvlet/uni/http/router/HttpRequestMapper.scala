@@ -13,6 +13,7 @@
  */
 package wvlet.uni.http.router
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.http.{HttpStatus, Request, RequestAttributes}
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.{JSONObject, JSONValue}
@@ -334,10 +335,9 @@ private class RequestBody(
             JSON.parse(request.content.toContentString) match
               case obj: JSONObject =>
                 Some(
-                  obj
-                    .v
-                    .toMap
-                    .map((k, v) => k -> ((w: Weaver[Any]) => w.fromJSONValue(v, weaverConfig)))
+                  CollisionSafeMap.from(
+                    obj.v.map((k, v) => k -> ((w: Weaver[Any]) => w.fromJSONValue(v, weaverConfig)))
+                  )
                 )
               case _ =>
                 None

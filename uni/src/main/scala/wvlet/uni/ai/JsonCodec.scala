@@ -1,5 +1,6 @@
 package wvlet.uni.ai
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
 import wvlet.uni.msgpack.spi.Packer
@@ -125,7 +126,7 @@ object JsonCodec:
     m => JSONObject(m.toSeq.map((k, v) => k -> c.encode(v))),
     {
       case JSONObject(kv) =>
-        kv.map((k, v) => k -> c.decode(v)).toMap
+        CollisionSafeMap.from(kv.map((k, v) => k -> c.decode(v)))
       case other =>
         throw JsonCodecException(s"Expected an object, got ${other.toJSON}")
     }

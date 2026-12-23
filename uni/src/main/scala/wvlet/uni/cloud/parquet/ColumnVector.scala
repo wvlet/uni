@@ -1,5 +1,6 @@
 package wvlet.uni.cloud.parquet
 
+import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
 
@@ -274,7 +275,7 @@ object ColumnVector:
       if isNull(i) then
         null
       else
-        VectorMap.from(
+        CollisionSafeMap.ordered(
           (offsets(i) until offsets(i + 1)).map(j => keys.getValue(j) -> values.getValue(j))
         )
 
