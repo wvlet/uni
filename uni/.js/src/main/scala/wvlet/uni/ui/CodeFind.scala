@@ -24,8 +24,8 @@ import scala.collection.mutable.ArrayBuffer
   *
   * @param lines
   *   the editor's lines, updated in place
-  * @param lineEls
-  *   the overlay element of each line
+  * @param rows
+  *   the overlay elements of the lines near the view
   * @param replace
   *   the editor's undoable replace: `(start, end, text, caret)`
   * @param reveal
@@ -39,7 +39,7 @@ private[ui] class CodeFind(
     overlay: dom.HTMLElement,
     decorations: dom.HTMLElement,
     lines: collection.IndexedSeq[String],
-    lineEls: collection.IndexedSeq[dom.HTMLElement],
+    rows: CodeRows,
     replace: (Int, Int, String, Int) => Unit,
     reveal: () => Unit,
     relayout: () => Unit,
@@ -396,16 +396,17 @@ private[ui] class CodeFind(
     */
   private def draw(): Unit =
     val boxes = ArrayBuffer.empty[(dom.DOMRect, Boolean)]
-    if matches.nonEmpty && lineEls.nonEmpty then
+    if matches.nonEmpty then
       val top     = input.scrollTop - input.clientHeight
       val bottom  = input.scrollTop + 2 * input.clientHeight
-      val first   = firstLineBelow(top)
+      val first   = math.max(rows.firstLine, rows.lineAt(top))
+      val last    = math.min(rows.endLine - 1, rows.lineAt(bottom))
       val qlen    = query.value.length
       var k       = firstMatchFrom(first)
       var visible = true
       while visible && k < matches.size && boxes.size < maxBoxes do
         val (l, c) = matches(k)
-        if l >= lineEls.size || lineEls(l).offsetTop > bottom then
+        if l > last then
           visible = false
         else
           rects(l, c, c + qlen).foreach(r => boxes += ((r, k == current)))
@@ -438,18 +439,6 @@ private[ui] class CodeFind(
 
   end draw
 
-  private def firstLineBelow(y: Double): Int =
-    var lo = 0
-    var hi = lineEls.size - 1
-    while lo < hi do
-      val mid = (lo + hi) / 2
-      val e   = lineEls(mid)
-      if e.offsetTop + e.offsetHeight <= y then
-        lo = mid + 1
-      else
-        hi = mid
-    lo
-
   private def firstMatchFrom(line: Int): Int =
     var lo = 0
     var hi = matches.size
@@ -462,10 +451,15 @@ private[ui] class CodeFind(
     lo
 
   /** The screen boxes of columns `[from, until)` of a line, one per wrapped row */
-  private def rects(line: Int, from: Int, until: Int): Seq[dom.DOMRect] =
-    val walker = dom.document.createTreeWalker(lineEls(line), dom.NodeFilter.SHOW_TEXT, null, false)
-    val range  = dom.document.createRange()
-    var pos    = 0
+  private def rects(line: Int, from: Int, until: Int): Seq[dom.DOMRect] = rows
+    .lineEl(line)
+    .toSeq
+    .flatMap(rects(_, from, until))
+
+  private def rects(lineEl: dom.HTMLElement, from: Int, until: Int): Seq[dom.DOMRect] =
+    val walker      = dom.document.createTreeWalker(lineEl, dom.NodeFilter.SHOW_TEXT, null, false)
+    val range       = dom.document.createRange()
+    var pos         = 0
     var started     = false
     var ended       = false
     var n: dom.Node = walker.nextNode()

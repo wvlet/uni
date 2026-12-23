@@ -22,16 +22,17 @@ import scala.collection.mutable.ArrayBuffer
   * Text offsets, line positions, and screen boxes of a [[CodeEditor]]'s text, measured on its
   * overlay lines
   *
-  * @param lines
+  * @param doc
   *   the text's lines
-  * @param lineEls
-  *   the overlay element of each line
+  * @param rows
+  *   the overlay elements of the lines near the view
   * @param text
   *   the current text
   */
 private[ui] class CodeGeometry(
-    lines: ArrayBuffer[String],
-    lineEls: ArrayBuffer[dom.HTMLElement],
+    doc: CodeLines,
+    rows: CodeRows,
+    overlay: () => dom.HTMLElement,
     text: () => String
 ):
 
@@ -72,83 +73,99 @@ private[ui] class CodeGeometry(
           range.getBoundingClientRect()
       )
 
-  /** The screen box of character `col` of line `line` */
-  def charBoxAt(line: Int, col: Int): Option[dom.DOMRect] = charBox(textNodes(lineEls(line)), col)
+  /** The screen box of character `col` of line `line`, when the line is near the view */
+  def charBoxAt(line: Int, col: Int): Option[dom.DOMRect] = rows
+    .lineEl(line)
+    .flatMap(el => charBox(textNodes(el), col))
 
   /**
     * The screen box of the character at `offset`: its left edge, or the end of its line when it is
     * a line break
     */
   def caretBox(offset: Int): Option[Rect] =
-    if lineEls.isEmpty then
+    if doc.lines.isEmpty then
       None
     else
       val pos = positionOf(offset)
-      val i   = math.min(pos.line - 1, lineEls.size - 1)
+      val i   = math.min(pos.line - 1, doc.lines.size - 1)
       val col = pos.column - 1
-      val len = lines(i).length
-      if len == 0 then
-        val r = lineEls(i).getBoundingClientRect()
-        Some(Rect(r.left, r.top, 0, r.height))
-      else
-        val nodes = textNodes(lineEls(i))
-        if col < len then
-          charBox(nodes, col).map(r => Rect(r.left, r.top, 0, r.height))
-        else
-          charBox(nodes, len - 1).map(r => Rect(r.right, r.top, 0, r.height))
+      val len = doc.lines(i).length
+      rows.lineEl(i) match
+        case Some(el) if len > 0 =>
+          val nodes = textNodes(el)
+          if col < len then
+            charBox(nodes, col).map(r => Rect(r.left, r.top, 0, r.height))
+          else
+            charBox(nodes, len - 1).map(r => Rect(r.right, r.top, 0, r.height))
+        case Some(el) =>
+          val r = el.getBoundingClientRect()
+          Some(Rect(r.left, r.top, 0, r.height))
+        case None =>
+          // Far outside the view: only the line's position matters
+          val base = overlay().getBoundingClientRect()
+          Some(Rect(base.left, base.top + rows.top(i), 0, rows.height(i)))
 
   /**
-    * The text offset of the character under a screen point, or `None` past a line's end. Lines are
-    * found by binary search on their boxes, then the character by binary search on character boxes,
-    * which keep reading order with word wrap too.
+    * The text offset of the character under a screen point, or `None` past a line's end. The
+    * character is found by binary search on character boxes, which keep reading order with word
+    * wrap too.
     */
   def offsetAtPoint(x: Double, y: Double): Option[Int] =
-    if lineEls.isEmpty then
-      None
-    else
-      var lo = 0
-      var hi = lineEls.size - 1
-      while lo < hi do
-        val mid = (lo + hi) / 2
-        if lineEls(mid).getBoundingClientRect().bottom <= y then
-          lo = mid + 1
-        else
-          hi = mid
-      val line = lineEls(lo).getBoundingClientRect()
-      val len  = lines(lo).length
-      if y < line.top || y >= line.bottom || len == 0 then
-        None
+    val o = overlay()
+    val r = o.getBoundingClientRect()
+    // An ancestor may scale the editor
+    val scale =
+      if r.width > 0 then
+        r.width / o.offsetWidth
       else
-        val nodes              = textNodes(lineEls(lo))
-        var a                  = 0
-        var b                  = len - 1
-        var found: Option[Int] = None
-        while found.isEmpty && a <= b do
-          val m = (a + b) / 2
-          charBox(nodes, m) match
-            case Some(r) if y >= r.bottom || (y >= r.top && x >= r.right) =>
-              a = m + 1
-            case Some(r) if y < r.top || x < r.left =>
-              b = m - 1
-            case Some(_) =>
-              found = Some(m)
-            case None =>
-              b = -1
-        found.map(offsetOfLine(lo) + _)
+        1.0
+    val i = rows.lineAt((y - r.top) / scale)
+    rows
+      .lineEl(i)
+      .flatMap { el =>
+        val line = el.getBoundingClientRect()
+        val len  = doc.lines(i).length
+        if y < line.top || y >= line.bottom || len == 0 then
+          None
+        else
+          val nodes              = textNodes(el)
+          var a                  = 0
+          var b                  = len - 1
+          var found: Option[Int] = None
+          while found.isEmpty && a <= b do
+            val m = (a + b) / 2
+            charBox(nodes, m) match
+              case Some(r) if y >= r.bottom || (y >= r.top && x >= r.right) =>
+                a = m + 1
+              case Some(r) if y < r.top || x < r.left =>
+                b = m - 1
+              case Some(_) =>
+                found = Some(m)
+              case None =>
+                b = -1
+          found.map(offsetOfLine(i) + _)
+      }
+
+  end offsetAtPoint
 
   def offsetOfLine(i: Int): Int =
     var off = 0
     var j   = 0
     while j < i do
-      off += lines(j).length + 1
+      off += doc.lines(j).length + 1
       j += 1
     off
 
   def positionOf(offset: Int): TextPosition =
-    val v      = text()
-    val before = v.substring(0, math.min(offset, v.length))
-    val line   = before.count(_ == '\n') + 1
-    val col    = before.length - (before.lastIndexOf('\n') + 1) + 1
-    TextPosition(line, col)
+    val v         = text()
+    val end       = math.min(offset, v.length)
+    var line      = 1
+    var lineStart = 0
+    var next      = v.indexOf('\n')
+    while next >= 0 && next < end do
+      line += 1
+      lineStart = next + 1
+      next = v.indexOf('\n', lineStart)
+    TextPosition(line, end - lineStart + 1)
 
 end CodeGeometry

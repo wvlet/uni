@@ -20,14 +20,7 @@ import wvlet.uni.dom.Keyboard
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
-import wvlet.uni.text.syntax.{
-  Language,
-  LanguageSupport,
-  LineState,
-  SyntaxHighlighter,
-  Token,
-  TokenKind
-}
+import wvlet.uni.text.syntax.{Language, LanguageSupport, Token, TokenKind}
 
 import scala.collection.mutable.ArrayBuffer
 import scala.language.implicitConversions
@@ -191,16 +184,14 @@ class CodeEditor(
   private var currentLineEl: dom.HTMLElement   = null
   private var bracketEls: Seq[dom.HTMLElement] = Seq.empty
   private var gutterInner: dom.HTMLElement     = null
-  private val gutterRowEls                     = ArrayBuffer.empty[dom.HTMLElement]
   private val markerEls                        = ArrayBuffer.empty[dom.Element]
   private var gutter: dom.HTMLElement          = null
   private var hoverCard: dom.HTMLElement       = null
   private var completionEl: dom.HTMLElement    = null
   private var docCard: dom.HTMLElement         = null
-  private val lines                            = ArrayBuffer.empty[String]
-  private val lineTokens                       = ArrayBuffer.empty[IndexedSeq[Token]]
-  private val startStates                      = ArrayBuffer(LineState.initial)
-  private val lineEls                          = ArrayBuffer.empty[dom.HTMLElement]
+  private val doc                              = CodeLines()
+  private val rows                             = CodeRows(doc, wordWrap, () => newGutterRow())
+  private var colorTimer                       = 0
   private var currentLanguage: Language        = Language.plainText
   private var markerLines: ArrayBuffer[Int]    = ArrayBuffer.empty
   private var currentMarkers: Seq[LineMarker]  = Seq.empty
@@ -211,7 +202,7 @@ class CodeEditor(
   private var markersText: String = null
   private val describedId         = nextDescribedId()
   private val completionId        = s"${describedId}-completion"
-  private val geometry            = CodeGeometry(lines, lineEls, () => input.value)
+  private val geometry            = CodeGeometry(doc, rows, () => overlay, () => input.value)
   private val completion          = CodeCompletion(
     completionId,
     () => input,
@@ -242,6 +233,7 @@ class CodeEditor(
     subscriptions = Nil
     cleanups.foreach(_())
     cleanups.clear()
+    dom.window.clearTimeout(colorTimer)
     completion.close()
     hover.hide()
     Seq(hoverCard, completionEl, docCard).foreach(el =>
@@ -271,6 +263,7 @@ class CodeEditor(
         div(cls -> "uni-code-bracket-match")
       ),
       div(cls -> "uni-code-overlay", ariaHidden -> "true"),
+      div(cls -> "uni-code-probe", ariaHidden   -> "true"),
       textarea(
         cls                          -> "uni-code-input",
         data("slot")                 -> "code-editor",
@@ -338,14 +331,12 @@ class CodeEditor(
 
   /** Scroll to a 1-origin line, select it, and focus the editor */
   def revealLine(line: Int): Unit =
-    if input != null && lines.nonEmpty then
-      val i     = math.max(0, math.min(line - 1, lines.size - 1))
+    if input != null && doc.lines.nonEmpty then
+      val i     = math.max(0, math.min(line - 1, doc.lines.size - 1))
       val start = geometry.offsetOfLine(i)
       input.focus()
-      input.setSelectionRange(start, start + lines(i).length)
-      val el = lineEls(i)
-      input.scrollTop = math.max(0.0, el.offsetTop - (input.clientHeight - el.offsetHeight) / 2)
-      syncScroll()
+      input.setSelectionRange(start, start + doc.lines(i).length)
+      centerLine(i)
 
   // ---- Setup ----
 
@@ -356,24 +347,27 @@ class CodeEditor(
 
   private def setup(): Unit =
     history = EditHistory(input, (target, event) => f => listen(target, event)(f))
-    lines.clear()
-    lineTokens.clear()
-    startStates.clear()
-    startStates += LineState.initial
-    lineEls.clear()
+    doc.clear()
     lastSynced = null
     overlay.innerHTML = ""
-    gutterRowEls.clear()
     markerEls.clear()
     gutter.innerHTML = ""
     gutterInner = dom.document.createElement("div").asInstanceOf[dom.HTMLElement]
     gutterInner.className = "uni-code-gutter-inner"
     gutter.appendChild(gutterInner)
+    rows.mount(
+      input,
+      overlay,
+      gutterInner,
+      root.querySelector(".uni-code-probe").asInstanceOf[dom.HTMLElement]
+    )
     markerLines = ArrayBuffer.empty
     currentMarkers = Seq.empty
+    showGutter()
     subscriptions = List(
       language.run { l =>
         currentLanguage = l
+        doc.setLanguage(l)
         completion.close()
         hover.hide()
         if input != null then
@@ -443,101 +437,74 @@ class CodeEditor(
     listen(gutter, "click")(onGutterClick)
     listen(gutter, "mouseover")(onGutterHover)
     listen(gutter, "mouseout")(_ => hideHover())
-    if wordWrap then
-      val ro = dom.ResizeObserver((_, _) =>
+    val ro = dom.ResizeObserver((_, _) =>
+      if root != null then
         relayout()
         if find != null then
           find.redraw()
-      )
-      ro.observe(input)
-      cleanups += (() => ro.disconnect())
+    )
+    ro.observe(input)
+    rows.fontProbes.foreach(ro.observe(_))
+    cleanups += (() => ro.disconnect())
     sync(input.value)
 
   end setup
 
   // ---- Text to overlay ----
 
-  /**
-    * Redraw the lines that differ from `t`, and re-tokenize from the first changed line until the
-    * tokenizer state matches what the old text had there
-    */
+  /** Redraw the lines that differ from `t` */
   private def sync(t: String): Unit =
     // Typing reaches here twice: through `text` and through the input event
     if overlay == null || t == lastSynced then
       return
     lastSynced = t
-    val next   = t.split("\n", -1)
-    val oldLen = lines.size
-    var p      = 0
-    while p < oldLen && p < next.length && lines(p) == next(p) do
-      p += 1
-    var s = 0
-    while s < oldLen - p && s < next.length - p &&
-      lines(oldLen - 1 - s) == next(next.length - 1 - s)
-    do
-      s += 1
-    val removed = oldLen - p - s
-    val added   = next.length - p - s
-    if removed == 0 && added == 0 && oldLen > 0 then
-      return
-
-    // Replace lines [p, p + removed) with the new ones
-    val anchor =
-      if p + removed < lineEls.size then
-        lineEls(p + removed)
-      else
-        null
-    for _ <- 0 until removed do
-      overlay.removeChild(lineEls(p))
-      lineEls.remove(p)
-      lines.remove(p)
-      lineTokens.remove(p)
-      startStates.remove(p + 1)
-    for i <- 0 until added do
-      val el = dom.document.createElement("div").asInstanceOf[dom.HTMLElement]
-      el.className = "uni-code-line"
-      overlay.insertBefore(el, anchor)
-      lineEls.insert(p + i, el)
-      lines.insert(p + i, next(p + i))
-      lineTokens.insert(p + i, IndexedSeq.empty)
-      startStates.insert(p + i + 1, null)
-    spliceGutter(p, removed, added)
-    retokenizeFrom(p, p + added)
-    if markerLines.nonEmpty then
-      // The first text of a mounted editor is where the app's marker lines point already
-      if oldLen > 0 && markersText != t then
-        shiftMarkers(p, removed, added, oldLen - s)
-      placeMarkers()
-    measureWrapped(p, p + added)
-    layout()
-    decorate()
-    if find != null then
-      find.textChanged()
+    val oldLen = doc.lines.size
+    doc
+      .update(t)
+      .foreach { c =>
+        gutter
+          .style
+          .setProperty("--uni-code-digits", math.max(2, doc.lines.size.toString.length).toString)
+        val colored = doc.tokenizeChanged(c.added)
+        rows.change(c)
+        // `change` drew the new lines
+        rows.repaint(colored.start until math.min(colored.end, c.at))
+        rows.repaint(math.max(colored.start, c.at + c.added) until colored.end)
+        // The first text of a mounted editor is where the app's marker lines point already
+        if markerLines.nonEmpty && oldLen > 0 && markersText != t then
+          shiftMarkers(c.at, c.removed, c.added)
+        layout()
+        placeMarkers()
+        decorate()
+        if find != null then
+          find.textChanged()
+        colorRest()
+      }
 
   end sync
 
-  /**
-    * Tokenize lines from `from`, at least until `until`, then on while a line's end state differs
-    * from the one stored for the next line
-    */
-  private def retokenizeFrom(from: Int, until: Int): Unit =
-    var i    = from
-    var done = false
-    while !done && i < lines.size do
-      val lt = currentLanguage.tokenizer.tokenizeLine(lines(i), startStates(i))
-      lineTokens(i) = lt.tokens
-      lineEls(i).innerHTML = SyntaxHighlighter.lineHtml(lines(i), lt.tokens)
-      val unchanged = startStates(i + 1) == lt.endState
-      startStates(i + 1) = lt.endState
-      i += 1
-      if i >= until && unchanged then
-        done = true
-
   private def retokenizeAll(): Unit =
-    if overlay != null && lines.nonEmpty then
-      retokenizeFrom(0, lines.size)
+    if overlay != null && doc.lines.nonEmpty then
+      rows.repaint(doc.tokenizeChanged(doc.lines.size))
       layout()
       decorate()
+      colorRest()
+
+  /** Color the lines after the first slice between other events */
+  private def colorRest(): Unit =
+    dom.window.clearTimeout(colorTimer)
+    if doc.pending then
+      colorTimer = dom
+        .window
+        .setTimeout(
+          () =>
+            if root != null then
+              rows.repaint(doc.tokenizeSlice())
+              if !doc.pending then
+                decorate()
+              colorRest(),
+          0
+        )
 
   // ---- Layout ----
 
@@ -548,6 +515,14 @@ class CodeEditor(
       // The line highlight spans the visible width at any horizontal scroll
       currentLineEl.style.left = s"${input.scrollLeft}px"
       gutterInner.style.transform = s"translateY(${-input.scrollTop}px)"
+      if rows.render() then
+        placeMarkers()
+        decorate()
+
+  /** Scroll line `i` to the middle of the view */
+  private def centerLine(i: Int): Unit =
+    input.scrollTop = math.max(0.0, rows.top(i) - (input.clientHeight - rows.height(i)) / 2)
+    syncScroll()
 
   // Reads the layout once per edit; reading only after the writes keeps it to one reflow
   private def layout(): Unit =
@@ -560,20 +535,8 @@ class CodeEditor(
     }
     syncScroll()
 
-  /**
-    * With wrapping, the overlay takes the text area's width (both are border-box with the same
-    * padding), and each gutter row in `[from, until)` takes its line's height
-    */
-  private def measureWrapped(from: Int, until: Int): Unit =
-    if wordWrap && input != null then
-      val w = s"${input.clientWidth}px"
-      if overlay.style.width != w then
-        overlay.style.width = w
-      val heights = (from until math.min(until, lineEls.size)).map(i => lineEls(i).offsetHeight)
-      heights.indices.foreach(k => gutterRowEls(from + k).style.height = s"${heights(k)}px")
-
   private def relayout(): Unit =
-    measureWrapped(0, lines.size)
+    rows.resized()
     layout()
     decorate()
 
@@ -599,29 +562,12 @@ class CodeEditor(
     slot.className = "uni-code-marker-slot"
     slot
 
-  /** Mirror the overlay's splice of lines `[p, p + removed)` into `added` new lines */
-  private def spliceGutter(p: Int, removed: Int, added: Int): Unit =
-    // Rows carry no line text, so the first min(removed, added) rows stay as they are
-    val kept   = math.min(removed, added)
-    val at     = p + kept
-    val anchor =
-      if at + removed - kept < gutterRowEls.size then
-        gutterRowEls(at + removed - kept)
-      else
-        null
-    for _ <- 0 until removed - kept do
-      gutterInner.removeChild(gutterRowEls(at))
-      gutterRowEls.remove(at)
-    for i <- 0 until added - kept do
-      val row = newGutterRow()
-      gutterInner.insertBefore(row, anchor)
-      gutterRowEls.insert(at + i, row)
+  private def showGutter(): Unit =
     gutter.style.display =
       if gutterVisible then
         ""
       else
         "none"
-    gutter.style.setProperty("--uni-code-digits", math.max(2, lines.size.toString.length).toString)
 
   private def setMarkers(m: Seq[LineMarker]): Unit =
     if m != currentMarkers then
@@ -631,25 +577,21 @@ class CodeEditor(
       // The marker column appears with the first marker and then stays, so the text doesn't shift
       if m.nonEmpty && !showMarkerColumn then
         showMarkerColumn = true
-        gutterRowEls.foreach(row => row.insertBefore(newMarkerSlot(), row.firstChild))
+        rows.gutterRows.foreach(row => row.insertBefore(newMarkerSlot(), row.firstChild))
       if root != null then
-        gutter.style.display =
-          if gutterVisible then
-            ""
-          else
-            "none"
+        showGutter()
         placeMarkers()
         layout()
 
-  private def shiftMarkers(p: Int, removed: Int, added: Int, oldSuffixStart: Int): Unit =
+  private def shiftMarkers(p: Int, removed: Int, added: Int): Unit =
     for i <- markerLines.indices do
       val l = markerLines(i)
-      if l >= oldSuffixStart then
+      if l >= p + removed then
         markerLines(i) = l + added - removed
       else if l >= p then
         markerLines(i) = p + math.max(0, math.min(l - p, added - 1))
 
-  // Costs one DOM change per marker, whatever the line count
+  /** Put the markers on the gutter rows near the view */
   private def placeMarkers(): Unit =
     markerEls.foreach(el =>
       if el.parentNode != null then
@@ -661,19 +603,23 @@ class CodeEditor(
       markerLines
         .zipWithIndex
         .foreach { (line, index) =>
-          if line >= 0 && line < gutterRowEls.size && placed.add(line) then
-            val m  = currentMarkers(index)
-            val mk = dom.document.createElement("span").asInstanceOf[dom.HTMLElement]
-            mk.className =
-              s"uni-code-marker uni-code-marker--${m.kind}" + (
-                if m.clickable then
-                  " uni-code-marker--clickable"
-                else
-                  ""
-              )
-            mk.setAttribute("data-index", index.toString)
-            gutterRowEls(line).firstElementChild.appendChild(mk)
-            markerEls += mk
+          rows
+            .gutterRow(line)
+            .filter(_ => placed.add(line))
+            .foreach { row =>
+              val m  = currentMarkers(index)
+              val mk = dom.document.createElement("span").asInstanceOf[dom.HTMLElement]
+              mk.className =
+                s"uni-code-marker uni-code-marker--${m.kind}" + (
+                  if m.clickable then
+                    " uni-code-marker--clickable"
+                  else
+                    ""
+                )
+              mk.setAttribute("data-index", index.toString)
+              row.firstElementChild.appendChild(mk)
+              markerEls += mk
+            }
         }
 
   private def markerIndexAt(e: dom.Event): Option[Int] =
@@ -757,8 +703,8 @@ class CodeEditor(
           input,
           overlay,
           decorations,
-          lines,
-          lineEls,
+          doc.lines,
+          rows,
           (start, end, s, caret) => replace(start, end, s, caret),
           revealCaret,
           relayout,
@@ -782,7 +728,7 @@ class CodeEditor(
       false
     else if e.key == "F8" && noMods then
       val line   = cursorLineIndex
-      val sorted = markerLines.zipWithIndex.filter(_._1 < lines.size).sortBy(_._1)
+      val sorted = markerLines.zipWithIndex.filter(_._1 < doc.lines.size).sortBy(_._1)
       val target =
         if e.shiftKey then
           sorted.reverse.find(_._1 < line).orElse(sorted.lastOption)
@@ -822,8 +768,8 @@ class CodeEditor(
   private def cursorLineIndex: Int =
     var off = input.selectionStart
     var i   = 0
-    while i < lines.size - 1 && off > lines(i).length do
-      off -= lines(i).length + 1
+    while i < doc.lines.size - 1 && off > doc.lines(i).length do
+      off -= doc.lines(i).length + 1
       i += 1
     i
 
@@ -934,28 +880,32 @@ class CodeEditor(
   /** Line a closing bracket typed on a line of only indent up with its opening bracket's line */
   private def alignClosing(caret: Int, close: Char): Boolean =
     val pairs = currentLanguage.closingPairs
-    AutoIndent.closingIndent(input.value, caret, close, lines, lineTokens, pairs) match
+    tokensOf(cursorLineIndex)
+    AutoIndent.closingIndent(input.value, caret, close, doc.lines, doc.tokens, pairs) match
       case Some((from, to, indent)) =>
         replace(from, to, s"${indent}${close}", from + indent.length + 1)
         true
       case None =>
         false
 
+  /** The tokens of a line, colored now if its slice hasn't come yet */
+  private def tokensOf(line: Int): IndexedSeq[Token] =
+    rows.repaint(doc.tokenizeThrough(line))
+    doc.tokens.lift(line).getOrElse(IndexedSeq.empty)
+
   /** True when the character before `offset` belongs to a token of `kind` */
   private def insideToken(offset: Int, kind: TokenKind): Boolean =
     val pos = geometry.positionOf(offset)
     val i   = pos.line - 1
     val col = pos.column - 1
-    i < lineTokens.size &&
-    lineTokens(i).exists(t => t.kind == kind && t.start < col && col <= t.end)
+    tokensOf(i).exists(t => t.kind == kind && t.start < col && col <= t.end)
 
   /** True when `offset` is just before the closing quote of a string token */
   private def atStringEnd(offset: Int): Boolean =
     val pos = geometry.positionOf(offset)
     val i   = pos.line - 1
     val col = pos.column - 1
-    i < lineTokens.size &&
-    lineTokens(i).exists(t => t.kind == TokenKind.String && t.start < col && t.end == col + 1)
+    tokensOf(i).exists(t => t.kind == TokenKind.String && t.start < col && t.end == col + 1)
 
   private def lineRange(start: Int, end: Int): (Int, Int) =
     val v    = input.value
@@ -1001,14 +951,17 @@ class CodeEditor(
 
   /** Comment the lines of `[start, end)` out or back in; false when the language has no comments */
   private def toggleComment(start: Int, end: Int): Boolean =
-    val (from, to)                              = lineRange(start, end)
+    val (from, to) = lineRange(start, end)
+    val firstLine  = geometry.positionOf(from).line - 1
+    val endLine    = geometry.positionOf(to).line
+    rows.repaint(doc.tokenizeThrough(endLine - 1))
     def embeddedAt(line: Int): Option[Language] = currentLanguage
       .tokenizer
-      .embeddedLanguage(startStates(line))
-    val embedded = embeddedAt(geometry.positionOf(from).line - 1)
+      .embeddedLanguage(doc.startState(line))
+    val embedded = embeddedAt(firstLine)
     val lang     = embedded.getOrElse(currentLanguage)
     (lang.lineComment, lang.blockComment) match
-      case _ if embedded.nonEmpty && embeddedAt(geometry.positionOf(to).line).isEmpty =>
+      case _ if embedded.nonEmpty && embeddedAt(endLine).isEmpty =>
         // The lines include the end of a script or style, which no comment can hold
         true
       case (Some(prefix), _) =>
@@ -1070,35 +1023,33 @@ class CodeEditor(
 
   /** Scroll the caret's line into view when it is outside, as after F8 */
   private def revealCaret(): Unit =
-    val el = lineEls(math.min(cursorLineIndex, lineEls.size - 1))
-    if el.offsetTop < input.scrollTop ||
-      el.offsetTop + el.offsetHeight > input.scrollTop + input.clientHeight
-    then
-      input.scrollTop = math.max(0.0, el.offsetTop - (input.clientHeight - el.offsetHeight) / 2)
-      syncScroll()
+    val line = cursorLineIndex
+    val top  = rows.top(line)
+    if top < input.scrollTop || top + rows.height(line) > input.scrollTop + input.clientHeight then
+      centerLine(line)
 
   // ---- Cursor line and bracket highlights ----
 
   /** Show the cursor line and matching brackets of a focused editor with a collapsed caret */
   private def decorate(): Unit =
-    if input != null && lines.nonEmpty then
+    if input != null && doc.lines.nonEmpty then
       val caret  = input.selectionStart
       val active = dom.document.activeElement == input && caret == input.selectionEnd
       // The caret's line and column, from the line lengths without copying the text
       var line = 0
       var col  = caret
-      while active && line < lines.size - 1 && col > lines(line).length do
-        col -= lines(line).length + 1
+      while active && line < doc.lines.size - 1 && col > doc.lines(line).length do
+        col -= doc.lines(line).length + 1
         line += 1
       val pair =
         if active then
-          BracketMatch.find(lines, lineTokens, line, col, currentLanguage.closingPairs)
+          BracketMatch.find(doc.lines, doc.tokens, line, col, currentLanguage.closingPairs)
         else
           None
       // Read every box before writing styles, for one layout pass
       val lineBox =
-        if active && line < lineEls.size then
-          Some((lineEls(line).offsetTop, lineEls(line).offsetHeight))
+        if active then
+          Some((rows.top(line), rows.height(line)))
         else
           None
       val base       = overlay.getBoundingClientRect()
