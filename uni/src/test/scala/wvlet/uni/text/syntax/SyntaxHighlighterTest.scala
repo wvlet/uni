@@ -222,7 +222,7 @@ class SyntaxHighlighterTest extends UniTest:
     tokens(3) shouldBe IndexedSeq(Token(0, 19, String))
     tokens(4).map(_.kind) shouldBe IndexedSeq(Text, Property, Punctuation, Text, Number)
     endState(lines.take(2), Language.yaml) shouldBe LineState(List("block:2", "root"))
-    endState(lines, Language.yaml) shouldBe LineState.initial
+    endState(lines, Language.yaml) shouldBe LineState(List("plain:2", "root"))
   }
 
   test("Markdown headings, lists, and inline spans") {
@@ -365,7 +365,7 @@ class SyntaxHighlighterTest extends UniTest:
     tokens(5).map(_.kind) shouldBe IndexedSeq(Property, Punctuation, Text, Number)
     endState(lines.take(2), Language.yaml) shouldBe LineState(List("dquote", "root"))
     endState(lines.take(4), Language.yaml) shouldBe LineState(List("squote", "root"))
-    endState(lines, Language.yaml) shouldBe LineState.initial
+    endState(lines, Language.yaml) shouldBe LineState(List("plain:0", "root"))
   }
 
   test("a case pattern's `)` inside a shell command substitution doesn't end it") {
@@ -395,9 +395,71 @@ class SyntaxHighlighterTest extends UniTest:
     endState(Seq("x=$(case $a in", "y) z;;", "esac)"), Language.shell) shouldBe LineState.initial
   }
 
+  // The text of each line's tokens with their kinds, without white space
+  private def yamlLines(lines: String*): Seq[Seq[(String, TokenKind)]] = lines
+    .zip(Language.yaml.tokenizer.tokenizeAll(lines.mkString("\n")))
+    .map { (line, tokens) =>
+      tokens.map(t => line.substring(t.start, t.end).trim -> t.kind).filter(_._1.nonEmpty)
+    }
+
+  test("a YAML plain scalar over several lines is one string") {
+    yamlLines("note: see the", "  42 true", "", "  - \"both\" [x]", "next: 1") shouldBe
+      Seq(
+        Seq("note"    -> Property, ":" -> Punctuation, "see" -> String, "the" -> String),
+        Seq("42 true" -> String),
+        Seq(),
+        Seq("- \"both\" [x]" -> String),
+        Seq("next"           -> Property, ":" -> Punctuation, "1" -> Number)
+      )
+    // Under a key on its own line, and at the top level, it goes on at its own column
+    yamlLines("a:", "  one", "  2").last shouldBe Seq("2" -> String)
+    yamlLines("--- one", "2", "---", "3").map(_.map(_._2)) shouldBe
+      Seq(Seq(Keyword, String), Seq(String), Seq(Keyword), Seq(Number))
+  }
+
+  test("a YAML plain scalar ends at a sibling, a comment, and in a flow") {
+    yamlLines("- a", "- 1").last shouldBe Seq("-" -> Punctuation, "1" -> Number)
+    yamlLines("- a", "  1", "- 2").map(_.last) shouldBe
+      Seq("a" -> String, "1" -> String, "2" -> Number)
+    yamlLines("- k: a", "  j: 1").last shouldBe
+      Seq("j" -> Property, ":" -> Punctuation, "1" -> Number)
+    yamlLines("k: a", "  b c # note", "  1") shouldBe
+      Seq(
+        Seq("k"   -> Property, ":"    -> Punctuation, "a" -> String),
+        Seq("b c" -> String, "# note" -> Comment),
+        Seq("1"   -> Number)
+      )
+    yamlLines("k: a # note", "  1").last shouldBe Seq("1" -> Number)
+    // An open bracket, and one that is closed
+    yamlLines("k: [a", "  , 1]").last shouldBe
+      Seq("," -> Punctuation, "1" -> Number, "]" -> Punctuation)
+    yamlLines("k: [a]", "  1").last shouldBe Seq("1" -> Number)
+    // A nested key still being typed
+    yamlLines("k: a", "  b: 1").last shouldBe
+      Seq("b" -> Property, ":" -> Punctuation, "1" -> Number)
+  }
+
+  test("a top-level YAML block scalar runs at column 0 up to a document marker") {
+    yamlLines("--- |", "key: 1", "", "  # text", "...", "key: 1") shouldBe
+      Seq(
+        Seq("---"    -> Keyword, "|" -> Operator),
+        Seq("key: 1" -> String),
+        Seq(),
+        Seq("# text" -> String),
+        Seq("..."    -> Keyword),
+        Seq("key"    -> Property, ":" -> Punctuation, "1" -> Number)
+      )
+    yamlLines("--- !!str >-", "- 1", "--- 1").map(_.last._2) shouldBe Seq(Operator, String, Number)
+    // Under a key on its own line, and after a tag in a sequence
+    yamlLines("a:", "  |", "  1", "b: 1").map(_.last._2) shouldBe
+      Seq(Punctuation, Operator, String, Number)
+    yamlLines("- !!str |", "  1", "- 1").map(_.last._2) shouldBe Seq(Operator, String, Number)
+  }
+
   test("a YAML quote after a plain word is part of the scalar") {
-    endState(Seq("msg: he said \"no"), Language.yaml) shouldBe LineState.initial
-    endState(Seq("note: rock 'n roll"), Language.yaml) shouldBe LineState.initial
+    val plain = LineState(List("plain:0", "root"))
+    endState(Seq("msg: he said \"no"), Language.yaml) shouldBe plain
+    endState(Seq("note: rock 'n roll"), Language.yaml) shouldBe plain
     kinds("[a, 'b]", Language.yaml).map(_._2) shouldBe
       IndexedSeq(Punctuation, String, Punctuation, Text, String)
   }

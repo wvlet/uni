@@ -16,9 +16,10 @@ package wvlet.uni.text.syntax
 import wvlet.uni.text.syntax.TokenKind.*
 
 /**
-  * YAML. A block scalar (`|` or `>`) runs while lines are indented deeper than the line that
-  * started it, so its state records that indentation, as in `block:2`. A quoted string still open
-  * at the end of a line continues on the next one.
+  * YAML. A block scalar (`|` or `>`) runs while lines are indented deeper than the key or `-` that
+  * owns it, so its state records that column, as in `block:2`. A plain scalar goes on the same way,
+  * as in `plain:2`, until a comment or a key. A quoted string still open at the end of a line
+  * continues on the next one.
   */
 private[syntax] object YamlSyntax:
   private val constants: Set[String] = Set("true", "false", "null", "yes", "no", "on", "off", "~")
@@ -101,17 +102,32 @@ private[syntax] object YamlSyntax:
 
   private val quotes = Set("dquote", "squote")
 
-  // The column of the node that owns a block: the key past `- ` indicators, or the last `-`
-  private def blockIndentOf(line: String): Int =
-    var node = indentOf(line, 0)
-    var i    = node
+  private val marker = "(---|\\.\\.\\.)(\\s.*)?".r
+
+  // The column that a scalar left open at the end of `line` must stay right of: that of its key, or
+  // of its `-`. A scalar with neither belongs to a line above, or to the document after `---`, so
+  // it can go on at its own column.
+  private def ownerIndentOf(line: String, tokens: IndexedSeq[Token]): Int =
+    var node = -1
+    var i    = indentOf(line, 0)
     while i + 1 < line.length && line.charAt(i) == '-' && line.charAt(i + 1) == ' ' do
       node = i
       i = indentOf(line, i + 1)
-    if i < line.length && (line.charAt(i) == '|' || line.charAt(i) == '>') then
-      node
-    else
+    if tokens.exists(_.kind == Property) then
       i
+    else if node >= 0 then
+      node
+    else if marker.matches(line) then
+      -1
+    else
+      i - 1
+
+  // Whether `line` ends in a plain scalar that the next line may continue: no comment ends it, and
+  // it isn't in an open `[` or `{`
+  private def endsInPlain(line: String, tokens: IndexedSeq[Token]): Boolean =
+    val brackets = tokens.filter(_.kind == Punctuation).flatMap(t => line.substring(t.start, t.end))
+    !tokens.lastOption.exists(_.kind == Comment) &&
+    brackets.count("[{".contains(_)) <= brackets.count("]}".contains(_))
 
   private def indentOf(line: String, from: Int): Int =
     var i = from
@@ -119,11 +135,15 @@ private[syntax] object YamlSyntax:
       i += 1
     i
 
+  // Whether `line` goes on with the scalar whose owner is at column `owner`
+  private def continues(line: String, owner: Int): Boolean =
+    indentOf(line, 0) > owner && !marker.matches(line)
+
   private val tokenizer: Tokenizer =
     (line: String, state: LineState) =>
       state.top match
         case s if s.startsWith("block:") =>
-          if line.trim.isEmpty || indentOf(line, 0) > s.stripPrefix("block:").toInt then
+          if line.trim.isEmpty || continues(line, s.stripPrefix("block:").toInt) then
             LineTokens(
               if line.isEmpty then
                 IndexedSeq.empty
@@ -134,19 +154,54 @@ private[syntax] object YamlSyntax:
             )
           else
             tokenize(line, LineState.initial)
+        case s if s.startsWith("plain:") =>
+          val fresh = tokenize(line, LineState.initial)
+          if line.trim.isEmpty then
+            LineTokens(fresh.tokens, state)
+          else if fresh.tokens.exists(_.kind == Property) ||
+            !continues(line, s.stripPrefix("plain:").toInt)
+          then
+            // A key can't be in a plain scalar: it is one being typed at another indentation
+            fresh
+          else
+            continuePlain(line, state)
         case s if quotes(s) =>
           tokenize(line, LineState(List(s, "line")))
         case _ =>
           tokenize(line, LineState.initial)
+
+  // A line inside a plain scalar: its text, whatever it looks like, up to a comment, which ends it
+  private def continuePlain(line: String, state: LineState): LineTokens =
+    val start   = indentOf(line, 0)
+    val comment =
+      if line.charAt(start) == '#' then
+        start
+      else
+        (start + 1 until line.length)
+          .find(i => line.charAt(i) == '#' && line.charAt(i - 1).isWhitespace)
+          .getOrElse(line.length)
+    LineTokens(
+      IndexedSeq(
+        Token(0, start, Text),
+        Token(start, comment, String),
+        Token(comment, line.length, Comment)
+      ).filter(_.length > 0),
+      if comment < line.length then
+        LineState.initial
+      else
+        state
+    )
 
   private def tokenize(line: String, start: LineState): LineTokens =
     val lt  = rules.tokenizeLine(line, start)
     val top = lt.endState.top
     lt.copy(endState =
       if top == "block" then
-        LineState.initial.push(s"block:${blockIndentOf(line)}")
+        LineState.initial.push(s"block:${ownerIndentOf(line, lt.tokens)}")
       else if quotes(top) then
         LineState.initial.push(top)
+      else if top == "plain" && endsInPlain(line, lt.tokens) then
+        LineState.initial.push(s"plain:${ownerIndentOf(line, lt.tokens)}")
       else
         LineState.initial
     )
