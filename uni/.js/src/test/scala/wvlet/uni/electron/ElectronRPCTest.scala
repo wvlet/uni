@@ -221,11 +221,14 @@ class ElectronRPCTest extends UniTest:
 
   private def streamClient(
       testbed: ElectronTestbed,
-      senderUrl: String = ElectronTestbed.DefaultSenderUrl
+      senderUrl: String = ElectronTestbed.DefaultSenderUrl,
+      iframes: Seq[Int] = Nil
   ) = rpcClient.newAsyncClient(
     Http
       .client
-      .withChannelFactory(ElectronChannelFactory(testbed.bridge(senderUrl = senderUrl)))
+      .withChannelFactory(
+        ElectronChannelFactory(testbed.bridge(senderUrl = senderUrl, iframes = iframes))
+      )
       .newAsyncClient
   )
 
@@ -385,6 +388,42 @@ class ElectronRPCTest extends UniTest:
       impl.sent shouldBe 1
       testbed.destroyedListenerCount shouldBe 0
       testbed.listenerCount("did-start-navigation") shouldBe 0
+  }
+
+  test("the navigation of an iframe cancels the streams of that iframe only") {
+    val config = ElectronRPCServerConfig().withAllowSubFrames(true)
+    val impl   = GreetingServiceImpl()
+    val other  = GreetingServiceImpl()
+    val inTop  = ElectronTestbed.serve(config, RPCRouter.of[GreetingService](other))
+    val inside = ElectronTestbed.serve(config, RPCRouter.of[GreetingService](impl))
+    for
+      // A stream of the page, one of its iframe 2, and one of the iframe 3 inside iframe 2
+      (top, topRun) <- startTicks(other, streamClient(inTop))
+      _             <- startTicks(other, streamClient(inTop, iframes = Seq(2)))
+      _             <- startTicks(other, streamClient(inTop, iframes = Seq(2, 3)))
+      before = other.sent
+      _      = inTop.navigateIframe(4)
+      _      = other.tick := 2
+      _ <- settle()
+      all = other.sent - before
+      _   = inTop.navigateIframe(2)
+      _   = other.tick := 3
+      _ <- settle()
+      _ = top.result().last shouldBe 3
+      _ = all shouldBe 3
+      _ = other.sent - before - all shouldBe 1
+      _ = inTop.listenerCount("did-start-navigation") shouldBe 1
+      // The iframe inside navigates by itself
+      (outer, outerRun) <- startTicks(impl, streamClient(inside, iframes = Seq(2)))
+      (inner, _)        <- startTicks(impl, streamClient(inside, iframes = Seq(2, 3)))
+      _ = inside.navigateIframe(3)
+      _ = impl.tick := 2
+      _ <- settle()
+    yield
+      outer.result().last shouldBe 2
+      inner.result().contains(2) shouldBe false
+      topRun.cancel
+      outerRun.cancel
   }
 
   test("an in-page navigation keeps the server stream running") {

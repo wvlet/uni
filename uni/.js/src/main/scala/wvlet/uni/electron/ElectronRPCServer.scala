@@ -127,6 +127,18 @@ object ElectronRPCServer extends LogSupport:
     val sender: js.Dynamic   = event.sender
     var cancelled: Boolean   = false
 
+    /**
+      * The `frameTreeNodeId`s of the calling frame and the frames around it, which stay the same
+      * when a frame navigates. Read now, since `senderFrame` is gone after a navigation.
+      */
+    val frameIds: Seq[js.Any] =
+      Iterator
+        .iterate(event.senderFrame)(_.parent)
+        .takeWhile(f => !js.isUndefined(f) && f != null)
+        .map(_.frameTreeNodeId.asInstanceOf[js.Any])
+        .filterNot(js.isUndefined)
+        .toSeq
+
     def isGone: Boolean =
       js.isUndefined(sender) || sender == null ||
         (js.typeOf(sender.isDestroyed) == "function" && sender.isDestroyed().asInstanceOf[Boolean])
@@ -143,11 +155,14 @@ object ElectronRPCServer extends LogSupport:
   /**
     * The running streams of each renderer `webContents`, by call id. While a `webContents` has
     * streams, it carries a `destroyed` and a `did-start-navigation` listener that cancel them; the
-    * listeners are removed with its last stream.
+    * listeners are removed with its last stream. The navigation of an iframe cancels only the
+    * streams of that iframe and of the frames in it.
     */
   private class RunningStreams:
     private class Streams(val detach: () => Unit):
-      val byId = js.Map.empty[String, () => Unit]
+      val byId = js.Map.empty[String, Running]
+
+    private class Running(val frameIds: Seq[js.Any], val cancel: () => Unit)
 
     // Keyed by the webContents object (identity)
     private val senders = js.Map.empty[js.Any, Streams]
@@ -164,7 +179,7 @@ object ElectronRPCServer extends LogSupport:
           senders(sender) = s
           s
         }
-      streams.byId(key(reply.id)) = cancel
+      streams.byId(key(reply.id)) = Running(reply.frameIds, cancel)
 
     def remove(sender: js.Any, id: js.Any): Unit = senders
       .get(sender)
@@ -178,9 +193,23 @@ object ElectronRPCServer extends LogSupport:
     def cancel(sender: js.Any, id: js.Any): Unit = senders
       .get(sender)
       .flatMap(_.byId.get(key(id)))
-      .foreach { f =>
+      .foreach { r =>
         remove(sender, id)
-        f()
+        r.cancel()
+      }
+
+    private def cancelFrame(sender: js.Any, frameId: js.Any): Unit = senders
+      .get(sender)
+      .foreach { streams =>
+        val ids =
+          streams
+            .byId
+            .collect {
+              case (id, r) if r.frameIds.contains(frameId) =>
+                id
+            }
+            .toList
+        ids.foreach(cancel(sender, _))
       }
 
     private def cancelAll(sender: js.Any): Unit = senders
@@ -190,7 +219,7 @@ object ElectronRPCServer extends LogSupport:
         streams.byId.clear()
         senders.remove(sender)
         streams.detach()
-        running.foreach(_())
+        running.foreach(_.cancel())
       }
 
     private def watch(sender: js.Dynamic): () => Unit =
@@ -212,8 +241,14 @@ object ElectronRPCServer extends LogSupport:
                 else
                   positional
               v.asInstanceOf[Any] == true
-            if flag("isMainFrame", isMainFrame) && !flag("isSameDocument", isInPlace) then
-              cancelAll(sender)
+            if !flag("isSameDocument", isInPlace) then
+              if flag("isMainFrame", isMainFrame) then
+                cancelAll(sender)
+              else
+                // Null once the frame is gone, and absent in older versions
+                val frame = details.frame
+                if !js.isUndefined(frame) && frame != null then
+                  cancelFrame(sender, frame.frameTreeNodeId)
         sender.applyDynamic("on")("destroyed", onDestroyed)
         sender.applyDynamic("on")("did-start-navigation", onNavigation)
         () =>
