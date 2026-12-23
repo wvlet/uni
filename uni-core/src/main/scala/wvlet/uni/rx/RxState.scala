@@ -409,6 +409,9 @@ private[rx] object RxState:
       val computed: Vector[ComputedSubscriber] = Vector.empty,
       val catchUp: Boolean = false
   ):
+    // Set once under the variable's lock, before the thread that stored the event reads it
+    private[rx] var run: Run = Run.Left
+
     /** True if this write makes an earlier one that still waits needless */
     def replaces(d: Delivery): Boolean =
       cell != null && !catchUp && d.cell != null && d.end == null && !d.catchUp
