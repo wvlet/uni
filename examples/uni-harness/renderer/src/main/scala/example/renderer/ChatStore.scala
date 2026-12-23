@@ -79,6 +79,19 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
       s => s.copy(conversations = c +: s.conversations, selected = Some(c.id), messages = Seq.empty)
     }
 
+  /** Delete a conversation. When it was open, the next one in the list opens. */
+  def delete(id: String): Future[Unit] =
+    var next = Option.empty[String]
+    run("deleteConversation", api.deleteConversation(id)) { _ => s =>
+      val at   = s.conversations.indexWhere(_.id == id)
+      val left = s.conversations.filterNot(_.id == id)
+      if s.selected.contains(id) then
+        next = left.lift(at).orElse(left.lastOption).map(_.id)
+        s.copy(conversations = left, selected = None, messages = Seq.empty)
+      else
+        s.copy(conversations = left)
+    }.flatMap(_ => next.map(select).getOrElse(Future.unit))
+
   /** Send a prompt in the selected conversation, or in a new one when none is selected. */
   def sendOrStart(text: String): Future[Unit] =
     if selected.get.isEmpty then
@@ -177,8 +190,10 @@ class ChatStore(api: ChatApi, explain: (String, Throwable) => String = ChatStore
           case ChatEvent.Done(reply) =>
             val growing = live.get(id).map(_.id)
             state.update { s =>
-              val settled = settle(
-                s.copy(conversations = reply.conversation +: s.conversations.filterNot(_.id == id))
+              // A conversation deleted in the meantime doesn't come back
+              val (current, others) = s.conversations.partition(_.id == id)
+              val settled           = settle(
+                s.copy(conversations = current.headOption.map(_ => reply.conversation) ++: others)
               )
               if shown then
                 confirm(settled, draft.id -> reply.user, growing.getOrElse("") -> reply.assistant)

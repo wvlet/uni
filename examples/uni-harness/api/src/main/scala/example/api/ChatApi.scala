@@ -34,6 +34,9 @@ trait ChatApi:
   def createConversation(): Rx[Conversation]
   def listMessages(conversationId: String): Rx[Seq[ChatMessage]]
 
+  /** Delete a conversation and its messages. False when there is no such conversation. */
+  def deleteConversation(conversationId: String): Rx[Boolean]
+
   /**
     * Send a prompt and stream the reply as it is written. The client reads it with
     * `RPCAsyncClient.stream`, which delivers every event the server's Rx emits, over IPC or HTTP.
@@ -56,6 +59,11 @@ class ChatApiClient(http: HttpAsyncClient) extends ChatApi:
   override def createConversation(): Rx[Conversation]     = rpc.call("createConversation")
   override def listMessages(conversationId: String): Rx[Seq[ChatMessage]] = rpc.call(
     "listMessages",
+    conversationId
+  )
+
+  override def deleteConversation(conversationId: String): Rx[Boolean] = rpc.call(
+    "deleteConversation",
     conversationId
   )
 

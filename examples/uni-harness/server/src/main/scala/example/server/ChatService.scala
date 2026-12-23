@@ -21,8 +21,8 @@ import scala.scalajs.js
 /**
   * The [[ChatApi]]. The same instance backs the Electron app (over IPC) and the browser app (over
   * HTTP). Conversations are saved through `backend`, as `conversations.json`, whenever a chat is
-  * created, a prompt is stored, or a reply is complete, so they survive a restart when the backend
-  * writes files.
+  * created or deleted, a prompt is stored, or a reply is complete, so they survive a restart when
+  * the backend writes files.
   *
   * @param respond
   *   the model: prompt => the reply's text in parts, as the model writes it. The default is a mock
@@ -98,6 +98,14 @@ class ChatService(
     messages.get(conversationId).map(_.toSeq).getOrElse(Seq.empty)
   )
 
+  override def deleteConversation(conversationId: String): Rx[Boolean] = Rx.single {
+    val existed = conversations.remove(conversationId).isDefined
+    messages -= conversationId
+    if existed then
+      save()
+    existed
+  }
+
   override def streamMessage(conversationId: String, text: String): RxStream[ChatEvent] =
     val thread = messages.getOrElseUpdate(conversationId, mutable.ArrayBuffer.empty)
     val user   = ChatMessage(newId("m"), "user", text, now())
@@ -117,8 +125,10 @@ class ChatService(
         title = ChatService.titleFor(prev.title, text),
         updatedAt = assistant.createdAt
       )
-      conversations(conversationId) = updated
-      save()
+      // A chat deleted while its reply was on the way stays deleted
+      if messages.get(conversationId).exists(_ eq thread) then
+        conversations(conversationId) = updated
+        save()
       ChatEvent.Done(ChatReply(user, assistant, updated))
 
     RxStream(

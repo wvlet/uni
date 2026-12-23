@@ -74,7 +74,12 @@ object Icons:
     p("M15.5 5.5A2 2 0 0 0 13.5 4.5h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 1 1.7")
   )
 
-  def check: RxElement    = i(p("M5 12.5l4.5 4.5L19 7.5"))
+  def check: RxElement = i(p("M5 12.5l4.5 4.5L19 7.5"))
+  def trash: RxElement = icon(
+    "size-4 shrink-0",
+    p("M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 10.5v5.5M13.5 10.5v5.5")
+  )
+
   def activity: RxElement = i(p("M3 12h4l2.5-6.5 5 13L17 12h4"))
   def terminal: RxElement = i(p("M4.5 6.5l5 5.5-5 5.5M12 18h7.5"))
   def info: RxElement     = i(circle(cx -> 12, cy -> 12, r -> 8.5), p("M12 11v5M12 8h.01"))

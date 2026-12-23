@@ -6,6 +6,7 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.ui.{
+  AlertDialog,
   Badge,
   ColorScheme,
   Edge,
@@ -319,6 +320,10 @@ class ChatList(store: ChatStore, onSearch: () => Unit, onNewChat: () => Unit) ex
   private val now   = Rx.variable(js.Date.now())
   private var timer = 0
 
+  // The conversation the delete dialog asks about
+  private val deleting      = Rx.variable(Option.empty[Conversation])
+  private val confirmDelete = Rx.variable(false)
+
   override def onMount(node: Any): Unit =
     timer = dom.window.setInterval(() => now := js.Date.now(), 30000)
 
@@ -351,19 +356,34 @@ class ChatList(store: ChatStore, onSearch: () => Unit, onNewChat: () => Unit) ex
         "bg-raised font-semibold shadow-[0_6px_18px_-12px_rgb(6_17_20/0.5)] ring-1 ring-line"
       else
         "font-medium hover:bg-hover"
-    button(
-      cls ->
-        s"group relative flex w-full flex-col rounded-lg px-3 py-2 text-left transition ${look}",
-      onclick -> { () =>
-        store.select(c.id)
-      },
+    div(
+      cls -> s"chat-row group relative rounded-lg transition ${look}",
       when(
         active,
         span(cls -> "absolute top-2.5 bottom-2.5 left-0 w-[3px] rounded-r-full bg-brand")
       ),
-      span(cls -> "truncate text-[13px]", c.title),
-      span(cls -> "text-[11px] font-normal text-faint", now.map(t => ago(c.updatedAt, t)))
+      button(
+        cls     -> "flex w-full flex-col rounded-lg py-2 pr-9 pl-3 text-left",
+        onclick -> { () =>
+          store.select(c.id)
+        },
+        span(cls -> "w-full truncate text-[13px]", c.title),
+        span(cls -> "text-[11px] font-normal text-faint", now.map(t => ago(c.updatedAt, t)))
+      ),
+      button(
+        ariaLabel -> s"Delete ${c.title}",
+        titleAttr -> "Delete chat",
+        cls       ->
+          "absolute top-1/2 right-1.5 grid size-7 -translate-y-1/2 place-items-center rounded-md text-faint opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-fg",
+        onclick -> { () =>
+          deleting      := Some(c)
+          confirmDelete := true
+        },
+        Icons.trash
+      )
     )
+
+  end item
 
   override def render: RxElement = div(
     cls -> "flex min-h-0 flex-1 flex-col",
@@ -399,6 +419,16 @@ class ChatList(store: ChatStore, onSearch: () => Unit, onNewChat: () => Unit) ex
       ),
       group("Today", rows.map(_._1)),
       group("Earlier", rows.map(_._2))
+    ),
+    deleting.map(
+      _.map { c =>
+          AlertDialog(confirmDelete, title = s"Delete “${c.title}”?")
+            .withDescription("Its messages can't be restored.")
+            .withConfirmLabel("Delete")
+            .danger
+            .onConfirm(() => store.delete(c.id))
+        }
+        .toSeq
     )
   )
 

@@ -24,6 +24,7 @@ class ChatStoreTest extends UniTest:
     def releaseList(id: String): Unit                           = listGates(id).trySuccess(())
     override def listConversations()                            = service.listConversations()
     override def createConversation()                           = service.createConversation()
+    override def deleteConversation(id: String)                 = service.deleteConversation(id)
     override def streamMessage(id: String, text: String)        = service.streamMessage(id, text)
     override def listMessages(id: String): Rx[Seq[ChatMessage]] =
       listGates.get(id) match
@@ -152,6 +153,7 @@ class ChatStoreTest extends UniTest:
         override def listConversations()      = service.listConversations()
         override def createConversation()     = service.createConversation()
         override def listMessages(id: String) = service.listMessages(id)
+        override def deleteConversation(id: String)          = service.deleteConversation(id)
         override def streamMessage(id: String, text: String) = RxStream(
           Rx.exception(IllegalStateException("server down"))
         )
@@ -216,7 +218,7 @@ class ChatStoreTest extends UniTest:
     // The connection closes after the first part, as when the server restarts mid-reply
     val cut =
       new ChatApi:
-        export service.{listConversations, createConversation, listMessages}
+        export service.{listConversations, createConversation, listMessages, deleteConversation}
         override def streamMessage(id: String, text: String) = RxStream(
           service.streamMessage(id, text).take(2)
         )
@@ -228,6 +230,47 @@ class ChatStoreTest extends UniTest:
       store.messages.get.map(_.text) shouldBe Seq("hi", "cut ")
       store.sending.get shouldBe Set.empty
       store.error.get shouldBe Some("streamMessage failed: the reply ended before it was complete")
+  }
+
+  test("deleting the open conversation opens the next one, and the last leaves none") {
+    val store = ChatStore(ChatService(respond = ChatService.atOnce(instant)))
+    for
+      _ <- store.load()
+      _ <- store.send("first")
+      _ <- store.newChat()
+      _ <- store.send("second")
+      _ <- store.newChat()
+      Seq(blank, second, first) = store.conversations.get.map(_.id): @unchecked
+      _ <- store.delete(second)
+      _ = store.selected.get shouldBe Some(blank)
+      _ <- store.delete(blank)
+      _ = store.selected.get shouldBe Some(first)
+      _ = store.messages.get.map(_.text) shouldBe Seq("first", "echo: first")
+      _ <- store.delete(first)
+      _ = store.selected.get shouldBe None
+      _ = store.messages.get shouldBe Seq.empty
+      _ <- store.sendOrStart("again")
+    yield store.conversations.get.map(_.title) shouldBe Seq("again")
+  }
+
+  test("a conversation deleted while its reply streams in doesn't come back") {
+    val held    = HeldStream()
+    val service = ChatService(respond = held.model)
+    val store   = ChatStore(service)
+    for
+      _ <- store.load()
+      id      = store.selected.get.get
+      sending = store.send("hi")
+      _       = held.emit("one ")
+      _ <- store.delete(id)
+      _ = held.emit("two")
+      _ = held.finish()
+      _ <- sending
+      _ <- store.load()
+    yield
+      store.conversations.get shouldBe Seq.empty
+      store.sending.get shouldBe Set.empty
+      store.error.get shouldBe None
   }
 
   test("a thread opened again mid-stream shows the reply so far, then the rest") {
