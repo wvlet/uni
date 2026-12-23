@@ -14,7 +14,7 @@
 package wvlet.uni.ui.agent
 
 import wvlet.uni.rx.{Cancelable, RxVar}
-import wvlet.uni.ui.{ChangeCause, ChangeGate, ChangeReason, ChangeSource}
+import wvlet.uni.ui.{ChangeCause, ChangeGate, ChangeHandler, ChangeReason, ChangeSource}
 
 import scala.collection.mutable
 
@@ -37,8 +37,8 @@ enum EntryState(val name: String):
   * @param previous
   *   the value before the change, as text; `<redacted>` for a secret field
   * @param reversible
-  *   false for changes that undo leaves alone: overlay `open` state, secret values, and state no
-  *   mounted component owns
+  *   false for changes that undo leaves alone: overlay `open` state, the `expanded` rows of a tree,
+  *   and secret values
   * @param stage
   *   the label of the [[UiStage]] the change joined, if any
   */
@@ -75,7 +75,13 @@ case class HistoryEntry(
       case "value" | "selected" =>
         s"${who} set ${what} to ${value}"
       case k =>
-        s"${who} changed ${what} ${k} from ${previous} to ${value}"
+        // An unsorted table has an empty text
+        def text(v: String): String =
+          if v.isEmpty then
+            "none"
+          else
+            v
+        s"${who} changed ${what} ${k} from ${text(previous)} to ${text(value)}"
 
 end HistoryEntry
 
@@ -153,8 +159,10 @@ end UiStage
   * Undo writes the previous value back through the component's `onChange` handler with
   * `ChangeReason.Undo`, so the app can refuse it. It never overwrites a later change to the same
   * state: such an entry reports `conflict`. Only changes to app state written by components are
-  * recorded; button presses, menu-item actions, and other app callbacks are not, and cannot be
-  * undone. Components hidden from agents are not recorded, and secret values are never kept.
+  * recorded, including a behavior such as [[wvlet.uni.ui.base.Reorder]] used on its own, whose
+  * `onChange` is then asked; button presses, menu-item actions, and other app callbacks are not,
+  * and cannot be undone. Components hidden from agents are not recorded, and secret values are
+  * never kept.
   */
 class UiHistory private (limit: Int):
   require(limit > 0, s"limit must be positive: ${limit}")
@@ -162,9 +170,11 @@ class UiHistory private (limit: Int):
   private class Record(
       val seq: Long,
       val target: RxVar[Any],
-      // The raw values, only for reversible entries, so secrets are never kept. The revert goes
-      // through the handler of the component that owns the target then, not the one kept here
+      // The raw values, only for reversible entries, so secrets are never kept
       var undoable: Option[(Any, Any)],
+      val handler: ChangeHandler,
+      // False for a behavior used on its own, such as `base.Reorder`: its `handler` is then asked
+      // about the revert. Otherwise the component that owns the target at the revert is asked
       val owned: Boolean,
       val gesture: Option[AnyRef],
       var base: HistoryEntry
@@ -217,25 +227,20 @@ class UiHistory private (limit: Int):
 
   private def append(r: AgentRegistry.Reported): Unit =
     val d          = r.details
-    val reversible = r.owner.isDefined && !r.secret && d.key != "open"
+    val reversible = !r.secret && !UiHistory.notUndone(d.key)
     seq += 1
     val rec = Record(
       seq,
       r.target,
       Option.when(reversible)((d.previous, d.value)),
+      r.handler,
       r.owner.isDefined,
       r.gesture,
       HistoryEntry(
         seq = seq,
         ref = r.owner.flatMap(_.agent).map(AgentRegistry.refOf),
         kind = r.owner.map(_.state.kind),
-        label =
-          r.owner
-            .fold("")(o =>
-              o.state
-                .label
-                .getOrElse(o.agent.fold(AgentDom.labelOf(o.element))(AgentRegistry.nameOf))
-            ),
+        label = r.label,
         key = d.key,
         previous = r.text(d.previous),
         value = r.text(d.value),
@@ -284,20 +289,22 @@ class UiHistory private (limit: Int):
   private def undoOne(r: Record): UndoResult =
     def result(s: UndoStatus, message: String = "") = UndoResult(r.entry, s, message)
     // The component that owns the state now, which may have remounted with a new handler
-    val owner = AgentRegistry.ownerOf(r.target)
+    val handler = AgentRegistry
+      .ownerOf(r.target, r.handler)
+      .map(_.state.changeHandler)
+      .orElse(Option.when(!r.owned)(r.handler))
     r.undoable match
       case _ if r.state != EntryState.Live =>
         result(UndoStatus.Skipped, s"The change is already ${r.state.name}")
       case None =>
         result(UndoStatus.Unsupported, unsupportedReason(r))
-      case Some(_) if owner.isEmpty =>
+      case Some(_) if handler.isEmpty =>
         result(UndoStatus.Missing, "The component is not on screen")
       case Some((_, value)) if r.target.get != value =>
         result(UndoStatus.Conflict, "The value changed since")
       case Some(_) if records.exists(o => o.seq > r.seq && (o.target eq r.target) && o.notUndone) =>
         result(UndoStatus.Conflict, "A later change to the same state is still in effect")
       case Some((previous, _)) =>
-        val handler = owner.fold(ChangeGate.noHandler)(_.state.changeHandler)
         reverting = true
         val accepted =
           try ChangeGate.write(
@@ -305,7 +312,7 @@ class UiHistory private (limit: Int):
               r.entry.key,
               previous,
               ChangeCause(ChangeReason.Undo, ChangeSource.Programmatic),
-              handler
+              handler.getOrElse(ChangeGate.noHandler)
             )
           finally reverting = false
         if accepted then
@@ -317,10 +324,10 @@ class UiHistory private (limit: Int):
   end undoOne
 
   private def unsupportedReason(r: Record): String =
-    if !r.owned then
-      "No component owns the state"
-    else if r.entry.key == "open" then
+    if r.entry.key == "open" then
       "Opening and closing overlays is not undone"
+    else if r.entry.key == "expanded" then
+      "Opening and closing tree rows is not undone"
     else
       "Secret values are not kept"
 
@@ -378,5 +385,8 @@ class UiHistory private (limit: Int):
 end UiHistory
 
 object UiHistory:
+  // Undoing `expanded` could hide rows that were selected since
+  private val notUndone = Set("open", "expanded")
+
   /** Starts recording the changes components make, keeping the latest `limit`. */
   def record(limit: Int = 500): UiHistory = UiHistory(limit)

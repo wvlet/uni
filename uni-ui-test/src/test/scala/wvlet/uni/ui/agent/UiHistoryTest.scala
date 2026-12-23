@@ -15,11 +15,12 @@ package wvlet.uni.ui.agent
 
 import org.scalajs.dom
 import wvlet.uni.dom.SizeRange
-import wvlet.uni.dom.all.div
+import wvlet.uni.dom.all.{cls, div, each, span, styleAttr, tabindex}
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.{Rx, RxVar}
 import wvlet.uni.ui.*
+import wvlet.uni.ui.base.Reorder
 
 import scala.collection.mutable.ArrayBuffer
 import scala.language.implicitConversions
@@ -440,6 +441,145 @@ class UiHistoryTest extends DomTestSupport:
     fireEvent.pointerUp(grip, clientX = 350)
     width.get shouldBe 300
     history.entries shouldBe Seq.empty
+    history.close()
+  }
+
+  test("a behavior that no component owns is undone through its own handler") {
+    val order   = Rx.variable(Seq("a", "b", "c"))
+    var refuse  = false
+    val reasons = ArrayBuffer.empty[ChangeReason]
+    val reorder = Reorder(order).onChange { d =>
+      reasons += d.reason
+      if refuse then
+        d.cancel()
+    }
+    val m = mount(
+      div(order.each(identity)(t => div(cls -> s"item-${t}", tabindex -> "0", reorder.item(t), t)))
+    )
+    val history = UiHistory.record()
+    settle().map { _ =>
+      fireEvent.keyDown(m.get(".item-a"), "ArrowDown", altKey = true)
+      order.get shouldBe Seq("b", "a", "c")
+      history.entries.map(e => (e.key, e.reversible)) shouldBe Seq("order" -> true)
+      refuse = true
+      history.undo(history.entries.head).status shouldBe UndoStatus.Canceled
+      order.get shouldBe Seq("b", "a", "c")
+      refuse = false
+      history.undo(history.entries.head).status shouldBe UndoStatus.Reverted
+      order.get shouldBe Seq("a", "b", "c")
+      reasons.toSeq shouldBe Seq(ChangeReason.NavigationKey, ChangeReason.Undo, ChangeReason.Undo)
+      // A write by the app since then is kept
+      fireEvent.keyDown(m.get(".item-a"), "ArrowDown", altKey = true)
+      order := Seq("c", "b", "a")
+      history.undo(history.entries.last).status shouldBe UndoStatus.Conflict
+      history.close()
+    }
+  }
+
+  test("a table's sort is undone through the table, and is missing once it unmounts") {
+    val sort = Rx.variable[Option[SortBy]](None)
+    val m    = mount(
+      DataTable(
+        Rx.const(Seq(1, 2)),
+        key = identity,
+        columns = Seq(Column[Int]("n", "N", cell = i => span(i.toString)).sortBy(identity))
+      ).withLabel("Table").withSort(sort)
+    )
+    val agent   = install()
+    val history = UiHistory.record()
+    agent
+      .act("table:table", "sort", Some("n descending"))
+      .map { _ =>
+        history.entries.map(e => (e.ref, e.key, e.value)) shouldBe
+          Seq((Some("table:table"), "sort", "n descending"))
+        history.undo(history.entries.last).status shouldBe UndoStatus.Reverted
+        sort.get shouldBe None
+        agent.act("table:table", "sort", Some("n ascending"))
+        m.unmount()
+        history.undo(history.entries.last).status shouldBe UndoStatus.Missing
+        sort.get shouldBe Some(SortBy("n"))
+        history.close()
+        agent.uninstall()
+      }
+  }
+
+  test("closing or opening a tree row is not undone") {
+    val expanded = Rx.variable(Set.empty[String])
+    val m        = mount(
+      Tree[String, String](
+        Rx.const(Seq("src")),
+        children = Map("src" -> Seq("a")).getOrElse(_, Nil),
+        key = identity,
+        render = s => span(s)
+      ).withExpanded(expanded)(styleAttr -> "height: 100px")
+    )
+    val history = UiHistory.record()
+    settle().map { _ =>
+      val tree = m.get("[role=tree]").asInstanceOf[dom.HTMLElement]
+      tree.focus()
+      fireEvent.keyDown(tree, "ArrowRight")
+      expanded.get shouldBe Set("src")
+      history.entries.map(e => (e.key, e.reversible)) shouldBe Seq("expanded" -> false)
+      history.undo(history.entries.last).status shouldBe UndoStatus.Unsupported
+      expanded.get shouldBe Set("src")
+      history.close()
+    }
+  }
+
+  test("a secret stays out of the history when its field unmounts as it changes") {
+    val pin        = Rx.variable("")
+    var m: Mounted = null
+    m = mount(Input(pin).withLabel("Pin").withType("password").onChange(_ => m.unmount()))
+    val history = UiHistory.record()
+    typeInto("Pin", "123456")
+    history.entries.map(e => (e.value, e.reversible)) shouldBe Seq("<redacted>" -> false)
+    history.close()
+  }
+
+  test("two tables that share a sort are told apart, and one takes over from the other") {
+    val sort                                = Rx.variable[Option[SortBy]](None)
+    val asked                               = Seq.newBuilder[String]
+    def table(name: String, header: String) = DataTable(
+      Rx.const(Seq(1, 2)),
+      key = identity,
+      columns = Seq(Column[Int]("n", header, cell = i => span(i.toString)).sortBy(identity))
+    ).withLabel(name).withSort(sort).onChange(_ => asked += name)
+    val a       = mount(table("A", "Num"))
+    val b       = mount(table("B", "Other"))
+    val agent   = install()
+    val history = UiHistory.record()
+    agent
+      .act("table:a", "sort", Some("n descending"))
+      .map { _ =>
+        history.entries.map(e => (e.ref, e.describe)) shouldBe
+          Seq(Some("table:a") -> "Agent changed A sort from none to n descending")
+        history.undo(history.entries.last).status shouldBe UndoStatus.Reverted
+        asked.result() shouldBe Seq("A", "A")
+        agent.act("table:b", "sort", Some("n ascending"))
+        history.entries.last.ref shouldBe Some("table:b")
+        b.unmount()
+        history.undo(history.entries.last).status shouldBe UndoStatus.Reverted
+        asked.result() shouldBe Seq("A", "A", "B", "A")
+        history.close()
+        agent.uninstall()
+      }
+  }
+
+  test("a control named by its field keeps its name when it unmounts as it changes") {
+    val plan       = Rx.variable("Free")
+    var m: Mounted = null
+    m = mount(
+      Field(
+        "Plan",
+        RadioGroup(plan, options = Seq("Free", "Team"), optionLabel = s => s).onChange(_ =>
+          m.unmount()
+        )
+      )
+    )
+    val history = UiHistory.record()
+    fireEvent.click(m.queryAll("[role=radio], input[type=radio]").last)
+    history.entries.map(e => (e.label, e.value)) shouldBe Seq("Plan" -> "Team")
+    history.entries.head.ref.get shouldContain ":plan"
     history.close()
   }
 

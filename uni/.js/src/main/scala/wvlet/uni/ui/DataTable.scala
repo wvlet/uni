@@ -1214,7 +1214,8 @@ class DataTable[A, K] private (
       footerActive = onFooter,
       footerCellId = footerCellId,
       autoHeightRows = autoHeightRows,
-      rowHeightOf = rowHeights
+      rowHeightOf = rowHeights,
+      alsoWrites = Seq(sort)
     )
     list = Some(core)
     core

@@ -133,8 +133,10 @@ history.close()
   changed the value since.
 - **Dock and splitters.** `UiHistory` also undoes `Dock` layout changes and `Splitter` sizes. One
   pointer drag is one entry.
-- **Not undone.** `open`, secret and password values, and state that no mounted component owns
-  report `unsupported`.
+- **Behaviors on their own.** A change made by a `base` behavior that no component owns, such as a
+  standalone `Reorder`, is undone through that behavior's own `onChange`.
+- **Not undone.** `open`, `expanded`, and secret and password values report `unsupported`. The
+  state of a component that is no longer mounted reports `missing`.
 - **Stages.** One stage is open at a time, and only agent changes join it. `revert()` keeps the
   edits that a person made in the meantime. `accept()` keeps the changes.
 - **App side only.** `UiAgentApi` has no undo or redo, so an agent cannot use history to get
