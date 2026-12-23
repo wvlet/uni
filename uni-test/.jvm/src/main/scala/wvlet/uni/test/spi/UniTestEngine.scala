@@ -142,17 +142,9 @@ class UniTestEngine extends TestEngine:
     // Instantiate to get registered tests (handles both classes and objects)
     try
       val instance = compat.getInstanceOf(testClass)
-      val topLevel = instance.registeredTests.map(_.fullName)
-      // A nested test is registered only when its parent runs, so selected ones are taken by name
-      // when a top-level test can be its parent
-      val selected =
-        testNames match
-          case None =>
-            topLevel
-          case Some(names) =>
-            names
-              .distinct
-              .filter(name => topLevel.contains(name) || topLevel.exists(isInside(name, _)))
+      // Selected tests are taken by name: a nested one is registered only when its parent runs, and
+      // one that no longer exists is reported as skipped
+      val selected = testNames.map(_.distinct).getOrElse(instance.registeredTests.map(_.fullName))
       selected.foreach { name =>
         val testId = classId.append("test", name)
         classDescriptor.addChild(UniTestMethodDescriptor(testId, name, testClass))
@@ -252,18 +244,21 @@ class UniTestEngine extends TestEngine:
                     .foreach(testQueue.enqueue(_))
               end if
             end while
-
-            // Report the selected nested tests that their parents did not register, or failed before running
-            classDesc
-              .getChildren
-              .asScala
-              .collect {
-                case m: UniTestMethodDescriptor
-                    if selectedNested.contains(m.testName) && !executedTests.contains(m.testName) =>
-                  m
-              }
-              .foreach(m => listener.executionSkipped(m, "Its parent failed or does not define it"))
           end runQueue
+
+          // Report the selected tests that the class or their parents did not register, or whose
+          // parents failed before running
+          def reportMissing(): Unit = classDesc
+            .getChildren
+            .asScala
+            .collect {
+              case m: UniTestMethodDescriptor
+                  if selectedNested.contains(m.testName) && !executedTests.contains(m.testName) =>
+                m
+            }
+            .foreach(m =>
+              listener.executionSkipped(m, "It is no longer defined, or its parent failed")
+            )
 
           // Same lifecycle as the sbt runner: `afterAll` runs even when `beforeAll` fails, and a
           // suite with no selected test acquires no resources
@@ -272,6 +267,7 @@ class UniTestEngine extends TestEngine:
               try
                 instance.runBeforeAll()
                 runQueue()
+                reportMissing()
                 None
               catch
                 case e: Throwable =>
@@ -286,6 +282,9 @@ class UniTestEngine extends TestEngine:
                   case None =>
                     throw e
             suiteError.foreach(e => throw e)
+          else
+            reportMissing()
+          end if
 
           listener.executionFinished(classDesc, TestExecutionResult.successful())
         catch
