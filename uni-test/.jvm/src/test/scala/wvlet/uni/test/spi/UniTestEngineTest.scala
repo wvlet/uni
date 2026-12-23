@@ -83,6 +83,14 @@ class UniTestEngineTest extends UniTest:
       Seq("outer / gone: skipped")
   }
 
+  test("a test whose top-level parent no longer exists is reported as skipped") {
+    val cls = classOf[UniTestEngineTest.Nested]
+    runSelected(cls, "gone") shouldBe Seq("gone: skipped")
+    runSelected(cls, "gone / inner") shouldBe Seq("gone / inner: skipped")
+    UniTestEngineTest.bodies.toSeq shouldBe Seq.empty
+    runSelected(cls, "gone", "another") shouldBe Seq("another", "gone: skipped")
+  }
+
   test("several tests of one class are selected together") {
     val cls = classOf[UniTestEngineTest.Nested]
     runSelected(cls, "another / one", "another") shouldBe Seq("another", "another / one")
