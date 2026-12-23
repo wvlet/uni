@@ -70,9 +70,10 @@ case class HttpClientConfig(
 
   /**
     * A filter that may wait, such as one that refreshes an access token before attaching it. It
-    * runs after `requestFilter`, once per attempt and per redirect, so a retried request gets a
-    * fresh value. The synchronous client waits for it on the JVM and Scala Native and refuses it on
-    * Scala.js, which can't block; use the async client there.
+    * runs after `requestFilter`, once per attempt and per redirect (in a browser, once per
+    * attempt), so a retried request gets a fresh value. The synchronous client waits for it on the
+    * JVM and Scala Native and refuses it on Scala.js, which can't block; use the async client
+    * there.
     */
   def withAsyncRequestFilter(filter: HttpRequest => Rx[HttpRequest]): HttpClientConfig = copy(
     asyncRequestFilter = Some(filter)

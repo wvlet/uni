@@ -928,6 +928,13 @@ lazy val domTest = project
     // sbt 2.x caches setting values and a JSEnv is not serializable, so wrap it in Def.uncached.
     // Screenshot goldens (wvlet.uni.test.playwright.Playwright.expectScreenshot) live in
     // src/test/screenshots. Paths are absolute so they don't depend on the JVM's working directory.
+    // HTTP client tests read the address of a local server from globalThis.uniTestHttpPort
+    Test / jsEnvInput :=
+      Def.uncached {
+        val script = (target.value / "uni-test-http-server.js").toPath
+        BrowserTestServer.writePortScript(script)
+        org.scalajs.jsenv.Input.Script(script) +: (Test / jsEnvInput).value
+      },
     Test / jsEnv :=
       Def.uncached(
         PlaywrightJSEnv(

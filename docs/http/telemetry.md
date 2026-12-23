@@ -175,7 +175,8 @@ val client = Http.client.withTelemetry(telemetry).newSyncClient
 How client spans work:
 
 - One call is one span. Retries and redirects are recorded as
-  `http.request.resend` events, and the span takes the final response's status.
+  `http.request.resend` events, and the span takes the final response's status. A browser follows
+  redirects itself, so those aren't recorded.
 - A call made while a server span is running becomes that span's child, so a
   request through several services reads as one trace.
 - `url.full` leaves out the query string and any user info in the URL.

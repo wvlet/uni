@@ -274,8 +274,27 @@ val client = Http.client
 
 With `noFollowRedirects`, `send` returns the redirect response, and you read
 its `Location` with `response.location`. `sendStreaming` and `sendSSE` don't
-follow redirects. In a browser, `fetch` hides redirect responses, so redirects
-work only on the JVM, Node.js, and Scala Native.
+follow redirects on the JVM, Node.js, and Scala Native.
+
+### Redirects in a browser
+
+A browser hides redirect responses from the page and can only follow them
+itself, up to 20 times. The client lets it do so, for `send`, `sendStreaming`,
+and `sendSSE`, when you allow that many:
+
+```scala
+val client = Http.client
+  .withMaxRedirects(20)
+  .newAsyncClient
+```
+
+- With a lower limit, including the default of 10, or with `noFollowRedirects`,
+  a redirect fails with an `HttpException`.
+- A redirect also fails for a request with an `Authorization` header, because
+  older browsers forward it to other origins.
+- The async request filter runs once, and telemetry doesn't count the
+  redirects.
+- The CORS rules of the browser apply to every redirect.
 
 ## Error handling
 
