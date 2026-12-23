@@ -257,9 +257,24 @@ export interface ParquetDataset {
  */
 export function openDataset(source: string | string[], options?: DatasetOptions): Promise<ParquetDataset>;
 
+/** A column to sort by */
+export interface SortKey {
+  column: string;
+  /** Largest first (default false) */
+  descending?: boolean;
+  /** Nulls before every value, in either direction (default false: nulls last) */
+  nullsFirst?: boolean;
+}
+
 export interface DatasetWriteOptions extends WriteOptions {
   /** Partition columns, in folder order. Each must be a `string`, `int32`, `int64`, or `date` column of the schema */
   partitionBy?: string[];
+  /**
+   * Sort each partition's rows by these columns, most significant first, so row-group statistics
+   * skip more. Within `maxBufferedBytes`; a larger partition is written as several files, each
+   * sorted
+   */
+  sortBy?: (string | SortKey)[];
   /**
    * What to do with existing files: fail (`"error-if-exists"`, the default), replace the dataset
    * (`"overwrite"`), add files (`"append"`), or replace only the partitions written

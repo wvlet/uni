@@ -168,12 +168,29 @@ object JsDataset:
     "overwrite-partitions" -> ParquetWriteMode.OverwritePartitions
   )
 
+  private def sortKey(k: js.Dynamic): ParquetSortKey =
+    if js.typeOf(k) == "string" then
+      ParquetSortKey(k.toString)
+    else if js.typeOf(k) == "object" && k != null && js.typeOf(k.column) == "string" then
+      ParquetSortKey(
+        k.column.toString,
+        descending = boolOf(k, "descending").getOrElse(false),
+        nullsFirst = boolOf(k, "nullsFirst").getOrElse(false)
+      )
+    else
+      fail(s"Not a sort key: ${js.JSON.stringify(k)}. Use a column name or { column, descending }")
+
   private[npm] def writeOptions(o: js.Dynamic): ParquetDatasetWriteOptions =
     var opts = ParquetDatasetWriteOptions.default
     if isSet(o.partitionBy) then
       if !js.Array.isArray(o.partitionBy) then
         fail("partitionBy must be an array of column names")
       opts = opts.withPartitionBy(o.partitionBy.asInstanceOf[js.Array[String]].toSeq*)
+    if isSet(o.sortBy) then
+      if !js.Array.isArray(o.sortBy) then
+        fail("sortBy must be an array of column names or { column, descending, nullsFirst }")
+      val keys = o.sortBy.asInstanceOf[js.Array[js.Dynamic]].toSeq.map(sortKey)
+      keys.headOption.foreach(k => opts = opts.withSortBy(k, keys.tail*))
     if isSet(o.mode) then
       val m = o.mode.toString
       opts = opts.withMode(

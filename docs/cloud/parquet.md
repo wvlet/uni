@@ -649,6 +649,8 @@ ds.close();
   `<=`, `>`, `>=`, `in`, `not in`, `is null`, and `is not null`.
 - Write modes are `"error-if-exists"` (the default), `"overwrite"`, `"append"`, and
   `"overwrite-partitions"`.
+- `sortBy` sorts each partition's rows, as [`withSortBy`](#sorting-within-partitions) does: pass column names, or
+  `{ column, descending, nullsFirst }`.
 - `storage` holds the settings for each scheme: `s3`, `gcs`, and `azure`. Each has a region or an
   endpoint, and credentials or `anonymous`. Pass `storage` on every call. Without credentials,
   Node.js uses the same default chains as Scala. Browsers have no default chain, so pass

@@ -47,6 +47,7 @@ async function main(): Promise<void> {
   ];
   const written: WrittenFile[] = await writeDataset("/tmp/events", [{ id: 1n, dt: "2026-11-20" }], eventSchema, {
     partitionBy: ["dt"],
+    sortBy: [{ column: "id", descending: true, nullsFirst: true }],
     mode: "overwrite",
   });
   const w = await newDatasetWriter("s3://bucket/events/", eventSchema, {
