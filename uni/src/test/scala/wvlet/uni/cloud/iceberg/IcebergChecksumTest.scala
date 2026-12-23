@@ -60,6 +60,19 @@ class IcebergChecksumTest extends UniTest with IcebergTableFixtures:
     )
   }
 
+  test("damaged row IDs are not copied") {
+    val root                         = create(v3)
+    def rename(to: String, id: Long) =
+      Iceberg.updateRows(root, col("id") === id)((r: Map[String, Any]) => r.updated("item", to))
+    // Both updated files store their rows' IDs
+    rename("x", 1L) shouldBe 1L
+    rename("y", 3L) shouldBe 1L
+    dataFiles(root).foreach(damage(_, "_row_id"))
+    failsWithoutCommit(root)(rename("z", 1L))
+    failsWithoutCommit(root)(Iceberg.compactTable(root))
+    Iceberg.compactTable(root, unverified).rows > 0 shouldBe true
+  }
+
   test("a delete that a damaged column decides commits nothing") {
     val root = create()
     dataFiles(root).foreach(damage(_, "item"))

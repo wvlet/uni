@@ -359,7 +359,8 @@ class ParquetDataset private[parquet] (
                 found ++= matched
                 if withRows && matched.nonEmpty then
                   val inherited = ParquetDataset.Inherited(firstRowIds.get(s.file.path), None)
-                  val lineage   = lineageOf(file, i, groupStart, inherited)(matched)
+                  val lineage   =
+                    lineageOf(file, i, groupStart, inherited, options.verifyChecksums)(matched)
                   rowIds ++= matched.indices.map(lineage.rowId)
               }
           }
@@ -410,7 +411,7 @@ class ParquetDataset private[parquet] (
         pf.rowGroups
           .indices
           .foreach { i =>
-            val lineage = inherited.map(lineageOf(pf, i, start, _))
+            val lineage = inherited.map(lineageOf(pf, i, start, _, verifyChecksums))
             val batches =
               if opts.columns.exists(_.isEmpty) then
                 emptyBatches(pf.rowGroups(i).numRows, opts)
@@ -447,9 +448,15 @@ class ParquetDataset private[parquet] (
       pf: ParquetFile,
       rowGroup: Int,
       groupStart: Long,
-      inherited: ParquetDataset.Inherited
+      inherited: ParquetDataset.Inherited,
+      verifyChecksums: Boolean
   ): Array[Long] => ParquetDataset.Lineage =
-    val stored = longColumnsOf(pf, rowGroup, Seq(RowIdFieldId, LastUpdatedFieldId))
+    val stored = longColumnsOf(
+      pf,
+      rowGroup,
+      Seq(RowIdFieldId, LastUpdatedFieldId),
+      ParquetReadOptions.default.withVerifyChecksums(verifyChecksums)
+    )
     positions =>
       def column(k: Int, fallback: Long => Option[Long]): (Array[Long], Array[Boolean]) =
         val n      = positions.length
@@ -483,7 +490,8 @@ class ParquetDataset private[parquet] (
   private def longColumnsOf(
       pf: ParquetFile,
       rowGroup: Int,
-      fieldIds: Seq[Int]
+      fieldIds: Seq[Int],
+      options: ParquetReadOptions
   ): Seq[Option[(Array[Long], Array[Boolean])]] =
     val names = fieldIds.map(id =>
       pf.schema
@@ -502,7 +510,7 @@ class ParquetDataset private[parquet] (
       val values = wanted.map(_ => Array.ofDim[Long](n))
       val nulls  = wanted.map(_ => Array.ofDim[Boolean](n))
       var at     = 0
-      pf.rowGroupBatches(rowGroup, ParquetReadOptions.default.withColumns(wanted*))
+      pf.rowGroupBatches(rowGroup, options.withColumns(wanted*))
         .foreach { b =>
           wanted
             .indices
