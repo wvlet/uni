@@ -185,6 +185,43 @@ class TimeFilterTest extends UniTest:
     }.getMessage shouldContain "TIME in MILLIS"
   }
 
+  test("replace a TIME partition that another tool spelled differently") {
+    val root   = newRoot()
+    val schema = ParquetSchema.builder().required("id", ParquetType.INT32).build()
+    // DuckDB writes the shortest fraction; others leave zero seconds out
+    for (slot, i) <- Seq("09%3A30%3A15.25", "10%3A00", "11%3A00%3A00").zipWithIndex do
+      val dir = root.resolve(s"slot=${slot}")
+      FileSystem.createDirectory(dir)
+      val out = ByteArrayOutputStream()
+      val w   = Parquet.newRecordWriter(out, schema)
+      try w.write(Seq(100 + i))
+      finally w.close()
+      FileSystem.writeBytes(dir.resolve("old.parquet"), out.toByteArray)
+    val w = Parquet.newDatasetRecordWriter(
+      root.path,
+      ParquetSchema
+        .builder()
+        .required("id", ParquetType.INT32)
+        .required("slot", ParquetType.TIME_MICROS)
+        .build(),
+      ParquetDatasetWriteOptions
+        .default
+        .withPartitionBy("slot")
+        .withMode(ParquetWriteMode.OverwritePartitions)
+    )
+    try
+      w.write(Seq(1, LocalTime.of(9, 30, 15, 250000000)))
+      w.write(Seq(2, LocalTime.of(10, 0)))
+    finally
+      w.close()
+    val ds = Parquet.dataset(
+      root.path,
+      ParquetDatasetOptions.default.withPartitionType("slot", ParquetType.TIME_MICROS)
+    )
+    try ds.readRows().map(_("id")).toSet shouldBe Set(1, 2, 102)
+    finally ds.close()
+  }
+
   test("partition batches by TIME") {
     val root   = newRoot()
     val schema = ParquetSchema
