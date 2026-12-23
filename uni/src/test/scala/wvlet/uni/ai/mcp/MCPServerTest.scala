@@ -41,7 +41,7 @@ trait CalcService:
 
   def greet(name: String = "world"): String
   def findCity(name: Option[String]): Option[City]
-  @toolHints(readOnly = true, untrustedContent = true)
+  @toolHints(untrustedContent = true, readOnly = true)
   def mulAsync(x: Int, y: Int): Rx[Int]
 
   @toolHints(consequential = true)
