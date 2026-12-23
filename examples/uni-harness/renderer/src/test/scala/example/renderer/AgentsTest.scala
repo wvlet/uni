@@ -358,6 +358,9 @@ class AgentsTest extends DomTestSupport:
     // Another window saves a different width
     dom.window.localStorage.setItem(s"${prefix}sidebarWidth", "400")
     Layout.persistent(prefix).sidebarWidth.get shouldBe 300
+    // The reload isn't a change, so a new window still starts from the other one's
+    dom.window.sessionStorage.clear()
+    Layout.persistent(prefix).sidebarWidth.get shouldBe 400
   }
 
   private def picker: dom.html.Input = dom

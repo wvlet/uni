@@ -90,9 +90,13 @@ object Layout:
     val v = Rx.variable(
       saved(dom.window.sessionStorage).orElse(saved(dom.window.localStorage)).getOrElse(default)
     )
+    // The value a reloaded window starts with is not a change
+    var loaded = false
     v.run { a =>
       Try(dom.window.sessionStorage.setItem(key, codec.encode(a)))
-      Try(dom.window.localStorage.setItem(key, codec.encode(a)))
+      if loaded then
+        Try(dom.window.localStorage.setItem(key, codec.encode(a)))
+      loaded = true
     }
     v
 
