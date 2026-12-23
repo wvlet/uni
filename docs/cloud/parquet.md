@@ -664,6 +664,8 @@ ds.close();
 - A filter is a condition `[column, op, value]`, an array of conditions (AND), or an array of
   arrays of conditions (OR of ANDs), written as in PyArrow. The operators are `=`, `!=`, `<`,
   `<=`, `>`, `>=`, `in`, `not in`, `is null`, and `is not null`.
+- `openDataset` options `hivePartitioning: false` and `strictSchema: true` do what
+  `withHivePartitioning(false)` and `withStrictSchema(true)` do in Scala.
 - Write modes are `"error-if-exists"` (the default), `"overwrite"`, `"append"`, and
   `"overwrite-partitions"`.
 - `sortBy` sorts each partition's rows, as [`withSortBy`](#sorting-within-partitions) does: pass column names, or
