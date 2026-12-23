@@ -122,7 +122,13 @@ case class MCPServer(
       MCPTool(
         name = route.methodName,
         description = description.value(method.findAnnotation("description")),
-        inputSchema = JsonSchema.ofMethodArgs(route.codec.wireParameters, Some(instance)),
+        inputSchema = JsonSchema.ofMethodArgs(
+          route.codec.wireParameters,
+          Some(instance),
+          JsonSchema.Options(discriminatorFieldName =
+            route.codec.weaverConfig.discriminatorFieldName
+          )
+        ),
         route = route
       )
     }

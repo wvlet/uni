@@ -208,6 +208,7 @@ class ChatController:
 - A single non-primitive parameter takes the whole body. With several, the body must be a JSON object, and each parameter reads the field of its name.
 - Content types: JSON (`application/json`, `*+json`, or no `Content-Type`) and MessagePack (`application/msgpack`, `application/x-msgpack`).
 - For a custom codec, put a `given Weaver[A]` in `A`'s companion object, or import it where you call `Router.of`.
+- `RouterHandler(router).withWeaverConfig(config)` sets the [`WeaverConfig`](../core/weaver#configuration) for request bodies and returned values, for example to name the discriminator field of sealed traits.
 - A malformed or mismatched body returns 400, and the response never echoes the body. A required body in another content type returns 415.
 
 ### Streaming response bodies

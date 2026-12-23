@@ -25,6 +25,7 @@ import wvlet.uni.surface.MethodParameter
 import wvlet.uni.surface.MethodSurface
 import wvlet.uni.surface.Surface
 import wvlet.uni.weaver.Weaver
+import wvlet.uni.weaver.WeaverConfig
 
 /**
   * Codec for RPC method parameters and return values. Combines Weavers for each parameter to decode
@@ -36,8 +37,12 @@ import wvlet.uni.weaver.Weaver
   *
   * @param method
   *   The method surface containing parameter metadata
+  * @param weaverConfig
+  *   How parameters and results are encoded and decoded, e.g. the discriminator field of sealed
+  *   traits. Both sides of a call must use the same one. `packBytesAsBinary` has no effect: JSON
+  *   has no binary type, and streams always send bytes as binary
   */
-final class MethodCodec(val method: MethodSurface):
+final class MethodCodec(val method: MethodSurface, val weaverConfig: WeaverConfig = WeaverConfig()):
   method
     .args
     .find(p => MethodCodec.containsRequest(p.surface, Set.empty))
@@ -47,6 +52,8 @@ final class MethodCodec(val method: MethodSurface):
           "support. Take RequestAttributes to read what a server filter stored"
       )
     }
+
+  private val jsonConfig = weaverConfig.withPackBytesAsBinary(false)
 
   private val serverProvided: Array[Boolean] = method.args.map(MethodCodec.isServerProvided).toArray
 
@@ -71,6 +78,8 @@ final class MethodCodec(val method: MethodSurface):
       Weaver.fromSurface(r.typeArgs.head)
     else
       Weaver.fromSurface(r)
+
+  def withWeaverConfig(config: WeaverConfig): MethodCodec = MethodCodec(method, config)
 
   // Pre-compute canonical name lookup for flexible param matching
   // Allows userId, user_id, user-id to all match the same parameter
@@ -140,14 +149,24 @@ final class MethodCodec(val method: MethodSurface):
       // Unit return type
       "null"
     else
-      returnWeaver.asInstanceOf[Weaver[Any]].toJson(value)
+      returnWeaver.asInstanceOf[Weaver[Any]].toJson(value, jsonConfig)
 
   /** [[encodeResult]] as UTF-8 bytes, without the String in between */
   private[http] def encodeResultBytes(value: Any): Array[Byte] =
     if value == null || value == () then
       MethodCodec.NullJson.clone()
     else
-      returnWeaver.asInstanceOf[Weaver[Any]].toJsonBytes(value)
+      returnWeaver.asInstanceOf[Weaver[Any]].toJsonBytes(value, jsonConfig)
+
+  /** Decode a result encoded with [[encodeResult]] */
+  private[rpc] def decodeResult(json: String): Any = returnWeaver.fromJson(json, jsonConfig)
+
+  /** Encode a value of a streamed result as a binary frame */
+  private[rpc] def encodeResultFrame(value: Any): Array[Byte] = RPCFrame.encodeValue(
+    returnWeaver.asInstanceOf[Weaver[Any]],
+    value,
+    weaverConfig
+  )
 
   /**
     * Encode the client's arguments, given for [[wireParameters]] in order, as the RPC request body.
@@ -163,7 +182,7 @@ final class MethodCodec(val method: MethodSurface):
       .map { case ((_, param, weaver), value) =>
         // Use parseAny so scalar parameters (String, Int, Boolean, ...) serialize correctly:
         // their JSON form is a bare value (e.g. "world", 42), which strict JSON.parse rejects.
-        param.name -> JSON.parseAny(weaver.asInstanceOf[Weaver[Any]].toJson(value))
+        param.name -> JSON.parseAny(weaver.asInstanceOf[Weaver[Any]].toJson(value, jsonConfig))
       }
     JSONObject(Seq("request" -> JSONObject(fields)))
 
@@ -183,7 +202,7 @@ final class MethodCodec(val method: MethodSurface):
       paramsByCanonicalName.get(CName.toCanonicalName(key)) match
         case Some((i, param, weaver)) =>
           try
-            results(i) = weaver.asInstanceOf[Weaver[Any]].fromJSONValue(value)
+            results(i) = weaver.asInstanceOf[Weaver[Any]].fromJSONValue(value, jsonConfig)
             found(i) = true
           catch
             case e: Exception =>

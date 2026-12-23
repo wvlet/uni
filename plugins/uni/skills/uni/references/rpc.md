@@ -34,6 +34,9 @@ Rules:
   paths than `RPCClient.of[UserService]` calls, so every call returns 404.
 - Annotate in-process helpers with `@rpcIgnore` (`wvlet.uni.http.rpc.rpcIgnore`)
   to keep them out of the endpoints.
+- To change the JSON format (discriminator field, omitted `None` fields), use
+  `RPCRouter.of[Api](impl).withWeaverConfig(config)` and the same config on
+  `RPCClient.of[Api].withWeaverConfig(config)`. MCP tools of the router follow it.
 - Methods inherited from `LogSupport`, `scala.*`, or `java.*` are never exposed.
 
 ## 2. Implementation and errors

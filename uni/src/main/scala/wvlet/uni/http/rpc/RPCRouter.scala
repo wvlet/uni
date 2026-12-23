@@ -15,6 +15,7 @@ package wvlet.uni.http.rpc
 
 import wvlet.uni.surface.MethodSurface
 import wvlet.uni.surface.Surface
+import wvlet.uni.weaver.WeaverConfig
 
 /**
   * RPC Router that builds routes from a service trait using Surface reflection.
@@ -43,7 +44,25 @@ object RPCRouter:
     val surface = Surface.of[T]
     new RPCRouter(Surface.methodsOf[T], instance, surface.fullName)
 
-class RPCRouter(methods: Seq[MethodSurface], val instance: Any, val serviceName: String):
+class RPCRouter(
+    methods: Seq[MethodSurface],
+    val instance: Any,
+    val serviceName: String,
+    val weaverConfig: WeaverConfig = WeaverConfig()
+):
+  /**
+    * Decode arguments and encode results with this config, e.g. to name the discriminator field of
+    * sealed traits or to omit `None` fields. Every transport of the router follows it: HTTP,
+    * Electron, and MCP tools with their schemas. A Uni client of the service needs the same config
+    * ([[RPCClient.withWeaverConfig]]).
+    */
+  def withWeaverConfig(config: WeaverConfig): RPCRouter = RPCRouter(
+    methods,
+    instance,
+    serviceName,
+    config
+  )
+
   /**
     * Method codecs derived from Surface. Each codec combines Weavers for parameter types and return
     * type.
@@ -59,7 +78,7 @@ class RPCRouter(methods: Seq[MethodSurface], val instance: Any, val serviceName:
         s"RPC does not support method overloading. Overloaded methods: ${overloaded.mkString(", ")}"
       )
 
-    filteredMethods.map(m => m.name -> MethodCodec(m)).toMap
+    filteredMethods.map(m => m.name -> MethodCodec(m, weaverConfig)).toMap
 
   /**
     * All RPC routes. Path format: /{serviceName}/{methodName}

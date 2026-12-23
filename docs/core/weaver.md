@@ -146,6 +146,7 @@ Every method takes an optional last `WeaverConfig` argument. The default is `Wea
 | Field | Default | Effect |
 |-------|---------|--------|
 | `discriminatorFieldName` | `"@type"` | Field name of the case name in sealed-trait objects |
+| `omitNoneFields` | `false` | Leave out `Option` fields that are `None` instead of writing `null`. Decoding reads both |
 | `packBytesAsBinary` | `false` | Pack `Array[Byte]` as raw MessagePack binary instead of an array of numbers. Decoding reads both. Leave it off for JSON |
 
 ```scala

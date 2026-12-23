@@ -27,7 +27,6 @@ import wvlet.uni.http.ServerSentEvent
 import wvlet.uni.http.TelemetryFilter
 import wvlet.uni.log.LogSupport
 import wvlet.uni.rx.Rx
-import wvlet.uni.weaver.Weaver
 
 import java.nio.charset.StandardCharsets
 import scala.util.{Failure, Success}
@@ -166,9 +165,8 @@ class RPCDispatcher(routers: Seq[RPCRouter], detailedErrors: Boolean = false) ex
     response.addHeader(HttpHeader.XRPCStatus, ServiceStatus.SUCCESS_S0.code.toString)
 
   private def binaryStream(rx: Rx[?], route: RPCRoute): Response =
-    val weaver                  = route.codec.returnWeaver.asInstanceOf[Weaver[Any]]
     val frames: Rx[Array[Byte]] = rx
-      .map(v => RPCFrame.encodeValue(weaver, v))
+      .map(v => route.codec.encodeResultFrame(v))
       .concat(Rx.single(RPCFrame.encodeEnd))
       .transform {
         case Success(frame) =>

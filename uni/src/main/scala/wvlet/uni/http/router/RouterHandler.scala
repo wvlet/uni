@@ -50,7 +50,7 @@ import scala.util.control.NonFatal
   * @param detailedErrors
   *   Unused: 500 responses are rendered by the server
   * @param weaverConfig
-  *   WeaverConfig used when encoding controller return values as JSON (e.g.,
+  *   WeaverConfig used when decoding request bodies and encoding controller return values (e.g.,
   *   `WeaverConfig().withOmitNoneFields(true)` to omit None-valued Option fields)
   */
 class RouterHandler(
@@ -69,7 +69,8 @@ class RouterHandler(
     new RouterHandler(router, controllerProvider, enabled, weaverConfig)
 
   /**
-    * Set the WeaverConfig used when encoding controller return values as JSON.
+    * Set the WeaverConfig used when decoding request bodies and encoding controller return values
+    * as JSON.
     */
   def withWeaverConfig(config: WeaverConfig): RouterHandler =
     new RouterHandler(router, controllerProvider, detailedErrors, config)
@@ -192,7 +193,8 @@ class RouterHandler(
         route.methodSurface,
         routeMatch.pathParams,
         Some(controller),
-        route.paramWeavers
+        route.paramWeavers,
+        weaverConfig
       )
       record(args)
       val result = routeMatch.route.methodSurface.call(controller, args*)

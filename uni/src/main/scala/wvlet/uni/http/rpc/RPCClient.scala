@@ -16,7 +16,7 @@ package wvlet.uni.http.rpc
 import wvlet.uni.http.*
 import wvlet.uni.rx.Rx
 import wvlet.uni.surface.{MethodSurface, Surface}
-import wvlet.uni.weaver.Weaver
+import wvlet.uni.weaver.WeaverConfig
 
 /**
   * RPC client that dispatches method calls via HTTP using the same path/envelope convention as
@@ -35,6 +35,15 @@ import wvlet.uni.weaver.Weaver
   * parameters, which the server fills in. A wrong number of arguments fails the call.
   */
 class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
+
+  /**
+    * Encode arguments and decode results with this config. It must match the server's
+    * [[RPCRouter.withWeaverConfig]].
+    */
+  def withWeaverConfig(config: WeaverConfig): RPCClient = RPCClient(
+    serviceName,
+    codecs.map((name, codec) => name -> codec.withWeaverConfig(config))
+  )
 
   /**
     * Bind this RPC client to a synchronous HTTP client.
@@ -87,9 +96,8 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
     * the cut. The call is not retried, as a stream that has started cannot be replayed.
     */
   def streamAsync[A](client: HttpAsyncClient, methodName: String, args: Seq[Any]): Rx[A] =
-    val codec  = lookupCodec(methodName)
-    val weaver = codec.returnWeaver.asInstanceOf[Weaver[Any]]
-    val req    = buildRequest(methodName, codec, args).withAccept(RPCClient.StreamAccept)
+    val codec = lookupCodec(methodName)
+    val req   = buildRequest(methodName, codec, args).withAccept(RPCClient.StreamAccept)
     // The state of one run of the stream
     Rx.single(())
       .flatMap { _ =>
@@ -101,7 +109,7 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
               reader = Some(
                 RPCStreamReader(
                   response.contentType,
-                  weaver,
+                  codec,
                   s"${serviceName}.${methodName}",
                   client.config.maxStreamValueBytes
                 )
@@ -152,7 +160,7 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
       ()
     else
       val json = resp.contentAsString.getOrElse(throw IllegalStateException("Empty response body"))
-      codec.returnWeaver.asInstanceOf[Weaver[Any]].fromJson(json)
+      codec.decodeResult(json)
 
 end RPCClient
 
