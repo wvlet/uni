@@ -298,6 +298,18 @@ class PropertyCheckTest extends UniTest:
     e.getMessage shouldContain "[flaky]"
   }
 
+  test("a discarded sample inside flaky doesn't skip the test") {
+    var checked = 0
+    forAll { (n: Int) =>
+      flaky {
+        (n % 2 == 0) ==> {
+          checked += 1
+        }
+      }
+    }
+    checked shouldBe propertyConfig.minSuccessfulTests
+  }
+
   test("skip, pending, cancel, and ignore inside forAll keep their status") {
     intercept[TestSkipped](forAll((_: Int) => skip("s")))
     intercept[TestPending](forAll((_: Int) => pending("p")))
