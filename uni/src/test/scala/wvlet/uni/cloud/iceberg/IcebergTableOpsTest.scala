@@ -30,6 +30,8 @@ case class IcebergRenamed(id: Long, name: String, dt: LocalDate, country: Option
 
 case class IcebergItemOnly(id: Long, item: Option[String]) derives Weaver
 
+case class IcebergSaleNoCountry(id: Long, item: String, dt: LocalDate) derives Weaver
+
 case class IcebergCount(id: Long, n: Int) derives Weaver
 
 case class IcebergLongCount(id: Long, n: Long) derives Weaver
@@ -175,6 +177,81 @@ class IcebergTableOpsTest extends UniTest:
     // The new manifest, and the last overwrite's DELETED entries
     lists.size shouldBe 2
     sales(root) shouldBe Seq(IcebergSale(3, "x", d1, None))
+  }
+
+  private def current(root: String): (JSONValue, Seq[(String, JSONValue)]) =
+    val m  = latest(root)
+    val id = m.get("current-schema-id").get
+    m.get("schemas") match
+      case Some(JSONArray(vs)) =>
+        val fields =
+          vs.collect {
+              case s: JSONObject if s.get("schema-id").contains(id) =>
+                s.get("fields")
+            }
+            .head
+        fields match
+          case Some(JSONArray(fs)) =>
+            id ->
+              fs.collect { case f: JSONObject =>
+                str(f, "name") -> f.get("id").get
+              }
+          case _ =>
+            fail("no fields")
+      case _ =>
+        fail("no schemas")
+
+  test("overwrite with fewer columns keeps the schema, unless it overwrites the schema") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg.noPartitionBy())
+    val (_, before) = current(root)
+    val rows        = first.map(s => IcebergSaleNoCountry(s.id, s.item, s.dt))
+    Parquet.writeDataset(root, rows, overwrite)
+    current(root) shouldBe (JSONLong(0), before)
+
+    val exact = overwrite.withOverwriteSchema(true)
+    Parquet.writeDataset(root, rows, exact)
+    // The columns left keep their field IDs
+    current(root) shouldBe (JSONLong(1), before.filter(_._1 != "country"))
+    read[IcebergSaleNoCountry](root).sortBy(_.id) shouldBe rows
+    snapshotIds(root).size shouldBe 3
+    // The same columns keep the schema
+    Parquet.writeDataset(root, rows, exact)
+    current(root)._1 shouldBe JSONLong(1)
+    // A column that comes back is a new one
+    Parquet.writeDataset(root, first, exact)
+    val (id, after) = current(root)
+    id shouldBe JSONLong(2)
+    after.map(_._1) shouldBe before.map(_._1)
+    after.filter(_._1 != "country") shouldBe before.filter(_._1 != "country")
+    before.map(_._2).contains(after.toMap.apply("country")) shouldBe false
+    sales(root) shouldBe first
+    read[IcebergSale](root, ParquetDatasetOptions.default.withSnapshotId(snapshotIds(root).head))
+      .sortBy(_.id) shouldBe first
+  }
+
+  test("overwriting the schema keeps the partition spec while its columns are left") {
+    val root  = newRoot()
+    val exact = overwrite.withOverwriteSchema(true)
+    Parquet.writeDataset(root, first, asIceberg)
+    Parquet.writeDataset(root, first.map(s => IcebergSaleNoCountry(s.id, s.item, s.dt)), exact)
+    current(root)._2.map(_._1) shouldBe Seq("id", "item", "dt")
+    latest(root).get("default-spec-id") shouldBe Some(JSONLong(0))
+    Parquet.writeDataset(root, Seq(IcebergItemOnly(1, None)), exact)
+    val ds = Parquet.dataset(root)
+    try ds.partitionColumns.isEmpty shouldBe true
+    finally ds.close()
+  }
+
+  test("overwriting the schema needs an overwrite of a whole Iceberg table") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg)
+    intercept[IllegalArgumentException] {
+      Parquet.writeDataset(root, first, append.withOverwriteSchema(true))
+    }
+    intercept[ParquetException] {
+      Parquet.writeDataset(newRoot(), first, overwrite.withOverwriteSchema(true))
+    }
   }
 
   test("overwrite with other columns commits a new schema") {

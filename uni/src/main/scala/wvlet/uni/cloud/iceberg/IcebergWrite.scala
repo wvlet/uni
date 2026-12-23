@@ -382,7 +382,8 @@ private[cloud] object IcebergWrite:
     * given).
     *
     * [[ParquetWriteMode.Overwrite]] replaces the table's rows; with `replacedFiles`, it removes
-    * only those data files. A replace whose rows don't fit the table schema adds a new schema.
+    * only those data files. A replace whose rows don't fit the table schema adds a new schema, and
+    * so does one with `overwriteSchema` whose rows have other columns than the table.
     */
   def plan(
       layout: Layout,
@@ -391,7 +392,8 @@ private[cloud] object IcebergWrite:
       partitionBy: Seq[String],
       mode: ParquetWriteMode,
       replacedFiles: Seq[String] = Seq.empty,
-      transforms: Seq[(String, IcebergTransform)] = Seq.empty
+      transforms: Seq[(String, IcebergTransform)] = Seq.empty,
+      overwriteSchema: Boolean = false
   ): Plan =
     val requested: IndexedSeq[Requested] =
       partitionBy.toIndexedSeq.map(_ -> IcebergTransform.Identity) ++ transforms
@@ -405,6 +407,10 @@ private[cloud] object IcebergWrite:
       throw IllegalArgumentException(
         s"withReplacedFiles needs ParquetWriteMode.Overwrite, but the mode is ${mode}"
       )
+    if overwriteSchema && (mode != ParquetWriteMode.Overwrite || replacedFiles.nonEmpty) then
+      throw IllegalArgumentException(
+        "withOverwriteSchema needs ParquetWriteMode.Overwrite of the whole table, without withReplacedFiles"
+      )
     base match
       case Some(t) =>
         mode match
@@ -416,7 +422,7 @@ private[cloud] object IcebergWrite:
           case ParquetWriteMode.Overwrite if replacedFiles.nonEmpty =>
             planAppend(layout, t, schema, requested, Removal.Files(replacedFiles.toSet))
           case ParquetWriteMode.Overwrite =>
-            planReplace(layout, t, schema, requested)
+            planReplace(layout, t, schema, requested, overwriteSchema)
           case _ =>
             planAppend(layout, t, schema, requested, Removal.Keep)
       case None =>
@@ -600,21 +606,24 @@ private[cloud] object IcebergWrite:
   /**
     * Replaces every row. Rows that fit the table schema keep it (and the partition spec, unless
     * `partitionBy` names other columns); other rows get a new schema with new field IDs, which
-    * keeps the old partition fields when they all fit the new schema.
+    * keeps the old partition fields when they all fit the new schema. With `overwriteSchema`, rows
+    * keep the table schema only when it has the same columns in the same order, and in a new
+    * schema, the columns that fit the old ones keep their field IDs.
     */
   private def planReplace(
       layout: Layout,
       t: Table,
       schema: ParquetSchema,
-      requested: IndexedSeq[Requested]
+      requested: IndexedSeq[Requested],
+      overwriteSchema: Boolean
   ): Plan =
     val m           = t.metadata
     val (_, json)   = currentSchema(t)
     val tableFields = structFields(json)
     val fits        =
       try
-        bindStruct(schema.fields, tableFields, "", t.path)
-        true
+        val bound = bindStruct(schema.fields, tableFields, "", t.path)
+        !overwriteSchema || columnsOf(bound.map(fieldJson)) == columnsOf(tableFields)
       catch
         case _: ParquetException =>
           false
@@ -642,6 +651,8 @@ private[cloud] object IcebergWrite:
       val fields =
         if fits then
           bindStruct(schema.fields, tableFields, "", t.path)
+        else if overwriteSchema then
+          rebindFields(schema.fields, tableFields, () => nextId(), t.path)
         else
           assignStruct(schema.fields, () => nextId())
       val schemaId =
@@ -995,6 +1006,60 @@ private[cloud] object IcebergWrite:
     end match
 
   end assignType
+
+  /** Takes the field IDs of the table's columns with the same names and types, and new ones */
+  private def rebindFields(
+      fields: IndexedSeq[ParquetField],
+      table: IndexedSeq[JSONObject],
+      nextId: () => Int,
+      source: String
+  ): IndexedSeq[ParquetField] = fields.map { f =>
+    val bound = table
+      .find(c => string(c, "name").contains(f.name))
+      .flatMap { c =>
+        try
+          Some(bindType(f, c.get("type"), long(c, "id").map(_.toInt), f.name, source))
+        catch
+          case _: ParquetException =>
+            None
+      }
+    bound.getOrElse(assignType(f, nextId, Some(nextId())))
+  }
+
+  private val columnKeys = Set(
+    "id",
+    "name",
+    "required",
+    "type",
+    "fields",
+    "element-id",
+    "element",
+    "element-required",
+    "key-id",
+    "key",
+    "value-id",
+    "value",
+    "value-required"
+  )
+
+  /** The columns of a schema's fields, to compare without docs, defaults, and the order of keys */
+  private def columnsOf(fields: Seq[JSONValue]): Seq[Any] =
+    def of(v: JSONValue): Any =
+      v match
+        case JSONObject(kvs) =>
+          kvs
+            .collect {
+              case (k, v) if columnKeys(k) =>
+                k -> of(v)
+            }
+            .toMap
+        case JSONArray(vs) =>
+          vs.map(of)
+        case JSONString(s) =>
+          normalizeType(s)
+        case other =>
+          other
+    fields.map(of)
 
   /** Takes the table's field IDs, by name; types must match */
   private def bindStruct(
