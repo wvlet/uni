@@ -189,6 +189,10 @@ given Weaver[Email] with
 
 Derived weavers use the custom weaver in scope, so a case class with an `Email` field uses it.
 
+A weaver that reads the elements of an array or map with other weavers gets a context for each
+element from `context.newChild`. It counts the levels, so deeply nested input fails with a
+`MessageException` instead of overflowing the stack. Arrays and maps can nest 512 levels deep.
+
 ## Cross-platform support
 
 `Weaver` works on the JVM, Scala.js, and Scala Native with the same types. Only the `JvmWeaver`

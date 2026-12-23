@@ -141,7 +141,7 @@ class CaseClassWeaver[A](surface: Surface, fieldWeavers0: => IndexedSeq[Weaver[?
         val found     = lookup(i, fieldName)
         found match
           case Some((idx, param)) =>
-            val fieldContext = WeaverContext(context.config)
+            val fieldContext = context.newChild
             fieldWeavers(idx).unpack(u, fieldContext)
             if fieldContext.hasError then
               context.setError(fieldContext.getError.get)

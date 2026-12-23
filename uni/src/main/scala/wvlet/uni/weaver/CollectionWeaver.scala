@@ -28,7 +28,7 @@ class OptionWeaver(inner: Weaver[?]) extends Weaver[Option[?]]:
         u.unpackNil
         context.setObject(None)
       case _ =>
-        val elementContext = WeaverContext(context.config)
+        val elementContext = context.newSibling
         inner.unpack(u, elementContext)
         if elementContext.hasError then
           context.setError(elementContext.getError.get)
@@ -227,7 +227,7 @@ object CollectionWeaver:
       var i        = 0
       var hasError = false
       while i < arraySize && !hasError do
-        val elementContext = WeaverContext(context.config)
+        val elementContext = context.newChild
         elementWeaver.unpack(u, elementContext)
 
         if elementContext.hasError then
@@ -263,7 +263,7 @@ object CollectionWeaver:
       var i        = 0
       var hasError = false
       while i < mapSize && !hasError do
-        val keyContext = WeaverContext(context.config)
+        val keyContext = context.newChild
         keyWeaver.unpack(u, keyContext)
 
         if keyContext.hasError then
@@ -277,7 +277,7 @@ object CollectionWeaver:
             i += 1
         else
           val key          = keyContext.getLastValue
-          val valueContext = WeaverContext(context.config)
+          val valueContext = context.newChild
           valueWeaver.unpack(u, valueContext)
 
           if valueContext.hasError then

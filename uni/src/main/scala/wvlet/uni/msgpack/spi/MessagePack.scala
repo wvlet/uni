@@ -35,8 +35,8 @@ object MessagePack:
 
   /**
     * Fail if the first value of `msgpack` nests deeper than `MessageException.MaxNestingDepth`.
-    * Weavers recurse into nested values without a limit, so check bytes from an untrusted peer
-    * before decoding them: a `StackOverflowError` escapes `NonFatal`.
+    * Uni's weavers stop at that depth themselves, but a user's own weaver may recurse without a
+    * limit, and a `StackOverflowError` escapes `NonFatal`.
     */
   private[uni] def checkNestingDepth(msgpack: Array[Byte]): Unit =
     // Each level takes at least one byte

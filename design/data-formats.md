@@ -53,7 +53,7 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 - `RPCFrame` (`http/rpc`) is a contract between peers of different versions. Any change that an existing reader would refuse needs a new media type, offered after the ones clients already list.
 - `text/event-stream` stays first in the client's `Accept`: servers without binary frames read only the first type.
 - Only an error or end frame ends a stream. A body that stops without one was cut and must fail, never complete.
-- A frame's MessagePack goes through `MessagePack.checkNestingDepth` before a weaver, which recurses without a limit. Do the same for any other MessagePack from a peer.
+- A frame's MessagePack goes through `MessagePack.checkNestingDepth` before the weaver, which also covers a user's own weaver that recurses without `WeaverContext.newChild`.
 - `RPCFrameDecoder` refuses a frame over `maxStreamValueBytes` from its header, and its buffer grows only as bytes arrive. How the body is split into reads must not change the result (`RPCFrameTest` fuzzes this).
 
 ### Metadata and row files
@@ -61,7 +61,7 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
 Files from a bucket are input from whoever can write to it. A crafted file fails with the reader's exception (`ParquetException`, `MPC1Exception`, `MessageException`, `CloudException`); it must not loop on a declared count, recurse without a limit, or let a sum of sizes wrap around.
 
 - Avro (Iceberg manifests): schema and value nesting stop at `Avro.MaxDepth` (128), which also ends a record that contains itself. A block count of a type that takes at least one byte can't exceed the bytes left; zero-width items (null, `fixed` 0, records of those) share a budget of `MaxZeroWidthItems` per file.
-- MessagePack: arrays and maps nest at most `MessageException.MaxNestingDepth` (512) deep in `unpackValue` and the JSON writers. A declared length never reserves more than the bytes left, skip counts are Longs, and `ReadCursor.skipBytes` checks the buffer bounds.
+- MessagePack: arrays and maps nest at most `MessageException.MaxNestingDepth` (512) deep in `unpackValue`, the JSON writers, and weavers. A weaver that reads the elements of an array or map takes their contexts from `WeaverContext.newChild`, which counts the levels, and never creates a `WeaverContext` for them (`newSibling` is for the same value, as in Option). Scanning the bytes first in `unweave` would cost 10–78% of the decoding time. A declared length never reserves more than the bytes left, skip counts are Longs, and `ReadCursor.skipBytes` checks the buffer bounds.
 - XML responses nest at most `XmlReader.MaxDepth` (512) elements.
 - MPC1 block sizes are checked one by one against the bytes left in the file; msgpack errors in headers, names, and columns become `MPC1Exception`.
 - Delta deletion vectors (`DeltaDeletionVector`) share that decoder (`IcebergDeletes.bitmapPositions`), and the number of positions must equal the descriptor's `cardinality`. The log that gives `cardinality` is untrusted too, so the sum over a table is checked against `MaxDeletedRows` before anything is fetched or decoded, and positions stay below the `numRecords` of the file's `stats` when the log has it. An inline vector has no checksum.

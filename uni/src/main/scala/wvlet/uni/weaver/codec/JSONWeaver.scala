@@ -88,7 +88,9 @@ object JSONValueWeaver extends Weaver[JSONValue]:
     config
   )
 
-  def unpackJson(u: Unpacker): JSONValue =
+  def unpackJson(u: Unpacker): JSONValue = unpackJson(u, 0)
+
+  private def unpackJson(u: Unpacker, depth: Int): JSONValue =
     u.getNextValueType match
       case ValueType.NIL =>
         u.unpackNil
@@ -110,22 +112,24 @@ object JSONValueWeaver extends Weaver[JSONValue]:
       case ValueType.BINARY =>
         JSONString(u.unpackValue.toJson)
       case ValueType.ARRAY =>
+        WeaverContext.checkDepth(depth)
         val len = u.unpackArrayHeader
         val b   = IndexedSeq.newBuilder[JSONValue]
         for i <- 0 until len do
-          b += unpackJson(u)
+          b += unpackJson(u, depth + 1)
         JSONArray(b.result())
       case ValueType.MAP =>
+        WeaverContext.checkDepth(depth)
         val len = u.unpackMapHeader
         val b   = Seq.newBuilder[(String, JSONValue)]
         for i <- 0 until len
         yield
           val key = u.unpackString
-          b += key -> unpackJson(u)
+          b += key -> unpackJson(u, depth + 1)
         JSONObject(b.result())
 
   override def unpack(u: Unpacker, context: WeaverContext): Unit =
-    val jsonValue = unpackJson(u)
+    val jsonValue = unpackJson(u, context.depth)
     context.setObject(jsonValue)
 
 end JSONValueWeaver
