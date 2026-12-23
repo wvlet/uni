@@ -294,10 +294,13 @@ class StaticFilesTest extends UniTest:
     StaticFiles.parseRange("Bytes=1-2", 10) shouldBe Partial(1, 2)
   }
 
-  test("treat several ranges, other units, and bad syntax as no Range") {
+  test("treat other units, bad syntax, and excessive ranges as no Range") {
     import StaticFiles.ByteRange.*
     for value <- Seq(
-        "bytes=0-1,4-5",
+        "bytes=0-1,x",
+        "bytes=0-4,4-5",
+        "bytes=,",
+        s"bytes=${(0 to 16).map(i => s"${i}-${i}").mkString(",")}",
         "items=0-1",
         "bytes=3-1",
         "bytes=a-b",
@@ -339,11 +342,34 @@ class StaticFilesTest extends UniTest:
       HttpStatus.RangeNotSatisfiable_416
   }
 
-  test("serve the whole file for several ranges") {
-    val r = ranged("/assets/digits.txt", HttpHeader.Range -> "bytes=0-1,4-5")
-    r.status shouldBe HttpStatus.Ok_200
-    r.contentAsString shouldBe Some("0123456789")
+  test("parse several byte ranges") {
+    import StaticFiles.ByteRange.*
+    StaticFiles.parseRange("bytes=0-1, 4-5,,-1", 10) shouldBe
+      Multiple(Seq(Partial(0, 1), Partial(4, 5), Partial(9, 9)))
+    // Ranges past the end are left out
+    StaticFiles.parseRange("bytes=0-1,20-30", 10) shouldBe Partial(0, 1)
+    StaticFiles.parseRange("bytes=20-30,40-", 10) shouldBe Unsatisfiable
+    val limit = StaticFiles.MaxMultipartBytes
+    StaticFiles.parseRange(s"bytes=0-0,2-${limit}", limit * 2) shouldBe
+      Multiple(Seq(Partial(0, 0), Partial(2, limit)))
+    StaticFiles.parseRange(s"bytes=0-0,2-${limit + 1}", limit * 2) shouldBe Full
+  }
+
+  test("answer several ranges with multipart/byteranges") {
+    val r = ranged("/assets/digits.txt", HttpHeader.Range -> "bytes=6-7,0-1")
+    r.status shouldBe HttpStatus.PartialContent_206
     r.header(HttpHeader.ContentRange) shouldBe None
+    r.header(HttpHeader.ETag) shouldBe Some(etagOf("/assets/digits.txt"))
+    val boundary =
+      r.contentType.map(_.value) match
+        case Some(s"multipart/byteranges; boundary=${b}") =>
+          b
+        case other =>
+          fail(s"Unexpected content type: ${other}")
+    def part(range: String, body: String) =
+      s"--${boundary}\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+        s"Content-Range: bytes ${range}/10\r\n\r\n${body}\r\n"
+    r.contentAsString shouldBe Some(s"${part("6-7", "67")}${part("0-1", "01")}--${boundary}--\r\n")
   }
 
   test("honor the Range only when If-Range matches the ETag") {

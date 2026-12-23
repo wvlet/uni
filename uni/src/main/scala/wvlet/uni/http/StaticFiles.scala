@@ -15,6 +15,7 @@ package wvlet.uni.http
 
 import wvlet.uni.io.{FileType, IOPath}
 import wvlet.uni.rx.Rx
+import wvlet.uni.util.ULID
 
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
@@ -36,8 +37,9 @@ import java.nio.charset.StandardCharsets
   *
   * A single byte range (`Range: bytes=0-1023`, `bytes=1024-`, or `bytes=-512`) gets `206 Partial
   * Content`, so media can seek and downloads resume; `If-Range` must match the ETag. Several ranges
-  * get the whole file. Files are streamed from disk in bounded chunks rather than read into memory.
-  * It runs on the JVM, Node.js, and Scala Native, and fails at construction in a browser.
+  * of up to 1 MiB in total get one `multipart/byteranges` response, and larger or overlapping ones
+  * the whole file. Files are streamed from disk in bounded chunks rather than read into memory. It
+  * runs on the JVM, Node.js, and Scala Native, and fails at construction in a browser.
   *
   * @param root
   *   the directory to serve. A relative path resolves against the current directory. It is read on
@@ -182,6 +184,10 @@ case class StaticFiles(
             Response(HttpStatus.PartialContent_206)
               .withContent(content(path, start, end - start + 1, contentType))
               .addHeader(HttpHeader.ContentRange, s"bytes ${start}-${end}/${stat.size}")
+          case StaticFiles.ByteRange.Multiple(parts) =>
+            Response(HttpStatus.PartialContent_206).withContent(
+              StaticFiles.multipart(path, parts, stat.size, contentType)
+            )
           case StaticFiles.ByteRange.Unsatisfiable =>
             Response(HttpStatus.RangeNotSatisfiable_416).addHeader(
               HttpHeader.ContentRange,
@@ -240,56 +246,112 @@ object StaticFiles:
     case Full
     // Bytes start to end, both inclusive
     case Partial(start: Long, end: Long)
+    // Two or more ranges without overlaps, in the order of the request
+    case Multiple(parts: Seq[Partial])
     // A valid range that selects nothing of the file: 416
     case Unsatisfiable
 
+  // Limits of a multipart response, whose body is built in memory
+  private[http] val MaxRanges: Int          = 16
+  private[http] val MaxMultipartBytes: Long = 1024 * 1024
+  // Many ranges are read only to be refused, so don't even parse a long list
+  private val MaxRangeHeaderLength: Int = 1024
+
   /**
-    * Parse a `Range` header for a file of `size` bytes. Only a single byte range is served; several
-    * ranges, another unit, or bad syntax give `Full`, which RFC 9110 allows a server to answer with
-    * the whole representation.
+    * Parse a `Range` header for a file of `size` bytes. Another unit or bad syntax gives `Full`,
+    * and so do several ranges that overlap, are too many, or select too much: RFC 9110 lets a
+    * server answer any `Range` with the whole representation.
     */
   private[http] def parseRange(value: String, size: Long): ByteRange =
     val v = value.trim
-    if !v.regionMatches(true, 0, "bytes=", 0, 6) then
+    if !v.regionMatches(true, 0, "bytes=", 0, 6) || v.length > MaxRangeHeaderLength then
       ByteRange.Full
     else
-      val spec                            = v.substring(6).trim
-      def number(s: String): Option[Long] =
-        Option.when(s.nonEmpty && s.forall(c => c >= '0' && c <= '9'))(s.toLongOption).flatten
-      spec.indexOf('-') match
-        case -1 =>
+      // A list may have empty elements, as in "0-1,,4-5"
+      val specs = v.substring(6).split(',').toSeq.map(_.trim).filter(_.nonEmpty)
+      if specs.isEmpty || specs.size > MaxRanges then
+        ByteRange.Full
+      else
+        val ranges = specs.map(parseSpec(_, size))
+        if ranges.contains(ByteRange.Full) then
           ByteRange.Full
-        case _ if spec.contains(',') =>
-          ByteRange.Full
-        case 0 =>
-          // bytes=-n: the last n bytes
-          number(spec.substring(1)) match
-            case Some(n) if n > 0 && size > 0 =>
-              ByteRange.Partial(math.max(0L, size - n), size - 1)
-            case Some(_) =>
+        else
+          ranges.collect { case p: ByteRange.Partial =>
+            p
+          } match
+            case Seq() =>
               ByteRange.Unsatisfiable
-            case None =>
-              ByteRange.Full
-        case dash =>
-          val first = number(spec.substring(0, dash).trim)
-          val rest  = spec.substring(dash + 1).trim
-          val last  =
-            if rest.isEmpty then
-              Some(Long.MaxValue)
-            else
-              number(rest)
-          (first, last) match
-            case (Some(a), Some(b)) if b >= a =>
-              if a >= size then
-                ByteRange.Unsatisfiable
+            case Seq(single) =>
+              single
+            case parts =>
+              val sorted   = parts.sortBy(_.start)
+              val overlaps = sorted.zip(sorted.tail).exists((a, b) => b.start <= a.end)
+              if overlaps || parts.map(rangeLength).sum > MaxMultipartBytes then
+                ByteRange.Full
               else
-                ByteRange.Partial(a, math.min(b, size - 1))
-            case _ =>
-              ByteRange.Full
-      end match
-    end if
+                ByteRange.Multiple(parts)
 
   end parseRange
+
+  private def rangeLength(p: ByteRange.Partial): Long = p.end - p.start + 1
+
+  /** One element of a range list. `Full` for bad syntax. */
+  private def parseSpec(spec: String, size: Long): ByteRange =
+    def number(s: String): Option[Long] =
+      Option.when(s.nonEmpty && s.forall(c => c >= '0' && c <= '9'))(s.toLongOption).flatten
+    spec.indexOf('-') match
+      case -1 =>
+        ByteRange.Full
+      case 0 =>
+        // -n: the last n bytes
+        number(spec.substring(1)) match
+          case Some(n) if n > 0 && size > 0 =>
+            ByteRange.Partial(math.max(0L, size - n), size - 1)
+          case Some(_) =>
+            ByteRange.Unsatisfiable
+          case None =>
+            ByteRange.Full
+      case dash =>
+        val first = number(spec.substring(0, dash).trim)
+        val rest  = spec.substring(dash + 1).trim
+        val last  =
+          if rest.isEmpty then
+            Some(Long.MaxValue)
+          else
+            number(rest)
+        (first, last) match
+          case (Some(a), Some(b)) if b >= a =>
+            if a >= size then
+              ByteRange.Unsatisfiable
+            else
+              ByteRange.Partial(a, math.min(b, size - 1))
+          case _ =>
+            ByteRange.Full
+    end match
+
+  end parseSpec
+
+  /** The `multipart/byteranges` body with the given parts of a file (RFC 9110, 14.6). */
+  private def multipart(
+      path: IOPath,
+      parts: Seq[ByteRange.Partial],
+      size: Long,
+      contentType: ContentType
+  ): HttpContent =
+    val boundary               = s"uni-${ULID.newULIDString}"
+    val out                    = ByteArrayOutputStream()
+    def write(s: String): Unit =
+      val bytes = s.getBytes(StandardCharsets.UTF_8)
+      out.write(bytes, 0, bytes.length)
+    parts.foreach { p =>
+      write(s"--${boundary}\r\n${HttpHeader.ContentType}: ${contentType.value}\r\n")
+      write(s"${HttpHeader.ContentRange}: bytes ${p.start}-${p.end}/${size}\r\n\r\n")
+      val bytes = StaticFilesCompat.readRange(path, p.start, rangeLength(p))
+      out.write(bytes, 0, bytes.length)
+      write("\r\n")
+    }
+    write(s"--${boundary}--\r\n")
+    HttpContent.bytes(out.toByteArray, ContentType(s"multipart/byteranges; boundary=${boundary}"))
 
   private val utf8Text = Seq(
     "html"        -> "text/html",
