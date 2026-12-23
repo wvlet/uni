@@ -1,5 +1,6 @@
 package wvlet.uni.cloud.parquet
 
+import wvlet.uni.cloud.CloudException
 import wvlet.uni.cloud.delta.*
 import wvlet.uni.cloud.iceberg.*
 import wvlet.uni.io.FileSystem
@@ -1764,6 +1765,92 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         false
       case ParquetTableFormat.Auto =>
         DeltaLog.isTable(listed)
+
+  /**
+    * The folder above a root's trailing `key=value` folders, which may be the root of a Delta table
+    * with those partitions. None for other roots, and when the format says how to read the root
+    */
+  private[parquet] def partitionedRootOf(
+      root: String,
+      options: ParquetDatasetOptions
+  ): Option[String] =
+    val parts      = root.replace('\\', '/').split('/').toIndexedSeq
+    val partitions = parts.reverseIterator.takeWhile(_.indexOf('=') > 0).size
+    Option.when(
+      options.tableFormat == ParquetTableFormat.Auto && partitions > 0 && partitions < parts.size
+    )(parts.dropRight(partitions).mkString("", "/", "/"))
+
+  /**
+    * Fails for a partition folder of a Delta table: its files may hold rows that the table removed,
+    * and only the log at the table's root tells
+    */
+  private[parquet] def refuseDeltaPartition(root: String, table: String): Nothing =
+    throw ParquetException(
+      s"${root} is a partition folder of the Delta table ${table}, whose log tells which of the folder's files are live. Read ${table} with a filter on the partition columns, or read every file of the folder with withTableFormat(ParquetTableFormat.Files)"
+    )
+
+  /** Checks a local folder before it is read as Parquet files */
+  private[parquet] def checkNotInDelta(path: IOPath, options: ParquetDatasetOptions): Unit =
+    partitionedRootOf(path.path, options)
+      .filterNot(_ => FileSystem.isFile(path))
+      .foreach { table =>
+        val log = IOPath.parse(table).resolve(DeltaLog.LogDir)
+        if FileSystem.isDirectory(log) && listLocal(log).nonEmpty then
+          refuseDeltaPartition(path.path, table)
+      }
+
+  /** Checks a prefix before it is read as Parquet files */
+  private[parquet] def checkNotInDelta(
+      store: ObjectStore,
+      uri: ObjectUri,
+      options: ParquetDatasetOptions
+  ): Unit = deltaLogAbove(uri, options).foreach { (table, log) =>
+    val found =
+      try
+        listObjects(store, log).nonEmpty
+      catch
+        case e: CloudException =>
+          warnUnchecked(uri, log, e)
+    if found then
+      refuseDeltaPartition(uri.toString, table)
+  }
+
+  private[parquet] def checkNotInDeltaAsync(
+      store: ObjectStore,
+      uri: ObjectUri,
+      options: ParquetDatasetOptions
+  ): Rx[Unit] =
+    deltaLogAbove(uri, options) match
+      case None =>
+        Rx.single(())
+      case Some((table, log)) =>
+        listObjectsAsync(store, log)
+          .map(_.nonEmpty)
+          .recover { case e: CloudException =>
+            warnUnchecked(uri, log, e)
+          }
+          .map(found =>
+            if found then
+              refuseDeltaPartition(uri.toString, table)
+          )
+
+  private def deltaLogAbove(
+      uri: ObjectUri,
+      options: ParquetDatasetOptions
+  ): Option[(String, ObjectUri)] =
+    // A leading slash, so that a table at the bucket's root counts as a folder too
+    partitionedRootOf(s"/${uri.key}", options).map { key =>
+      val table = uri.copy(key = key.stripPrefix("/"))
+      (table.toString, table.copy(key = s"${table.key}${DeltaLog.LogDir}/"))
+    }
+
+  // Credentials may cover the folder alone
+  private def warnUnchecked(uri: ObjectUri, log: ObjectUri, e: CloudException): Boolean =
+    logger.warn(
+      s"Reading every Parquet file under ${uri}, without knowing whether it is part of a Delta table: listing ${log} failed: ${e
+          .getMessage}"
+    )
+    false
 
   /** Fails for Delta-only options on a root read as files */
   private[parquet] def requireFiles(options: ParquetDatasetOptions, root: String): Unit =
