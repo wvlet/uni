@@ -61,8 +61,8 @@ line `n`.
 - Ctrl-Space or Alt-Esc opens the completion list. See [Completion and hover](#completion-and-hover).
 - F8 and Shift-F8 move to the next and previous marker and show its message. Alt-Enter activates a
   clickable marker.
-- Mod-Z undoes, and Shift-Mod-Z or Ctrl-Y redoes. When the app sets `text`, the undo history
-  starts over.
+- Mod-Z undoes, and Shift-Mod-Z or Ctrl-Y redoes. The browser's Undo and Redo menu items work too.
+  When the app sets `text`, the undo history starts over.
 
 While the editor has focus, it highlights the cursor line and the bracket pair next to the cursor.
 To change their colors, set `--uni-code-line-highlight` and `--uni-code-bracket-match`.
