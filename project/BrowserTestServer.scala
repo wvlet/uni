@@ -61,8 +61,9 @@ object BrowserTestServer:
             redirect(302, s"http://127.0.0.1:${ex.getLocalAddress.getPort}/echo")
           case path =>
             val auth  = Option(ex.getRequestHeaders.getFirst("Authorization")).getOrElse("-")
-            val reply = s"${ex.getRequestMethod}|${path}|${body}|${auth}"
-              .getBytes(StandardCharsets.UTF_8)
+            val reply = s"${ex.getRequestMethod}|${path}|${body}|${auth}".getBytes(
+              StandardCharsets.UTF_8
+            )
             headers.set("Content-Type", "text/plain")
             ex.sendResponseHeaders(200, reply.length)
             ex.getResponseBody.write(reply)
