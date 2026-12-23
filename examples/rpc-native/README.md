@@ -109,13 +109,16 @@ valid code there ([llvm-project#211169](https://github.com/llvm/llvm-project/pul
 
 ```scala
 nativeConfig ~= { c =>
-  c.withLinkingOptions(c.linkingOptions :+ "-Wl,-plugin-opt=-enable-load-pre=false")
+  if (scala.util.Properties.isLinux)
+    c.withLinkingOptions(c.linkingOptions :+ "-Wl,-plugin-opt=-enable-load-pre=false")
+  else c
 }
 ```
 
-GNU ld rejects this option in a link without LTO, so remove it in a `Test / nativeConfig` that sets
-`LTO.none`. It has no measurable cost here: with clang 18, which doesn't have the bug, throughput, link time,
-and binary size were within 0.2% with and without it.
+Only Linux needs the option, and the macOS linker doesn't know it. GNU ld rejects it in a link
+without LTO, so remove it in a `Test / nativeConfig` that sets `LTO.none`. It has no measurable cost
+here: with clang 18, which doesn't have the bug, throughput, link time, and binary size were within
+1% with and without it.
 
 Linked libraries: without LTO, the binary links only libc (`libSystem` on macOS) and zlib. With LTO it also links the system C++ runtime (`libc++`
 on macOS, `libstdc++` on Linux), which ships with the OS and with the `distroless/cc` container
