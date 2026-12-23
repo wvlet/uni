@@ -846,7 +846,7 @@ object PrimitiveWeaver:
             number(hours, 3600L),
             number(minutes, 60L),
             number(seconds, 1L)
-          ).reduce(Math.addExact(_, _))
+          ).reduceRight(Math.addExact(_, _))
           val nanos =
             if fraction == null || fraction.isEmpty then
               0L
