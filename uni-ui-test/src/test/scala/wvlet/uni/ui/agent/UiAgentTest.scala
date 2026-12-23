@@ -459,6 +459,13 @@ class UiAgentTest extends DomTestSupport:
       act.inputSchema.required.asInstanceOf[js.Array[String]].toSeq shouldBe Seq("ref", "action")
       // Chrome rejects a tool without a description
       registered.map(_.description.asInstanceOf[String]).filter(_.isEmpty) shouldBe Seq.empty
+      registered.map(t => js.JSON.stringify(t.annotations)).toSeq shouldBe
+        Seq(
+          """{"readOnlyHint":false,"consequentialHint":true,"untrustedContentHint":false}""",
+          """{"readOnlyHint":true,"consequentialHint":false,"untrustedContentHint":true}""",
+          """{"readOnlyHint":true,"consequentialHint":false,"untrustedContentHint":true}""",
+          """{"readOnlyHint":true,"consequentialHint":false,"untrustedContentHint":true}"""
+        )
       // The browser hands a string result to the agent as-is, so execute resolves with the text
       awaitJs[String](
         act.execute(js.Dynamic.literal(ref = "select:region", action = "select", value = "oregon"))
@@ -510,12 +517,53 @@ class UiAgentTest extends DomTestSupport:
     withModelContext(js.Dynamic.literal(registerTool = register)) {
       val agent = install()
       val off   = agent.installWebMcp()
-      // Let the rejection handler run
-      Rx.delay(10, java.util.concurrent.TimeUnit.MILLISECONDS)
-        .map { _ =>
+      off
+        .registered
+        .map { names =>
           console.warn = warn
+          names shouldBe Seq("changes", "query", "snapshot")
           warnings.exists(_.contains("registerTool(act) failed")) shouldBe true
           off.cancel
+          agent.uninstall()
+        }
+    }
+  }
+
+  test("installWebMcp reports the tools only after the browser registers them") {
+    var resolvers                                                        = Seq.empty[() => Unit]
+    val register: js.Function2[js.Dynamic, js.Dynamic, js.Promise[Unit]] =
+      (_, _) => js.Promise[Unit]((resolve, _) => resolvers :+= (() => resolve(())))
+    mount(Button("Save"))
+    withModelContext(js.Dynamic.literal(registerTool = register)) {
+      val agent = install()
+      val off   = agent.installWebMcp()
+      var names = Option.empty[Seq[String]]
+      off.registered.run(xs => names = Some(xs))
+      def wait = Rx.delay(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+      resolvers.drop(1).foreach(_())
+      wait
+        .flatMap { _ =>
+          names shouldBe None
+          resolvers.head()
+          wait
+        }
+        .map { _ =>
+          names shouldBe Some(Seq("act", "changes", "query", "snapshot"))
+          off.cancel
+          agent.uninstall()
+        }
+    }
+  }
+
+  test("installWebMcp reports no tools without WebMCP") {
+    mount(Button("Save"))
+    withModelContext(js.undefined.asInstanceOf[js.Object]) {
+      val agent = install()
+      agent
+        .installWebMcp()
+        .registered
+        .map { names =>
+          names shouldBe Nil
           agent.uninstall()
         }
     }
@@ -538,8 +586,8 @@ class UiAgentTest extends DomTestSupport:
     def run(name: String, input: js.Object): Rx[String] = tools.flatMap { ts =>
       awaitJs[String](mc.executeTool(ts.find(_.name.asInstanceOf[String] == name).get, input))
     }
-    // registerTool settles asynchronously, so give the registrations a moment
-    Rx.delay(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+    off
+      .registered
       .flatMap(_ => tools)
       .flatMap { ts =>
         ts.map(_.name.asInstanceOf[String]) shouldContain "snapshot"

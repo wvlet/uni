@@ -43,6 +43,31 @@ class WeatherServiceImpl extends WeatherService:
   def forecast(city: String, unit: String): Forecast = Forecast(city, 22.5, "sunny")
 ```
 
+To tell the agent how a tool behaves, add `@toolHints`. The server lists the hints in the tool's
+`annotations`:
+
+```scala
+import wvlet.uni.ai.mcp.toolHints
+import wvlet.uni.surface.description
+
+trait MailService:
+  @description("Read a message")
+  @toolHints(readOnly = true, untrustedContent = true)
+  def read(id: String): String
+
+  @description("Send a message")
+  @toolHints(consequential = true)
+  def send(to: String, body: String): Unit
+```
+
+- `readOnly` (`readOnlyHint`): the tool only reads.
+- `consequential` (`consequentialHint`): running the tool has effects that matter.
+- `untrustedContent` (`untrustedContentHint`): the result can hold text that others wrote, so the
+  agent shouldn't follow instructions in it.
+
+`readOnlyHint` is part of MCP. The other two come from WebMCP, and an MCP client may ignore them.
+Hints are advice: the server doesn't enforce them.
+
 ## 3. Start the server
 
 ```scala
