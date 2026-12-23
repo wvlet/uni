@@ -1026,10 +1026,30 @@ class ParquetDataset private[parquet] (
   )
 
   private def cache(file: DatasetFile, meta: FileMetaData): FileMetaData =
+    checkRowDeletes(file, meta)
     val m = byFieldId(file, meta)
     synchronized {
       footers(file.path) = m
       m
+    }
+
+  /** Deletes of rows the file doesn't have were written for another file, or are corrupt */
+  private def checkRowDeletes(file: DatasetFile, meta: FileMetaData): Unit = rowDeletes
+    .get(file.path)
+    .filter(_.nonEmpty)
+    .foreach { positions =>
+      // Positions are sorted, and count the rows of the row groups, which the footer's own total
+      // may contradict
+      val rows = meta.rowGroups.map(_.numRows).sum
+      if positions.head < 0 || positions.last >= rows then
+        val bad =
+          if positions.head < 0 then
+            positions.head
+          else
+            positions.last
+        throw ParquetException(
+          s"The table deletes row ${bad} of ${file.path}, which has ${rows} rows"
+        )
     }
 
   /**

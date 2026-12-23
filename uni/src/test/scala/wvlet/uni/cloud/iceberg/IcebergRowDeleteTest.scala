@@ -219,6 +219,43 @@ class IcebergRowDeleteTest extends UniTest with IcebergTableFixtures:
       .foreach(ref => vectors.contains(ref) shouldBe false)
   }
 
+  for version <- Seq("2", "3") do
+    test(s"refuse deletes of rows a data file doesn't have, in format version ${version}") {
+      val root = create(Map("format-version" -> version))
+      Iceberg.deleteRows(root, col("id") === 1L) shouldBe 1L
+      val del  = liveDeletes(root).head
+      val path = IOPath.parse(s"${root}/data/${del("file_path").toString.split("/data/").last}")
+      val file = FileSystem.readBytes(path)
+      def rejected(position: Long): Unit =
+        val bytes =
+          if version == "3" then
+            // A vector of one position has the same size whatever the position is
+            val blob = IcebergDeletes.deletionVectorBlob(Array(position))
+            val at   = del("content_offset").asInstanceOf[Long].toInt
+            blob.length.toLong shouldBe del("content_size_in_bytes")
+            file.take(at) ++ blob ++ file.drop(at + blob.length)
+          else
+            val out = java.io.ByteArrayOutputStream()
+            val w   = Parquet.newRecordWriter(out, Parquet.open(file).schema)
+            try Parquet.readRows(file).foreach(r => w.write(r.updated("pos", position)))
+            finally w.close()
+            out.toByteArray
+        FileSystem.writeBytes(path, bytes)
+        val message = s"The table deletes row ${position} of "
+        intercept[ParquetException](ids(root)).getMessage shouldContain message
+        intercept[ParquetException] {
+          Iceberg.deleteRows(root, col("id") === 2L)
+        }.getMessage shouldContain message
+        intercept[ParquetException] {
+          Iceberg.compactTable(root, IcebergCompactionOptions.default.withMinInputFiles(1))
+        }.getMessage shouldContain message
+      rejected(1000)
+      if version == "2" then
+        rejected(-1)
+    }
+
+  end for
+
   test("rows that equality deletes removed aren't deleted again") {
     val root = hadoopCopy("equality_deletes")
     ids(root) shouldBe Seq(2L, 4L, 5L, 6L)
