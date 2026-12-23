@@ -101,14 +101,22 @@ object DomRenderer extends LogSupport:
   private def createDomNode(
       e: DomElement,
       parentName: String = "",
-      parentNs: DomNamespace = DomNamespace.xhtml
+      parentNs: DomNamespace = DomNamespace.xhtml,
+      doc: dom.Document = dom.document
   ): dom.Node =
-    val ns = resolveNamespace(e, parentName, parentNs)
-    ns match
-      case DomNamespace.xhtml =>
-        dom.document.createElement(e.name)
-      case _ =>
-        dom.document.createElementNS(ns.uri, e.name)
+    val ns   = resolveNamespace(e, parentName, parentNs)
+    val elem =
+      ns match
+        case DomNamespace.xhtml =>
+          dom.document.createElement(e.name)
+        case _ =>
+          dom.document.createElementNS(ns.uri, e.name)
+    // Its modifiers run before it is mounted, so give it the document of the window it goes into
+    // now. Adopting it, rather than creating it with `doc`, keeps it an instance of this window's
+    // classes, so an app's `case e: dom.HTMLElement` still matches.
+    if doc ne dom.document then
+      doc.adoptNode(elem)
+    elem
 
   /**
     * Create a new DOM node from the given RxElement.
@@ -339,7 +347,7 @@ object DomRenderer extends LogSupport:
           val cancelables = g.nodes.map(n => traverse(n, anchor, localContext))
           Cancelable.merge(cancelables)
         case e: DomElement =>
-          val elem = createDomNode(e, parentName, parentNs)
+          val elem = createDomNode(e, parentName, parentNs, AnyRealm.documentOf(node))
           val c    = e.traverseModifiers(m => renderToInternal(localContext, elem, m))
           node.mountHere(elem, anchor)
           c
@@ -431,9 +439,9 @@ object DomRenderer extends LogSupport:
               Cancelable.empty
         // Portal nodes
         case pn: PortalNode =>
-          handlePortal(pn.targetId, pn.children)
+          handlePortal(node, pn.targetId, pn.children)
         case pb: PortalToBody =>
-          handlePortalToBody(pb.children)
+          handlePortalToBody(node, pb.children)
         case pe: PortalToElement =>
           handlePortalToElement(pe.target, pe.children)
         case n: dom.Node =>
@@ -775,6 +783,23 @@ object DomRenderer extends LogSupport:
     Cancelable(() => node.removeEventListener(eventName, jsListener, useCapture = !isCustomElement))
 
   /**
+    * An `IntersectionObserver` from the window `elem` is in: the default root is the viewport of
+    * the window the observer comes from.
+    */
+  private def intersectionObserver(
+      elem: dom.Element,
+      config: IntersectionConfig,
+      callback: (js.Array[IntersectionObserverEntry], IntersectionObserver) => Unit
+  ): IntersectionObserver = AnyRealm
+    .construct(
+      elem,
+      "IntersectionObserver",
+      js.Any.fromFunction2(callback),
+      IntersectionObserverInit(config)
+    )
+    .asInstanceOf[IntersectionObserver]
+
+  /**
     * Handle IntersectionObserver binding that updates a boolean RxVar.
     */
   private def handleIntersectionBinding(node: dom.Node, binding: IntersectionBinding): Cancelable =
@@ -782,15 +807,15 @@ object DomRenderer extends LogSupport:
     val variable = binding.target
     val config   = binding.config
 
-    val observer = IntersectionObserver(
-      { (entries, _) =>
+    val observer = intersectionObserver(
+      elem,
+      config,
+      (entries, _) =>
         entries
-          .headOption
+          .lastOption
           .foreach { entry =>
             variable := entry.isIntersecting
           }
-      },
-      IntersectionObserverInit(config)
     )
     observer.observe(elem)
     Cancelable(() => observer.disconnect())
@@ -807,10 +832,12 @@ object DomRenderer extends LogSupport:
     val variable = binding.target
     val config   = binding.config
 
-    val observer = IntersectionObserver(
-      { (entries, _) =>
+    val observer = intersectionObserver(
+      elem,
+      config,
+      (entries, _) =>
         entries
-          .headOption
+          .lastOption
           .foreach { entry =>
             variable :=
               Some(
@@ -823,8 +850,6 @@ object DomRenderer extends LogSupport:
                 )
               )
           }
-      },
-      IntersectionObserverInit(config)
     )
     observer.observe(elem)
     Cancelable(() => observer.disconnect())
@@ -841,17 +866,13 @@ object DomRenderer extends LogSupport:
     val callback = binding.callback
     val config   = binding.config
 
-    lazy val observer: IntersectionObserver = IntersectionObserver(
-      { (entries, _) =>
-        entries
-          .headOption
-          .foreach { entry =>
-            if entry.isIntersecting then
-              callback()
-              observer.disconnect()
-          }
-      },
-      IntersectionObserverInit(config)
+    lazy val observer: IntersectionObserver = intersectionObserver(
+      elem,
+      config,
+      (entries, _) =>
+        if entries.exists(_.isIntersecting) then
+          callback()
+          observer.disconnect()
     )
     observer.observe(elem)
     Cancelable(() => observer.disconnect())
@@ -864,14 +885,16 @@ object DomRenderer extends LogSupport:
     val elem     = node.asInstanceOf[dom.Element]
     val variable = binding.target
 
-    val observer = ResizeObserver { (entries, _) =>
-      entries
-        .headOption
-        .foreach { entry =>
-          val rect = entry.contentRect
-          variable := (rect.width, rect.height)
-        }
-    }
+    val observer = AnyRealm.resizeObserver(
+      elem,
+      (entries, _) =>
+        entries
+          .headOption
+          .foreach { entry =>
+            val rect = entry.contentRect
+            variable := (rect.width, rect.height)
+          }
+    )
     observer.observe(elem)
     Cancelable(() => observer.disconnect())
   end handleResizeBinding
@@ -883,13 +906,21 @@ object DomRenderer extends LogSupport:
     val elem     = node.asInstanceOf[dom.Element]
     val variable = binding.target
 
-    val observer = ResizeObserver { (entries, _) =>
-      entries
-        .headOption
-        .foreach { entry =>
-          variable := Some(ResizeEntry(contentRect = entry.contentRect, target = entry.target))
-        }
-    }
+    val observer = AnyRealm.resizeObserver(
+      elem,
+      (entries, _) =>
+        entries
+          .headOption
+          .foreach { entry =>
+            variable :=
+              Some(
+                ResizeEntry(
+                  contentRect = entry.contentRect.asInstanceOf[dom.DOMRect],
+                  target = entry.target
+                )
+              )
+          }
+    )
     observer.observe(elem)
     Cancelable(() => observer.disconnect())
   end handleResizeEntryBinding
@@ -904,28 +935,29 @@ object DomRenderer extends LogSupport:
     val elem       = node.asInstanceOf[dom.Element]
     val variable   = binding.target
     val debounceMs = binding.debounceMs
+    val win        = AnyRealm.windowOf(elem)
 
     var timeoutId: js.UndefOr[Int] = js.undefined
 
-    val observer = ResizeObserver { (entries, _) =>
-      entries
-        .headOption
-        .foreach { entry =>
-          timeoutId.foreach(id => dom.window.clearTimeout(id))
-          timeoutId = dom
-            .window
-            .setTimeout(
+    val observer = AnyRealm.resizeObserver(
+      elem,
+      (entries, _) =>
+        entries
+          .headOption
+          .foreach { entry =>
+            timeoutId.foreach(id => win.clearTimeout(id))
+            timeoutId = win.setTimeout(
               () =>
                 val rect = entry.contentRect
                 variable := (rect.width, rect.height)
               ,
               debounceMs
             )
-        }
-    }
+          }
+    )
     observer.observe(elem)
     Cancelable { () =>
-      timeoutId.foreach(id => dom.window.clearTimeout(id))
+      timeoutId.foreach(id => win.clearTimeout(id))
       observer.disconnect()
     }
   end handleResizeBindingDebounced
@@ -998,78 +1030,63 @@ object DomRenderer extends LogSupport:
   private def handleClickOutsideBinding(node: dom.Node, binding: ClickOutsideBinding): Cancelable =
     val elem     = node.asInstanceOf[dom.Element]
     val callback = binding.callback
+    // The window the element is in, such as one a Dock panel is detached into
+    val doc = AnyRealm.documentOf(elem)
+    val win = AnyRealm.windowOf(elem)
 
     var listener: js.UndefOr[js.Function1[dom.Event, Unit]] = js.undefined
 
-    val setupId = dom
-      .window
-      .setTimeout(
-        () =>
-          val handler: js.Function1[dom.Event, Unit] =
-            (event: dom.Event) =>
-              event match
-                case me: dom.MouseEvent =>
-                  val target = me.target.asInstanceOf[dom.Node]
-                  if target != null && !elem.contains(target) then
-                    callback(me)
-                case _ =>
-                  ()
-          listener = handler
-          dom.document.addEventListener("mousedown", handler)
-        ,
-        0
-      )
+    val setupId = win.setTimeout(
+      () =>
+        val handler: js.Function1[dom.Event, Unit] =
+          (event: dom.Event) =>
+            event match
+              case AnyRealm.MouseEvent(me) =>
+                val target = me.target.asInstanceOf[dom.Node]
+                if target != null && !elem.contains(target) then
+                  callback(me)
+              case _ =>
+                ()
+        listener = handler
+        doc.addEventListener("mousedown", handler)
+      ,
+      0
+    )
 
     Cancelable { () =>
-      dom.window.clearTimeout(setupId)
-      listener.foreach(l => dom.document.removeEventListener("mousedown", l))
+      win.clearTimeout(setupId)
+      listener.foreach(l => doc.removeEventListener("mousedown", l))
     }
   end handleClickOutsideBinding
 
   /**
-    * Handle Portal rendering to a target element by ID.
+    * Handle Portal rendering to a target element by ID, in the document `node` belongs to.
     */
-  private def handlePortal(targetId: String, children: Seq[DomNode]): Cancelable =
+  private def handlePortal(node: dom.Node, targetId: String, children: Seq[DomNode]): Cancelable =
+    val doc    = AnyRealm.documentOf(node)
     val target =
-      dom.document.getElementById(targetId) match
+      doc.getElementById(targetId) match
         case null =>
-          val elem = dom.document.createElement("div")
+          val elem = doc.createElement("div")
           elem.setAttribute("id", targetId)
-          dom.document.body.appendChild(elem)
+          doc.body.appendChild(elem)
           elem
         case existing =>
           existing
-
-    // Create a container for this portal instance
-    val container = dom.document.createElement("div")
-    target.appendChild(container)
-
-    // Render children into container
-    val cancelables = children.map(child => renderTo(container, child))
-
-    Cancelable.merge(Cancelable.merge(cancelables), Cancelable(() => detach(container)))
-  end handlePortal
+    handlePortalToElement(target, children)
 
   /**
-    * Handle Portal rendering to document.body.
+    * Handle Portal rendering to the body of the document `node` belongs to.
     */
-  private def handlePortalToBody(children: Seq[DomNode]): Cancelable =
-    // Create a container for this portal instance
-    val container = dom.document.createElement("div")
-    dom.document.body.appendChild(container)
-
-    // Render children into container
-    val cancelables = children.map(child => renderTo(container, child))
-
-    Cancelable.merge(Cancelable.merge(cancelables), Cancelable(() => detach(container)))
-  end handlePortalToBody
+  private def handlePortalToBody(node: dom.Node, children: Seq[DomNode]): Cancelable =
+    handlePortalToElement(AnyRealm.documentOf(node).body, children)
 
   /**
     * Handle Portal rendering to a specific element.
     */
   private def handlePortalToElement(target: dom.Element, children: Seq[DomNode]): Cancelable =
     // Create a container for this portal instance
-    val container = dom.document.createElement("div")
+    val container = AnyRealm.documentOf(target).createElement("div")
     target.appendChild(container)
 
     // Render children into container

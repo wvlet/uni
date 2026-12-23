@@ -36,7 +36,8 @@ case class PortalToElement(target: dom.Element, children: Seq[DomNode]) extends 
   * Portal renders children into a different part of the DOM tree.
   *
   * Useful for modals, tooltips, and dropdowns that need to escape overflow:hidden or z-index
-  * stacking contexts.
+  * stacking contexts. A portal stays in the window it is rendered in: inside a Dock panel detached
+  * into its own window, `to` and `toBody` use that window's document.
   *
   * Usage:
   * {{{

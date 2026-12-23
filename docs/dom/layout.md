@@ -113,8 +113,9 @@ Drag a tab onto another group or onto an edge:
   panel back into the grid.
 - **Detached windows.** With `.withDetach(true)`, **Open in new window** moves a panel into a
   browser window of its own. From code, call `dock.detach(id)` and `dock.reattach(id)`. A detached
-  window is not saved, so after a reload the panel is back in its tab. In an Electron app, allow
-  `about:blank` in `setWindowOpenHandler`.
+  window is not saved, so after a reload the panel is back in its tab. The panel's dialogs, menus,
+  and portals open in its window, and global `Keyboard.bind` shortcuts work there too. In an
+  Electron app, allow `about:blank` in `setWindowOpenHandler`.
 - **Maximize.** The button at the end of a group's tab bar makes that group fill the dock. From
   code, call `dock.maximize(id)` and `dock.restore()`. The layout saves the state in `maximized`.
 - **Keyboard.** In a tab bar, the arrow keys, Home, and End switch tabs. With Alt, the same keys
