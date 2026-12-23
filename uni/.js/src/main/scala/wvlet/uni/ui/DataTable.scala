@@ -277,7 +277,8 @@ class DataTable[A, K] private (
     * columns as wide as their content (up to 400px) instead of sharing the table's width. A column
     * with [[Column.withWidth]] keeps that width. The content of the header and of the rows shown so
     * far counts, so a column can grow while the user scrolls; other `rows` start over. The table is
-    * no wider than its columns, and past its container it scrolls, or a [[ScrollArea]] around it.
+    * as wide as its columns, or as its [[withPreviewRows]] footer when that is wider. Past its
+    * container it scrolls, or a [[ScrollArea]] around it.
     */
   def withGridStyle(): DataTable[A, K] = copy(gridStyle = true)
 
@@ -678,9 +679,10 @@ class DataTable[A, K] private (
   // rows, or in every rendered row to start over. It runs before the browser paints the rows, so no
   // other widths show.
   private def fitColumns(el: dom.HTMLElement, added: Seq[dom.Element]): Unit =
-    // Null while the table is still rendering
+    // Null while the table is still rendering, and without a box while it is hidden
     val header = el.querySelector(":scope > .uni-table__header > .uni-table__header-row")
-    if gridStyle && header != null && el.isConnected && (added.nonEmpty || contentWidths.isEmpty)
+    if gridStyle && header != null && header.getClientRects().length > 0 &&
+      (added.nonEmpty || contentWidths.isEmpty)
     then
       val rowsToMeasure =
         if contentWidths.isEmpty then
@@ -732,6 +734,31 @@ class DataTable[A, K] private (
 
   end fitColumns
 
+  // Measure the columns when a hidden table shows, and again when a web font loads
+  private def refitColumns(el: dom.HTMLElement): Cancelable =
+    // In a frame, as other widths may resize the observed box
+    val ro = AnyRealm.resizeObserver(
+      el,
+      (_, _) =>
+        if contentWidths.isEmpty then
+          dom.window.requestAnimationFrame(_ => fitColumns(el, Nil)): Unit
+    )
+    ro.observe(el)
+    val fonts = AnyRealm.documentOf(el).asInstanceOf[js.Dynamic].fonts
+    val onFonts: js.Function1[dom.Event, Unit] =
+      _ =>
+        contentWidths = Nil
+        fitColumns(el, Nil)
+    // Absent outside browsers
+    val hasFonts = !js.isUndefined(fonts)
+    if hasFonts then
+      fonts.addEventListener("loadingdone", onFonts)
+    Cancelable { () =>
+      ro.disconnect()
+      if hasFonts then
+        fonts.removeEventListener("loadingdone", onFonts)
+    }
+
   // Keep widgets in body cells out of the tab order as rows render, and bring the focus back to
   // the grid when the row of a focused widget scrolls out and unmounts
   private def watchCells(el: dom.HTMLElement): Cancelable =
@@ -741,27 +768,22 @@ class DataTable[A, K] private (
         _.setAttribute("tabindex", "-1")
       )
     demote(el)
-    // Text in a web font that loads late has other widths
-    if gridStyle then
-      AnyRealm
-        .documentOf(el)
-        .asInstanceOf[js.Dynamic]
-        .fonts
-        .ready
-        .`then` { (_: js.Any) =>
-          if el.isConnected then
-            contentWidths = Nil
-            fitColumns(el, Nil)
-        }
     val observer = dom.MutationObserver { (records, _) =>
-      fitColumns(
-        el,
+      // The rows that were added, or whose cells got other content
+      val changed =
         for
           r <- records.toSeq
-          case AnyRealm.Element(n) <- r.addedNodes.toSeq
-          if n.isConnected && n.matches(".uni-list__row")
-        yield n
-      )
+          if r.addedNodes.length > 0
+          n   <- r.target +: r.addedNodes.toSeq
+          row <-
+            n match
+              case AnyRealm.Element(e) =>
+                Option(e.closest(".uni-list__row"))
+              case _ =>
+                None
+          if row.isConnected
+        yield row
+      fitColumns(el, changed.distinct)
       records.foreach(
         _.addedNodes
           .toSeq
@@ -796,8 +818,14 @@ class DataTable[A, K] private (
             case _ =>
               None
     el.addEventListener("focusin", onFocusIn)
+    val stopRefits =
+      if gridStyle then
+        refitColumns(el)
+      else
+        Cancelable.empty
     Cancelable { () =>
       observer.disconnect()
+      stopRefits.cancel
       el.removeEventListener("focusin", onFocusIn)
       widget = None
     }

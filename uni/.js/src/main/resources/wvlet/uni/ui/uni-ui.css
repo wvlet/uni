@@ -2288,6 +2288,8 @@
     border-inline-end: 1px solid var(--uni-line);
   }
 
+  /* The row, too, as a footer can make the table wider than its columns */
+  .uni-table--grid .uni-table__header-row,
   .uni-table--grid .uni-table__header-row > .uni-table__cell {
     background: color-mix(in srgb, var(--uni-fg) 5%, var(--uni-surface));
   }

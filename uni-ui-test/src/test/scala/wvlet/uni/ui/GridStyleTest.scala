@@ -168,6 +168,60 @@ class GridStyleTest extends DomTestSupport:
     }
   }
 
+  private def frames(): Rx[Unit] =
+    val p = scala.concurrent.Promise[Unit]()
+    dom.window.requestAnimationFrame(_ => dom.window.requestAnimationFrame(_ => p.success(())))
+    Rx.future(p.future)(using scala.concurrent.ExecutionContext.parasitic)
+
+  test("a grid that was hidden measures its columns when it shows") {
+    val shown = Rx.variable(false)
+    val m     = mount(
+      div(
+        styleAttr ->
+          shown.map(
+            if _ then
+              "width: 900px"
+            else
+              "display: none"
+          ),
+        DataTable(Rx.const(Seq(Item(1, "a text that is not short"))), key = _.id, columns = columns)
+          .withGridStyle()
+      )
+    )
+    settle().flatMap { _ =>
+      shown := true
+      frames()
+        .flatMap(_ => frames())
+        .map { _ =>
+          (checkAligned(m).apply(1) > 100) shouldBe true
+        }
+    }
+  }
+
+  test("a grid column grows when a cell shows other content") {
+    val status = Rx.variable("ok")
+    val m      = mount(
+      div(
+        styleAttr -> "width: 900px",
+        DataTable(
+          Rx.const(Seq(Item(1, "a"))),
+          key = _.id,
+          columns = Seq(
+            Column[Item]("id", "Id", cell = r => span(r.id.toString)),
+            Column[Item]("status", "S", cell = _ => span(status))
+          )
+        ).withGridStyle()
+      )
+    )
+    settle().flatMap { _ =>
+      val before = checkAligned(m)
+      status := "failed after a timeout"
+      settle().map { _ =>
+        (checkAligned(m).apply(1) > before(1) + 50) shouldBe true
+      }
+    }
+  }
+
   test("an empty grid fits its header") {
     val m = mount(
       DataTable(Rx.const(Seq.empty[Item]), key = _.id, columns = columns).withGridStyle()
