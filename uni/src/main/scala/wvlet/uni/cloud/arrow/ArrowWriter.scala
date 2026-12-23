@@ -253,8 +253,8 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
         i += 1
       c
 
-  /** Adds the field node and the validity bitmap; returns the null flags to honour, or null */
-  private def validity(p: ArrowPlan, v: ColumnVector, n: Int): Array[Boolean] =
+  /** Adds the field node and the validity bitmap */
+  private def validity(p: ArrowPlan, v: ColumnVector, n: Int): Unit =
     val nulls = v.nullFlags
     // Non-null fields may still flag rows under a null parent; those rows are hidden by the parent
     val count =
@@ -265,10 +265,8 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
     nodes += FieldNode(n, count)
     if count == 0 then
       emptyBuffer()
-      null
     else
       buffer(b => BatchEncoder.bitmap(b, n, i => !nulls(i)))
-      nulls
 
   private def offsets(o: Array[Int], n: Int, base: Int): Unit = buffer { b =>
     if base == 0 then
@@ -348,7 +346,9 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
       // The null type has no buffers; every row is null
       nodes += FieldNode(n, n)
     else
-      val nulls                          = validity(p, v, n)
+      validity(p, v, n)
+      // Also the rows a required field flags under a null parent, whose values are never read
+      val nulls                          = v.nullFlags
       inline def isNull(i: Int): Boolean = nulls != null && nulls(i)
 
       def precision: Int =

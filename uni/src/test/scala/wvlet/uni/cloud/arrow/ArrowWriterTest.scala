@@ -451,6 +451,19 @@ class ArrowWriterTest extends UniTest:
         "decimal128(20, 0)"
   }
 
+  test("skip the precision check of a required decimal under a null struct") {
+    val schema = ParquetSchema
+      .builder()
+      .optional("s", ParquetType.struct(ParquetColumn.required("d", decimal(9, 2))))
+      .build()
+    val g     = schema.fields(0).asInstanceOf[ParquetField.Group]
+    val nulls = Array(false, true)
+    val child = IntColumn(g.children(0), Array(1, Int.MaxValue), nulls)
+    val batch = ColumnBatch(2, IndexedSeq(StructColumn(g, 2, IndexedSeq(child), nulls)))
+    ArrowTestReader.readStream(Arrow.toStreamBytes(schema, Seq(batch))).rows.map(_("s")) shouldBe
+      Seq(Map("d" -> BigInt(1)), null)
+  }
+
   test("reject a batch that does not fit, keeping the earlier batches whole") {
     val schema = ParquetSchema.builder().required("x", INT32).optional("y", INT8).build()
     val ok     = ColumnBatch(
