@@ -129,7 +129,7 @@ These languages are built in:
 | `Language.sql` | Keywords, types, strings, numbers | Block comments |
 | `Language.json` | Keys as properties, values | — |
 | `Language.scala` | Keywords, `def` names, types, annotations, `$x` and `${...}` in strings | Nested block comments, `"""` strings |
-| `Language.yaml` | Keys, values, anchors, tags | Block scalars (`\|`, `>`) |
+| `Language.yaml` | Keys, values, anchors, tags | Block scalars (`\|`, `>`), plain and quoted scalars |
 | `Language.markdown` | Headings, lists, emphasis, code spans, links, and fenced code in the fence's language | Fenced code, HTML comments |
 | `Language.shell` | Keywords, builtins, `$variables`, quotes | Quoted strings, here-documents |
 | `Language.python` | Keywords, `def` and class names, builtins, decorators, f-string fields | `"""` and `'''` strings |
