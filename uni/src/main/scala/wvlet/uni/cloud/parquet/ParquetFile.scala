@@ -306,7 +306,15 @@ class ParquetFile private[parquet] (
     options.filter match
       case Some(f) =>
         options.copy(columns =
-          options.columns.map(cs => cs ++ f.columnNames.filterNot(cs.contains))
+          options
+            .columns
+            .map(cs =>
+              cs ++
+                f.columnNames
+                  .map(ColumnSelection.filterColumn(schema, _))
+                  .distinct
+                  .filterNot(cs.contains)
+            )
         )
       case None =>
         options

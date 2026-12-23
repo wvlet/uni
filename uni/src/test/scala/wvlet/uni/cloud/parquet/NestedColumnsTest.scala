@@ -168,4 +168,54 @@ class NestedColumnsTest extends UniTest:
       FileSystem.deleteRecursively(root)
   }
 
+  test("keep every file's VARIANT layout when a column is read for the filter alone") {
+    if FileSystem.isBrowser then
+      skip("The test files are local files")
+    val ds = Parquet.dataset(
+      Seq("types", "array", "object").map(n => TestFiles.path(s"duckdb/variant_${n}.parquet").path)
+    )
+    try
+      val filter = ParquetReadOptions.default.withFilter(col("id") >= 0)
+      // As JSON, since some of the values are byte arrays
+      def values(o: ParquetReadOptions): Seq[String] = ds.readJson(o).map(_.get("v").toString).toSeq
+      val want                                       = values(filter)
+      want.exists(_.contains("n1")) shouldBe true
+      values(filter.withColumns("v")) shouldBe want
+      // A filter on a part of a VARIANT reads all of it
+      val part = ParquetReadOptions.default.withFilter(col("v.metadata").isNotNull)
+      ds.readRows(part).size shouldBe
+        ds.readRows(ParquetReadOptions.default.withFilter(col("v").isNotNull)).size
+      ds.readRows(part.withColumns("id")).next().keySet shouldBe Set("id")
+    finally
+      ds.close()
+  }
+
+  test("read one leaf for the nulls of a struct that lacks the selected fields") {
+    val f = Parquet.open(bytes)
+    try
+      def names(selected: String*): Seq[String] = ColumnSelection.namesInFile(f.schema, selected)
+      names("id", "address.nope") shouldBe Seq("id", "address.zip")
+      names("address.city", "address.nope") shouldBe Seq("address.city")
+      names("address.nope.deeper") shouldBe Seq("address.zip")
+      names("address.geo.nope", "address.city") shouldBe Seq("address.city", "address.geo.lat")
+      names("nope", "nope.x") shouldBe Seq.empty
+    finally
+      f.close()
+  }
+
+  test("write a batch with selected struct fields") {
+    val f = Parquet.open(bytes)
+    try
+      val names = Seq("id", "address.city", "address.geo.lon")
+      val out   = java.io.ByteArrayOutputStream()
+      val w     = Parquet.newBatchWriter(out, f.schema.select(names*))
+      try f.readBatches(ParquetReadOptions.default.withColumns(names*)).foreach(w.write)
+      finally w.close()
+      val copy = Parquet.open(out.toByteArray)
+      try copy.readRows().toSeq shouldBe f.readRows().map(pick(_, names)).toSeq
+      finally copy.close()
+    finally
+      f.close()
+  }
+
 end NestedColumnsTest

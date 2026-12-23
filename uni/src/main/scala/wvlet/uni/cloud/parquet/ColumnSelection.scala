@@ -2,6 +2,7 @@ package wvlet.uni.cloud.parquet
 
 import wvlet.uni.cloud.parquet.ColumnVector.StructColumn
 import wvlet.uni.cloud.parquet.format.LogicalType
+import wvlet.uni.cloud.parquet.format.PhysicalType
 
 /**
   * The columns a read returns for the names in [[ParquetReadOptions.columns]]. A name is a
@@ -45,7 +46,7 @@ private[parquet] object ColumnSelection:
         )
       case Some(c) =>
         c.init
-          .find(f => f.isRepeated || !isStruct(f))
+          .find(!isStruct(_))
           .foreach { f =>
             throw IllegalArgumentException(
               s"Column ${name} in ${where} is inside ${f.name}, which is not a struct. Select ${c
@@ -56,11 +57,75 @@ private[parquet] object ColumnSelection:
         c
 
   private def isStruct(f: ParquetField): Boolean =
-    f.logicalType match
-      case Some(LogicalType.List | LogicalType.Map | LogicalType.Variant) =>
-        false
+    f match
+      case g: ParquetField.Group if !g.isRepeated =>
+        g.logicalType match
+          case Some(LogicalType.List | LogicalType.Map | LogicalType.Variant) =>
+            false
+          case _ =>
+            true
       case _ =>
-        true
+        false
+
+  /** The name to read a filter's column by: a VARIANT is read whole for a filter on a part of it */
+  def filterColumn(schema: ParquetSchema, name: String): String =
+    ParquetFilter.resolve(schema, name) match
+      case Some(chain) if chain.size > 1 =>
+        val structs = chain.takeWhile(isStruct).size
+        chain.take(structs + 1).map(_.name).mkString(".")
+      case _ =>
+        name
+
+  /**
+    * The names to read selected columns by in a file, which may lack some of them. For a struct
+    * that has none of the selected fields, one leaf of the struct, which tells the rows where the
+    * struct is null.
+    */
+  def namesInFile(file: ParquetSchema, names: Seq[String]): Seq[String] =
+    val (found, missing) = names.partition(ParquetFilter.resolve(file, _).isDefined)
+    val structs          = missing.flatMap(parent(file, _)).distinct
+    structs.foldLeft(found) { (acc, s) =>
+      if acc.exists(n => n == s || n.startsWith(s"${s}.")) then
+        acc
+      else
+        acc :+ nullsOf(file, s)
+    }
+
+  /** The deepest struct on the way to a missing field that the file has */
+  private def parent(file: ParquetSchema, name: String): Option[String] =
+    name.lastIndexOf('.') match
+      case -1 =>
+        None
+      case i =>
+        val p = name.substring(0, i)
+        ParquetFilter.resolve(file, p) match
+          case Some(chain) if chain.forall(isStruct) =>
+            Some(p)
+          case Some(_) =>
+            None
+          case None =>
+            parent(file, p)
+
+  /** A leaf of the struct to read for its nulls, or the struct when it only has lists and maps */
+  private def nullsOf(file: ParquetSchema, struct: String): String =
+    def leaves(f: ParquetField, path: String): Seq[(String, PhysicalType)] =
+      f match
+        case p: ParquetField.Primitive if !p.isRepeated =>
+          Seq(path -> p.physicalType)
+        case g: ParquetField.Group if isStruct(g) =>
+          g.children.flatMap(c => leaves(c, s"${path}.${c.name}"))
+        case _ =>
+          Seq.empty
+    ParquetFilter
+      .resolve(file, struct)
+      .toSeq
+      .flatMap(chain => leaves(chain.last, struct))
+      // A field's name may hold a dot
+      .filter((n, _) => ParquetFilter.resolve(file, n).isDefined)
+      .sortBy((_, t) => t == PhysicalType.BYTE_ARRAY)
+      .headOption
+      .map(_._1)
+      .getOrElse(struct)
 
   /** The field with only the fields at these paths below it */
   private def only(f: ParquetField, paths: Seq[Seq[String]]): ParquetField =
@@ -76,10 +141,13 @@ private[parquet] object ColumnSelection:
       case _ =>
         f
 
-  /** The vector with only the struct fields that `f`, a selection from its field, has */
+  /**
+    * The vector with only the struct fields that `f`, a selection from its field, has. A VARIANT
+    * stays whole: files shred it into different fields.
+    */
   def prune(v: ColumnVector, f: ParquetField): ColumnVector =
     (v, v.field, f) match
-      case (s: StructColumn, sf: ParquetField.Group, g: ParquetField.Group) =>
+      case (s: StructColumn, sf: ParquetField.Group, g: ParquetField.Group) if !s.isVariant =>
         val children = g.children.flatMap(c => s.child(c.name).map(prune(_, c)))
         if children.size == s.children.size && children.zip(s.children).forall(_ eq _) then
           s

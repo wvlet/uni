@@ -987,7 +987,7 @@ class ParquetDataset private[parquet] (
     val evalNames =
       outputNames ++ (
         if rowFilter.isDefined then
-          filterNames
+          filterNames.map(ColumnSelection.filterColumn(schema, _))
         else
           Seq.empty
       ).concat(keyColumns).distinct.filterNot(outputNames.contains)
@@ -1220,25 +1220,11 @@ class ParquetDataset private[parquet] (
     synchronized(openFiles -= f)
     f.close()
 
-  /**
-    * The name to read a column or struct field by in one file. When the file has the struct but not
-    * the field, the struct, which tells the rows where it is null.
-    */
-  private def nameInFile(fileSchema: ParquetSchema, name: String): Option[String] =
-    if ParquetFilter.resolve(fileSchema, name).isDefined then
-      Some(name)
-    else
-      name.lastIndexOf('.') match
-        case -1 =>
-          None
-        case i =>
-          nameInFile(fileSchema, name.substring(0, i))
-
   private def fileOptions(s: Selected, plan: Plan, fileSchema: ParquetSchema): ParquetReadOptions =
     plan
       .options
       .copy(
-        columns = Some(plan.fileColumns.flatMap(nameInFile(fileSchema, _)).distinct),
+        columns = Some(ColumnSelection.namesInFile(fileSchema, plan.fileColumns)),
         rowGroupFilter = ParquetFilter.both(s.residual, s.rowResidual),
         filter = None
       )
