@@ -79,8 +79,8 @@ val prices  = file.readDoubles("price")  // floats, and integers widened to doub
 val active  = file.readBooleans("active")
 val userCol = file.readStrings("user")   // userCol.getString(i)
 val blobs   = file.readBinaries("blob")  // binaries, and strings as UTF-8 bytes
-val times   = file.readTimestamps("at")  // MessagePack timestamps as nanoseconds since the epoch
-times.getValue(0)                        // java.time.Instant, or null
+val atCol   = file.readTimestamps("at")  // MessagePack timestamps as nanoseconds since the epoch
+atCol.getValue(0)                        // java.time.Instant, or null
 
 // Every reader also takes a column index, in columnNames order
 val first = file.readLongs(0)
