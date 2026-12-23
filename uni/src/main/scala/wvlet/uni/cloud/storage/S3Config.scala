@@ -32,6 +32,10 @@ import wvlet.uni.http.HttpClientConfig
   * @param conditionalWrites
   *   whether a custom endpoint honors `If-None-Match` and `If-Match`, so a create or swap fails
   *   when the object changed. AWS S3 does; Delta Lake commits to a custom endpoint need this set
+  * @param detectRegion
+  *   when AWS S3 answers that a bucket is in another region, send the request again to that region,
+  *   and use it for the bucket from then on. Without it, or with a custom endpoint, such a request
+  *   fails with [[StorageErrorCode.WrongRegion]]
   * @param partSizeBytes
   *   the multipart upload part size for [[ObjectStore.newOutputStream]] (at least 5 MiB)
   */
@@ -42,7 +46,8 @@ case class S3Config(
     conditionalWrites: Boolean = false,
     credentials: AwsCredentialsProvider = AwsCredentialsProvider.default,
     partSizeBytes: Int = S3Config.DefaultPartSize,
-    httpClient: HttpClientConfig = Http.client
+    httpClient: HttpClientConfig = Http.client,
+    detectRegion: Boolean = false
 ):
   def withRegion(region: String): S3Config      = copy(region = Some(region))
   def noRegion: S3Config                        = copy(region = None)
@@ -51,6 +56,8 @@ case class S3Config(
   def withPathStyle(enabled: Boolean): S3Config = copy(pathStyle = enabled)
 
   def withConditionalWrites(enabled: Boolean): S3Config = copy(conditionalWrites = enabled)
+
+  def withDetectRegion(enabled: Boolean): S3Config = copy(detectRegion = enabled)
 
   def withCredentials(provider: AwsCredentialsProvider): S3Config = copy(credentials = provider)
 

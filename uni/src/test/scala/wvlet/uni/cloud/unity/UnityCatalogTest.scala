@@ -21,6 +21,8 @@ import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.storage.AzureObjectStore
 import wvlet.uni.cloud.storage.GcsObjectStore
 import wvlet.uni.cloud.storage.S3ObjectStore
+import wvlet.uni.cloud.storage.StorageErrorCode
+import wvlet.uni.cloud.storage.StorageException
 import wvlet.uni.cloud.storage.VendedStorage
 import wvlet.uni.http.Request
 import wvlet.uni.io.FileSystemInit
@@ -256,6 +258,28 @@ class UnityCatalogTest extends UniTest:
       fake.s3Requests.head.header("Authorization").get shouldContain "/us-west-2/s3/aws4_request"
     finally
       uc.close()
+  }
+
+  test("find the region of the bucket when none is set") {
+    val fake = fakeWithTables()
+    fake.bucketRegion = Some("eu-west-3")
+    val uc = catalogOf(fake)
+    try
+      ids(uc.dataset("main.sales.events")) shouldBe liveIds
+      val (right, wrong) = fake.s3Requests.partition(_.uri.contains(".s3.eu-west-3.amazonaws.com/"))
+      wrong.size shouldBe 1
+      right.forall(
+        _.header("Authorization").exists(_.contains("/eu-west-3/s3/aws4_request"))
+      ) shouldBe true
+    finally
+      uc.close()
+    // A region the user set isn't changed
+    val fixed = catalogOf(fake, _.withS3Region("us-west-2"))
+    try
+      intercept[StorageException] {
+        fixed.dataset("main.sales.events")
+      }.code shouldBe StorageErrorCode.WrongRegion
+    finally fixed.close()
   }
 
   test("read a Delta table at an older version") {
