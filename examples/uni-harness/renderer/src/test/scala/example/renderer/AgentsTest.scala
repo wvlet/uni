@@ -311,33 +311,53 @@ class AgentsTest extends DomTestSupport:
     term.screen.text shouldBe "one\ntwo\nthree\nend"
   }
 
-  test("each window keeps its own view, and a new window starts from the last one") {
+  test("each window keeps its own layout, and a new window starts from the last one") {
     val prefix = "uni-harness-test-windows."
     val first  = Layout.persistent(prefix)
     val second = Layout.persistent(prefix)
-    first.showView(View.Agents)
     // What the browser sends to the other windows of the app
-    val key   = s"${prefix}mainView"
-    val event =
-      scala
-        .scalajs
-        .js
-        .Dynamic
-        .newInstance(scala.scalajs.js.Dynamic.global.StorageEvent)(
-          "storage",
-          scala
-            .scalajs
-            .js
-            .Dynamic
-            .literal(
-              key = key,
-              newValue = dom.window.localStorage.getItem(key),
-              storageArea = dom.window.localStorage
-            )
-        )
-    dom.window.dispatchEvent(event.asInstanceOf[dom.Event])
-    second.mainView.get shouldBe View.Chats
-    Layout.persistent(prefix).mainView.get shouldBe View.Agents
+    def storageEvent(key: String): dom.Event = scala
+      .scalajs
+      .js
+      .Dynamic
+      .newInstance(scala.scalajs.js.Dynamic.global.StorageEvent)(
+        "storage",
+        scala
+          .scalajs
+          .js
+          .Dynamic
+          .literal(
+            key = key,
+            newValue = dom.window.localStorage.getItem(key),
+            storageArea = dom.window.localStorage
+          )
+      )
+      .asInstanceOf[dom.Event]
+    def state(l: Layout) =
+      (l.mainView.get, l.sidebarOpen.get, l.theme.get, l.dockLayout.get, l.sidebarWidth.get)
+    val before = state(second)
+    first.showView(View.Agents)
+    first.toggleSidebar()
+    first.theme := ColorScheme.Dark
+    first.showDock(DockTab.Terminal)
+    first.sidebarWidth := 300
+    Seq("mainView", "sidebarOpen", "theme", "dockLayout", "sidebarWidth").foreach(k =>
+      dom.window.dispatchEvent(storageEvent(s"${prefix}${k}"))
+    )
+    state(second) shouldBe before
+    // A new window has no sessionStorage of its own yet
+    dom.window.sessionStorage.clear()
+    state(Layout.persistent(prefix)) shouldBe
+      (View.Agents, false, ColorScheme.Dark, Layout.defaultDock(DockTab.Terminal), 300)
+  }
+
+  test("a window keeps its own layout across a reload") {
+    val prefix = "uni-harness-test-reload."
+    val window = Layout.persistent(prefix)
+    window.sidebarWidth := 300
+    // Another window saves a different width
+    dom.window.localStorage.setItem(s"${prefix}sidebarWidth", "400")
+    Layout.persistent(prefix).sidebarWidth.get shouldBe 300
   }
 
   private def picker: dom.html.Input = dom

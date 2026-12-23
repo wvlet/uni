@@ -30,7 +30,8 @@ flowchart LR
     twice. A streamed reply grows in one message, which keeps the key of its bubble when the stored
     reply replaces it. Each action returns a `Future`, so tests can await it.
   - [`Layout`](renderer/src/main/scala/example/renderer/Layout.scala) holds pane, view, theme, and
-    width state: `Storage.local` variables in the app, plain `Rx.variable`s in tests.
+    width state. Each window keeps its own, and a new window starts from the last change. Tests use
+    plain `Rx.variable`s.
 - **Replies that stream in.** `ChatApi.streamMessage` returns `RxStream[ChatEvent]` (`Started`, `Delta`s,
   `Done`), and `ChatApiClient` calls it with `rpc.stream`, so every part of the reply arrives as
   the server writes it: as Server-Sent Events over HTTP, and on a stream channel over Electron IPC

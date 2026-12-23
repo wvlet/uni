@@ -1,7 +1,7 @@
 package example.renderer
 
 import org.scalajs.dom
-import wvlet.uni.dom.{SizeRange, Storage, StorageCodec}
+import wvlet.uni.dom.{SizeRange, StorageCodec}
 import wvlet.uni.rx.{Rx, RxVar}
 import wvlet.uni.ui.{ColorScheme, DockLayout, DockNode}
 
@@ -12,7 +12,7 @@ import scala.util.Try
   * arrangement of the dock's panels. `mainView` is what fills the main area, Chats or Agents; it
   * stays while the sidebar shows files or settings. Chats and Agents each remember whether their
   * dock is open; it starts closed in Agents, because full-screen CLIs need the width. Components
-  * read and write these variables directly. The app persists them in localStorage
+  * read and write these variables directly. The app persists them per window
   * ([[Layout.persistent]]); tests use plain in-memory variables ([[Layout.inMemory]]).
   */
 class Layout(
@@ -79,12 +79,21 @@ object Layout:
     Rx.variable(dockWidth.default)
   )
 
-  // Storage.local keeps open windows in step, but one window's view must not replace what another
-  // one shows. So a window only starts from the saved value, and saves its own changes.
+  // Storage.local keeps open windows in step, but one window's layout must not replace another's.
+  // So a window keeps its own copy in sessionStorage, which survives a reload, and a new window
+  // starts from the last change made in any of them, in localStorage.
   private def perWindow[A](key: String, default: A)(using codec: StorageCodec[A]): RxVar[A] =
-    val saved = Try(Option(dom.window.localStorage.getItem(key))).toOption.flatten
-    val v     = Rx.variable(saved.flatMap(codec.decode).getOrElse(default))
-    v.run(a => Try(dom.window.localStorage.setItem(key, codec.encode(a))))
+    def saved(storage: => dom.Storage) = Try(Option(storage.getItem(key)))
+      .toOption
+      .flatten
+      .flatMap(codec.decode)
+    val v = Rx.variable(
+      saved(dom.window.sessionStorage).orElse(saved(dom.window.localStorage)).getOrElse(default)
+    )
+    v.run { a =>
+      Try(dom.window.sessionStorage.setItem(key, codec.encode(a)))
+      Try(dom.window.localStorage.setItem(key, codec.encode(a)))
+    }
     v
 
   def persistent(prefix: String = "uni-harness."): Layout =
@@ -96,13 +105,13 @@ object Layout:
       .flatMap(summon[StorageCodec[DockTab]].decode)
       .getOrElse(DockTab.Details)
     Layout(
-      Storage.local(s"${prefix}sidebarOpen", true),
+      perWindow(s"${prefix}sidebarOpen", true),
       perWindow(s"${prefix}dockOpen", true),
       perWindow(s"${prefix}view", View.Chats),
-      Storage.local(s"${prefix}theme", ColorScheme.System),
-      Storage.local(s"${prefix}dockLayout", defaultDock(oldTab)),
-      Storage.local(s"${prefix}sidebarWidth", sidebarWidth.default),
-      Storage.local(s"${prefix}dockWidth", dockWidth.default),
+      perWindow(s"${prefix}theme", ColorScheme.System),
+      perWindow(s"${prefix}dockLayout", defaultDock(oldTab)),
+      perWindow(s"${prefix}sidebarWidth", sidebarWidth.default),
+      perWindow(s"${prefix}dockWidth", dockWidth.default),
       perWindow(s"${prefix}mainView", View.Chats),
       perWindow(s"${prefix}otherDockOpen", false)
     )
