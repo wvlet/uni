@@ -15,7 +15,7 @@
 - Lane: Express. A small fix with a clear diagnosis; the direction is pre-approved.
 - `effectiveHandler` marks requests with an internal request attribute when the config enables detailed errors, and `CorsFilter` reads it. No backend needs its own code.
 - It is also set when the server has no filters, because a router can carry `CorsFilter` itself.
-- Without the attribute (default config, or a request rebuilt by a filter), details stay hidden.
+- Without the attribute (default config, a WebSocket upgrade, or a request rebuilt by a filter), details stay hidden.
 - Tests cover both settings, server and router filters, and a real Netty server.
 
 ## Alternatives and Why Not?

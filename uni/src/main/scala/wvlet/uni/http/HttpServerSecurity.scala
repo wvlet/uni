@@ -23,8 +23,9 @@ private[uni] object HttpServerSecurity:
   final val InternalServerErrorMessage = "Internal Server Error"
 
   /**
-    * Set on each request by a server that enables `withDetailedErrors`, for filters that render
-    * errors themselves. Absent means that details stay hidden.
+    * Set by a server that enables `withDetailedErrors` on each request to its handler, for filters
+    * that render errors themselves. Absent, as on WebSocket upgrades, means that details stay
+    * hidden.
     */
   private[http] val DetailedErrors: RequestAttribute[Boolean] = RequestAttribute("detailedErrors")
 
