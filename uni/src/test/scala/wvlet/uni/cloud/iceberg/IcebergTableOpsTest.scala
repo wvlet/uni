@@ -32,6 +32,8 @@ case class IcebergItemOnly(id: Long, item: Option[String]) derives Weaver
 
 case class IcebergSaleNoCountry(id: Long, item: String, dt: LocalDate) derives Weaver
 
+case class IcebergSaleDayColumn(id: Long, dt: LocalDate, day: Option[String]) derives Weaver
+
 case class IcebergCount(id: Long, n: Int) derives Weaver
 
 case class IcebergLongCount(id: Long, n: Long) derives Weaver
@@ -241,6 +243,105 @@ class IcebergTableOpsTest extends UniTest:
     val ds = Parquet.dataset(root)
     try ds.partitionColumns.isEmpty shouldBe true
     finally ds.close()
+  }
+
+  // Changes the current metadata as another library would
+  private def edit(root: String)(change: String => String): Unit =
+    val v    = text(s"${root}/metadata/version-hint.text").trim
+    val path = IOPath.parse(s"${root}/metadata/v${v}.metadata.json")
+    val old  = text(path.path)
+    val next = change(old)
+    next == old shouldBe false
+    FileSystem.writeString(path, next)
+
+  test("overwriting the schema drops a sort order that reads a dropped column") {
+    val exact = overwrite.withOverwriteSchema(true)
+    val rows  = first.map(s => IcebergSaleNoCountry(s.id, s.item, s.dt))
+    Seq("country" -> 0L, "id" -> 1L).foreach { (sortedBy, order) =>
+      val root = newRoot()
+      Parquet.writeDataset(root, first, asIceberg.noPartitionBy())
+      val JSONLong(id) = current(root)._2.toMap.apply(sortedBy): @unchecked
+      edit(root) { json =>
+        val m = JSON.parse(json).asInstanceOf[JSONObject]
+        val o = JSON.parse(
+          s"""{"order-id":1,"fields":[{"transform":"identity","source-id":${id},"direction":"asc","null-order":"nulls-first"}]}"""
+        )
+        JSONObject(
+          m.v
+            .map {
+              case ("default-sort-order-id", _) =>
+                "default-sort-order-id" -> JSONLong(1)
+              case ("sort-orders", _) =>
+                "sort-orders" -> JSONArray(IndexedSeq(o))
+              case other =>
+                other
+            }
+        ).toJSON
+      }
+      Parquet.writeDataset(root, rows, exact)
+      val m = latest(root)
+      m.get("default-sort-order-id") shouldBe Some(JSONLong(order))
+      val JSONArray(orders) = m.get("sort-orders").get: @unchecked
+      orders
+        .collect { case o: JSONObject =>
+          o.get("order-id").get
+        }
+        .contains(JSONLong(order)) shouldBe true
+    }
+  }
+
+  test("overwriting the schema doesn't reuse a partition field with the name of a new column") {
+    val root = newRoot()
+    Parquet.writeDataset(
+      root,
+      first,
+      asIceberg.noPartitionBy().withPartitionTransform("dt", IcebergTransform.Day)
+    )
+    edit(root)(_.replace("\"dt_day\"", "\"day\""))
+    val rows = first.map(s => IcebergSaleDayColumn(s.id, s.dt, Some("x")))
+    Parquet.writeDataset(root, rows, overwrite.withOverwriteSchema(true))
+    latest(root).get("default-spec-id") shouldBe Some(JSONLong(1))
+    read[IcebergSaleDayColumn](root).sortBy(_.id) shouldBe rows
+  }
+
+  test("overwriting the schema keeps the docs of the columns left") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg.noPartitionBy())
+    edit(root)(json =>
+      JSONObject(
+        JSON
+          .parse(json)
+          .asInstanceOf[JSONObject]
+          .v
+          .map {
+            case ("schemas", JSONArray(Seq(s: JSONObject))) =>
+              val JSONArray(fs) = s.get("fields").get: @unchecked
+              val documented    = fs.collect { case f: JSONObject =>
+                JSONObject(f.v :+ ("doc" -> JSONString(s"the ${str(f, "name")}")))
+              }
+              "schemas" ->
+                JSONArray(
+                  IndexedSeq(
+                    JSONObject(
+                      s.v.filterNot(_._1 == "fields") :+ ("fields" -> JSONArray(documented))
+                    )
+                  )
+                )
+            case other =>
+              other
+          }
+      ).toJSON
+    )
+    Parquet.writeDataset(
+      root,
+      first.map(s => IcebergSaleNoCountry(s.id, s.item, s.dt)),
+      overwrite.withOverwriteSchema(true)
+    )
+    val JSONArray(schemas) = latest(root).get("schemas").get: @unchecked
+    val JSONArray(fields)  = schemas.last.asInstanceOf[JSONObject].get("fields").get: @unchecked
+    fields.collect { case f: JSONObject =>
+      str(f, "doc")
+    } shouldBe Seq("the id", "the item", "the dt")
   }
 
   test("overwriting the schema needs an overwrite of a whole Iceberg table") {
