@@ -15,7 +15,7 @@ package wvlet.uni.json
 
 import wvlet.uni.surface.description
 
-import wvlet.uni.json.JSON.{JSONArray, JSONObject, JSONString}
+import wvlet.uni.json.JSON.{JSONArray, JSONObject, JSONString, JSONValue}
 import wvlet.uni.surface.Surface
 import wvlet.uni.test.UniTest
 
@@ -50,6 +50,13 @@ object SchemaFixtureImpl extends SchemaFixture:
   def colored(color: Color): Unit                                                = ()
 
 class JsonSchemaTest extends UniTest:
+
+  test("map parsed JSON types to schemas without the fields of their case classes") {
+    def schema(s: Surface): String = JsonSchema.ofSurface(s, Set.empty).toJSON
+    schema(Surface.of[JSONValue]) shouldBe "{}"
+    schema(Surface.of[JSONObject]) shouldBe """{"type":"object"}"""
+    schema(Surface.of[Option[JSONArray]]) shouldBe """{"type":"array","items":{}}"""
+  }
 
   private val methods = Surface.methodsOf[SchemaFixture].map(m => m.name -> m).toMap
 

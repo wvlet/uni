@@ -74,6 +74,8 @@ A `Weaver[A]` instance has the same methods, and a few more:
   such as `"2026-11-21"`), `java.time.LocalTime` (an ISO-8601 string such as `"09:30:15"`),
   [`ULID`](./utilities#ulid), [`ElapsedTime`](./utilities#elapsedtime),
   `scala.concurrent.duration.Duration`, `java.net.URI`
+- Parsed JSON: a [`JSONValue`](./json), `JSONObject`, or `JSONArray` field holds the JSON as is.
+  JSON null reads as `JSONNull`, or as `None` in an `Option[JSONValue]` field
 - Collections: `Option`, `Seq`/`List`/`Vector`/`IndexedSeq`, `Set`, `Map`,
   `ListMap`, `Array`, `Either`, tuples
 - Java collections: `java.util.List`, `java.util.Set`, `java.util.Map`
@@ -166,7 +168,9 @@ val weaver  = Weaver.fromSurface(surface)   // Weaver[?]
 ```
 
 `fromSurface` supports recursive types such as `class Tree(children: List[Tree])`. For a type
-it doesn't support, it writes an empty object and loses the value. To detect that case, call
+it doesn't support, it writes an empty object and loses the value. Reading such a value fails
+with an `IllegalArgumentException` that names the type, unless the value is null. A derived
+weaver treats a field without a `Weaver` the same way. To detect that case, call
 `Weaver.fromSurfaceOpt(surface)`. It returns `None` when any part of the type is unsupported.
 
 ## Custom weavers
