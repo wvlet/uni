@@ -43,14 +43,15 @@ object Part:
   /**
     * A function call. `id` is returned by newer models (Gemini 3 and later); match the response by
     * name when it is absent. `partialArgs` and `willContinue` appear when
-    * `streamFunctionCallArguments` is on.
+    * `streamFunctionCallArguments` is on: the first chunk of a call has its name, and the next ones
+    * only more arguments. [[GenerateContentAccumulator]] joins them.
     */
   case class FunctionCall(
       name: String,
       args: JSONValue = JSONObject.empty,
       id: Option[String] = None,
       thoughtSignature: Option[String] = None,
-      partialArgs: Seq[JSONValue] = Nil,
+      partialArgs: Seq[PartialArg] = Nil,
       willContinue: Option[Boolean] = None
   ) extends Part
 
@@ -89,8 +90,14 @@ object Part:
             Some(
               Json.obj(
                 Json.opt("id", id),
-                Json.field("name", name),
-                Json.field("args", args),
+                Json.opt("name", Some(name).filter(_.nonEmpty)),
+                // Chunks of a streamed call have no args
+                Json.opt(
+                  "args",
+                  Some(args).filter(a =>
+                    a != JSONObject.empty || (name.nonEmpty && partial.isEmpty && cont.isEmpty)
+                  )
+                ),
                 Json.nonEmpty("partialArgs", partial),
                 Json.opt("willContinue", cont)
               )
@@ -126,7 +133,7 @@ object Part:
           f.getOrElse[JSONValue]("args", JSONObject.empty),
           f.strOpt("id"),
           s,
-          f.seq[JSONValue]("partialArgs"),
+          f.seq[PartialArg]("partialArgs"),
           f.opt[Boolean]("willContinue")
         )
       else if o.has("functionResponse") then
@@ -533,10 +540,12 @@ end GenerateContentResponse
 
 /**
   * Merges the chunks of `streamGenerateContent` into one response: parts are appended (adjacent
-  * text of the same kind is joined), the last finish reason and usage win.
+  * text of the same kind is joined), the last finish reason and usage win. The chunks of a streamed
+  * function call become one part; a call whose last chunk didn't arrive is left out.
   */
 class GenerateContentAccumulator:
   private val parts                        = mutable.ArrayBuffer.empty[Part]
+  private val calls                        = FunctionCallAssembler()
   private var role: Option[String]         = None
   private var finishReason: Option[String] = None
   private var candidateExtra               = Map.empty[String, JSONValue]
@@ -571,6 +580,8 @@ class GenerateContentAccumulator:
           text = last.text + next.text,
           thoughtSignature = next.thoughtSignature
         )
+      case (_, f: Part.FunctionCall) =>
+        parts ++= calls.add(f)
       case _ =>
         parts += p
 

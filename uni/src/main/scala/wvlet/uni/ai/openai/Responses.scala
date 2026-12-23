@@ -634,9 +634,11 @@ object ResponseStreamEvent:
 
   /**
     * A text delta: `response.output_text.delta`, `response.refusal.delta`,
-    * `response.function_call_arguments.delta`, `response.reasoning_summary_text.delta`, or
-    * `response.reasoning_text.delta`. `index` is the content index, or the summary index for
-    * reasoning summaries.
+    * `response.function_call_arguments.delta`, `response.reasoning_summary_text.delta`,
+    * `response.reasoning_text.delta`, or the input of a built-in or custom tool:
+    * `response.code_interpreter_call_code.delta`, `response.mcp_call_arguments.delta`, or
+    * `response.custom_tool_call_input.delta`. `index` is the content index, the summary index for
+    * reasoning summaries, or 0 for tool inputs.
     */
   case class TextDelta(
       eventType: String,
@@ -667,6 +669,50 @@ object ResponseStreamEvent:
       sequenceNumber: Long = 0
   ) extends ResponseStreamEvent
 
+  /**
+    * The progress of a built-in tool call: `response.{tool}.{status}`, such as
+    * `response.web_search_call.searching`
+    */
+  case class ToolCallProgress(
+      eventType: String,
+      itemId: String,
+      outputIndex: Int,
+      sequenceNumber: Long = 0
+  ) extends ResponseStreamEvent:
+    /**
+      * `web_search_call`, `file_search_call`, `code_interpreter_call`, `image_generation_call`,
+      * `mcp_call`, or `mcp_list_tools`
+      */
+    def tool: String = eventType.stripPrefix("response.").takeWhile(_ != '.')
+
+    /** `in_progress`, `searching`, `interpreting`, `generating`, `completed`, or `failed` */
+    def status: String = eventType.substring(eventType.lastIndexOf('.') + 1)
+
+  /** `response.image_generation_call.partial_image`: a preview, as base64 */
+  case class PartialImage(
+      itemId: String,
+      outputIndex: Int,
+      partialImageIndex: Int,
+      partialImageB64: String,
+      size: Option[String] = None,
+      quality: Option[String] = None,
+      background: Option[String] = None,
+      outputFormat: Option[String] = None,
+      sequenceNumber: Long = 0
+  ) extends ResponseStreamEvent:
+    def eventType = PartialImageType
+
+  /** `response.output_text.annotation.added`, such as a URL that a web search cited */
+  case class AnnotationAdded(
+      itemId: String,
+      outputIndex: Int,
+      contentIndex: Int,
+      annotationIndex: Int,
+      annotation: JSONValue,
+      sequenceNumber: Long = 0
+  ) extends ResponseStreamEvent:
+    def eventType = AnnotationAddedType
+
   case class Error(error: ResponseError, sequenceNumber: Long = 0) extends ResponseStreamEvent:
     def eventType = "error"
 
@@ -684,6 +730,25 @@ object ResponseStreamEvent:
   val ReasoningSummaryDone: String   = "response.reasoning_summary_text.done"
   val ReasoningTextDelta: String     = "response.reasoning_text.delta"
   val ReasoningTextDone: String      = "response.reasoning_text.done"
+  val CodeInterpreterDelta: String   = "response.code_interpreter_call_code.delta"
+  val CodeInterpreterDone: String    = "response.code_interpreter_call_code.done"
+  val McpArgumentsDelta: String      = "response.mcp_call_arguments.delta"
+  val McpArgumentsDone: String       = "response.mcp_call_arguments.done"
+  val CustomToolInputDelta: String   = "response.custom_tool_call_input.delta"
+  val CustomToolInputDone: String    = "response.custom_tool_call_input.done"
+
+  private val PartialImageType    = "response.image_generation_call.partial_image"
+  private val AnnotationAddedType = "response.output_text.annotation.added"
+
+  private val progressTypes =
+    Seq(
+      "web_search_call"       -> Seq("in_progress", "searching", "completed"),
+      "file_search_call"      -> Seq("in_progress", "searching", "completed"),
+      "code_interpreter_call" -> Seq("in_progress", "interpreting", "completed"),
+      "image_generation_call" -> Seq("in_progress", "generating", "completed"),
+      "mcp_call"              -> Seq("in_progress", "completed", "failed"),
+      "mcp_list_tools"        -> Seq("in_progress", "completed", "failed")
+    ).flatMap((tool, statuses) => statuses.map(s => s"response.${tool}.${s}")).toSet
 
   private val lifecycleTypes = Set(
     "response.created",
@@ -699,7 +764,10 @@ object ResponseStreamEvent:
     RefusalDelta,
     FunctionArgumentsDelta,
     ReasoningSummaryDelta,
-    ReasoningTextDelta
+    ReasoningTextDelta,
+    CodeInterpreterDelta,
+    McpArgumentsDelta,
+    CustomToolInputDelta
   )
 
   private val doneTypes = Set(
@@ -707,21 +775,39 @@ object ResponseStreamEvent:
     RefusalDone,
     FunctionArgumentsDone,
     ReasoningSummaryDone,
-    ReasoningTextDone
+    ReasoningTextDone,
+    CodeInterpreterDone,
+    McpArgumentsDone,
+    CustomToolInputDone
+  )
+
+  private val toolInputTypes = Set(
+    FunctionArgumentsDelta,
+    FunctionArgumentsDone,
+    CodeInterpreterDelta,
+    CodeInterpreterDone,
+    McpArgumentsDelta,
+    McpArgumentsDone,
+    CustomToolInputDelta,
+    CustomToolInputDone
   )
 
   // The key holding the index and the full text differ by event type
   private def indexKey(t: String): Option[String] =
     if t.startsWith("response.reasoning_summary") then
       Some("summary_index")
-    else if t.startsWith("response.function_call_arguments") then
+    else if toolInputTypes.contains(t) then
       None
     else
       Some("content_index")
 
   private def doneKey(t: String): String =
-    if t == FunctionArgumentsDone then
+    if t == FunctionArgumentsDone || t == McpArgumentsDone then
       "arguments"
+    else if t == CodeInterpreterDone then
+      "code"
+    else if t == CustomToolInputDone then
+      "input"
     else if t == RefusalDone then
       "refusal"
     else
@@ -768,6 +854,27 @@ object ResponseStreamEvent:
           Json.field("output_index", oi),
           Json.field("summary_index", si),
           Json.field("part", part)
+        )
+      case ToolCallProgress(_, id, oi, _) =>
+        ev(Json.field("item_id", id), Json.field("output_index", oi))
+      case i: PartialImage =>
+        ev(
+          Json.field("item_id", i.itemId),
+          Json.field("output_index", i.outputIndex),
+          Json.field("partial_image_index", i.partialImageIndex),
+          Json.field("partial_image_b64", i.partialImageB64),
+          Json.opt("size", i.size),
+          Json.opt("quality", i.quality),
+          Json.opt("background", i.background),
+          Json.opt("output_format", i.outputFormat)
+        )
+      case AnnotationAdded(id, oi, ci, ai, annotation, _) =>
+        ev(
+          Json.field("item_id", id),
+          Json.field("output_index", oi),
+          Json.field("content_index", ci),
+          Json.field("annotation_index", ai),
+          Json.field("annotation", annotation)
         )
       case Error(err, _) =>
         ev(
@@ -826,6 +933,29 @@ object ResponseStreamEvent:
         o.getOrElse[Int]("output_index", 0),
         o.getOrElse[Int]("summary_index", 0),
         o.get[ReasoningText]("part"),
+        seq
+      )
+    else if progressTypes.contains(t) then
+      ToolCallProgress(t, o.strOrEmpty("item_id"), o.getOrElse[Int]("output_index", 0), seq)
+    else if t == PartialImageType then
+      PartialImage(
+        o.strOrEmpty("item_id"),
+        o.getOrElse[Int]("output_index", 0),
+        o.getOrElse[Int]("partial_image_index", 0),
+        o.strOrEmpty("partial_image_b64"),
+        o.strOpt("size"),
+        o.strOpt("quality"),
+        o.strOpt("background"),
+        o.strOpt("output_format"),
+        seq
+      )
+    else if t == AnnotationAddedType then
+      AnnotationAdded(
+        o.strOrEmpty("item_id"),
+        o.getOrElse[Int]("output_index", 0),
+        o.getOrElse[Int]("content_index", 0),
+        o.getOrElse[Int]("annotation_index", 0),
+        o.getOrElse[JSONValue]("annotation", JSONObject.empty),
         seq
       )
     else if t == "error" then
