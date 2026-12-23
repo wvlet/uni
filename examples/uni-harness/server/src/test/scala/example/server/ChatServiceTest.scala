@@ -154,6 +154,68 @@ class ChatServiceTest extends UniTest:
       }
   }
 
+  /** Each message's role and text in the only named chat, as a restarted service has them. */
+  private def afterRestart(backend: InMemoryStoreBackend): Rx[Seq[(String, String)]] =
+    val again = ChatService(backend = backend)
+    again
+      .listConversations()
+      .flatMap(cs => again.listMessages(cs.find(_.title == "Hi").get.id))
+      .map(_.map(m => (m.role, m.text)))
+
+  test("a reply that is cancelled keeps the parts that arrived") {
+    val backend = InMemoryStoreBackend()
+    val model   = Rx.variable("")
+    val s       = ChatService(respond = _ => model, now = () => 1000L, backend = backend)
+    val run     = s.streamMessage("c-1", "Hi").run(_ => ())
+    model := "Hello "
+    model := "the"
+    // The client shows the reply while it streams in, so it is not in the thread yet
+    s.listMessages("c-1")
+      .flatMap { ms =>
+        ms.map(_.role) shouldBe Seq("user")
+        run.cancel
+        s.listMessages("c-1")
+      }
+      .flatMap { ms =>
+        ms.map(_.text) shouldBe Seq("Hi", "Hello the")
+        afterRestart(backend)
+      }
+      .map(_ shouldBe Seq("user" -> "Hi", "assistant" -> "Hello the"))
+  }
+
+  test("a reply that fails keeps the parts that arrived") {
+    val backend = InMemoryStoreBackend()
+    val s       = ChatService(
+      respond = _ => Rx.single("Hello ").concat(Rx.exception(IllegalStateException("model down"))),
+      now = () => 1000L,
+      backend = backend
+    )
+    s.streamMessage("c-1", "Hi")
+      .lastOption
+      .recover { case e: IllegalStateException =>
+        None
+      }
+      .flatMap(_ => afterRestart(backend))
+      .map(_ shouldBe Seq("user" -> "Hi", "assistant" -> "Hello "))
+  }
+
+  test("a reply is saved about once a second while it streams in") {
+    val backend = InMemoryStoreBackend()
+    val model   = Rx.variable("")
+    var clock   = 1000L
+    val s       = ChatService(respond = _ => model, now = () => clock, backend = backend)
+    val run     = s.streamMessage("c-1", "Hi").run(_ => ())
+    model := "one "
+    clock = 2000L
+    model := "two "
+    model := "three"
+    // No cancel: the process was killed
+    afterRestart(backend).map { ms =>
+      ms shouldBe Seq("user" -> "Hi", "assistant" -> "one two ")
+      run.cancel
+    }
+  }
+
   test("a restart reuses the empty chat left from the last run") {
     val backend = InMemoryStoreBackend()
     ChatService(backend = backend)
@@ -182,6 +244,28 @@ class ChatServiceTest extends UniTest:
           }
           .map(_.exists(_.id == id) shouldBe false)
       }
+  }
+
+  test("a chat deleted while its reply streams in stays deleted") {
+    val backend = InMemoryStoreBackend()
+    val model   = Rx.variable("")
+    var clock   = 1000L
+    val s       = ChatService(respond = _ => model, now = () => clock, backend = backend)
+    val run     = s.streamMessage("c-1", "Hi").run(_ => ())
+    model := "one "
+    s.deleteConversation("c-1")
+      .flatMap { _ =>
+        // Saves the reply so far, then keeps the part that arrived
+        clock = 3000L
+        model := "two"
+        run.cancel
+        s.listConversations()
+      }
+      .flatMap { cs =>
+        cs.map(_.id) shouldBe Seq.empty
+        ChatService(backend = backend).listConversations()
+      }
+      .map(_.map(_.title) shouldBe Seq(ChatService.untitled))
   }
 
   test("saves conversations to conversations.json in a directory") {

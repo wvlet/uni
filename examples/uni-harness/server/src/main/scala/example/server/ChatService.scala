@@ -21,8 +21,10 @@ import scala.scalajs.js
 /**
   * The [[ChatApi]]. The same instance backs the Electron app (over IPC) and the browser app (over
   * HTTP). Conversations are saved through `backend`, as `conversations.json`, whenever a chat is
-  * created or deleted, a prompt is stored, or a reply is complete, so they survive a restart when
-  * the backend writes files.
+  * created or deleted, a prompt is stored, or a reply ends, so they survive a restart when the
+  * backend writes files. A reply that is cut off, because its window closed or the model failed, is
+  * kept as far as it got. While a reply streams in, it is also saved at most once a second, for a
+  * process that is killed.
   *
   * @param respond
   *   the model: prompt => the reply's text in parts, as the model writes it. The default is a mock
@@ -44,6 +46,10 @@ class ChatService(
 
   private val conversations = mutable.LinkedHashMap.empty[String, Conversation]
   private val messages      = mutable.Map.empty[String, mutable.ArrayBuffer[ChatMessage]]
+
+  // The replies still streaming in, by their id, with their conversation. `listMessages` leaves
+  // them out, as the client that receives the stream shows them.
+  private val partial = mutable.LinkedHashMap.empty[String, (String, ChatMessage)]
 
   store
     .get
@@ -68,7 +74,18 @@ class ChatService(
       conversations
         .values
         .toSeq
-        .map(c => SavedConversation(c, messages.get(c.id).map(_.toSeq).getOrElse(Seq.empty)))
+        .map(c =>
+          SavedConversation(
+            c,
+            messages.get(c.id).map(_.toSeq).getOrElse(Seq.empty) ++
+              partial
+                .values
+                .collect {
+                  case (id, m) if id == c.id =>
+                    m
+                }
+          )
+        )
     )
   )
 
@@ -110,36 +127,54 @@ class ChatService(
     val thread = messages.getOrElseUpdate(conversationId, mutable.ArrayBuffer.empty)
     val user   = ChatMessage(newId("m"), "user", text, now())
     thread += user
-    save()
-    val answer = StringBuilder()
 
-    // Store the reply once the model is done; Rx.single defers this until the deltas have passed
-    def finish(): ChatEvent =
-      val assistant = ChatMessage(newId("m"), "assistant", answer.result(), now())
-      thread += assistant
+    def touch(at: Long): Conversation =
       val prev = conversations.getOrElse(
         conversationId,
         Conversation(conversationId, ChatService.untitled, 0)
       )
-      val updated = prev.copy(
-        title = ChatService.titleFor(prev.title, text),
-        updatedAt = assistant.createdAt
-      )
+      val updated = prev.copy(title = ChatService.titleFor(prev.title, text), updatedAt = at)
       // A chat deleted while its reply was on the way stays deleted
       if messages.get(conversationId).exists(_ eq thread) then
         conversations(conversationId) = updated
+      updated
+
+    // Named right away, so a chat whose reply is cut off has its title after a restart
+    touch(user.createdAt)
+    save()
+    val answer       = StringBuilder()
+    lazy val replyId = newId("m")
+    var savedAt      = user.createdAt
+
+    def add(part: String): ChatEvent =
+      answer ++= part
+      val at = now()
+      partial(replyId) = conversationId -> ChatMessage(replyId, "assistant", answer.result(), at)
+      if at - savedAt >= ChatService.saveIntervalMillis then
+        savedAt = at
         save()
-      ChatEvent.Done(ChatReply(user, assistant, updated))
+      ChatEvent.Delta(part)
+
+    def store(assistant: ChatMessage): Conversation =
+      partial -= replyId
+      thread += assistant
+      val updated = touch(assistant.createdAt)
+      save()
+      updated
+
+    // Store the reply once the model is done; Rx.single defers this until the deltas have passed
+    def finish(): ChatEvent =
+      val assistant = ChatMessage(replyId, "assistant", answer.result(), now())
+      ChatEvent.Done(ChatReply(user, assistant, store(assistant)))
+
+    def cutOff(): Unit = partial.get(replyId).foreach((_, reply) => store(reply))
 
     RxStream(
       Rx.single[ChatEvent](ChatEvent.Started(user))
-        .concat(
-          respond(text).map { part =>
-            answer ++= part
-            ChatEvent.Delta(part)
-          }
-        )
+        .concat(respond(text).map(add))
         .concat(Rx.single(finish()))
+        .tapOnFailure(_ => cutOff())
+        .onCancel(cutOff())
     )
 
   end streamMessage
@@ -155,6 +190,9 @@ case class SavedChats(conversations: Seq[SavedConversation] = Seq.empty) derives
 
 object ChatService:
   val untitled = "New chat"
+
+  /** How often a reply is saved while it streams in, at most */
+  private val saveIntervalMillis = 1000L
 
   /** The file that holds the conversations, in the backend's directory. */
   val fileName = "conversations.json"

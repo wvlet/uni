@@ -187,9 +187,10 @@ small.
 - The web server binds to `127.0.0.1` and has no authentication. Add both before you expose it
   beyond your machine.
 - Conversations are saved with Uni's [`SettingStore`](../../docs/core/settings.md), as
-  `conversations.json`, when a chat is created or deleted, a prompt is stored, and a reply is complete. The
-  desktop app keeps the file in Electron's `userData` directory: `~/Library/Application
+  `conversations.json`, when a chat is created or deleted, a prompt is stored, and a reply ends, or
+  about once a second while it streams in. A reply cut off by quitting keeps the part that arrived.
+  The desktop app keeps the file in Electron's `userData` directory: `~/Library/Application
   Support/Uni Harness/` on macOS (`…/uni-harness/` under `pnpm dev`), `%APPDATA%\Uni Harness\` on
-  Windows, and `~/.config/Uni Harness/` on Linux. To delete one chat, use the button on its row in the list; delete the file to
-  start over. The browser app
-  keeps conversations in memory unless `UNI_HARNESS_DATA_DIR` names a directory to save them in.
+  Windows, and `~/.config/Uni Harness/` on Linux. To delete one chat, use the button on its row in
+  the list; delete the file to start over. The browser app keeps conversations in memory unless
+  `UNI_HARNESS_DATA_DIR` names a directory to save them in.
