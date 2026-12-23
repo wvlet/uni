@@ -124,19 +124,71 @@ private[parquet] object MetadataDecoder:
     if s.has(8) then
       // encryption_algorithm: a plaintext footer with encrypted columns
       throw ParquetException.unsupported("encrypted Parquet files")
+    val schema    = s.structList(2).map(schemaElement)
+    val createdBy = s.stringOpt(6)
     FileMetaData(
       version = s.int(1, "version"),
-      schema = s.structList(2).map(schemaElement),
+      schema = schema,
       numRows = s.long(3, "num_rows"),
-      rowGroups = s.structList(4).map(rowGroup),
+      rowGroups = withoutWrongDecimalBounds(createdBy, schema, s.structList(4).map(rowGroup)),
       keyValueMetadata =
         s.structList(5)
           .map { kv =>
             kv.string(1, "key") -> kv.stringOpt(2).getOrElse("")
           }
           .toMap,
-      createdBy = s.stringOpt(6)
+      createdBy = createdBy
     )
+
+  /**
+    * Arrow C++ before 4.0.0 compared each byte of a byte-array DECIMAL as signed, so the bounds it
+    * wrote can exclude values the column holds (PARQUET-1655). It called itself "parquet-cpp", and
+    * the fixed versions "parquet-cpp-arrow".
+    */
+  private def withoutWrongDecimalBounds(
+      createdBy: Option[String],
+      schema: IndexedSeq[SchemaElement],
+      rowGroups: IndexedSeq[RowGroupMeta]
+  ): IndexedSeq[RowGroupMeta] =
+    val wrong: Set[Int] =
+      if createdBy.exists(_.startsWith("parquet-cpp version")) then
+        schema
+          .filter(e => e.physicalType.isDefined && e.numChildren.forall(_ == 0))
+          .zipWithIndex
+          .collect {
+            case (e, i) if isBinaryDecimal(e) =>
+              i
+          }
+          .toSet
+      else
+        Set.empty
+    if wrong.isEmpty then
+      rowGroups
+    else
+      rowGroups.map { g =>
+        g.copy(columns =
+          g.columns
+            .zipWithIndex
+            .map { (c, i) =>
+              if wrong(i) then
+                c.copy(statistics = c.statistics.map(_.copy(min = None, max = None)))
+              else
+                c
+            }
+        )
+      }
+
+  end withoutWrongDecimalBounds
+
+  private def isBinaryDecimal(e: SchemaElement): Boolean =
+    (e.physicalType, e.logicalType) match
+      case (
+            Some(PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY),
+            Some(LogicalType.Decimal(_, _))
+          ) =>
+        true
+      case _ =>
+        false
 
   private def schemaElement(s: TStruct): SchemaElement =
     val scale     = s.intOpt(7).getOrElse(0)
@@ -266,10 +318,21 @@ private[parquet] object MetadataDecoder:
 
   def statistics(s: TStruct): Statistics =
     // min_value/max_value (5, 6) follow the column's sort order. The deprecated min/max (2, 1) used
-    // signed byte comparison, so prefer the new fields.
+    // signed byte comparison, so read them only when a file has neither of the new fields.
+    val legacy = !s.has(5) && !s.has(6)
     Statistics(
-      min = s.binaryOpt(6).orElse(s.binaryOpt(2)),
-      max = s.binaryOpt(5).orElse(s.binaryOpt(1)),
+      min = s.binaryOpt(
+        if legacy then
+          2
+        else
+          6
+      ),
+      max = s.binaryOpt(
+        if legacy then
+          1
+        else
+          5
+      ),
       nullCount = s.longOpt(3),
       distinctCount = s.longOpt(4),
       isMinExact = s
@@ -282,8 +345,10 @@ private[parquet] object MetadataDecoder:
         .collect { case b: Boolean =>
           b
         },
-      isLegacyMinMax = !s.has(5) && !s.has(6)
+      isLegacyMinMax = legacy
     )
+
+  end statistics
 
   def pageHeader(s: TStruct): PageHeader = PageHeader(
     pageType = PageType.of(s.int(1, "type")),

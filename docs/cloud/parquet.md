@@ -274,6 +274,8 @@ async variants. Put the most selective condition first in a chain of `&&`.
 - **Literals** convert to the column's type only when no precision is lost. A filter that Uni
   can't evaluate exactly fails when the read starts and names the column. Examples are an unknown
   column, a list or map column, and a literal of the wrong type.
+- **Decimals** of any precision compare exactly with a `BigDecimal`, an integer, or a decimal
+  string such as `"0.05"`.
 - **Nested columns.** A dotted name such as `col("address.city")` names a field inside structs.
 - **Set membership.** `col("x").isIn(values)` keeps the rows whose INT32, INT64, or DATE value is
   in a set, like SQL `IN`. A query engine can pass its own `ParquetFilter.IntegerSet`, such as the

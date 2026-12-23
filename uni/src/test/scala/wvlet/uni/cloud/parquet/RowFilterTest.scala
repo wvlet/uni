@@ -15,7 +15,7 @@ case class FilterRow(id: Int, name: Option[String], score: Double, day: LocalDat
 
 case class FilterCity(city: Option[String], zip: Int) derives Weaver
 case class FilterPerson(id: Int, address: Option[FilterCity], tags: Seq[String]) derives Weaver
-case class FilterPrice(id: Int, price: BigDecimal) derives Weaver
+case class FilterKey(id: Int, key: java.util.UUID) derives Weaver
 case class FilterV1(id: Long, x: Int) derives Weaver
 case class FilterV2(id: Long, x: Double, note: Option[String]) derives Weaver
 
@@ -212,14 +212,15 @@ class RowFilterTest extends UniTest:
   }
 
   test("reject types filters can't compare") {
-    val file = Parquet.open(Parquet.writeBytes(Seq(FilterPrice(1, BigDecimal("1.5")))))
+    val file = Parquet.open(Parquet.writeBytes(Seq(FilterKey(1, java.util.UUID(1L, 2L)))))
     try
       val e = intercept[IllegalArgumentException](
-        file.readRows(ParquetReadOptions.default.withFilter(col("price") > 1)).toSeq
+        file.readRows(ParquetReadOptions.default.withFilter(col("key") === "x")).toSeq
       )
       e.getMessage shouldContain "withRowGroupFilter"
       // withRowGroupFilter ignores what it can't check
-      file.readRows(ParquetReadOptions.default.withRowGroupFilter(col("price") > 1)).size shouldBe 1
+      file.readRows(ParquetReadOptions.default.withRowGroupFilter(col("key") === "x")).size shouldBe
+        1
     finally
       file.close()
   }
