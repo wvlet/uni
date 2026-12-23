@@ -150,12 +150,12 @@ case class IOPath(segments: Seq[String], isAbsolute: Boolean):
   def relativeTo(base: IOPath): IOPath =
     if isAbsolute != base.isAbsolute then
       this // Cannot relativize paths with different absolute status
-    else if drive.map(_.toUpperCase) != base.drive.map(_.toUpperCase) then
-      // No relative path leads to another drive (`C:\a` from `D:\b`, or `C:foo` from `foo`)
+    else if rootKey != base.rootKey then
+      // No relative path leads to another drive or share (`C:\a` from `D:\b`, or `C:foo` from `foo`)
       this
     else
-      // Same drive, or none: compare the folders after it, so `c:` and `C:` match
-      val skip               = drive.size
+      // Same root, or none: compare the folders after it
+      val skip               = rootKey.size
       val own                = segments.drop(skip)
       val from               = base.segments.drop(skip)
       val commonPrefixLength = own.zip(from).takeWhile((a, b) => a == b).length
@@ -188,17 +188,19 @@ case class IOPath(segments: Seq[String], isAbsolute: Boolean):
     IOPath(normalized, isAbsolute)
 
   /**
-    * Returns true if this path starts with the given path.
+    * Returns true if this path starts with the given path. As on Windows, the case of a drive or of
+    * a UNC server and share doesn't matter, while `==` compares them exactly.
     */
-  def startsWith(other: IOPath): Boolean =
-    isAbsolute == other.isAbsolute && segments.take(other.segments.length) == other.segments
+  def startsWith(other: IOPath): Boolean = IOPath(segments.take(other.segments.length), isAbsolute)
+    .isSamePath(other)
 
   /**
-    * Returns true if this path ends with the given path.
+    * Returns true if this path ends with the given path. The case of a drive or a UNC share is
+    * ignored as in [[startsWith]].
     */
   def endsWith(other: IOPath): Boolean =
     if other.isAbsolute then
-      this == other
+      isSamePath(other)
     else
       segments.takeRight(other.segments.length) == other.segments
 
@@ -240,6 +242,17 @@ case class IOPath(segments: Seq[String], isAbsolute: Boolean):
       segments.headOption
     else
       None
+
+  /** The drive or the UNC share in lower case, to compare it as Windows does */
+  private def rootKey: Option[String] = drive
+    .filter(IOPath.isDriveSegment) // `/a:b` is a plain folder on Linux and macOS
+    .orElse(segments.headOption.filter(_ => hasUnc))
+    .map(_.toLowerCase)
+
+  /** Equality that ignores the case of the drive or the UNC share */
+  private def isSamePath(other: IOPath): Boolean =
+    isAbsolute == other.isAbsolute && rootKey == other.rootKey &&
+      segments.drop(rootKey.size) == other.segments.drop(rootKey.size)
 
   /** True for a drive root such as `C:\` */
   private def isDriveRoot: Boolean = hasDrive && segments.size == 1 && segments.head.length == 2
