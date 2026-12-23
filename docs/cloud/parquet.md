@@ -132,7 +132,10 @@ finally
   file.close()
 ```
 
-`withColumns` reads only the named top-level columns and fetches nothing for the others.
+`withColumns` reads only the named columns and fetches nothing for the others. A dotted name such
+as `"address.city"` reads one field of a struct, and the struct comes back with only the selected
+fields.
+
 `Parquet.open` also accepts an `Array[Byte]` or a `ByteSource`. To open the same file many times
 without parsing its footer again, keep `file.metadata` and pass it to `Parquet.open(path, metadata)`.
 The footer must come from the same unchanged file.

@@ -4,7 +4,9 @@ package wvlet.uni.cloud.parquet
   * Options for reading a Parquet file.
   *
   * @param columns
-  *   top-level fields to read, or None for all of them
+  *   the columns to read, or None for all of them. A dotted name such as `address.city` reads one
+  *   field of a struct and returns the struct with only the selected fields; a top-level column
+  *   with that exact name wins.
   * @param binaryAsString
   *   decode BYTE_ARRAY columns without a logical type as UTF-8 strings, in case classes, row maps,
   *   JSON, and [[ColumnVector.getValue]]. Older writers (for example Hive and Impala) store strings

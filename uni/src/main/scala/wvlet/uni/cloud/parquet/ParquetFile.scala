@@ -66,7 +66,7 @@ class ParquetFile private[parquet] (
       options: ParquetReadOptions = ParquetReadOptions.default
   ): ColumnBatch =
     val fl   = filtering(options)
-    val opts = readOptions(options, fl)
+    val opts = withFilterColumns(options)
     val plan = planRowGroup(index, opts)
     wholeRowGroup(index, fetchedBatches(plan, opts, whole = true, fl))
 
@@ -121,7 +121,7 @@ class ParquetFile private[parquet] (
   ): Rx[ColumnBatch] = Rx
     .single {
       val fl = filtering(options)
-      (fl, readOptions(options, fl))
+      (fl, withFilterColumns(options))
     }
     .flatMap { (fl, opts) =>
       val plan = planRowGroup(index, opts)
@@ -143,7 +143,7 @@ class ParquetFile private[parquet] (
       deleted: Array[Long] = Array.emptyLongArray
   ): Iterator[ColumnBatch] =
     val fl   = filtering(options)
-    val opts = readOptions(options, fl)
+    val opts = withFilterColumns(options)
     val plan = planRowGroup(index, opts)
     filtered(
       fetchedBatches(plan, opts, whole = false, fl, RowDeletes(deleted, firstRow(index))),
@@ -158,7 +158,7 @@ class ParquetFile private[parquet] (
   ): Rx[Iterator[ColumnBatch]] = Rx
     .single {
       val fl = filtering(options)
-      (fl, readOptions(options, fl))
+      (fl, withFilterColumns(options))
     }
     .flatMap { (fl, opts) =>
       val plan = planRowGroup(index, opts)
@@ -222,8 +222,8 @@ class ParquetFile private[parquet] (
   // ---- Row filtering ----
 
   /**
-    * A row filter and the columns to return. Columns the filter needs but the read doesn't select
-    * are read too, then dropped.
+    * A row filter and the columns to return, or None for all of them. Columns the filter needs but
+    * the read doesn't select are read too, then dropped.
     *
     * `steps` split the filter for filter-first decoding: each step names the top-level columns it
     * adds to those of the steps before it, and tests the conjuncts of the filter that need no other
@@ -232,15 +232,16 @@ class ParquetFile private[parquet] (
   private case class Filtering(
       rowFilter: ParquetFilter.RowFilter,
       extra: Seq[String],
-      output: Option[Seq[String]],
+      output: Option[IndexedSeq[ParquetField]],
       steps: IndexedSeq[(Seq[String], ParquetFilter.RowFilter)]
   ):
     def apply(b: ColumnBatch): ColumnBatch =
       val kept = rowFilter(b)
       output match
-        case Some(names) if extra.nonEmpty =>
-          kept.select(names*)
-        case _ =>
+        case Some(fields) =>
+          val byName = kept.columns.map(c => c.name -> c).toMap
+          ColumnBatch(kept.numRows, fields.map(f => ColumnSelection.prune(byName(f.name), f)))
+        case None =>
           kept
 
   // The last options a filter was compiled for: a read passes the same ones for each row group
@@ -260,10 +261,11 @@ class ParquetFile private[parquet] (
   private def compileFilter(options: ParquetReadOptions): Option[Filtering] = options
     .filter
     .map { f =>
-      val rf    = ParquetFilter.RowFilter(f, schema, options.binaryAsString)
-      val extra =
-        options.columns.fold(Seq.empty[String])(cols => rf.topColumns.filterNot(cols.contains))
-      Filtering(rf, extra, options.columns, filterSteps(f, options.binaryAsString))
+      val rf     = ParquetFilter.RowFilter(f, schema, options.binaryAsString)
+      val output = options.columns.map(_ => selectedFields(options))
+      val extra  =
+        output.fold(Seq.empty[String])(fs => rf.topColumns.filterNot(n => fs.exists(_.name == n)))
+      Filtering(rf, extra, output, filterSteps(f, options.binaryAsString))
     }
 
   /**
@@ -299,11 +301,14 @@ class ParquetFile private[parquet] (
 
   end filterSteps
 
-  private def readOptions(options: ParquetReadOptions, fl: Option[Filtering]): ParquetReadOptions =
-    fl match
-      case Some(f) if f.extra.nonEmpty =>
-        options.copy(columns = options.columns.map(_ ++ f.extra))
-      case _ =>
+  private def withFilterColumns(options: ParquetReadOptions): ParquetReadOptions =
+    // The filter's own names, so a filter on one field of a struct doesn't read the others
+    options.filter match
+      case Some(f) =>
+        options.copy(columns =
+          options.columns.map(cs => cs ++ f.columnNames.filterNot(cs.contains))
+        )
+      case None =>
         options
 
   /** Drops the batches a filter left without rows */
@@ -345,20 +350,7 @@ class ParquetFile private[parquet] (
       case None =>
         schema.fields
       case Some(names) =>
-        names
-          .map { n =>
-            schema
-              .field(n)
-              .getOrElse(
-                throw IllegalArgumentException(
-                  s"No column named ${n} in ${source.name}. Columns: ${schema
-                      .fields
-                      .map(_.name)
-                      .mkString(", ")}"
-                )
-              )
-          }
-          .toIndexedSeq
+        ColumnSelection.fields(schema, names, source.name)
 
   private def leaves(f: ParquetField): Seq[ParquetField.Primitive] = FilteredBatches.leaves(f)
 
@@ -688,8 +680,8 @@ class ParquetFile private[parquet] (
     val eagerLeaves = eager.flatMap(leaves).map(_.columnIndex).toSet
     val output      =
       fl.output match
-        case Some(names) =>
-          names.map(byName).toIndexedSeq
+        case Some(selected) =>
+          selected
         case None =>
           fields
     FilteredBatches(
