@@ -465,9 +465,9 @@ private[design] class SessionImpl(
                 sourceCode,
                 contextSession,
                 // If the default value for the parameter is given, do not register the instance as a singleton
-                create = p.getDefaultValue.nonEmpty,
+                create = p.hasDefaultValue,
                 seen,
-                p.getDefaultValue.map(x => () => x)
+                Option.when(p.hasDefaultValue)(() => p.getDefaultValue.get)
               )
           val obj = factory.newInstance(args)
           obj

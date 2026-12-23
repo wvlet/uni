@@ -224,7 +224,7 @@ object OpenAPI:
     // Method-argument defaults are evaluated on a controller instance, which is not available
     // here; their accessor tells that one exists
     private def hasDefault(p: MethodParameter): Boolean =
-      p.getDefaultValue.isDefined || (
+      p.hasDefaultValue || (
         p match
           case s: StaticMethodParameter =>
             s.methodArgAccessor.isDefined

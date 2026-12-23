@@ -146,7 +146,7 @@ case class SettingStoreConfig[A](
         s"Cannot create a default ${surface.name}: ${reason}. Set one with withDefault(...)"
       )
     val factory = surface.objectFactory.getOrElse(noDefault("no constructor is available"))
-    val missing = surface.params.filter(p => p.getDefaultValue.isEmpty && !p.surface.isOption)
+    val missing = surface.params.filter(p => !p.hasDefaultValue && !p.surface.isOption)
     if missing.nonEmpty then
       noDefault(s"${missing.map(_.name).mkString(", ")} has no default value")
     factory.newInstance(surface.params.map(_.getDefaultValue.getOrElse(None))).asInstanceOf[A]
