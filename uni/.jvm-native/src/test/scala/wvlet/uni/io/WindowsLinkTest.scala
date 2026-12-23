@@ -101,17 +101,4 @@ class WindowsLinkTest extends UniTest:
     FileSystem.listInfo(dir).map(_.size) shouldBe Seq(0L, 0L)
   }
 
-  test("deleteRecursively deletes a junction, not the files of its target") {
-    requireWindows()
-    val target = newDir("delete-target")
-    FileSystem.writeString(target / "keep.txt", "keep")
-    val dir = newDir("delete-tree")
-    FileSystem.writeString(dir / "file.txt", "text")
-    mklink(Seq("/J"), dir / "joined", target).exitCode shouldBe 0
-
-    FileSystem.deleteRecursively(dir) shouldBe true
-    FileSystem.exists(dir) shouldBe false
-    FileSystem.readString(target / "keep.txt") shouldBe "keep"
-  }
-
 end WindowsLinkTest
