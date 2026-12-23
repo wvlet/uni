@@ -22,7 +22,11 @@ import wvlet.uni.text.syntax.TokenKind.*
   * regular expression literal follows an operator, an opening bracket, a comma, `return`, or the
   * `)` that ends the condition of `if`, `while`, `for`, or `with`; after any other `)`, and after
   * `]`, a slash divides. A JSX tag starts a line or follows whitespace, an opening bracket, or an
-  * operator. A JSX tag's attributes color only on the tag's first line.
+  * operator. A JSX tag's attributes color only on the tag's first line, unless the tag is inside
+  * another element.
+  *
+  * The text of an element runs to its closing tag. As `<T>` can also be a TypeScript cast or type
+  * parameter, the text of an outermost element spans lines only when its line ends with a tag.
   */
 private[syntax] object JavaScriptSyntax:
   private val keywords: Set[String] =
@@ -64,21 +68,51 @@ private[syntax] object JavaScriptSyntax:
     SyntaxRule.groups(s"([(\\[{,;])(\\s*)${body}", Seq(Punctuation, Text) ++ kinds*)
   )
 
+  private val jsxText = "jsxtext"
+
+  // The rules inside a tag, whose attribute values open `splice`
+  private def tagRules(withText: Boolean, splice: String): Seq[SyntaxRule] =
+    val open = SyntaxRule(">", Tag)
+    (
+      if withText then
+        Seq(open.switchTo(jsxText))
+      else
+        Seq(SyntaxRule.groups(s"(>)(<)(${jsxName})", Tag, Tag, Tag), open.pop)
+    ) ++
+      Seq(
+        SyntaxRule("/>", Tag).pop,
+        SyntaxRule("//.*", Comment),
+        SyntaxRule("/\\*", Comment).push("comment"),
+        // Type arguments, as in `<Select<Option> ...>`
+        SyntaxRule("<[^<>]*(?:<[^<>]*>[^<>]*)*>", Type),
+        SyntaxRule("[A-Za-z_$][A-Za-z0-9_$:-]*", Property),
+        SyntaxRule("=", Operator),
+        SyntaxRule("\"", String).push("jsxdouble"),
+        SyntaxRule("'", String).push("jsxsingle"),
+        SyntaxRule("\\{", Punctuation).push(splice)
+      )
+
   // The `(` of a condition, whose `)` a statement follows and not an operator
   private val condition: SyntaxRule = SyntaxRule
     .groups("(if|while|with|for(?:\\s+await)?)(\\s*)(\\()", Keyword, Text, Punctuation)
     .push("conditionstart")
 
   // Right after a `(`, where an expression starts. A JSX tag comes back here when it ends.
-  private def startOf(state: String): SyntaxState = SyntaxState(
-    s"${state}start",
-    Seq(
-      SyntaxRule.groups(s"(\\s*)${regex}", Text, String).switchTo(state),
-      SyntaxRule.groups(s"(\\s*)(<)(${jsxName})", Text, Tag, Tag).push("jsxtag"),
-      SyntaxRule.groups("(\\s*)(<>)", Text, Tag).switchTo(state),
-      SyntaxRule("", Text).switchTo(state)
+  private def startOf(state: String, withText: Boolean): SyntaxState =
+    val fragment = SyntaxRule.groups("(\\s*)(<>)", Text, Tag)
+    SyntaxState(
+      s"${state}start",
+      Seq(
+        SyntaxRule.groups(s"(\\s*)${regex}", Text, String).switchTo(state),
+        SyntaxRule.groups(s"(\\s*)(<)(${jsxName})", Text, Tag, Tag).push("jsxtag"),
+        if withText then
+          fragment.push(jsxText)
+        else
+          fragment.switchTo(state)
+        ,
+        SyntaxRule("", Text).switchTo(state)
+      )
     )
-  )
 
   // What a condition holds: its own brackets, so that only its `)` ends it. An unmatched `}` ends
   // one that is still being typed.
@@ -88,7 +122,13 @@ private[syntax] object JavaScriptSyntax:
     SyntaxRule("[)}]", Punctuation).pop
   )
 
-  private val code: Seq[SyntaxRule] =
+  // Code whose JSX tags open the state `tag`
+  private def code(withText: Boolean, tag: String): Seq[SyntaxRule] =
+    def opensText(r: SyntaxRule): SyntaxRule =
+      if withText then
+        r.push(jsxText)
+      else
+        r
     Seq(
       SyntaxRule("//.*", Comment),
       SyntaxRule("/\\*", Comment).push("comment"),
@@ -96,11 +136,12 @@ private[syntax] object JavaScriptSyntax:
       SyntaxRule("'(?:[^'\\\\]|\\\\.)*'?", String),
       SyntaxRule("`", String).push("template")
     ) ++ Seq(condition) ++ afterPrefix(regex, String) ++
-      afterPrefix(s"(<)(${jsxName})", Tag, Tag).map(_.push("jsxtag")) ++ afterPrefix("(<>)", Tag) ++
+      afterPrefix(s"(<)(${jsxName})", Tag, Tag).map(_.push(tag)) ++
+      afterPrefix("(<>)", Tag).map(opensText) ++
       Seq(
-        SyntaxRule.groups(s"(\\s+)(<)(${jsxName})", Text, Tag, Tag).push("jsxtag"),
-        SyntaxRule.groups("(\\s+)(<>)", Text, Tag),
-        SyntaxRule.groups(s"(</(?:${jsxName})?\\s*>)(<)(${jsxName})", Tag, Tag, Tag).push("jsxtag"),
+        SyntaxRule.groups(s"(\\s+)(<)(${jsxName})", Text, Tag, Tag).push(tag),
+        opensText(SyntaxRule.groups("(\\s+)(<>)", Text, Tag)),
+        SyntaxRule.groups(s"(</(?:${jsxName})?\\s*>)(<)(${jsxName})", Tag, Tag, Tag).push(tag),
         SyntaxRule(s"</(?:${jsxName})?\\s*>", Tag),
         SyntaxRule(
           "(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:[0-9][0-9_]*(?:\\.[0-9_]*)?|\\.[0-9][0-9_]*)(?:[eE][-+]?[0-9_]+)?)n?",
@@ -116,22 +157,29 @@ private[syntax] object JavaScriptSyntax:
         SyntaxRule("[(),.;\\[\\]{}]", Punctuation)
       )
 
-  private val rules: Tokenizer = LineScopedTokenizer(
+  end code
+
+  private def spliceState(name: String, withText: Boolean, tag: String): SyntaxState = SyntaxState(
+    name,
+    Seq(SyntaxRule("\\{", Punctuation).push(name), SyntaxRule("\\}", Punctuation).pop) ++
+      code(withText, tag)
+  )
+
+  // With `withText`, an opening tag starts the text of its element
+  private def rules(withText: Boolean): Tokenizer = LineScopedTokenizer(
     RuleTokenizer(
-      SyntaxState("root", code),
-      startOf("condition"),
+      SyntaxState("root", code(withText, "jsxtag")),
+      startOf("condition", withText),
       SyntaxState(
         "condition",
         SyntaxRule.groups(s"(\\))(\\s*)${regex}", Punctuation, Text, String).pop +:
-          (inCondition ++ code)
+          (inCondition ++ code(withText, "jsxtag"))
       ),
-      startOf("nested"),
-      SyntaxState("nested", inCondition ++ code),
-      SyntaxState(
-        "splice",
-        Seq(SyntaxRule("\\{", Punctuation).push("splice"), SyntaxRule("\\}", Punctuation).pop) ++
-          code
-      ),
+      startOf("nested", withText),
+      SyntaxState("nested", inCondition ++ code(withText, "jsxtag")),
+      spliceState("splice", withText, "jsxtag"),
+      // Code inside an element, where a tag is surely a tag, so its attributes can span lines
+      spliceState("jsxsplice", withText, "jsxinnertag"),
       SyntaxState(
         "template",
         Seq(
@@ -146,20 +194,41 @@ private[syntax] object JavaScriptSyntax:
         "jsxstart",
         Seq(
           SyntaxRule.groups(s"(<)(${jsxName})", Tag, Tag).switchTo("jsxtag"),
-          SyntaxRule("<>", Tag).pop,
+          if withText then
+            SyntaxRule("<>", Tag).switchTo(jsxText)
+          else
+            SyntaxRule("<>", Tag).pop
+          ,
           SyntaxRule("", Text).pop
         )
       ),
+      SyntaxState("jsxtag", tagRules(withText, "splice")),
+      SyntaxState("jsxinnertag", tagRules(withText, "jsxsplice")),
+      // An attribute's string can span lines and has no escapes
       SyntaxState(
-        "jsxtag",
+        "jsxdouble",
+        Seq(SyntaxRule("\"", String).pop, SyntaxRule("[^\"]+", String)),
+        String
+      ),
+      SyntaxState(
+        "jsxsingle",
+        Seq(SyntaxRule("'", String).pop, SyntaxRule("[^']+", String)),
+        String
+      ),
+      SyntaxState(
+        jsxText,
         Seq(
-          SyntaxRule.groups(s"(>)(<)(${jsxName})", Tag, Tag, Tag),
-          SyntaxRule("/?>", Tag).pop,
-          SyntaxRule("[A-Za-z_$][A-Za-z0-9_$:-]*", Property),
-          SyntaxRule("=", Operator),
-          SyntaxRule("\"[^\"]*\"?", String),
-          SyntaxRule("'[^']*'?", String),
-          SyntaxRule("\\{", Punctuation).push("splice")
+          SyntaxRule
+            .groups(s"(</(?:${jsxName})?\\s*>)(<)(${jsxName})", Tag, Tag, Tag)
+            .switchTo("jsxinnertag"),
+          SyntaxRule(s"</(?:${jsxName})?\\s*>", Tag).pop,
+          SyntaxRule("<>", Tag).push(jsxText),
+          SyntaxRule(s"<${jsxName}", Tag).push("jsxinnertag"),
+          SyntaxRule("\\{", Punctuation).push("jsxsplice"),
+          // Text can't hold a brace, so this is code after a missing closing tag
+          SyntaxRule("\\}", Punctuation).pop,
+          SyntaxRule("&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);", Constant),
+          SyntaxRule("[^<{}&]+", Text)
         )
       ),
       SyntaxState(
@@ -171,13 +240,36 @@ private[syntax] object JavaScriptSyntax:
     Set("jsxtag")
   )
 
+  private val codeRules: Tokenizer = rules(withText = false)
+  private val textRules: Tokenizer = rules(withText = true)
+
+  // A type parameter list, or a cast of something in parentheses
+  private val typeParameter = java
+    .util
+    .regex
+    .Pattern
+    .compile("<(?:const\\s+)?[A-Z][A-Za-z0-9_$]*(?:\\s+extends\\s|\\s*[,=]|\\s*>\\()")
+
+  private def tokenize(line: String, state: LineState, from: LineState): LineTokens =
+    val lt = textRules.tokenizeLine(line, from)
+    if state.stack.contains(jsxText) || !lt.endState.stack.contains(jsxText) then
+      lt
+    else
+      val end = line.trim
+      if lt.endState.top == jsxText && end.endsWith(">") && !end.endsWith("=>") &&
+        !typeParameter.matcher(line).find()
+      then
+        lt
+      else
+        codeRules.tokenizeLine(line, from)
+
   // A JSX tag at the start of a line has nothing before it for the code rules to see
   private val tokenizer: Tokenizer =
     (line: String, state: LineState) =>
       if line.startsWith("<") && state.top == LineState.root then
-        rules.tokenizeLine(line, state.push("jsxstart"))
+        tokenize(line, state, state.push("jsxstart"))
       else
-        rules.tokenizeLine(line, state)
+        tokenize(line, state, state)
 
   private def language(name: String): Language = Language(
     name,
