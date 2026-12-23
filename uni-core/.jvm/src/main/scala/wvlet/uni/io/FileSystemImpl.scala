@@ -386,6 +386,10 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
             override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
               exc match
+                // The walk opens a junction first, which fails when its target is gone or unreadable
+                case _ if isJunction(file) =>
+                  deleteEntry(file)
+                  FileVisitResult.CONTINUE
                 case _: java.nio.file.NoSuchFileException =>
                   FileVisitResult.CONTINUE
                 case _ =>
@@ -406,6 +410,14 @@ private[io] object FileSystemJvm extends FileSystemBase:
     end if
 
   end deleteRecursively
+
+  /** Whether the path is a Windows junction or another reparse point that isn't a symbolic link. */
+  private def isJunction(p: Path): Boolean =
+    try
+      Files.readAttributes(p, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS).isOther
+    catch
+      case _: java.io.IOException =>
+        false
 
   /** Deletes one entry; one deleted concurrently is no error. */
   private def deleteEntry(p: Path): Unit =

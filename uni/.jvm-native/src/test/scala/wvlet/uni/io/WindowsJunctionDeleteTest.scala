@@ -22,6 +22,11 @@ class WindowsJunctionDeleteTest extends UniTest:
     if !IOPath.isWindows then
       skip("Junctions exist only on Windows")
 
+  private def createJunction(link: IOPath, target: IOPath): Unit =
+    // mklink reads / as an option
+    def windowsPath(p: IOPath) = p.path.replace('/', '\\')
+    IO.call("cmd", "/C", "mklink", "/J", windowsPath(link), windowsPath(target))
+
   // tree/joined is a junction to target, which holds files in two levels
   private def newTree(): (IOPath, IOPath) =
     val base   = FileSystem.createTempDirectory("junction-delete-test")
@@ -32,9 +37,7 @@ class WindowsJunctionDeleteTest extends UniTest:
     FileSystem.writeString(target / "nested" / "keep.txt", "keep")
     FileSystem.createDirectory(tree)
     FileSystem.writeString(tree / "file.txt", "text")
-    // mklink reads / as an option
-    def windowsPath(p: IOPath) = p.path.replace('/', '\\')
-    IO.call("cmd", "/C", "mklink", "/J", windowsPath(tree / "joined"), windowsPath(target))
+    createJunction(tree / "joined", target)
     FileSystem.exists(tree / "joined" / "keep.txt") shouldBe true
     (tree, target)
 
@@ -55,6 +58,16 @@ class WindowsJunctionDeleteTest extends UniTest:
     val (tree, target) = newTree()
     FileSystem.deleteRecursively(tree / "joined") shouldBe true
     FileSystem.listInfo(tree).map(_.fileName) shouldBe Seq("file.txt")
+    checkKept(target)
+  }
+
+  test("deleteRecursively deletes a junction whose target was deleted before it") {
+    requireWindows()
+    val (tree, target) = newTree()
+    FileSystem.createDirectory(tree / "a-target")
+    createJunction(tree / "b-joined", tree / "a-target")
+    FileSystem.deleteRecursively(tree) shouldBe true
+    FileSystem.exists(tree) shouldBe false
     checkKept(target)
   }
 
