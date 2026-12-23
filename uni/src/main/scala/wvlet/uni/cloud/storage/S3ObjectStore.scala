@@ -69,15 +69,19 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
   // Buckets with dots don't match the TLS wildcard certificate, so they use path-style
   private def isVirtualHosted(bucket: String): Boolean = !config.pathStyle && !bucket.contains('.')
 
-  private def authorityOf(bucket: String): String = detectedRegions
-    .get(bucket)
-    .map(r => s"s3.${r}.amazonaws.com")
-    .getOrElse(defaultAuthority)
-
   /** The host and the encoded path for an object (or the bucket when `key` is empty) */
-  private[storage] def location(uri: ObjectUri): (String, String) =
+  private[storage] def location(uri: ObjectUri): (String, String) = location(
+    uri,
+    regionOf(uri.bucket)
+  )
+
+  private def location(uri: ObjectUri, bucketRegion: String): (String, String) =
     val keyPath           = SigV4.encodePath(uri.key)
-    val endpointAuthority = authorityOf(uri.bucket)
+    val endpointAuthority =
+      if bucketRegion == region then
+        defaultAuthority
+      else
+        s"s3.${bucketRegion}.amazonaws.com"
     if isVirtualHosted(uri.bucket) then
       (s"${uri.bucket}.${endpointAuthority}", s"${endpointPath}/${keyPath}")
     else
@@ -90,9 +94,11 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
   private def credentials: Option[AwsCredentials] = config.credentials.credentials
 
   private[storage] def buildRequest(call: Call): Request =
-    val (host, path) = location(call.uri)
-    val q            = SigV4.canonicalQuery(call.query)
-    val url          =
+    // Read once, so the host and the signature agree
+    val signingRegion = regionOf(call.uri.bucket)
+    val (host, path)  = location(call.uri, signingRegion)
+    val q             = SigV4.canonicalQuery(call.query)
+    val url           =
       s"${endpointScheme}://${host}${path}${
           if q.isEmpty then
             ""
@@ -112,7 +118,7 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
         .signHeaders(
           SigV4Request(call.method.name, host, path, call.query, signed, payloadHash),
           c,
-          regionOf(call.uri.bucket)
+          signingRegion
         )
         .foreach((k, v) => req = req.setHeader(k, v))
     }
@@ -137,7 +143,8 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
       resp
 
   private def sendAsync(call: Call): Rx[Response] =
-    def once(): Rx[Response] = clients.async.send(buildRequest(call))
+    // An error status arrives as a failure, so it is turned into a response before the region check
+    def once(): Rx[Response] = clients.async.send(buildRequest(call)).recover(unwrapHttpError)
     Rx.single(())
       .flatMap { _ =>
         val signedFor = regionOf(call.uri.bucket)
@@ -148,7 +155,6 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
             Rx.single(resp)
         }
       }
-      .recover(unwrapHttpError)
 
   /**
     * Whether a request signed for region `signedFor` should be sent again, as the bucket's region
@@ -391,11 +397,12 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
         "Presigning needs credentials; this store is anonymous"
       )
     )
-    val (host, path) = location(uri)
-    val q            = SigV4.presignQuery(
+    val signingRegion = regionOf(uri.bucket)
+    val (host, path)  = location(uri, signingRegion)
+    val q             = SigV4.presignQuery(
       SigV4Request(method.name, host, path),
       c,
-      regionOf(uri.bucket),
+      signingRegion,
       expiresSeconds
     )
     s"${endpointScheme}://${host}${path}?${q}"

@@ -5,6 +5,7 @@ import wvlet.uni.http.HttpAsyncChannel
 import wvlet.uni.http.HttpChannel
 import wvlet.uni.http.HttpChannelFactory
 import wvlet.uni.http.HttpClientConfig
+import wvlet.uni.http.HttpMethod
 import wvlet.uni.http.HttpStatus
 import wvlet.uni.http.Request
 import wvlet.uni.http.Response
@@ -66,16 +67,20 @@ class S3RegionTest extends UniTest:
       s3.requests.size shouldBe 3
   }
 
-  test("detect the region in async requests") {
-    val s3    = FakeS3("eu-west-1")
-    val store = s3.store()
-    store
-      .getAsync(uri)
-      .map { bytes =>
-        String(bytes, "UTF-8") shouldBe "data"
-        s3.requests.size shouldBe 2
-      }
-  }
+  for status <- Seq(HttpStatus.MovedPermanently_301, HttpStatus.BadRequest_400) do
+    test(s"detect the region in async requests from a ${status.code} answer") {
+      val s3    = FakeS3("eu-west-1", status)
+      val store = s3.store()
+      store
+        .getAsync(uri)
+        .map { bytes =>
+          String(bytes, "UTF-8") shouldBe "data"
+          s3.requests.size shouldBe 2
+          val url = store.presign(uri, HttpMethod.GET, 60)
+          url shouldContain "https://bucket.s3.eu-west-1.amazonaws.com/a?"
+          url shouldContain "eu-west-1%2Fs3%2Faws4_request"
+        }
+    }
 
   test("fail with WrongRegion when detection is off, or an endpoint is set") {
     for f <- Seq[S3Config => S3Config](
