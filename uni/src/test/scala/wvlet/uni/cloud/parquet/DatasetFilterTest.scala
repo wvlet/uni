@@ -143,8 +143,11 @@ class DatasetFilterTest extends UniTest:
             )((o, cs) => o.withColumns(cs*))
           // A column that no selected file has is an error either way
           def read(ds: ParquetDataset): Either[String, Seq[Map[String, Any]]] =
-            try Right(ds.readRows(opts).toSeq)
-            catch case e: IllegalArgumentException => Left(e.getMessage)
+            try
+              Right(ds.readRows(opts).toSeq)
+            catch
+              case e: IllegalArgumentException =>
+                Left(e.getMessage)
           (f, read(pushed)) shouldBe (f, read(plain))
       finally
         pushed.close()
@@ -175,11 +178,7 @@ class DatasetFilterTest extends UniTest:
     want.isEmpty shouldBe false
     for
       all    <- ds.readAllRowsAsync(opts)
-      stream <- ds
-        .readRowsAsync(opts)
-        .scan(Vector.empty[Map[String, Any]])(_ :+ _)
-        .lastOption
-        .toRx
+      stream <- ds.readRowsAsync(opts).scan(Vector.empty[Map[String, Any]])(_ :+ _).lastOption.toRx
     yield
       ds.close()
       all shouldBe want
