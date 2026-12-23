@@ -937,6 +937,12 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
           c1.cancel
           c1 = Cancelable.empty
 
+        // The operator may have been cancelled while the recovery stream was being subscribed,
+        // before c1 was assigned
+        def cancelLateRecovery(): Unit =
+          if gate.isCancelled then
+            c1.cancel
+
         def endInput(): Unit =
           inputEnded.set(true)
           c2.cancel
@@ -970,6 +976,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
                     RxResult.Stop
               }
             }
+          cancelLateRecovery()
           toContinue
         end recoverError
 
@@ -983,6 +990,7 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
               toContinue = emit(ev)
               toContinue
             }
+          cancelLateRecovery()
           toContinue
 
         c2 =
@@ -2172,6 +2180,8 @@ class RxRunner private (early: RxRunner.EarlySources) extends LogSupport:
 
     /** True once an end was accepted, even if it has not been delivered yet */
     def isEnded: Boolean = ended
+
+    def isCancelled: Boolean = synchronized(cancelled)
 
     def emit(ev: RxEvent): RxResult =
       ev match
