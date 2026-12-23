@@ -2417,8 +2417,13 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   /**
     * Splits a glob pattern into the root to list (up to the last `/` before the first unescaped
     * glob character) and the pattern for the paths below it. None when there is no glob character.
+    * With `windowsPath`, a root without `/` can still name a drive: `C:*.parquet` lists `C:`, the
+    * current folder of that drive.
     */
-  private[parquet] def splitGlob(pattern: String): Option[(String, String)] =
+  private[parquet] def splitGlob(
+      pattern: String,
+      windowsPath: Boolean = false
+  ): Option[(String, String)] =
     var i     = 0
     var first = -1
     while first < 0 && i < pattern.length do
@@ -2432,7 +2437,14 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     if first < 0 then
       None
     else
-      val cut  = pattern.lastIndexOf('/', first)
+      val slash    = pattern.lastIndexOf('/', first)
+      val hasDrive =
+        windowsPath && first >= 2 && pattern.charAt(1) == ':' && pattern.charAt(0).isLetter
+      val cut =
+        if slash < 0 && hasDrive then
+          1
+        else
+          slash
       val base = pattern.substring(0, cut + 1)
       if isObjectUri(pattern) && !base.substring(base.indexOf("://") + 3).contains('/') then
         throw IllegalArgumentException(
@@ -2440,6 +2452,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         )
       // The base is listed as is, so its escapes are removed
       Some((base.replaceAll("\\\\(.)", "$1"), pattern.substring(cut + 1).stripSuffix("/")))
+
+  end splitGlob
 
   /**
     * A matcher for paths below a glob root: `*` and `?` match within one segment, `[...]` is a set

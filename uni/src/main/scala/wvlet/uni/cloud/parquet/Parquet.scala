@@ -145,7 +145,7 @@ object Parquet:
           IOPath.stripWin32Prefix(root).replace('\\', '/')
         else
           root
-      ParquetDataset.splitGlob(glob) match
+      ParquetDataset.splitGlob(glob, ParquetDataset.isWindows) match
         case Some((base, pattern)) =>
           // An absolute root, so listed paths and the root share one form for relativeTo
           val path = absolutePath(

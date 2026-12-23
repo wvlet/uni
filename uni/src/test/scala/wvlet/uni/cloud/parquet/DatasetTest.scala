@@ -463,6 +463,17 @@ class DatasetTest extends UniTest:
       finally ds.close()
   }
 
+  test("split a glob below the current folder of a Windows drive") {
+    def split(p: String) = ParquetDataset.splitGlob(p, windowsPath = true)
+    split("C:*.parquet") shouldBe Some(("C:", "*.parquet"))
+    split("C:dt=*/x.parquet") shouldBe Some(("C:", "dt=*/x.parquet"))
+    split("C:lake/*.parquet") shouldBe Some(("C:lake/", "*.parquet"))
+    split("C:/*.parquet") shouldBe Some(("C:/", "*.parquet"))
+    split("*.parquet") shouldBe Some(("", "*.parquet"))
+    // Elsewhere, `C:` is a part of the file name
+    ParquetDataset.splitGlob("C:*.parquet") shouldBe Some(("", "C:*.parquet"))
+  }
+
   test("escape glob characters") {
     // The listed base has its escapes removed; the pattern keeps them
     ParquetDataset.splitGlob("s3://b/a\\*b/c*") shouldBe Some(("s3://b/a*b/", "c*"))
