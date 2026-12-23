@@ -762,6 +762,8 @@ lazy val exampleUiGallery = project
     scalaJSUseMainModuleInitializer := true,
     // Read uni-ui's doc comments from TASTy, so ApiDoc can show them in each page's API list
     scalacOptions += "-Xread-docs",
+    // SourceTag reads the code of a story that is a class
+    scalacOptions += "-Yretain-trees",
     // The generator reads the story sources directly, so sbt 2 must not cache its result
     Compile / sourceGenerators +=
       Def

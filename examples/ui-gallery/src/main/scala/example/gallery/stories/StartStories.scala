@@ -30,7 +30,7 @@ object StartStories:
   // #endregion
 
   val app: Story =
-    Story(
+    Story.of(
       "start/app",
       "Your first app",
       "app/src/main/scala/Main.scala: type a name, then press Reset."
