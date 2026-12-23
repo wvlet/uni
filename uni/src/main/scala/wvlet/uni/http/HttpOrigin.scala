@@ -84,12 +84,15 @@ private[uni] object HttpOrigin:
         val origin = of(from)
         origin.isDefined && of(t) == origin
 
-  /** Headers that carry credentials, which a redirect to another origin must not forward */
-  private val credentialHeaders = Seq(
-    HttpHeader.Authorization,
-    HttpHeader.Cookie,
-    HttpHeader.ProxyAuthorization
-  )
+  /** API keys and session tokens, which a browser forwards to any redirect target */
+  val apiKeyHeaders: Seq[String] = Seq("x-api-key", "x-goog-api-key", "x-amz-security-token")
+
+  /**
+    * Request headers that carry credentials, which a redirect to another origin must not forward
+    * and an access log must not show
+    */
+  val credentialHeaders: Seq[String] =
+    Seq(HttpHeader.Authorization, HttpHeader.Cookie, HttpHeader.ProxyAuthorization) ++ apiKeyHeaders
 
   /**
     * The request to send to a redirect's `location`: the same request at `location` resolved

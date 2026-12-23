@@ -65,13 +65,8 @@ case class HttpAccessLogConfig(
   def noRpcArgs(): HttpAccessLogConfig                          = copy(rpcArgs = false)
 
 object HttpAccessLogConfig:
-  val DefaultRedactedHeaders: Set[String] = Set(
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "set-cookie",
-    "x-api-key"
-  )
+  val DefaultRedactedHeaders: Set[String] =
+    HttpOrigin.credentialHeaders.map(_.toLowerCase).toSet + "set-cookie"
 
 /**
   * An [[RxHttpFilter]] that writes one entry per request, in the field names of Airframe's

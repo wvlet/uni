@@ -263,9 +263,13 @@ See [Retry](./retry) for the backoff settings.
 `send`, `sendStreaming`, and `sendSSE` follow 301, 302, 303, 307, and 308
 responses, up to 10 times. A POST
 answered with 301 or 302, and any method but GET or HEAD answered with 303,
-is sent again as a GET without its body. A
-redirect to another origin drops the `Authorization`, `Cookie`, and
-`Proxy-Authorization` headers.
+is sent again as a GET without its body.
+
+A redirect to another origin drops the headers that carry credentials:
+`Authorization`, `Cookie`, `Proxy-Authorization`, `x-api-key`,
+`x-goog-api-key`, and `x-amz-security-token`. An async request filter runs again
+for each redirect, so a filter that adds a credential must check the origin of
+the request.
 
 ```scala
 val client = Http.client
@@ -288,6 +292,9 @@ itself, up to 20 times. The client lets it do so by default:
 - The browser drops the `Authorization` header when a redirect leaves the
   origin. This needs Chrome 119, Firefox 111, or Safari 16.1. Older versions
   send the header to the other origin.
+- A browser doesn't drop `x-api-key`, `x-goog-api-key`, or
+  `x-amz-security-token`. When a request carries one of them, any redirect fails
+  with an `HttpException`, even one within the origin.
 - The async request filter runs once, and telemetry doesn't count the
   redirects.
 - The CORS rules of the browser apply to every redirect.

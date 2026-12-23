@@ -26,6 +26,14 @@ import wvlet.uni.test.UniTest
   */
 abstract class HttpRedirectSuite extends UniTest:
 
+  private val apiKeyHeaders = Seq("x-api-key", "x-goog-api-key", "x-amz-security-token")
+
+  // Mixed case, since header names are case-insensitive
+  private def withApiKeys(req: Request): Request = req
+    .addHeader("X-Api-Key", "k1")
+    .addHeader("x-goog-api-key", "k2")
+    .addHeader("X-Amz-Security-Token", "k3")
+
   protected def handle(port: => Int)(req: Request): Response =
     def echo = Response
       .ok
@@ -38,7 +46,16 @@ abstract class HttpRedirectSuite extends UniTest:
           req.header(HttpHeader.Cookie).getOrElse("-")
         ).mkString("|")
       )
+    def keys = apiKeyHeaders.map(req.header(_).getOrElse("-")).mkString("|")
     req.path match
+      case "/keys" =>
+        Response.ok.withTextContent(keys)
+      case "/key-events" =>
+        Response.eventStream(Rx.single(ServerSentEvent.data(keys)))
+      case p if p.startsWith("/same/") =>
+        Response.redirect(p.stripPrefix("/same"))
+      case p if p.startsWith("/cross/") =>
+        Response.redirect(s"http://127.0.0.1:${port}${p.stripPrefix("/cross")}")
       case "/found" =>
         Response.redirect("/echo")
       case "/dir/relative" =>
@@ -61,6 +78,7 @@ abstract class HttpRedirectSuite extends UniTest:
         Response(HttpStatus.Found_302)
       case _ =>
         echo
+    end match
 
   end handle
 
@@ -180,6 +198,23 @@ abstract class HttpRedirectSuite extends UniTest:
     }
   }
 
+  test("send no API key across origins") {
+    withServer { base =>
+      def get(path: String) = client(base)
+        .send(withApiKeys(Request.get(path)))
+        .map(_.contentAsString.getOrElse(""))
+      for
+        same  <- get("/same/keys")
+        cross <- get("/cross/keys")
+        // A key dropped on the way out stays dropped
+        twice <- get("/cross/same/keys")
+      yield
+        same shouldBe "k1|k2|k3"
+        cross shouldBe "-|-|-"
+        twice shouldBe "-|-|-"
+    }
+  }
+
   /** Every value of the stream, and its failure */
   private def collect[A](rx: Rx[A]): Rx[(Seq[A], Option[Throwable])] =
     val values = Seq.newBuilder[A]
@@ -251,6 +286,17 @@ abstract class HttpRedirectSuite extends UniTest:
       }
     }
 
+    test(s"send no API key across origins (${name})") {
+      withServer { base =>
+        for
+          same  <- text(client(base), withApiKeys(Request.get("/same/keys")))
+          cross <- text(client(base), withApiKeys(Request.get("/cross/keys")))
+        yield
+          same shouldBe "k1|k2|k3"
+          cross shouldBe "-|-|-"
+      }
+    }
+
     test(s"fail on a redirect that can't be followed (${name})") {
       withServer { base =>
         val http = Http.client.noRetry.withMaxRedirects(3).withBaseUri(base).newAsyncClient
@@ -306,6 +352,20 @@ abstract class HttpRedirectSuite extends UniTest:
           events.map(_.data) shouldBe Seq("a", "b")
           connected.result() shouldBe Seq(200)
       }
+    }
+  }
+
+  test("send no API key across origins (sendSSE)") {
+    withServer { base =>
+      def get(path: String) = collect(client(base).sendSSE(withApiKeys(Request.get(path))))
+      for
+        (same, sameFailure)   <- get("/same/key-events")
+        (cross, crossFailure) <- get("/cross/key-events")
+      yield
+        sameFailure shouldBe None
+        same.map(_.data) shouldBe Seq("k1|k2|k3")
+        crossFailure shouldBe None
+        cross.map(_.data) shouldBe Seq("-|-|-")
     }
   }
 

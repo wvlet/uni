@@ -29,8 +29,8 @@ import scala.util.{Failure, Success}
   *
   * `DefaultHttpAsyncClient` follows redirects, except in a browser, which hides the status and
   * `Location` of a redirect. There `fetch` follows them itself, by the browser's rules. If the
-  * caller turned redirects off or set a lower limit than the browser's, a redirect fails the
-  * request.
+  * caller turned redirects off or set a lower limit than the browser's, or the request carries an
+  * API key, a redirect fails the request.
   */
 class FetchChannel extends HttpAsyncChannel:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
@@ -130,7 +130,7 @@ class FetchChannel extends HttpAsyncChannel:
       signal: Option[org.scalajs.dom.AbortSignal] = None
   ): Future[org.scalajs.dom.Response] =
     val init = buildRequestInit(request)
-    if FetchChannel.isBrowserFetch && FetchChannel.browserMayFollow(config) then
+    if FetchChannel.isBrowserFetch && FetchChannel.browserMayFollow(request, config) then
       init.redirect = RequestRedirect.follow
     signal.foreach(s => init.signal = s)
     org
@@ -140,7 +140,7 @@ class FetchChannel extends HttpAsyncChannel:
       .toFuture
       .map { resp =>
         if resp.`type`.asInstanceOf[String] == "opaqueredirect" then
-          throw FetchChannel.hiddenRedirect(config)
+          throw FetchChannel.hiddenRedirect(request, config)
         resp
       }
 
@@ -236,18 +236,28 @@ private[http] object FetchChannel:
 
   /**
     * The browser drops `Authorization` when a redirect leaves the origin (Chrome 119, Firefox 111,
-    * and Safari 16.1 or later). Pages can't set `Cookie` or `Proxy-Authorization`.
+    * and Safari 16.1 or later). Pages can't set `Cookie` or `Proxy-Authorization`. The browser
+    * keeps an API key header, and the page can't tell where a redirect leads.
     */
-  private def browserMayFollow(config: HttpClientConfig): Boolean =
-    config.followRedirects && config.redirectLimit.forall(_ >= BrowserMaxRedirects)
+  private def browserMayFollow(request: HttpRequest, config: HttpClientConfig): Boolean =
+    config.followRedirects && config.redirectLimit.forall(_ >= BrowserMaxRedirects) &&
+      apiKeyHeader(request).isEmpty
 
-  private def hiddenRedirect(config: HttpClientConfig): HttpException =
+  private def apiKeyHeader(request: HttpRequest): Option[String] = HttpOrigin
+    .apiKeyHeaders
+    .find(request.header(_).isDefined)
+
+  private def hiddenRedirect(request: HttpRequest, config: HttpClientConfig): HttpException =
     val reason =
       if !config.followRedirects then
         "this client does not follow redirects, and a browser hides the redirect response"
       else
-        s"a browser may follow up to ${BrowserMaxRedirects} redirects, more than maxRedirects " +
-          s"(${config.maxRedirects}). Allow it with noMaxRedirects"
+        apiKeyHeader(request) match
+          case Some(name) =>
+            s"a browser would send the ${name} header to any origin it leads to"
+          case None =>
+            s"a browser may follow up to ${BrowserMaxRedirects} redirects, more than " +
+              s"maxRedirects (${config.maxRedirects}). Allow it with noMaxRedirects"
     HttpException(
       s"The server answered with a redirect: ${reason}",
       HttpErrorCode.UnexpectedResponse
