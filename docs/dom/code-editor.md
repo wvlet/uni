@@ -6,7 +6,8 @@ description: CodeEditor for Scala.js, a lightweight code editor with syntax colo
 
 `CodeEditor` edits code in the browser, with syntax colors, line numbers, markers in the gutter,
 key bindings, and common editing helpers. It is a uni-ui component with no JavaScript dependency,
-for query editors and notebook cells. It fits documents of up to a few thousand lines.
+for query editors and notebook cells. It draws only the lines near the view, so documents of tens of
+thousands of lines stay responsive.
 
 ```scala
 import wvlet.uni.dom.all.*
