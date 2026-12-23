@@ -2789,11 +2789,21 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       f: ParquetFilter,
       values: Map[String, Any],
       columns: Map[String, ParquetField.Primitive]
+  ): Either[Boolean, ParquetFilter] = simplifyNormalized(
+    ParquetFilter.normalize(f),
+    values,
+    columns
+  )
+
+  private def simplifyNormalized(
+      f: ParquetFilter,
+      values: Map[String, Any],
+      columns: Map[String, ParquetField.Primitive]
   ): Either[Boolean, ParquetFilter] =
     import ParquetFilter.*
     f match
       case And(a, b) =>
-        (simplify(a, values, columns), simplify(b, values, columns)) match
+        (simplifyNormalized(a, values, columns), simplifyNormalized(b, values, columns)) match
           case (Left(false), _) | (_, Left(false)) =>
             Left(false)
           case (Left(true), x) =>
@@ -2803,7 +2813,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           case (Right(x), Right(y)) =>
             Right(And(x, y))
       case Or(a, b) =>
-        (simplify(a, values, columns), simplify(b, values, columns)) match
+        (simplifyNormalized(a, values, columns), simplifyNormalized(b, values, columns)) match
           case (Left(true), _) | (_, Left(true)) =>
             Left(true)
           case (Left(false), x) =>
@@ -2867,12 +2877,28 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
             Left(set.contains(d.toEpochDay))
           case pv =>
             throw IllegalStateException(s"Cannot test ${pv} for set membership")
+      case OneOf(c, literals) if columns.contains(c) =>
+        if literals == null then
+          throw IllegalArgumentException(s"Column ${c} is tested against null")
+        // Checks every literal, not only those up to the first match
+        Left(
+          literals
+            .map(v => simplifyNormalized(Compare(c, Op.Eq, v), values, columns))
+            .contains(Left(true))
+        )
+      case Not(leaf) =>
+        simplifyNormalized(leaf, values, columns) match
+          case Left(matched) =>
+            // A comparison with null is unknown, and so is its negation
+            Left(!matched && leaf.columnNames.forall(values(_) != null))
+          case Right(_) =>
+            Right(f)
       case other =>
         Right(other)
 
     end match
 
-  end simplify
+  end simplifyNormalized
 
   /** A filter literal as the partition column's type, when the conversion is lossless */
   private def literal(c: ParquetField.Primitive, v: Any): Any =

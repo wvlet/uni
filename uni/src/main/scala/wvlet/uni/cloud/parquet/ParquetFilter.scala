@@ -10,6 +10,7 @@ import wvlet.uni.weaver.codec.PrimitiveWeaver
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import scala.annotation.targetName
 
 /**
   * A predicate on columns, used two ways:
@@ -20,15 +21,17 @@ import java.time.LocalTime
   *     can't match. Rows inside the row groups that are read come back unchanged.
   *
   * Comparisons follow SQL: a comparison with a null value is unknown, and a row is kept only when
-  * the whole predicate is true. Floating-point values follow IEEE 754, so NaN matches no
-  * comparison, and -0.0 equals 0.0. A dotted name such as `address.city` names a field inside
-  * structs; a top-level column with that exact name wins.
+  * the whole predicate is true. The negation of unknown is unknown too, so `!(col("x") === 1)`
+  * drops the rows whose x is null. Floating-point values follow IEEE 754, so NaN matches no
+  * comparison (and matches a negated one), and -0.0 equals 0.0. A dotted name such as
+  * `address.city` names a field inside structs; a top-level column with that exact name wins.
   *
   * {{{
   * import wvlet.uni.cloud.parquet.ParquetFilter.*
   * val f = col("ts") >= Instant.parse("2026-01-01T00:00:00Z") && col("country") === "JP"
   * // Set membership on an integer or DATE column, such as a join's build keys
   * val g = col("store_id").isIn(3L, 4L, 10L)
+  * val h = !col("country").isIn("JP", "US")
   * }}}
   */
 enum ParquetFilter:
@@ -41,9 +44,19 @@ enum ParquetFilter:
     * value is unknown, so its row isn't kept.
     */
   case In(column: String, values: ParquetFilter.IntegerSet)
+
+  /**
+    * The rows whose value equals one of these literals, each converted as [[Compare]] converts one.
+    * A null value is unknown, even for an empty list, and a null literal is an error.
+    */
+  case OneOf(column: String, values: Seq[Any])
   case And(left: ParquetFilter, right: ParquetFilter)
   case Or(left: ParquetFilter, right: ParquetFilter)
 
+  /** The rows the filter finds false: not those it finds unknown because of a null value */
+  case Not(filter: ParquetFilter)
+
+  def unary_! : ParquetFilter                 = Not(this)
   def &&(other: ParquetFilter): ParquetFilter = And(this, other)
   def ||(other: ParquetFilter): ParquetFilter = Or(this, other)
 
@@ -58,6 +71,10 @@ enum ParquetFilter:
         Seq(c)
       case In(c, _) =>
         Seq(c)
+      case OneOf(c, _) =>
+        Seq(c)
+      case Not(f) =>
+        f.columnNames
       case And(a, b) =>
         (a.columnNames ++ b.columnNames).distinct
       case Or(a, b) =>
@@ -92,13 +109,21 @@ object ParquetFilter:
     /** The set accepts the value, such as a join's bitmap or Bloom filter over its build keys */
     def isIn(set: IntegerSet): ParquetFilter = In(name, set)
 
+    /** The value is one of these strings */
+    def isIn(first: String, rest: String*): ParquetFilter = OneOf(name, first +: rest)
+
+    /** The value equals one of these literals, of any type `===` takes for the column */
+    @targetName("isInLiterals")
+    def isIn(values: Iterable[Any]): ParquetFilter = OneOf(name, values.toSeq)
+
   def col(name: String): Column = Column(name)
 
   /**
     * A set of Long values for [[ParquetFilter.In]], tested against an INT32, INT64, or DATE (epoch
     * days) column. Implement it to hand over a predicate without copying it, such as a hash join's
     * bitmap or Bloom filter over its build keys. A set may accept values it doesn't hold (a Bloom
-    * filter's false positives); a filter then keeps the rows the set accepts.
+    * filter's false positives); a filter then keeps the rows the set accepts. Negate only an exact
+    * set: `!col("x").isIn(set)` drops the rows of a false positive.
     *
     * Scans call `contains` from several threads at once, so it must not change state.
     */
@@ -237,6 +262,50 @@ object ParquetFilter:
       case _ =>
         a.orElse(b)
 
+  /**
+    * The same filter with each negation moved down to a leaf, by De Morgan's laws, which hold in
+    * three-valued logic. Only a [[Compare]], [[In]], or [[OneOf]] is left under a [[Not]], so what
+    * evaluates a filter never negates an answer such as "may match" or "is not true".
+    */
+  private[parquet] def normalize(f: ParquetFilter, negated: Boolean = false): ParquetFilter =
+    f match
+      case Not(x) =>
+        normalize(x, !negated)
+      case And(a, b) =>
+        val (x, y) = (normalize(a, negated), normalize(b, negated))
+        if negated then
+          Or(x, y)
+        else
+          And(x, y)
+      case Or(a, b) =>
+        val (x, y) = (normalize(a, negated), normalize(b, negated))
+        if negated then
+          And(x, y)
+        else
+          Or(x, y)
+      case IsNull(c) if negated =>
+        IsNotNull(c)
+      case IsNotNull(c) if negated =>
+        IsNull(c)
+      case leaf if negated =>
+        Not(leaf)
+      case leaf =>
+        leaf
+
+  /** The operator true exactly where `op` is false, for values in a total order; Eq has none */
+  private def opposite(op: Op): Option[Op] =
+    op match
+      case Op.Eq =>
+        None
+      case Op.Lt =>
+        Some(Op.GtEq)
+      case Op.LtEq =>
+        Some(Op.Gt)
+      case Op.Gt =>
+        Some(Op.LtEq)
+      case Op.GtEq =>
+        Some(Op.Lt)
+
   // ---- Columns ----
 
   /**
@@ -302,12 +371,21 @@ object ParquetFilter:
       schema: ParquetSchema,
       rg: RowGroupMeta,
       binaryAsString: Boolean = false
+  ): Boolean = normalizedMayMatch(normalize(f), schema, rg, binaryAsString)
+
+  private def normalizedMayMatch(
+      f: ParquetFilter,
+      schema: ParquetSchema,
+      rg: RowGroupMeta,
+      binaryAsString: Boolean
   ): Boolean =
     f match
       case And(a, b) =>
-        mayMatch(a, schema, rg, binaryAsString) && mayMatch(b, schema, rg, binaryAsString)
+        normalizedMayMatch(a, schema, rg, binaryAsString) &&
+        normalizedMayMatch(b, schema, rg, binaryAsString)
       case Or(a, b) =>
-        mayMatch(a, schema, rg, binaryAsString) || mayMatch(b, schema, rg, binaryAsString)
+        normalizedMayMatch(a, schema, rg, binaryAsString) ||
+        normalizedMayMatch(b, schema, rg, binaryAsString)
       case IsNull(c) =>
         stats(c, schema, rg).forall { case (_, s) =>
           !s.nullCount.contains(0L)
@@ -318,12 +396,29 @@ object ParquetFilter:
         }
       case Compare(c, op, v) =>
         stats(c, schema, rg).forall { case (p, s) =>
-          compareMayMatch(p, s, op, v, rg.numRows, binaryAsString)
+          !s.nullCount.contains(rg.numRows) &&
+          bounds(p, s, binaryAsString).forall(_.mayMatch(op, v))
+        }
+      case OneOf(c, values) =>
+        stats(c, schema, rg).forall { case (p, s) =>
+          !s.nullCount.contains(rg.numRows) && (
+            values == null ||
+              bounds(p, s, binaryAsString).forall(b => values.exists(b.mayMatch(Op.Eq, _)))
+          )
         }
       case In(c, set) =>
         stats(c, schema, rg).forall { case (p, s) =>
           inMayMatch(p, s, set, rg.numRows)
         }
+      case Not(leaf) =>
+        leaf
+          .columnNames
+          .forall { c =>
+            stats(c, schema, rg).forall { case (p, s) =>
+              !s.nullCount.contains(rg.numRows) &&
+              bounds(p, s, binaryAsString).forall(_.mayFail(leaf))
+            }
+          }
 
   private def stats(
       column: String,
@@ -336,43 +431,67 @@ object ParquetFilter:
       case _ =>
         None
 
-  private def compareMayMatch(
+  /** The decoded min and max of a column's non-null values, except NaN */
+  private final class Bounds(ord: ColumnOrder, min: Any, max: Any):
+    /** False only when no value between the bounds satisfies `op v` */
+    def mayMatch(op: Op, v: Any): Boolean = ord
+      .key(v)
+      .forall { key =>
+        op match
+          case Op.Eq =>
+            ord.cmpKey(min, key) <= 0 && ord.cmpKey(max, key) >= 0
+          case Op.Lt =>
+            ord.cmpKey(min, key) < 0
+          case Op.LtEq =>
+            ord.cmpKey(min, key) <= 0
+          case Op.Gt =>
+            ord.cmpKey(max, key) > 0
+          case Op.GtEq =>
+            ord.cmpKey(max, key) >= 0
+      }
+
+    /** Whether every value is known to equal v */
+    private def isAll(v: Any): Boolean = ord
+      .key(v)
+      .exists(key => ord.cmpKey(min, key) == 0 && ord.cmpKey(max, key) == 0)
+
+    /** False only when every value satisfies the leaf filter */
+    def mayFail(leaf: ParquetFilter): Boolean =
+      ord match
+        case _: RealOrder =>
+          // NaN fails every comparison, and the bounds leave it out
+          true
+        case _ =>
+          leaf match
+            case Compare(_, op, v) =>
+              opposite(op).fold(!isAll(v))(mayMatch(_, v))
+            case OneOf(_, values) =>
+              values == null || !values.exists(isAll)
+            case In(_, set) =>
+              (ord, min, max) match
+                case (o: IntOrder, lo: Long, hi: Long) if set != null && !o.isUnsigned64 =>
+                  lo != hi || !set.contains(lo)
+                case _ =>
+                  true
+            case _ =>
+              true
+
+  end Bounds
+
+  /** The bounds the statistics hold, if filters can compare the column and trust them */
+  private def bounds(
       p: ParquetField.Primitive,
       s: Statistics,
-      op: Op,
-      v: Any,
-      numRows: Long,
       binaryAsString: Boolean
-  ): Boolean =
-    if s.nullCount.contains(numRows) then
-      // Every value is null, so no comparison matches
-      false
-    else
-      val bounds =
-        for
-          ord <- order(p, binaryAsString)
-          if ord.trusts(s)
-          key  <- ord.key(v).toOption
-          minB <- s.min
-          maxB <- s.max
-          min  <- ord.decode(minB)
-          max  <- ord.decode(maxB)
-        yield (ord, key, min, max)
-      bounds match
-        case Some((ord, key, min, max)) =>
-          op match
-            case Op.Eq =>
-              ord.cmpKey(min, key) <= 0 && ord.cmpKey(max, key) >= 0
-            case Op.Lt =>
-              ord.cmpKey(min, key) < 0
-            case Op.LtEq =>
-              ord.cmpKey(min, key) <= 0
-            case Op.Gt =>
-              ord.cmpKey(max, key) > 0
-            case Op.GtEq =>
-              ord.cmpKey(max, key) >= 0
-        case None =>
-          true
+  ): Option[Bounds] =
+    for
+      ord <- order(p, binaryAsString)
+      if ord.trusts(s)
+      minB <- s.min
+      maxB <- s.max
+      min  <- ord.decode(minB)
+      max  <- ord.decode(maxB)
+    yield Bounds(ord, min, max)
 
   private def inMayMatch(
       p: ParquetField.Primitive,
@@ -411,7 +530,7 @@ object ParquetFilter:
         Left(
           s"isIn tests INT32, INT64, and DATE columns, and ${p.name} is ${describe(
               p
-            )}. Combine === with || instead"
+            )}. Give the literals of other columns as isIn(Seq[Any](...))"
         )
 
   // ---- Literals and column orders ----
@@ -1014,7 +1133,7 @@ object ParquetFilter:
   ):
     import RowFilter.*
 
-    private val tree: Node = compile(filter)
+    private val tree: Node = compile(normalize(filter))
 
     /** The top-level columns the filter reads */
     val topColumns: Seq[String] =
@@ -1031,39 +1150,96 @@ object ParquetFilter:
         case IsNotNull(c) =>
           Node.Leaf(path(c), Test.NotNull)
         case Compare(c, op, v) =>
-          val (chain, p) = leafOf(c)
-          if v == null then
-            fail(
-              s"Column ${c} is compared with null, which never matches. Use col(\"${c}\").isNull"
-            )
-          val ord = order(p, binaryAsString).getOrElse(
-            fail(
-              s"Column ${c} is ${describe(p)}, which filters can't compare${
-                  if p.physicalType == PhysicalType.BYTE_ARRAY && p.logicalType.isEmpty then
-                    ". Read it as strings with withBinaryAsString(true)"
-                  else
-                    ""
-                }. Use withRowGroupFilter, which skips only the row groups it can check"
-            )
-          )
-          val key = ord
-            .key(v)
-            .fold(
-              expected =>
-                fail(
-                  s"Column ${c} (${describe(p)}) can't be compared with ${v} (${v
-                      .getClass
-                      .getSimpleName}). Use ${expected}"
-                ),
-              identity
-            )
-          Node.Leaf(chain.map(_.name), compareTest(op, ord, key))
+          val (path, ord, key) = comparison(c, v)
+          Node.Leaf(path, compareTest(op, ord, key))
+        case Not(Compare(c, op, v)) =>
+          val (path, ord, key) = comparison(c, v)
+          (opposite(op), key) match
+            case (Some(o), Key.Num(_) | Key.Time(_, _)) =>
+              Node.Leaf(path, compareTest(o, ord, key))
+            case _ =>
+              Node.Leaf(path, Test.Not(compareTest(op, ord, key)))
         case In(c, set) =>
-          val (chain, p) = leafOf(c)
-          if set == null then
-            fail(s"Column ${c} is tested against a null set")
-          val ord = membershipOrder(p).fold(fail, identity)
-          Node.Leaf(chain.map(_.name), Test.Member(ord, set))
+          val (path, test) = member(c, set)
+          Node.Leaf(path, test)
+        case Not(In(c, set)) =>
+          val (path, test) = member(c, set)
+          Node.Leaf(path, Test.Not(test))
+        case OneOf(c, values) =>
+          val (path, tests) = oneOf(c, values)
+          balanced(tests.map(Node.Leaf(path, _)), Node.AnyOf(_, _))
+        case Not(OneOf(c, values)) =>
+          val (path, tests) = oneOf(c, values)
+          balanced(tests.map(t => Node.Leaf(path, Test.Not(t))), Node.AllOf(_, _))
+        case Not(other) =>
+          throw IllegalStateException(s"Not a normalized filter: ${other}")
+
+    private def comparison(c: String, v: Any): (Seq[String], ColumnOrder, Key) =
+      val (chain, p) = leafOf(c)
+      if v == null then
+        fail(s"Column ${c} is compared with null, which never matches. Use col(\"${c}\").isNull")
+      val ord = orderOf(c, p)
+      (chain.map(_.name), ord, keyOf(c, p, ord, v))
+
+    private def orderOf(c: String, p: ParquetField.Primitive): ColumnOrder = order(
+      p,
+      binaryAsString
+    ).getOrElse(
+      fail(
+        s"Column ${c} is ${describe(p)}, which filters can't compare${
+            if p.physicalType == PhysicalType.BYTE_ARRAY && p.logicalType.isEmpty then
+              ". Read it as strings with withBinaryAsString(true)"
+            else
+              ""
+          }. Use withRowGroupFilter, which skips only the row groups it can check"
+      )
+    )
+
+    private def keyOf(c: String, p: ParquetField.Primitive, ord: ColumnOrder, v: Any): Key = ord
+      .key(v)
+      .fold(
+        expected =>
+          fail(
+            s"Column ${c} (${describe(p)}) can't be compared with ${v} (${v
+                .getClass
+                .getSimpleName}). Use ${expected}"
+          ),
+        identity
+      )
+
+    private def member(c: String, set: IntegerSet): (Seq[String], Test) =
+      val (chain, p) = leafOf(c)
+      if set == null then
+        fail(s"Column ${c} is tested against a null set")
+      (chain.map(_.name), Test.Member(membershipOrder(p).fold(fail, identity), set))
+
+    /** The tests a value passes one of when it equals a literal: one set test for integers */
+    private def oneOf(c: String, values: Seq[Any]): (Seq[String], Seq[Test]) =
+      val (chain, p) = leafOf(c)
+      if values == null || values.contains(null) then
+        fail(s"Column ${c} is tested against null, which never matches. Use col(\"${c}\").isNull")
+      val ord   = orderOf(c, p)
+      val keys  = values.distinct.map(keyOf(c, p, ord, _))
+      val tests =
+        membershipOrder(p) match
+          case Right(o) =>
+            val longs = keys.collect { case Key.Num(k) =>
+              k
+            }
+            Test.Member(o, IntegerSet.of(longs)) +:
+              keys
+                .filter {
+                  case Key.Num(_) =>
+                    false
+                  case _ =>
+                    true
+                }
+                .map(compareTest(Op.Eq, ord, _))
+          case _ if keys.isEmpty =>
+            Seq(Test.Never)
+          case _ =>
+            keys.map(compareTest(Op.Eq, ord, _))
+      (chain.map(_.name), tests)
 
     private def leafOf(c: String): (Seq[ParquetField], ParquetField.Primitive) = leaf(schema, c)
       .fold(fail, identity)
@@ -1099,8 +1275,9 @@ object ParquetFilter:
       * each row number, or null when the column holds row `r` at index `r`.
       *
       * Each conjunct tests only the rows the conjuncts before it kept, and a disjunct only the rows
-      * the disjuncts before it rejected. Filters have no negation, so a test of a null value fails
-      * the row right away: the rows this keeps are those three-valued logic finds true.
+      * the disjuncts before it rejected. Negations are moved down to the leaves, where they keep
+      * only non-null values, so a test of a null value fails the row right away: the rows this
+      * keeps are those three-valued logic finds true.
       */
     def select(
         column: String => ColumnVector,
@@ -1142,6 +1319,12 @@ object ParquetFilter:
       case Cmp(op: Op, order: ColumnOrder, key: Key)
       case Member(order: IntOrder, set: IntegerSet)
 
+      /** No value */
+      case Never
+
+      /** The non-null values the test rejects */
+      case Not(test: Test)
+
     enum Node:
       case Leaf(path: Seq[String], test: Test)
       case AllOf(a: Node, b: Node)
@@ -1173,14 +1356,14 @@ object ParquetFilter:
       * the tests stays as given.
       */
     private[parquet] def allOf(a: Node, b: Node): Node =
-      def conjuncts(n: Node): List[Node] =
+      def conjuncts(n: Node, rest: List[Node]): List[Node] =
         n match
           case Node.AllOf(x, y) =>
-            conjuncts(x) ++ conjuncts(y)
+            conjuncts(x, conjuncts(y, rest))
           case other =>
-            List(other)
+            other :: rest
       val merged =
-        conjuncts(b).foldLeft(conjuncts(a).toVector) { (acc, c) =>
+        conjuncts(b, Nil).foldLeft(conjuncts(a, Nil).toVector) { (acc, c) =>
           c match
             case Node.Leaf(path, r: Test.Range) =>
               acc.indexWhere {
@@ -1200,7 +1383,15 @@ object ParquetFilter:
             case other =>
               acc :+ other
         }
-      merged.reduceLeft(Node.AllOf(_, _))
+      balanced(merged, Node.AllOf(_, _))
+
+    /** Joins the nodes in a tree of logarithmic depth, so a long list can't overflow the stack */
+    private def balanced(nodes: Seq[Node], join: (Node, Node) => Node): Node =
+      if nodes.size == 1 then
+        nodes.head
+      else
+        val (a, b) = nodes.splitAt(nodes.size / 2)
+        join(balanced(a, join), balanced(b, join))
 
     /** The first `n` entries of `rows` */
     private final class Selection(val rows: Array[Int], val n: Int)
@@ -1360,6 +1551,11 @@ object ParquetFilter:
           compareRows(v, op, ord, key, position, nulls, rows, n, path)
         case Test.Member(ord, set) =>
           memberRows(v, ord, set, position, nulls, rows, n, path)
+        case Test.Never =>
+          NoRows
+        case Test.Not(t) =>
+          val x = leafRows(path, Test.NotNull, top, position, rows, n)
+          without(x.rows, x.n, leafRows(path, t, top, position, x.rows, x.n))
 
     end leafRows
 

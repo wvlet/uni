@@ -251,7 +251,7 @@ class ParquetFile private[parquet] (
     val steps   = IndexedSeq.newBuilder[(Seq[String], Seq[ParquetFilter])]
     var current = Option.empty[(Seq[String], Seq[ParquetFilter])]
     var decoded = Set.empty[String]
-    conjuncts(f).foreach { c =>
+    conjuncts(ParquetFilter.normalize(f)).foreach { c =>
       val cols  = ParquetFilter.RowFilter(c, schema, binaryAsString).topColumns
       val added = cols.filterNot(decoded.contains)
       current match
