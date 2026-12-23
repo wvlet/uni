@@ -66,6 +66,7 @@ class ElectronTestbed:
 
   // Stream callbacks by call id, and the fake webContents' event listeners by event name
   private val streams          = mutable.Map.empty[Double, js.Function1[js.Dynamic, Unit]]
+  private val streamIframes    = mutable.Map.empty[Double, Seq[Int]]
   private val contentsListener = mutable.Map.empty[String, mutable.ArrayBuffer[js.Function]]
   private var nextStreamId     = 0.0
   private var destroyed        = false
@@ -201,6 +202,29 @@ class ElectronTestbed:
     */
   def navigateInPage(): Unit = navigate(isSameDocument = true)
 
+  /**
+    * Simulate a navigation of the iframe `id` to another page (see `iframes` of [[bridge]]): the
+    * stream callbacks of its old page, and of the iframes in it, are gone.
+    */
+  def navigateIframe(id: Int): Unit =
+    streamIframes
+      .collect {
+        case (stream, ids) if ids.contains(id) =>
+          stream
+      }
+      .toList
+      .foreach(streams.remove)
+    val url     = "about:blank"
+    val details = js
+      .Dynamic
+      .literal(
+        url = url,
+        isMainFrame = false,
+        isSameDocument = false,
+        frame = js.Dynamic.literal(frameTreeNodeId = id)
+      )
+    emit("did-start-navigation", details, url, false, false)
+
   private def navigate(isSameDocument: Boolean): Unit =
     val url     = ElectronTestbed.DefaultSenderUrl
     val details = js.Dynamic.literal(url = url, isMainFrame = true, isSameDocument = isSameDocument)
@@ -221,12 +245,16 @@ class ElectronTestbed:
     *   the IPC channel name; defaults to [[ElectronIPC.DefaultChannel]] (what `serve` uses by
     *   default).
     * @param senderUrl
-    *   URL of the (top-level) frame the simulated calls come from, checked against the server's
+    *   URL of the frame the simulated calls come from, checked against the server's
     *   [[ElectronRPCServerConfig]].
+    * @param iframes
+    *   The ids of the iframes around the calling page, outermost first, as `frameTreeNodeId`s.
+    *   Empty for a call from the top-level frame.
     */
   def bridge(
       channel: String = ElectronIPC.DefaultChannel,
-      senderUrl: String = ElectronTestbed.DefaultSenderUrl
+      senderUrl: String = ElectronTestbed.DefaultSenderUrl,
+      iframes: Seq[Int] = Nil
   ): js.Dynamic =
     val reverse = ElectronIPC.reverseChannel(channel)
     // Like the preload, listen for main-process calls from the start
@@ -242,7 +270,7 @@ class ElectronTestbed:
               (payload: js.Any) =>
                 handlers.get(channel) match
                   case Some(fn) =>
-                    fn(ElectronTestbed.ipcEvent(senderUrl), payload)
+                    fn(ElectronTestbed.iframeEvent(senderUrl, iframes), payload)
                   case None =>
                     js.Promise
                       .reject(
@@ -257,12 +285,17 @@ class ElectronTestbed:
                     nextStreamId += 1
                     val id = nextStreamId
                     streams(id) = onMessage
-                    fn.call(js.undefined, senderEvent(senderUrl), id, payload)
+                    streamIframes(id) = iframes
+                    fn.call(js.undefined, senderEvent(senderUrl, iframes), id, payload)
                     // Like the preload: drop the callback and tell the main process to stop
                     val cancel: js.Function0[Unit] =
                       () =>
                         if streams.remove(id).isDefined then
-                          send(ElectronIPC.streamCancelChannel(channel), senderEvent(senderUrl), id)
+                          send(
+                            ElectronIPC.streamCancelChannel(channel),
+                            senderEvent(senderUrl, iframes),
+                            id
+                          )
                     cancel
                   case None =>
                     onMessage(
@@ -279,8 +312,8 @@ class ElectronTestbed:
   end bridge
 
   /** An `ipcMain.on` event from the renderer's fake `webContents`. */
-  private def senderEvent(senderUrl: String): js.Dynamic =
-    val event = ElectronTestbed.ipcEvent(senderUrl)
+  private def senderEvent(senderUrl: String, iframes: Seq[Int] = Nil): js.Dynamic =
+    val event = ElectronTestbed.iframeEvent(senderUrl, iframes)
     event.updateDynamic("sender")(webContents)
     // Like Electron's IpcMainEvent.reply: answer the calling frame
     event.updateDynamic("reply")(
@@ -321,6 +354,15 @@ object ElectronTestbed:
       else
         js.Dynamic.literal(url = url)
     js.Dynamic.literal(senderFrame = js.Dynamic.literal(url = url, parent = parent))
+
+  private def iframeEvent(url: String, iframes: Seq[Int]): js.Dynamic =
+    val top = ipcEvent(url)
+    iframes.foreach { id =>
+      top.senderFrame = js
+        .Dynamic
+        .literal(url = url, frameTreeNodeId = id, parent = top.senderFrame)
+    }
+    top
 
   /** Create a testbed and serve the given routers with an explicit server configuration. */
   def serve(config: ElectronRPCServerConfig, routers: RPCRouter*): ElectronTestbed =
