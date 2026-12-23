@@ -12,7 +12,9 @@ import java.time.Instant
   * @param partitionTypes
   *   the type of each `key=value` partition folder key. Keys not listed are STRING, so a type never
   *   changes with the data. Supported: [[ParquetType.STRING]], [[ParquetType.INT32]],
-  *   [[ParquetType.INT64]], and [[ParquetType.DATE]] (ISO dates such as `2026-11-20`).
+  *   [[ParquetType.INT64]], [[ParquetType.DATE]] (ISO dates such as `2026-11-20`), and
+  *   [[ParquetType.TIME_MILLIS]], [[ParquetType.TIME_MICROS]], and [[ParquetType.TIME_NANOS]] (ISO
+  *   times such as `09:30:00`).
   * @param fileExtension
   *   keep only files ending with this extension, such as `.parquet`. By default every file is kept
   *   except those under a folder or with a name starting with `_` or `.`, so files that Hive or
@@ -58,7 +60,7 @@ case class ParquetDatasetOptions(
   def withPartitionType(key: String, tpe: ParquetType.Primitive): ParquetDatasetOptions =
     require(
       ParquetDatasetOptions.PartitionTypes.contains(tpe),
-      s"Unsupported partition type for ${key}: ${tpe}. Use STRING, INT32, INT64, or DATE"
+      s"Unsupported partition type for ${key}: ${tpe}. Use STRING, INT32, INT64, DATE, or a TIME type"
     )
     copy(partitionTypes = partitionTypes + (key -> tpe))
 
@@ -161,5 +163,8 @@ object ParquetDatasetOptions:
     ParquetType.STRING,
     ParquetType.INT32,
     ParquetType.INT64,
-    ParquetType.DATE
+    ParquetType.DATE,
+    ParquetType.TIME_MILLIS,
+    ParquetType.TIME_MICROS,
+    ParquetType.TIME_NANOS
   )

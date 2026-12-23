@@ -56,7 +56,7 @@ object ParquetSortKey:
   * @param partitionBy
   *   the columns to split folders by, outermost first: `dt` and `country` write
   *   `dt=2026-11-20/country=JP/part-....parquet`. The columns are left out of the files. Each must
-  *   be a top-level STRING, INT32, INT64, or DATE column.
+  *   be a top-level STRING, INT32, INT64, DATE, or (outside Iceberg and Delta tables) TIME column.
   * @param mode
   *   what to do when the root already holds data files; see [[ParquetWriteMode]]
   * @param maxRowsPerFile

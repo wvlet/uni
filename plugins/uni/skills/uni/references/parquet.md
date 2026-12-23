@@ -194,14 +194,14 @@ val since2026 = ParquetReadOptions.default
   Match nulls with `col("x").isNull` / `isNotNull`; `=== null` throws. NaN matches no comparison
   (IEEE 754, unlike Spark and DuckDB), and `-0.0` equals `0.0`.
 - Literals convert only without loss: integers (or digit strings) to INT32/INT64, `LocalDate` or
-  an ISO string to DATE, `Instant` to TIMESTAMP/INT96 (exact), `String` to STRING/ENUM, numbers
-  to FLOAT/DOUBLE (integers within ±2^53), and `BigDecimal`, integers, or decimal strings to
-  DECIMAL of any precision (exact; a `Double` throws). `col("a.b")` names a struct field.
+  an ISO string to DATE, `LocalTime` or an ISO string to TIME (exact), `Instant` to
+  TIMESTAMP/INT96 (exact), `String` to STRING/ENUM, numbers to FLOAT/DOUBLE (integers within
+  ±2^53), and `BigDecimal`, integers, or decimal strings to DECIMAL of any precision (exact; a `Double` throws). `col("a.b")` names a struct field.
 - `col("k").isIn(1L, 2L)` (or an `Iterable[Long]`) is SQL `IN` on INT32/INT64/DATE (epoch
   days) columns; nulls never match. `isIn(set)` takes a custom `ParquetFilter.IntegerSet`
   (`contains(v: Long)`, `min`, `max`, optional `mayIntersect(lo, hi)`), such as a join's bitmap or
   Bloom filter, without copying it.
-- An unknown column, a list or map, TIME/UUID, or a wrong literal type throws
+- An unknown column, a list or map, UUID, or a wrong literal type throws
   `IllegalArgumentException` when the read starts.
 - `withRowGroupFilter(f)` only skips row groups and ignores what it can't check; rows inside are
   not filtered. `RowGroupFilter` is the deprecated old name of `ParquetFilter`.
@@ -236,8 +236,8 @@ def typedDataset(root: String) = Parquet.dataset(
 
 - A dataset `Parquet.writeDataset` wrote reads its partition types from `_common_metadata`, so
   typed partitions need no options. Otherwise partition values are STRING unless declared with
-  `withPartitionType` (INT32, INT64, DATE), which also wins over recorded types;
-  `withReadCommonMetadata(false)` ignores them. `readAs` into a `LocalDate` field parses a string
+  `withPartitionType` (INT32, INT64, DATE, TIME_MILLIS/MICROS/NANOS), which also wins over
+  recorded types; `withReadCommonMetadata(false)` ignores them. `readAs` into a `LocalDate` field parses a string
   either way.
   `__HIVE_DEFAULT_PARTITION__` reads as null.
 - A filter on partition columns skips whole files before they are opened (`ds.selectFiles(opts)`
@@ -396,8 +396,8 @@ def streamVisits(root: String, chunks: Iterator[Seq[Visit]]): Seq[WrittenFile] =
       throw e
 ```
 
-- Partition columns (top-level STRING, INT32, INT64, DATE) become folders and are left out of the
-  files. Values are Hive-escaped; null and `""` become `__HIVE_DEFAULT_PARTITION__`.
+- Partition columns (top-level STRING, INT32, INT64, DATE, or, outside Iceberg and Delta, TIME)
+  become folders and are left out of the files. Values are Hive-escaped; null and `""` become `__HIVE_DEFAULT_PARTITION__`.
 - A finished write adds `_common_metadata` (schema and partition types, so typed partitions and an
   empty write read back) and an empty `_SUCCESS` at the root; `withWriteSuccessMarker(false)` /
   `withWriteCommonMetadata(false)` turn them off. Append fails early when recorded types differ.

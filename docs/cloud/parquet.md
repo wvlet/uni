@@ -276,6 +276,7 @@ async variants. Put the most selective condition first in a chain of `&&`.
   column, a list or map column, and a literal of the wrong type.
 - **Decimals** of any precision compare exactly with a `BigDecimal`, an integer, or a decimal
   string such as `"0.05"`.
+- **Times.** A TIME column compares with a `LocalTime` or an ISO string such as `"09:30:00"`.
 - **Nested columns.** A dotted name such as `col("address.city")` names a field inside structs.
 - **Set membership.** `col("x").isIn(values)` keeps the rows whose INT32, INT64, or DATE value is
   in a set, like SQL `IN`. A query engine can pass its own `ParquetFilter.IntegerSet`, such as the
@@ -379,8 +380,8 @@ For rows that arrive over time, `Parquet.newDatasetWriter[Visit](root, options)`
 with `write`, `writeAll`, `close`, and `abort`. `newDatasetRecordWriter` takes maps or JSON, and
 `newDatasetBatchWriter` takes `ColumnBatch`es.
 
-- **Partition columns** must be top-level STRING, INT32, INT64, or DATE columns. They become
-  folder names and are left out of the files.
+- **Partition columns** must be top-level STRING, INT32, INT64, DATE, or TIME columns (no TIME in
+  Iceberg and Delta tables). They become folder names and are left out of the files.
 - **Write modes.** `withMode` sets what happens when the root already holds data files.
   `ErrorIfExists`, the default, fails. `Append` adds files. `Overwrite` replaces the dataset.
   `OverwritePartitions` replaces only the partitions that the write touches. The writer deletes old

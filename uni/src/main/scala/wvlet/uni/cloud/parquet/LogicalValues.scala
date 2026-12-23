@@ -14,7 +14,7 @@ private[cloud] object LogicalValues:
   // Julian day number of 1970-01-01
   /** The Julian day of 1970-01-01, which INT96 timestamps count from */
   private[cloud] final val JulianEpochDay = 2440588L
-  private final val NanosPerDay           = 86400L * 1000000000L
+  final val NanosPerDay                   = 86400L * 1000000000L
 
   def fromInt(v: Int, lt: Option[LogicalType]): Any =
     lt match
@@ -49,20 +49,22 @@ private[cloud] object LogicalValues:
       case _ =>
         v
 
+  def nanosPerUnit(unit: TimeUnit): Long =
+    unit match
+      case TimeUnit.MILLIS =>
+        1000000L
+      case TimeUnit.MICROS =>
+        1000L
+      case TimeUnit.NANOS =>
+        1L
+
   /** A TIME value as LocalTime; values outside one day are corrupt */
   def localTime(v: Long, unit: TimeUnit): LocalTime =
-    val nanosPerUnit =
-      unit match
-        case TimeUnit.MILLIS =>
-          1000000L
-        case TimeUnit.MICROS =>
-          1000L
-        case TimeUnit.NANOS =>
-          1L
+    val nanos = nanosPerUnit(unit)
     // Checked before multiplying, which can wrap a corrupt value into the valid range
-    if v < 0 || v >= NanosPerDay / nanosPerUnit then
+    if v < 0 || v >= NanosPerDay / nanos then
       throw ParquetException.corrupt(s"TIME value ${v} (${unit}) is outside one day")
-    LocalTime.ofNanoOfDay(v * nanosPerUnit)
+    LocalTime.ofNanoOfDay(v * nanos)
 
   def timestamp(v: Long, unit: TimeUnit): Instant =
     unit match

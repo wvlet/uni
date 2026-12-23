@@ -23,9 +23,11 @@ import wvlet.uni.cloud.storage.S3ObjectStore
 import wvlet.uni.rx.Rx
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.WeaverConfig
+import wvlet.uni.weaver.codec.PrimitiveWeaver
 
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
+import java.time.LocalTime
 import scala.collection.immutable.VectorMap
 import scala.collection.mutable
 import scala.util.control.NonFatal
@@ -116,9 +118,9 @@ class ParquetDatasetRecordWriter private[cloud] (core: DatasetWriterCore) extend
 /**
   * Writes [[ColumnBatch]]es to a partitioned dataset, as [[ParquetBatchWriter]] does for one file.
   * A batch has a vector for every column of the schema, including the partition columns, whose
-  * values pick each row's folder: an `IntColumn` for INT32 and DATE, a `LongColumn` for INT64, and
-  * a `BinaryColumn` for STRING. A batch whose rows all share one partition is written without a
-  * copy.
+  * values pick each row's folder: an `IntColumn` for INT32, DATE, and TIME_MILLIS, a `LongColumn`
+  * for INT64, TIME_MICROS, and TIME_NANOS, and a `BinaryColumn` for STRING. A batch whose rows all
+  * share one partition is written without a copy.
   */
 class ParquetDatasetBatchWriter private[cloud] (core: DatasetWriterCore) extends AutoCloseable:
   def schema: ParquetSchema          = core.schema
@@ -274,11 +276,16 @@ private[cloud] final class DatasetWriterCore private (
   private def partitionField(key: String, transform: IcebergTransform): ParquetField.Primitive =
     schema.field(key) match
       case Some(p: ParquetField.Primitive)
-          if kindOfField(p).exists(k => !k.isTimestamp || transform != IcebergTransform.Identity) =>
+          if kindOfField(p).exists(k =>
+            if k.isTime then
+              iceberg.isEmpty && delta.isEmpty
+            else
+              !k.isTimestamp || transform != IcebergTransform.Identity
+          ) =>
         p
       case Some(f) =>
         throw IllegalArgumentException(
-          s"Partition column ${key} must be a top-level STRING, INT32, INT64, or DATE column"
+          s"Partition column ${key} must be a top-level STRING, INT32, INT64, or DATE column, or a TIME without a zone outside Iceberg and Delta tables"
         )
       case None =>
         throw IllegalArgumentException(
@@ -584,6 +591,12 @@ private[cloud] final class DatasetWriterCore private (
           String(x.asInstanceOf[Array[Byte]], StandardCharsets.UTF_8)
         case Kind.Date =>
           LocalDate.ofEpochDay(x.asInstanceOf[Int].toLong)
+        case Kind.TimeMillis =>
+          LogicalValues.localTime(x.asInstanceOf[Int].toLong, TimeUnit.MILLIS)
+        case Kind.TimeMicros =>
+          LogicalValues.localTime(x.asInstanceOf[Long], TimeUnit.MICROS)
+        case Kind.TimeNanos =>
+          LogicalValues.localTime(x.asInstanceOf[Long], TimeUnit.NANOS)
         case _ =>
           x
     catch
@@ -855,8 +868,14 @@ private[cloud] final class DatasetWriterCore private (
       v match
         case c: IntColumn if kind == Kind.Date =>
           LocalDate.ofEpochDay(c.values(i).toLong)
+        case c: IntColumn if kind == Kind.TimeMillis =>
+          LogicalValues.localTime(c.values(i).toLong, TimeUnit.MILLIS)
         case c: IntColumn =>
           c.values(i)
+        case c: LongColumn if kind == Kind.TimeMicros =>
+          LogicalValues.localTime(c.values(i), TimeUnit.MICROS)
+        case c: LongColumn if kind == Kind.TimeNanos =>
+          LogicalValues.localTime(c.values(i), TimeUnit.NANOS)
         case c: LongColumn =>
           c.values(i)
         case c: BinaryColumn =>
@@ -1531,7 +1550,7 @@ private[cloud] final class DatasetWriterCore private (
         case ParquetWriteMode.Overwrite =>
           existing
         case ParquetWriteMode.OverwritePartitions =>
-          existing.filter(l => touched.contains(partitionsOf(l)))
+          existing.filter(l => touched.contains(writtenPartitionsOf(l)))
         case _ =>
           Seq.empty
     replaced.map { l =>
@@ -1540,6 +1559,23 @@ private[cloud] final class DatasetWriterCore private (
         s"The new files under ${rootName} were written, but deleting the replaced file ${l
             .path} failed"
       )
+    }
+
+  /**
+    * The partition folders of a listed file as this writer names them: another tool may write the
+    * TIME 09:00:00 as `09:00`
+    */
+  private def writtenPartitionsOf(l: ParquetDataset.Listed): Seq[(String, String)] = partitionsOf(l)
+    .zipWithIndex
+    .map { case ((key, text), i) =>
+      if kinds(i).isTime && text != ParquetDataset.DefaultPartition then
+        try
+          key -> folderValue(PrimitiveWeaver.parseLocalTime(text), keepEmpty = false)
+        catch
+          case _: java.time.DateTimeException =>
+            key -> text
+      else
+        key -> text
     }
 
   // ---- Root files ----
@@ -2079,11 +2115,16 @@ private[cloud] object DatasetWriterCore:
       I32,
       I64,
       Date,
+      // Only in plain datasets: neither Iceberg nor Delta tables are partitioned by TIME here
+      TimeMillis,
+      TimeMicros,
+      TimeNanos,
       // Partition only by a time transform; values are the column's Longs
       Micros,
       Nanos
 
     def isTimestamp: Boolean = this == Micros || this == Nanos
+    def isTime: Boolean      = this == TimeMillis || this == TimeMicros || this == TimeNanos
     def unitsPerSecond: Long =
       if this == Nanos then
         1000000000L
@@ -2133,6 +2174,12 @@ private[cloud] object DatasetWriterCore:
       (p.physicalType, p.logicalType) match
         case (PhysicalType.INT32, Some(LogicalType.Date)) =>
           Some(Kind.Date)
+        case (PhysicalType.INT32, Some(LogicalType.Time(false, TimeUnit.MILLIS))) =>
+          Some(Kind.TimeMillis)
+        case (PhysicalType.INT64, Some(LogicalType.Time(false, TimeUnit.MICROS))) =>
+          Some(Kind.TimeMicros)
+        case (PhysicalType.INT64, Some(LogicalType.Time(false, TimeUnit.NANOS))) =>
+          Some(Kind.TimeNanos)
         case (PhysicalType.INT32, None | Some(LogicalType.Integer(32, true))) =>
           Some(Kind.I32)
         case (PhysicalType.INT64, None | Some(LogicalType.Integer(64, true))) =>
@@ -2158,6 +2205,12 @@ private[cloud] object DatasetWriterCore:
         ParquetType.INT64
       case Kind.Date =>
         ParquetType.DATE
+      case Kind.TimeMillis =>
+        ParquetType.TIME_MILLIS
+      case Kind.TimeMicros =>
+        ParquetType.TIME_MICROS
+      case Kind.TimeNanos =>
+        ParquetType.TIME_NANOS
       case Kind.Micros =>
         ParquetType.TIMESTAMP_MICROS
       case Kind.Nanos =>
@@ -2173,6 +2226,9 @@ private[cloud] object DatasetWriterCore:
         ""
       case s: String if s.isEmpty =>
         ParquetDataset.DefaultPartition
+      case t: LocalTime if t.getSecond == 0 && t.getNano == 0 =>
+        // LocalTime.toString leaves the seconds out, which not every engine parses
+        s"${t}:00"
       case other =>
         other.toString
 

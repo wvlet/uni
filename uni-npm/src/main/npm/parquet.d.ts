@@ -201,7 +201,14 @@ export interface StorageOptions {
   };
 }
 
-export type PartitionType = "string" | "int32" | "int64" | "date";
+export type PartitionType =
+  | "string"
+  | "int32"
+  | "int64"
+  | "date"
+  | "time-millis"
+  | "time-micros"
+  | "time-nanos";
 
 export interface DatasetOptions {
   /**
@@ -228,7 +235,7 @@ export interface DatasetFileInfo {
   path: string;
   /** The size in bytes, or null for an object given in a list of files, which is not listed */
   size: number | null;
-  /** The file's partition values: strings, `number` (int32), `bigint` (int64), or `Date` (date) */
+  /** The file's partition values: `number` (int32), `bigint` (int64), `Date` (date), or strings */
   partitions: { [key: string]: ParquetValue };
 }
 

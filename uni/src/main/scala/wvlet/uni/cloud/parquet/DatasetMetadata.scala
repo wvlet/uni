@@ -32,10 +32,13 @@ private[parquet] object DatasetMetadata extends wvlet.uni.log.LogSupport:
   val PartitionTypesKey = "wvlet.uni.cloud.parquet.partition.types"
 
   private val typeNames: Map[String, ParquetType.Primitive] = Map(
-    "STRING" -> ParquetType.STRING,
-    "INT32"  -> ParquetType.INT32,
-    "INT64"  -> ParquetType.INT64,
-    "DATE"   -> ParquetType.DATE
+    "STRING"      -> ParquetType.STRING,
+    "INT32"       -> ParquetType.INT32,
+    "INT64"       -> ParquetType.INT64,
+    "DATE"        -> ParquetType.DATE,
+    "TIME_MILLIS" -> ParquetType.TIME_MILLIS,
+    "TIME_MICROS" -> ParquetType.TIME_MICROS,
+    "TIME_NANOS"  -> ParquetType.TIME_NANOS
   )
 
   private val namesOfTypes: Map[ParquetType.Primitive, String] = typeNames.map(_.swap)
