@@ -84,11 +84,6 @@ private[npm] object JsFilter:
     def cmp(o: Op): ParquetFilter =
       arity(3)
       ParquetFilter.Compare(name, o, lit(c(2)))
-    // Lt || Gt keeps SQL semantics for !=: a null value matches neither
-    def ne(v: Any): ParquetFilter = ParquetFilter.Or(
-      ParquetFilter.Compare(name, Op.Lt, v),
-      ParquetFilter.Compare(name, Op.Gt, v)
-    )
     def values: Seq[Any] =
       arity(3)
       if !isArray(c(2)) || c(2).asInstanceOf[js.Array[js.Any]].length == 0 then
@@ -106,12 +101,11 @@ private[npm] object JsFilter:
       case ">=" =>
         cmp(Op.GtEq)
       case "!=" =>
-        arity(3)
-        ne(lit(c(2)))
+        ParquetFilter.Not(cmp(Op.Eq))
       case "in" =>
-        values.map(v => ParquetFilter.Compare(name, Op.Eq, v)).reduceLeft(ParquetFilter.Or(_, _))
+        ParquetFilter.OneOf(name, values)
       case "not in" =>
-        values.map(ne).reduceLeft(ParquetFilter.And(_, _))
+        ParquetFilter.Not(ParquetFilter.OneOf(name, values))
       case "is null" =>
         arity(2)
         ParquetFilter.IsNull(name)

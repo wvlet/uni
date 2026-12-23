@@ -38,8 +38,8 @@ export type FilterCondition =
   | [column: string, op: "is null" | "is not null"];
 
 /**
- * Keeps the rows that match, with SQL semantics: a comparison with null matches nothing. Written
- * as in PyArrow: a condition, an array of conditions (AND), or an array of arrays of conditions
+ * Keeps the rows that match, with SQL semantics: a comparison with null matches nothing, `"!="`
+ * and `"not in"` included. NaN matches only those two, as in JavaScript. Written as in PyArrow: a condition, an array of conditions (AND), or an array of arrays of conditions
  * (OR of ANDs). Files and row groups that can't match are skipped before they are read.
  */
 export type Filter = FilterCondition | FilterCondition[] | FilterCondition[][];

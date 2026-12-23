@@ -271,6 +271,8 @@ async variants. Put the most selective condition first in a chain of `&&`.
 
 - **Nulls.** As in SQL, a comparison with null is unknown. The reader keeps a row only when the
   whole filter is true. Use `col("x").isNull` or `isNotNull` to match nulls.
+- **Negation.** `!filter` keeps the rows for which the filter is false. A null value stays unknown,
+  so `!(col("x") === 1)` drops the rows whose `x` is null. Add `|| col("x").isNull` to keep them.
 - **Literals** convert to the column's type only when no precision is lost. A filter that Uni
   can't evaluate exactly fails when the read starts and names the column. Examples are an unknown
   column, a list or map column, and a literal of the wrong type.
@@ -278,14 +280,16 @@ async variants. Put the most selective condition first in a chain of `&&`.
   string such as `"0.05"`.
 - **Times.** A TIME column compares with a `LocalTime` or an ISO string such as `"09:30:00"`.
 - **Nested columns.** A dotted name such as `col("address.city")` names a field inside structs.
-- **Set membership.** `col("x").isIn(values)` keeps the rows whose INT32, INT64, or DATE value is
-  in a set, like SQL `IN`. A query engine can pass its own `ParquetFilter.IntegerSet`, such as the
-  Bloom filter of a hash join.
+- **Set membership.** `col("x").isIn(values)` keeps the rows whose value is one of the literals,
+  like SQL `IN`, and `!col("x").isIn(values)` is `NOT IN`. For INT32, INT64, and DATE columns, a
+  query engine can pass its own `ParquetFilter.IntegerSet`, such as the Bloom filter of a hash
+  join.
 
 ```scala
 import wvlet.uni.cloud.parquet.ParquetFilter.*
 
 val stores = ParquetReadOptions.default.withFilter(col("store_id").isIn(3L, 4L, 10L))
+val others = ParquetReadOptions.default.withFilter(!col("country").isIn("JP", "US"))
 ```
 
 `withRowGroupFilter` skips the row groups and dataset files that can't match. It returns the rows
