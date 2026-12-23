@@ -145,7 +145,7 @@ def manage(catalog: IcebergRestCatalog): Unit =
 ```
 
 - `createTable(id, schema, options, location)` creates an empty table. `options` gives the
-  partitioning (`withPartitionBy`, `withBucketBy`) and table properties (`withTableProperties`;
+  partitioning (`withPartitionBy`, `withPartitionTransform`) and table properties (`withTableProperties`;
   `format-version` picks version 2 or 3). The catalog picks the location unless you pass one.
 - `dropTable(id)` removes the table from the catalog and leaves its files. `dropTable(id,
   purge = true)` asks the catalog to delete the files too.

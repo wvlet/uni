@@ -109,11 +109,35 @@ Parquet.writeDataset(
   `ParquetTableFormat.Auto`, a write to a root that is already an Iceberg table goes to the table.
 - **Schemas.** An append matches columns to the table's current schema by name. To add columns,
   call `Iceberg.alterTable` first.
-- **Partitions** are identity partitions on string, int, long, and date columns.
-  `withBucketBy("id", 16)` adds a `bucket[16]` partition after them. An append without
-  `withPartitionBy` or `withBucketBy` uses the table's partition spec.
+- **Partitions** from `withPartitionBy` are identity partitions on string, int, long, and date
+  columns. `withPartitionTransform` adds [transforms](#partition-transforms) after them. An append
+  without either uses the table's partition spec.
 - **Properties.** `withTableProperties(Map(...))` sets table properties in the commit and keeps the
   others.
+
+### Partition transforms
+
+An Iceberg table can partition by a value computed from a column, such as the day of a timestamp.
+Queries filter on the column itself, and engines skip the files whose partition can't match:
+
+```scala
+import wvlet.uni.cloud.iceberg.IcebergTransform
+
+val byDay = ParquetDatasetWriteOptions
+  .default
+  .withTableFormat(ParquetTableFormat.Iceberg)
+  .withPartitionTransform("time", IcebergTransform.Day)
+  .withPartitionTransform("user", IcebergTransform.Bucket(16))
+```
+
+| Transform | Columns | Partition value |
+|---|---|---|
+| `Year`, `Month`, `Day` | date, timestamp | The year, month, or date, in UTC |
+| `Hour` | timestamp | The hour, in UTC |
+| `Bucket(n)` | string, int, long, date | One of `n` buckets of the value's hash. `withBucketBy(column, n)` is a shorthand |
+| `Truncate(w)` | string, int, long | The first `w` characters, or the number rounded down to a multiple of `w` |
+
+A column can have one partition field, identity or transform. Timestamps are in micros or nanos.
 
 ## Deleting rows (merge-on-read)
 
@@ -312,6 +336,7 @@ platform, with no extra dependencies.
 Uni doesn't support these:
 
 - Commits to catalog-owned tables (`NNNNN-<uuid>.metadata.json`) and to format version 1 tables.
-- Appends to tables partitioned by `day`, `truncate`, or other transforms besides identity and
-  `bucket`. Uni reads and compacts such tables.
+- Appends to tables with two partition fields on one column, or with a transform on a column type
+  that [Partition transforms](#partition-transforms) doesn't list, such as `truncate` of a decimal.
+  Uni reads and compacts such tables.
 - `OverwritePartitions` and encrypted tables.

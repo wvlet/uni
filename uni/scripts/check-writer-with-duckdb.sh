@@ -117,6 +117,23 @@ check "delta checkpoint" "$("${DUCKDB}" -csv -noheader -c "
   SELECT count(*), sum(id), count(*) FILTER (WHERE part = 'jp')
   FROM delta_scan('${DIR}/delta-checkpoint')")" "65,6555,5"
 
+# Iceberg: a table for each partition transform. DuckDB skips files by their partition values, so a
+# filter on the source column must count the same rows as it does on a copy of the whole table.
+for table in "${DIR}"/iceberg-*; do
+  name="$(basename "${table}")"
+  column="\"$(echo "${name}" | cut -d- -f2)\""
+  scan="iceberg_scan('${table}/metadata/v$(cat "${table}/metadata/version-hint.text").metadata.json')"
+  same=""
+  for filter in "${column} = getvariable('x')" "${column} < getvariable('x')" "${column} IS NULL"; do
+    same+=", (SELECT count(*) FROM ${scan} WHERE ${filter}) = (SELECT count(*) FROM t WHERE ${filter})"
+  done
+  check "${name}" "$("${DUCKDB}" -csv -noheader -c "
+    INSTALL iceberg; LOAD iceberg;
+    CREATE TABLE t AS SELECT * FROM ${scan};
+    SET VARIABLE x = (SELECT quantile_disc(${column}, 0.4) FROM t);
+    SELECT count(*)${same} FROM t")" "240,true,true,true"
+done
+
 # FLOAT16: the byte order says the max is 1.1, so DuckDB skips the row group if min/max follow it
 check "float16" "$("${DUCKDB}" -csv -noheader -c "
   SELECT count(*) FROM '${DIR}/float16.parquet' WHERE x = 5.0")" "1"

@@ -333,6 +333,9 @@ def typedDataset(root: String) = Parquet.dataset(
   snapshot atomically (`ObjectStore.putIfAbsent` on `metadata/vN.metadata.json`, retrying a lost
   race). Data goes under `data/` with the partition columns and field IDs kept; manifests carry
   column stats. Under the default `Auto`, a write to an existing Iceberg root goes to the table.
+  `withPartitionTransform("time", IcebergTransform.Day)` partitions a new table by a transform
+  (`Year`, `Month`, `Day`, `Hour`, `Bucket(n)`, `Truncate(w)`; `withBucketBy(c, n)` is a shorthand);
+  appends use the table's spec.
   To commit files that other processes wrote, open `Iceberg.newFileCommit(root, schema, options)`
   (or `IcebergRestCatalog.newFileCommit(id, schema, options)`), write them with its `schema` under
   its `root`, and call `commit(files)` with an `IcebergDataFile.of(relativePath, closedBatchWriter)`

@@ -315,9 +315,9 @@ class IcebergRestCatalog private[uni] (
 
   /**
     * Creates an empty table with `schema`, partitioned and with properties as `options` says
-    * (`withPartitionBy`, `withBucketBy`, `withTableProperties`, where `format-version` picks the
-    * format version). The catalog picks the location unless `location` is given. Field IDs are
-    * assigned as for a table Uni creates; the catalog may assign its own.
+    * (`withPartitionBy`, `withPartitionTransform`, `withTableProperties`, where `format-version`
+    * picks the format version). The catalog picks the location unless `location` is given. Field
+    * IDs are assigned as for a table Uni creates; the catalog may assign its own.
     */
   def createTable(
       id: IcebergTableId,
@@ -565,7 +565,7 @@ class IcebergRestCatalog private[uni] (
       id.toString,
       schema,
       options.partitionBy,
-      options.bucketBy,
+      options.partitionTransforms,
       options.tableProperties
     )
     val r    = resolved
