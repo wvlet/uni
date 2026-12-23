@@ -685,6 +685,7 @@ ds.close();
   `gcs { accessToken | credentialsJson (Node only) | anonymous }`, `azure { connectionString,
   account, sasToken | sharedKey | anonymous }`. Node falls back to the default chain. Browsers
   must pass short-lived credentials or `anonymous`.
+- `sortBy: ["id", { column: "ts", descending: true, nullsFirst: true }]` sorts each partition's rows.
 - `newDatasetWriter(root, schema, opts)` gives `write(row)` (throws when the upload queue is over
   `maxBufferedBytes`; await `flush()`), `flush()`, `close()` (resolves to the written files), and `abort()`.
 

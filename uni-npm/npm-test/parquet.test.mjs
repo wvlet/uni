@@ -191,6 +191,30 @@ test("reads over HTTP with Range requests", async () => {
   }
 });
 
+test("sorts the rows of a dataset", async () => {
+  const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "uni-npm-sort-")), "t");
+  const columns = [{ name: "id", type: "int64" }, { name: "name", type: "string" }];
+  const rows = [
+    { id: 1n, name: "b" },
+    { id: 2n },
+    { id: 3n, name: "a" },
+    { id: 4n, name: "b" },
+  ];
+  const ids = async (sortBy) => {
+    await writeDataset(root, rows, columns, { sortBy, mode: "overwrite" });
+    const ds = await openDataset(root);
+    const found = (await ds.readRows()).map((r) => r.id);
+    ds.close();
+    return found;
+  };
+  assert.deepEqual(await ids(["name", { column: "id", descending: true }]), [3n, 4n, 1n, 2n]);
+  assert.deepEqual(await ids([{ column: "name", descending: true, nullsFirst: true }, "id"]), [2n, 1n, 4n, 3n]);
+  assert.deepEqual(await ids([]), [1n, 2n, 3n, 4n]);
+  await assert.rejects(async () => ids("name"), /sortBy must be an array/);
+  await assert.rejects(async () => ids([{ descending: true }]), /Not a sort key/);
+  await assert.rejects(async () => ids(["nope"]), /nope/);
+});
+
 test("writes with each compression", async () => {
   for (const compression of ["snappy", "none", "lz4", "zstd", "gzip"]) {
     const b = writeParquet([{ id: 1n, name: "x" }], schema.slice(0, 2), { compression });
