@@ -1458,6 +1458,7 @@ class RxRunner private (early: RxRunner.EarlySources, valve: RxValve) extends Lo
                       effect(other)
                 if !r.toContinue then
                   finish()
+                  source.abandon()
                 r
 
         // False if a cancel came before this read. A cancel that comes later wakes the read

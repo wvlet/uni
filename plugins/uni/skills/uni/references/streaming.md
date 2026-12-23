@@ -37,12 +37,13 @@ import wvlet.uni.rx.Rx
 Also on `ServerSentEvent`: `withRetry(millis)`, `withData`, `noId`, `noEvent`,
 `noRetry`, `toContent` (wire format). The JVM and Native servers cap concurrent
 streams; over the cap clients get 503 (`Http.server.withMaxStreamingConnections(n)`,
-default 256 on the JVM). They also wait for a slow client, so build large streams
+default 256 on the JVM). All servers wait for a slow client, so build large streams
 with `Rx.fromIterator` or `Rx.fromResource` (reads one element at a time, closes
 the resource on cancel or disconnect), and live ones with `RxBoundedQueue.offer`.
-`Rx.queue`, `RxVar`, and timers can't be held back, and the Node.js server never
-waits. Netty has no write timeout by default; the others drop a client that reads
-nothing for 30 s (`Http.server.withWriteTimeoutMillis(ms)`).
+`RxVar` and timers can't be held back, and neither can the producer of an `Rx.queue`.
+The built-in JVM and Native servers drop a client that reads nothing for 30 s
+(`Http.server.withWriteTimeoutMillis(ms)`). Netty has no write timeout by default,
+and Node.js has none.
 
 For a body of any other type, return `Response.byteStream(chunks, contentType)` with an
 `Rx[Array[Byte]]`. If it fails, the server cuts the connection, so the client sees a failure.

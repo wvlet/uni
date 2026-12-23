@@ -14,7 +14,7 @@
 package wvlet.uni.http
 
 import wvlet.uni.log.LogSupport
-import wvlet.uni.rx.{Cancelable, OnCompletion, OnFailure, OnError, OnNext, Rx, RxRunner}
+import wvlet.uni.rx.{OnCompletion, OnFailure, OnNext, Rx, RxRunner, RxValve}
 
 import scala.concurrent.{ExecutionContext, Promise}
 import scala.scalajs.js
@@ -388,6 +388,12 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     stream.applyDynamic("pipe")(res, js.Dynamic.literal(end = false))
 
   private def writeStreamedResponse(res: js.Dynamic, response: Response): Unit =
+    // The client may have left while the handler ran. The "close" event is over then, so nothing
+    // would end the stream
+    if !res.destroyed.asInstanceOf[Boolean] then
+      startStream(res, response)
+
+  private def startStream(res: js.Dynamic, response: Response): Unit =
     // Stream Server-Sent Events or byte chunks. Node uses chunked transfer encoding automatically
     // when no Content-Length is set. This mirrors NettyRequestHandler.sendStreamedResponse.
     res.applyDynamic("setHeader")(HttpHeader.ContentType, response.streamedContentType)
@@ -409,38 +415,41 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
         case e: Throwable =>
           debug(s"Stream end failed: ${e.getMessage}")
 
-    // RxRunner.run can emit synchronously (e.g. Rx.fromSeq), so a write failure may fire a callback
-    // before run() returns and the real subscription is assigned. A delegate Cancelable lets us
-    // both flip a `cancelled` flag (so subsequent synchronous events are skipped) and forward to
-    // the real subscription once it exists — covering both the sync and async cases.
-    var realSubscription: Cancelable = Cancelable.empty
-    var cancelled                    = false
-    val subscription: Cancelable     = Cancelable { () =>
-      cancelled = true
-      realSubscription.cancel
-    }
+    // Holds the sources back while the client reads slowly
+    val valve                       = RxValve()
+    val onDrain: js.Function0[Unit] =
+      () =>
+        valve.open()
+        valve.resume()
+    res.applyDynamic("on")("drain", onDrain)
 
-    realSubscription =
-      RxRunner.run(response.streamedBody) {
-        case OnNext(event) =>
-          // write can throw ("write after end"/destroyed socket) if the client left mid-stream;
-          // on the event loop that would crash the process, so cancel the stream instead.
-          if !cancelled then
+    val subscription =
+      RxRunner.runCancelable(response.streamedBody, valve) { subscription =>
+        {
+          case OnNext(event) =>
+            // write can throw ("write after end"/destroyed socket) if the client left mid-stream;
+            // on the event loop that would crash the process, so cancel the stream instead.
             try
-              res.applyDynamic("write")(NodeBytes.toUint8Array(event.asInstanceOf[Array[Byte]]))
+              val hasRoom =
+                res.applyDynamic("write")(NodeBytes.toUint8Array(event.asInstanceOf[Array[Byte]]))
+              if !hasRoom.asInstanceOf[Boolean] then
+                valve.close()
             catch
               case e: Throwable =>
                 warn(s"Stream write failed, cancelling stream: ${e.getMessage}", e)
                 subscription.cancel
-        case OnFailure(e) =>
-          warn(s"Response stream error: ${e.getMessage}", e)
-          if response.isByteStream then
-            // Cut the body, so the client can tell that it is not complete
-            res.applyDynamic("destroy")()
-          else
+          case OnFailure(e) =>
+            warn(s"Response stream error: ${e.getMessage}", e)
+            // Another source of the stream may still be paused
+            subscription.cancel
+            if response.isByteStream then
+              // Cut the body, so the client can tell that it is not complete
+              res.applyDynamic("destroy")()
+            else
+              endQuietly()
+          case OnCompletion =>
             endQuietly()
-        case OnCompletion =>
-          endQuietly()
+        }
       }
 
     // If the client disconnects before the stream finishes, cancel the subscription so the
@@ -448,7 +457,7 @@ class NodeHttpServer(config: NodeServerConfig) extends HttpServer with LogSuppor
     val onClose: js.Function0[Unit] = () => subscription.cancel
     res.applyDynamic("on")("close", onClose)
 
-  end writeStreamedResponse
+  end startStream
 
   /**
     * Set response headers, preserving duplicate header names (e.g. multiple `Set-Cookie`) by

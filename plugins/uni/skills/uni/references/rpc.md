@@ -202,8 +202,9 @@ def printReply(http: HttpAsyncClient): Unit =
   `Http.client.withMaxStreamValueBytes(bytes)`.
 - Streaming calls are never retried.
 - For a result larger than memory, return `RxStream(Rx.fromResource(open)(read))` or
-  `RxStream(Rx.fromIterator(it))`: the JVM and Native servers read the next element
-  only when the client keeps up. The Node.js server doesn't wait yet.
+  `RxStream(Rx.fromIterator(it))`: every server reads the next element only when the
+  client keeps up. On the client, do asynchronous work per value in `parFlatMap(n)`,
+  which reads on when one of its `n` streams ends.
 - Cancelling the `Rx` (unsubscribe, `take(n)`) stops the server stream over HTTP
   (fetch, JVM, and Native clients) and Electron IPC.
 - Streams over HTTP (JVM, Node, and Native servers; fetch, JVM, and Native

@@ -13,8 +13,8 @@
  */
 package wvlet.uni.http
 
-import org.scalajs.dom.{Headers, RequestInit, RequestRedirect}
-import wvlet.uni.rx.{Rx, RxVar}
+import org.scalajs.dom.{Headers, ReadableStreamReader, RequestInit, RequestRedirect}
+import wvlet.uni.rx.{Cancelable, OnCompletion, OnFailure, OnNext, Rx, RxEvent, RxSource}
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.scalajs.js
@@ -46,14 +46,14 @@ class FetchChannel extends HttpAsyncChannel:
   end send
 
   override def sendStreaming(request: HttpRequest, config: HttpClientConfig): Rx[Array[Byte]] =
-    streamResponse(request, config) { (resp, source) =>
+    streamResponse(request, config) { resp =>
       val head = readResponseHead(resp)
       if config.follows(head.status) then
         if resp.body != null then
           resp.body.cancel()
-        source.setException(HttpException.fromResponse(head))
+        Rx.exception(HttpException.fromResponse(head))
       else
-        readChunks(resp, source)
+        readBody(resp)
     }
 
   /**
@@ -65,64 +65,31 @@ class FetchChannel extends HttpAsyncChannel:
       config: HttpClientConfig,
       onResponse: HttpResponse => Unit
   ): Rx[Array[Byte]] =
-    streamResponse(request, config) { (resp, source) =>
+    streamResponse(request, config) { resp =>
       val head = readResponseHead(resp)
       onResponse(head)
       if head.isSuccessful then
-        readChunks(resp, source)
+        readBody(resp)
       else
-        resp
-          .arrayBuffer()
-          .toFuture
-          .onComplete {
-            case Success(buf) =>
-              source.setException(
-                HttpException.fromResponse(head.withContent(toContent(buf, head)))
-              )
-            case Failure(e) =>
-              source.setException(e)
-          }
+        Rx.future(resp.arrayBuffer().toFuture)
+          .flatMap(buf =>
+            Rx.exception(HttpException.fromResponse(head.withContent(toContent(buf, head))))
+          )
     }
 
   end sendStreaming
 
   private def streamResponse(request: HttpRequest, config: HttpClientConfig)(
-      onFetched: (org.scalajs.dom.Response, RxVar[Option[Array[Byte]]]) => Unit
+      read: org.scalajs.dom.Response => Rx[Array[Byte]]
   ): Rx[Array[Byte]] =
     // Each subscription sends its own request, so cancelling one doesn't abort another's
     Rx.single(())
       .flatMap { _ =>
-        val source     = Rx.variable[Option[Array[Byte]]](None)
         val controller = org.scalajs.dom.AbortController()
-        var started    = false
-
-        def start(): Unit = fetch(request, config, Some(controller.signal)).onComplete {
-          case _ if controller.signal.aborted =>
-          // Cancelled: the AbortError has no one to report to
-          case Failure(e) =>
-            source.setException(e)
-          case Success(resp) =>
-            try
-              onFetched(resp, source)
-            catch
-              case e: Throwable =>
-                source.setException(e)
-        }
-
-        source
-          .tap { chunk =>
-            // RxVar emits its current value (None) right after registering a subscriber, so the
-            // request starts only once someone listens and no chunk is lost
-            if chunk.isEmpty && !started then
-              started = true
-              start()
-          }
+        Rx.future(fetch(request, config, Some(controller.signal)))
+          .flatMap(read)
           .onCancel(controller.abort())
-          .filter(_.isDefined)
-          .map(_.get)
       }
-
-  end streamResponse
 
   private def fetch(
       request: HttpRequest,
@@ -159,41 +126,12 @@ class FetchChannel extends HttpAsyncChannel:
     head.headers
   )
 
-  private def readChunks(resp: org.scalajs.dom.Response, source: RxVar[Option[Array[Byte]]]): Unit =
+  private def readBody(resp: org.scalajs.dom.Response): Rx[Array[Byte]] =
     if resp.body == null then
       // No body, e.g., 204 No Content
-      source.stop()
+      Rx.empty
     else
-      readBody(resp, source)
-
-  private def readBody(resp: org.scalajs.dom.Response, source: RxVar[Option[Array[Byte]]]): Unit =
-    val reader = resp.body.getReader()
-
-    def process(): Unit = reader
-      .read()
-      .toFuture
-      .onComplete {
-        case Failure(e) =>
-          reader.releaseLock()
-          source.setException(e)
-        case Success(result) =>
-          if result.done then
-            reader.releaseLock()
-            source.stop()
-          else
-            try
-              val chunk = NodeBytes.toBytes(result.value.asInstanceOf[js.Dynamic])
-              source.set(Some(chunk))
-              process()
-            catch
-              case e: Throwable =>
-                reader.releaseLock()
-                source.setException(e)
-      }
-
-    process()
-
-  end readBody
+      FetchChannel.BodySource(resp.body.getReader())
 
   override def close(): Unit = ()
 
@@ -221,6 +159,44 @@ class FetchChannel extends HttpAsyncChannel:
 end FetchChannel
 
 private[http] object FetchChannel:
+  /**
+    * Reads a chunk only when its subscriber asks for the next one, so the server slows down while
+    * the subscriber is paused
+    */
+  private class BodySource(reader: ReadableStreamReader[Uint8Array])(using ExecutionContext)
+      extends RxSource[Array[Byte]]:
+    override def parents: Seq[Rx[?]] = Seq.empty
+
+    // Every event comes from the reader
+    override def add(ev: RxEvent): Unit = ()
+
+    // A cancel aborts the fetch, which ends a read that waits
+    override def cancelNext(): Unit = ()
+
+    // Frees the connection. No one is left to see an error of the cancel
+    private[uni] override def abandon(): Unit = reader.cancel().toFuture.onComplete(_ => ())
+
+    override def next: Rx[RxEvent] = Rx.AsyncOp[RxEvent](
+      callback =>
+        reader
+          .read()
+          .toFuture
+          .onComplete { result =>
+            val event = result.map { r =>
+              if r.done then
+                OnCompletion
+              else
+                OnNext(NodeBytes.toBytes(r.value.asInstanceOf[js.Dynamic]))
+            }
+            callback(Success(event.fold(OnFailure(_), identity)))
+          }
+        Cancelable.empty
+      ,
+      "FetchChannel.next"
+    )
+
+  end BodySource
+
   /** The Fetch standard's limit, which a page can neither lower nor observe */
   private val BrowserMaxRedirects = 20
 

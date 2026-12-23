@@ -296,18 +296,16 @@ class LogApiImpl(files: Map[String, String]) extends LogApi:
 When the client reads slowly, the method waits. When the client cancels or disconnects, the server
 closes the file. This has a few limits:
 
-- **Client.** A JVM or Native client slows the server down while its subscriber is busy. For
-  asynchronous work on each value, use `parFlatMap(n)`, which reads on only when one of its `n`
-  streams ends.
+- **Client.** The client slows the server down while its subscriber is busy. For asynchronous work
+  on each value, use `parFlatMap(n)`, which reads on only when one of its `n` streams ends.
 - **Live data.** For values that arrive over time, feed an `RxBoundedQueue` with `offer`, which
-  waits while the queue is full. `Rx.queue`, `RxVar`, and timers can't be held back: Netty keeps
-  their unsent values in memory, and on the built-in JVM server and the Native server, the thread
-  that sends the value waits for the client.
+  waits while the queue is full. `Rx.queue`, `RxVar`, and timers can't be held back: Netty and
+  Node.js keep their unsent values in memory, and on the built-in JVM server and the Native server,
+  the thread that sends the value waits for the client.
 - **Paused clients.** The built-in JVM server and the Native server close a connection whose client
-  reads nothing for 30 seconds. Netty keeps it open, along with the file, until the client
-  disconnects. Set the limit on any of them with [`withWriteTimeoutMillis`](./server).
-- **Node.js.** The Node.js server doesn't wait for a slow client yet, so it holds the unsent values
-  in memory.
+  reads nothing for 30 seconds. Netty and Node.js keep it open, along with the file, until the
+  client disconnects. Set the limit with [`withWriteTimeoutMillis`](./server), which Node.js doesn't
+  support.
 
 ### Binary values
 
