@@ -306,6 +306,20 @@ class DeltaDeletionVectorReadTest extends UniTest:
     )
   }
 
+  test("a vector of a file without stats is checked against the file's footer") {
+    def noStats(positions: Long*) = Seq(
+      add(Some(inlineDv(bitmap(positions*), positions.size))).replaceFirst(
+        "\"stats\":\"[^}]*}\",",
+        ""
+      )
+    )
+    noStats(9).head.contains("numRecords") shouldBe false
+    all(
+      read(noStats(0, 9)).map(_ shouldBe (1L to 8L)),
+      rejects("deletes row 10 of s3://lake/t/a.parquet, which has 10 rows", noStats(0, 10))
+    )
+  }
+
   test("limit how many rows vectors delete, before decoding them") {
     val limit = DeltaDeletionVector.MaxDeletedRows
     val dv    = Some(descriptor("i", "00000", 4, limit))
