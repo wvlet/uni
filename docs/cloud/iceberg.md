@@ -318,8 +318,12 @@ Iceberg.dropTable(visitsRoot)
 
 - `Iceberg.alterTable` applies the changes in order and commits them as one metadata version. It
   rewrites no data file. The changes are `AddColumn` for optional columns, `DropColumn`,
-  `RenameColumn`, `WidenColumn`, `MakeOptional`, `SetProperty`, and `RemoveProperty`, on top-level
-  columns.
+  `RenameColumn`, `WidenColumn`, `MakeOptional`, `SetProperty`, and `RemoveProperty`.
+- Name a nested column by its path: `address.city`, `items.element.price` for a list of structs
+  (or `items.price`), and `prices.value.amount` for a map. To add a field to a struct, pass its
+  path: `AddColumn(column, parent = Some("address"))`. A new name in `RenameColumn` is the field's
+  own name, not a path. Map keys can't change, and neither a partition column, a sort column, nor
+  an identifier field can be dropped.
 - `Iceberg.expireSnapshots` keeps the newest `retainLast` snapshots, the current one, and those
   that a branch or tag references. It then deletes the files that only the expired snapshots use.
 - `Iceberg.renameTable` moves a local table and keeps only its current snapshot. It refuses object

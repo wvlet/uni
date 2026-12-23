@@ -792,6 +792,7 @@ private[cloud] object IcebergWrite:
       t: Table,
       changes: Seq[IcebergTableChange]
   ): JSONObject =
+    import IcebergColumnPath.nameOf
     import IcebergTableChange.*
     val m          = t.metadata
     var properties =
@@ -807,39 +808,58 @@ private[cloud] object IcebergWrite:
     def nextId(): Int    =
       lastColumnId += 1
       lastColumnId
-    def nameOf(f: JSONObject): String  = string(f, "name").getOrElse("")
-    def find(name: String): JSONObject = fields
-      .find(nameOf(_) == name)
+    def find(name: String): List[IcebergColumnPath.Step] = IcebergColumnPath
+      .find(fields, name)
       .getOrElse(
         throw ParquetException(
           s"${layout.root} has no column ${name}. Columns: ${fields.map(nameOf).mkString(", ")}"
         )
       )
-    def checkAbsent(name: String): Unit =
-      if fields.exists(nameOf(_) == name) then
+    // The column at a path that ends at a struct field, not at a list element or map value
+    def findField(name: String, change: String): List[IcebergColumnPath.Step] =
+      val path = find(name)
+      path.last match
+        case IcebergColumnPath.Step.Field(_) =>
+          path
+        case _ =>
+          throw ParquetException(
+            s"Can't ${change} ${name} of ${layout
+                .root}: it is the element of a list or the value of a map"
+          )
+    def checkAbsent(siblings: Seq[JSONObject], name: String): Unit =
+      if siblings.exists(nameOf(_) == name) then
         throw ParquetException(s"${layout.root} already has a column ${name}")
-    def replace(name: String)(f: JSONObject => JSONObject): Unit =
-      fields = fields.map(c =>
-        if nameOf(c) == name then
-          f(c)
-        else
-          c
-      )
-    def updated(c: JSONObject, key: String, v: JSONValue): JSONObject = JSONObject(
-      c.v
-        .map((k, x) =>
-          if k == key then
-            k -> v
-          else
-            k -> x
+    def replace(path: List[IcebergColumnPath.Step])(f: JSONObject => JSONObject): Unit =
+      fields = IcebergColumnPath.replace(fields, path)(c => Some(f(c)))
+    def sourceIds(key: String, idKey: String, defaultKey: String): Set[Long] =
+      objects(m, key)
+        .filter(o => long(o, idKey) == long(m, defaultKey))
+        .flatMap(objects(_, "fields"))
+        .flatMap(f =>
+          long(f, "source-id").toSeq ++
+            array(f, "source-ids").collect { case JSONLong(i) =>
+              i
+            }
         )
-    )
-    val specSources: Set[Long] =
-      objects(m, "partition-specs")
-        .find(s => long(s, "spec-id") == long(m, "default-spec-id"))
-        .toSeq
-        .flatMap(s => objects(s, "fields").flatMap(long(_, "source-id")))
         .toSet
+    // Iceberg libraries can't load a table whose spec, sort order, or identifier lost a column
+    val usedIds = Seq(
+      "the table is partitioned by it" ->
+        sourceIds("partition-specs", "spec-id", "default-spec-id"),
+      "the table's sort order uses it" ->
+        sourceIds("sort-orders", "order-id", "default-sort-order-id")
+    )
+    val identifierIds =
+      array(json, "identifier-field-ids")
+        .collect { case JSONLong(i) =>
+          i
+        }
+        .toSet
+    def checkNoIdentifier(name: String, change: String, c: JSONObject): Unit =
+      if fieldIdsOf(c).exists(identifierIds) then
+        throw ParquetException(
+          s"Can't ${change} ${name} of ${layout.root}: it is an identifier field"
+        )
     var formatVersion = formatVersionOf(t)
     changes.foreach {
       case SetProperty(FormatVersionProperty, value) =>
@@ -856,32 +876,67 @@ private[cloud] object IcebergWrite:
     def schemaChange(change: IcebergTableChange): Unit =
       change match
         case SetProperty(_, _) | RemoveProperty(_) =>
-        case AddColumn(column)                     =>
-          checkAbsent(column.name)
+        case AddColumn(column, parent)             =>
           if column.repetition == Repetition.REQUIRED then
             throw ParquetException(
               s"Can't add the required column ${column.name} to ${layout
                   .root}: the existing rows have no value for it. Add it as optional"
             )
-          val f = ParquetSchema.fromColumns("schema", Seq(column)).fields.head
-          fields = fields :+ fieldJson(assignType(f, () => nextId(), Some(nextId())))
+          val f         = ParquetSchema.fromColumns("schema", Seq(column)).fields.head
+          def newColumn = fieldJson(assignType(f, () => nextId(), Some(nextId())))
+          parent match
+            case None =>
+              checkAbsent(fields, column.name)
+              fields = fields :+ newColumn
+            case Some(p) =>
+              val path = IcebergColumnPath
+                .structPath(fields, find(p))
+                .getOrElse(
+                  throw ParquetException(
+                    s"Can't add ${column.name} to ${p} of ${layout
+                        .root}, which is not a struct, or a list or map of structs"
+                  )
+                )
+              replace(path) { c =>
+                val siblings = IcebergColumnPath.structOf(c).get
+                checkAbsent(siblings, column.name)
+                IcebergColumnPath.withType(
+                  c,
+                  JSONObject(
+                    Seq(
+                      "type"   -> JSONString("struct"),
+                      "fields" -> JSONArray(siblings :+ newColumn)
+                    )
+                  )
+                )
+              }
+          end match
         case DropColumn(name) =>
-          val c = find(name)
-          if long(c, "id").exists(specSources.contains) then
+          val path = findField(name, "drop")
+          val c    = IcebergColumnPath.get(fields, path)
+          usedIds.foreach { (reason, ids) =>
+            if fieldIdsOf(c).exists(ids) then
+              throw ParquetException(s"Can't drop ${name} from ${layout.root}: ${reason}")
+          }
+          checkNoIdentifier(name, "drop", c)
+          if IcebergColumnPath.siblings(fields, path).size == 1 then
             throw ParquetException(
-              s"Can't drop ${name} from ${layout.root}: the table is partitioned by it"
+              if path.size == 1 then
+                s"Can't drop ${name}, the last column of ${layout.root}"
+              else
+                s"Can't drop ${name}, the last field of its struct, from ${layout
+                    .root}. Drop the struct instead"
             )
-          if fields.size == 1 then
-            throw ParquetException(s"Can't drop ${name}, the last column of ${layout.root}")
-          fields = fields.filterNot(nameOf(_) == name)
+          fields = IcebergColumnPath.replace(fields, path)(_ => None)
         case RenameColumn(from, to) =>
-          find(from)
-          if from != to then
-            checkAbsent(to)
-            replace(from)(updated(_, "name", JSONString(to)))
+          val path = findField(from, "rename")
+          if nameOf(IcebergColumnPath.get(fields, path)) != to then
+            checkAbsent(IcebergColumnPath.siblings(fields, path), to)
+            replace(path)(IcebergColumnPath.updated(_, "name", JSONString(to)))
         case WidenColumn(name, to) =>
-          val c    = find(name)
-          val from = c
+          val path = find(name)
+          val from = IcebergColumnPath
+            .get(fields, path)
             .get("type")
             .collect { case JSONString(s) =>
               normalizeType(s)
@@ -900,10 +955,11 @@ private[cloud] object IcebergWrite:
               s"Can't change column ${name} of ${layout
                   .root} from ${from} to ${target}. Iceberg widens int to long, float to double, and a decimal to a larger precision with the same scale"
             )
-          replace(name)(updated(_, "type", JSONString(target)))
+          replace(path)(IcebergColumnPath.withType(_, JSONString(target)))
         case MakeOptional(name) =>
-          find(name)
-          replace(name)(updated(_, "required", JSONBoolean(false)))
+          val path = find(name)
+          checkNoIdentifier(name, "make optional", IcebergColumnPath.get(fields, path))
+          replace(path)(IcebergColumnPath.updated(_, "required", JSONBoolean(false)))
     val newId     = objects(m, "schemas").flatMap(long(_, "schema-id")).maxOption.getOrElse(-1L) + 1
     val newSchema = JSONObject(
       Seq(
