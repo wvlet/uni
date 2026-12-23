@@ -26,21 +26,26 @@ import scala.collection.mutable
   *   (the default), raw HTML is escaped and `javascript:`, `vbscript:`, `file:`, and non-image
   *   `data:` URLs are dropped.
   * @param gfm
-  *   enable the GitHub Flavored Markdown extensions: tables, task lists, strikethrough, and
-  *   extended autolinks. When false, the parser follows CommonMark only.
+  *   enable the GitHub Flavored Markdown extensions: tables, task lists, strikethrough, extended
+  *   autolinks, and footnotes. When false, the parser follows CommonMark only.
   * @param frontmatter
   *   read a leading YAML header between `---` lines into [[MarkdownDocument.frontmatter]] instead
   *   of rendering it. A header that is not a YAML mapping stays Markdown. When false, a leading
   *   `---` is a thematic break, as in CommonMark.
+  * @param smartPunctuation
+  *   read straight quotes as curly ones, `--` and `---` as dashes, and `...` as an ellipsis. Off by
+  *   default.
   */
 case class MarkdownConfig(
     rawHtml: Boolean = false,
     gfm: Boolean = true,
-    frontmatter: Boolean = true
+    frontmatter: Boolean = true,
+    smartPunctuation: Boolean = false
 ):
-  def withRawHtml(enabled: Boolean): MarkdownConfig     = copy(rawHtml = enabled)
-  def withGfm(enabled: Boolean): MarkdownConfig         = copy(gfm = enabled)
-  def withFrontmatter(enabled: Boolean): MarkdownConfig = copy(frontmatter = enabled)
+  def withRawHtml(enabled: Boolean): MarkdownConfig          = copy(rawHtml = enabled)
+  def withGfm(enabled: Boolean): MarkdownConfig              = copy(gfm = enabled)
+  def withFrontmatter(enabled: Boolean): MarkdownConfig      = copy(frontmatter = enabled)
+  def withSmartPunctuation(enabled: Boolean): MarkdownConfig = copy(smartPunctuation = enabled)
 
 /**
   * Parse CommonMark with GitHub Flavored Markdown extensions, and render it to HTML.
@@ -58,7 +63,7 @@ object Markdown:
   def parse(markdown: String, config: MarkdownConfig = MarkdownConfig()): MarkdownDocument =
     val parser = BlockParser(markdown, config.gfm, config.frontmatter)
     val root   = parser.parse()
-    Converter(parser, markdown, config.gfm).document(root)
+    Converter(parser, markdown, config).document(root)
 
   def toHtml(markdown: String, config: MarkdownConfig = MarkdownConfig()): String = parse(
     markdown,
@@ -69,7 +74,8 @@ object Markdown:
     * Converts the parsed block tree into [[Block]]s, parsing inline content once all link reference
     * definitions are known, and attaches each node's [[Source]]
     */
-  private class Converter(parser: BlockParser, input: String, gfm: Boolean):
+  private class Converter(parser: BlockParser, input: String, config: MarkdownConfig):
+    import config.gfm
 
     // The normalized-text extent of each node, widened to cover its children
     private val extents = mutable.HashMap.empty[BlockNode, (Int, Int)]
@@ -137,7 +143,8 @@ object Markdown:
           Span.within(0, input.length),
           (blocks, frontmatter),
           parser.refMap.toMap,
-          parser.header.map(_.source).getOrElse(FrontmatterSource.none)
+          parser.header.map(_.source).getOrElse(FrontmatterSource.none),
+          config.smartPunctuation
         )
       )
 
@@ -181,7 +188,13 @@ object Markdown:
 
     end children
 
-    private def inlines(s: String): Seq[Inline] = InlineParser(s.trim, parser.refMap, gfm).parse()
+    private def inlines(s: String): Seq[Inline] = InlineParser(
+      s.trim,
+      parser.refMap,
+      gfm,
+      parser.footnotes,
+      config.smartPunctuation
+    ).parse()
 
     private def block(b: BlockNode, start: Int, end: Int, leading: String): Block =
       def leaf(parsed: Product): Source = source(start, end, leading, parsed)
@@ -201,6 +214,9 @@ object Markdown:
         case BlockKind.BlockQuote =>
           val (blocks, src) = container(b.children.toSeq)(block)
           Block.BlockQuote(blocks, src(Tuple1(blocks)))
+        case BlockKind.Footnote =>
+          val (blocks, src) = container(b.children.toSeq)(block)
+          Block.FootnoteDefinition(b.info, blocks, src((blocks, b.info)))
         case BlockKind.ListKind =>
           val data         = b.listData.nn
           val (items, src) = container(b.children.toSeq)(item)

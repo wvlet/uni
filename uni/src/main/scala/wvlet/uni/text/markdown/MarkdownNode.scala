@@ -37,6 +37,11 @@ case class MarkdownDocument(
   def toMarkdown: String                                        = MarkdownWriter.write(this)
 
   /**
+    * The footnotes that the text refers to, numbered from 1 in the order of their first reference
+    */
+  lazy val footnotes: Seq[Footnote] = Footnote.collect(blocks)
+
+  /**
     * Decode the frontmatter into `A`. A missing or empty header decodes as an empty mapping, so
     * fields take their default values.
     */
@@ -70,7 +75,9 @@ final class Source private[markdown] (
     // A document's link reference definitions, to check rewritten text against
     private[markdown] val definitions: Map[String, (String, Option[String])] = Map.empty,
     // A document's frontmatter header as read, to write changes to the header back
-    private[markdown] val frontmatter: FrontmatterSource = FrontmatterSource.none
+    private[markdown] val frontmatter: FrontmatterSource = FrontmatterSource.none,
+    // Whether the document was parsed with smart punctuation
+    private[markdown] val smartPunctuation: Boolean = false
 ):
   def isEmpty: Boolean = parsed == null
 
@@ -149,6 +156,8 @@ object Source:
         x.copy(source = s)
       case x: Inline.HardBreak =>
         x.copy(source = s)
+      case x: Inline.FootnoteReference =>
+        x.copy(source = s)
 
   /**
     * The content fields of a node: a node prints its source text while these equal [[parsed]]
@@ -171,6 +180,8 @@ object Source:
         Tuple1(())
       case Block.Table(header, alignments, rows, _) =>
         (header, alignments, rows)
+      case Block.FootnoteDefinition(label, blocks, _) =>
+        (blocks, label)
 
   private[markdown] def content(i: Inline): Product =
     i match
@@ -192,6 +203,8 @@ object Source:
         Tuple1(h)
       case Inline.SoftBreak(_) | Inline.HardBreak(_) =>
         Tuple1(())
+      case Inline.FootnoteReference(label, _) =>
+        Tuple1(label)
 
   /**
     * Is the content still what was parsed, so that the source text can be printed as is?
@@ -251,6 +264,12 @@ enum Block:
       source: Source = Source.none
   )
 
+  /**
+    * A footnote, `[^label]: text`. It stays where it was written; HTML shows the footnotes that the
+    * text refers to at the end, in the order of [[MarkdownDocument.footnotes]].
+    */
+  case FootnoteDefinition(label: String, blocks: Seq[Block], source: Source = Source.none)
+
 end Block
 
 /**
@@ -294,10 +313,18 @@ enum Inline:
   case SoftBreak(source: Source = Source.none)
   case HardBreak(source: Source = Source.none)
 
+  /**
+    * A reference to a footnote, `[^label]`
+    */
+  case FootnoteReference(label: String, source: Source = Source.none)
+
+end Inline
+
 object Inline:
 
   /**
-    * The plain text of inline nodes, without markup (used for image `alt` text)
+    * The plain text of inline nodes, without markup and footnote references (used for image `alt`
+    * text)
     */
   def plainText(inlines: Seq[Inline]): String =
     val sb                          = StringBuilder()
@@ -320,6 +347,7 @@ object Inline:
         sb.append(h)
       case SoftBreak(_) | HardBreak(_) =>
         sb.append('\n')
+      case FootnoteReference(_, _) =>
     }
     loop(inlines)
     sb.result()

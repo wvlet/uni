@@ -29,8 +29,11 @@ private[markdown] object MarkdownWriter:
     if Source.same(src.parsed, (doc.blocks, doc.frontmatter)) then
       src.raw
     else
-      val lb     = lineBreak(src.raw)
-      val w      = Writer(src.definitions, lb)
+      val lb = lineBreak(src.raw)
+      val w  = Writer(
+        Context(src.definitions, Footnote.definitions(doc.blocks).keySet, src.smartPunctuation),
+        lb
+      )
       val fm     = src.frontmatter
       val header = fm.headerText(doc.frontmatter, lb)
       if src.isEmpty then
@@ -96,7 +99,16 @@ private[markdown] object MarkdownWriter:
     else
       "\r"
 
-  private class Writer(definitions: Map[String, (String, Option[String])], nl: String):
+  /**
+    * What the document defines, to check that rewritten text reads back as the same content
+    */
+  case class Context(
+      definitions: Map[String, (String, Option[String])],
+      footnotes: Set[String],
+      smartPunctuation: Boolean
+  )
+
+  private class Writer(context: Context, nl: String):
     private val sb = StringBuilder()
 
     def result(): String = sb.result()
@@ -106,7 +118,7 @@ private[markdown] object MarkdownWriter:
       */
     private def blankLine(prefix: String): String = s"${nl}${prefix.stripTrailing()}${nl}${prefix}"
 
-    private def inlines(in: Seq[Inline]): String = InlineWriter.write(in, definitions)
+    private def inlines(in: Seq[Inline]): String = InlineWriter.write(in, context)
 
     /**
       * Write sibling blocks. `prefix` is what starts each new line inside the enclosing containers.
@@ -191,6 +203,27 @@ private[markdown] object MarkdownWriter:
               else
                 src.opening
             blocks(children, opening, src.trailing, s"${prefix}> ", originalBlocks(src))
+          case Block.FootnoteDefinition(label, children, src) =>
+            val old          = src.opening
+            val space        = old.substring((old.indexOf("]:") + 2).min(old.length))
+            val indentedCode =
+              children.headOption match
+                case Some(Block.CodeBlock("", code, false, _)) =>
+                  code.trim.nonEmpty
+                case _ =>
+                  false
+            val gap =
+              if children.isEmpty then
+                ""
+              else if indentedCode && !space.exists(c => c == '\n' || c == '\r') then
+                // Code indented on the marker's line would read as a paragraph
+                s"${nl}${prefix}    "
+              else if old.isEmpty || space.isEmpty then
+                " "
+              else
+                space
+            val opening = s"[^${label}]:${gap}"
+            blocks(children, opening, src.trailing, s"${prefix}    ", originalBlocks(src))
           case l: Block.ListBlock =>
             list(l, prefix)
           case Block.CodeBlock(info, code, fenced, src) =>
@@ -297,7 +330,7 @@ private[markdown] object MarkdownWriter:
         item.checked match
           case Some(checked) =>
             // The task marker lives in the first paragraph's text
-            val rest = Writer(definitions, nl)
+            val rest = Writer(context, nl)
             rest.blocks(item.blocks, "", item.source.trailing, inner, originalBlocks(item.source))
             val text = rest.result()
             val mark =
@@ -314,7 +347,7 @@ private[markdown] object MarkdownWriter:
               sb.append(s"${mark} ").append(text)
           case None if item.source.parsed != null && originalChecked(item.source) =>
             // The item is no longer a task: drop the marker from the first paragraph's text
-            val rest = Writer(definitions, nl)
+            val rest = Writer(context, nl)
             rest.blocks(item.blocks, "", item.source.trailing, inner, originalBlocks(item.source))
             val text = rest.result()
             sb.append(opening)
@@ -367,24 +400,59 @@ private[markdown] object InlineWriter:
     * Write inlines, choosing the lightest escaping and delimiters that parse back to the same
     * inlines. For example, `*_a_*` written as `**a**` would read as strong emphasis.
     */
-  def write(inlines: Seq[Inline], definitions: Map[String, (String, Option[String])]): String =
-    val refs                            = mutable.Map.from(definitions)
-    def parsesTo(text: String): Boolean = InlineParser(text, refs, gfm = true).parse() == inlines
-    val first                           = render(inlines, underscores = false, fullEscape = false)
+  def write(inlines: Seq[Inline], context: MarkdownWriter.Context): String =
+    val refs                            = mutable.Map.from(context.definitions)
+    def parsesTo(text: String): Boolean =
+      InlineParser(text, refs, gfm = true, context.footnotes, context.smartPunctuation).parse() ==
+        inlines
+    val first = render(inlines, underscores = false, escaped = "")
     if parsesTo(first) then
       first
     else
       val others =
-        for (underscores, fullEscape) <- Iterator((true, false), (false, true), (true, true))
-        yield render(inlines, underscores, fullEscape)
+        for
+          // An unchanged node may read differently next to a changed one, as a quote with smart
+          // punctuation does, so the last tries write every node from its content
+          keepSource                <- Iterator(true, false)
+          (underscores, fullEscape) <- Iterator(
+            (false, false),
+            (true, false),
+            (false, true),
+            (true, true)
+          )
+          if !(keepSource && !underscores && !fullEscape)
+        yield render(
+          inlines,
+          underscores,
+          if !fullEscape then
+            ""
+          else if context.smartPunctuation then
+            special + "'\"-."
+          else
+            special
+          ,
+          keepSource
+        )
       others.find(parsesTo).getOrElse(first)
 
-  private def render(inlines: Seq[Inline], underscores: Boolean, fullEscape: Boolean): String =
+  end write
+
+  private def render(
+      inlines: Seq[Inline],
+      underscores: Boolean,
+      escaped: String,
+      keepSource: Boolean = true
+  ): String =
     val sb = StringBuilder()
-    Renderer(sb, underscores, fullEscape).append(inlines)
+    Renderer(sb, underscores, escaped, keepSource).append(inlines)
     sb.result()
 
-  private class Renderer(sb: StringBuilder, underscores: Boolean, fullEscape: Boolean):
+  private class Renderer(
+      sb: StringBuilder,
+      underscores: Boolean,
+      escaped: String,
+      keepSource: Boolean
+  ):
     def append(inlines: Seq[Inline]): Unit = inlines
       .zipWithIndex
       .foreach { (i, idx) =>
@@ -392,15 +460,24 @@ private[markdown] object InlineWriter:
       }
 
     private def one(i: Inline, next: Option[Inline]): Unit =
+      val from = sb.length
+      write(i, next)
+      // `[^1]:` at the start of a line would define a footnote
+      if from < sb.length && sb.charAt(from) == ':' && from > 0 && sb.charAt(from - 1) == ']' then
+        val line = sb.substring(sb.lastIndexOf("\n", from - 1) + 1, from)
+        if BlockParser.footnoteLabel(line, 0).exists(_.length + 3 == line.length) then
+          sb.insert(from, '\\')
+
+    private def write(i: Inline, next: Option[Inline]): Unit =
       // Text after a line break may have been indented or a lazy continuation line, where it
       // could not start a block; escape it for the start of a line
       val afterBreak = sb.nonEmpty && sb.last == '\n' && i.isInstanceOf[Inline.Text]
-      if !afterBreak && Source.same(i.source.parsed, Source.content(i)) then
+      if keepSource && !afterBreak && Source.same(i.source.parsed, Source.content(i)) then
         sb.append(i.source.raw)
       else
         i match
           case Inline.Text(t, _) =>
-            sb.append(escape(t, sb.isEmpty || sb.last == '\n', next, fullEscape))
+            sb.append(escape(t, sb.isEmpty || sb.last == '\n', next, escaped))
           case Inline.Code(c, src) =>
             sb.append(codeSpan(c, src.raw))
           case Inline.Emphasis(children, src) =>
@@ -422,6 +499,8 @@ private[markdown] object InlineWriter:
             sb.append(']').append(target(destination, title))
           case Inline.HtmlInline(html, _) =>
             sb.append(html)
+          case Inline.FootnoteReference(label, _) =>
+            sb.append(s"[^${label}]")
           case Inline.SoftBreak(_) =>
             sb.append('\n')
           case Inline.HardBreak(src) =>
@@ -433,7 +512,7 @@ private[markdown] object InlineWriter:
             )
       end if
 
-    end one
+    end write
 
     private def delimiterOf(src: Source, default: String, n: Int): String =
       src.raw.headOption match
@@ -503,14 +582,14 @@ private[markdown] object InlineWriter:
   private val special = "\\`*_[]<>&~!"
 
   /**
-    * Escape the characters that would start markup. Without `fullEscape`, `<`, `&`, and `!` are
-    * escaped only where they would.
+    * Escape the characters that would start markup. All of `escaped` are escaped, or when it is
+    * empty, `<`, `&`, and `!` only where they would start markup.
     */
   private def escape(
       text: String,
       lineStart: Boolean,
       next: Option[Inline],
-      fullEscape: Boolean
+      escaped: String
   ): String =
     val sb                 = StringBuilder()
     def after(i: Int): Int =
@@ -519,8 +598,8 @@ private[markdown] object InlineWriter:
       else
         -1
     def needed(c: Char, i: Int): Boolean =
-      if fullEscape then
-        special.indexOf(c) >= 0
+      if escaped.nonEmpty then
+        escaped.indexOf(c) >= 0
       else
         c match
           case '\\' | '`' | '*' | '_' | '[' | ']' | '~' =>

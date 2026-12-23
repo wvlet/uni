@@ -30,6 +30,17 @@ class MarkdownRoundTripTest extends UniTest:
       finally in.close()
     }
 
+  /** The notes in the forms people write them, next to other blocks */
+  private val footnoteExamples: Seq[SpecExample] = Seq(
+    "a[^1]\n\n[^1]: x\n",
+    "a[^1]\n[^1]: x\nlazy\n\nb\n",
+    "a[^x]\n\n[^x]:\n    p1\n\n    p2\n\n    > q\n\nafter\n",
+    "> a[^1]\n>\n> [^1]: x\n>     - i\n>     - j\n",
+    "- a[^1]\n\n  [^1]:   x[^2]\n- b\n\n[^2]: # h\n[^3]:\n",
+    "| a[^1] |\n|---|\n| b[^1] |\n\n[^1]: | c |\n    |---|\n    | d |\n",
+    "a[^1]\n\n[^1]:\tx\n\n\ty\n[^1]: second\n"
+  ).zipWithIndex.map((md, i) => SpecExample(md, "", 10001 + i, "Footnotes"))
+
   private val config = MarkdownConfig().withRawHtml(true).withFrontmatter(false)
 
   /**
@@ -109,6 +120,8 @@ class MarkdownRoundTripTest extends UniTest:
           ListItem(i.blocks.map(touch(_, containers, inlines)), i.checked, c(i.source))
         }
         Block.ListBlock(o, st, t, newItems, c(s))
+      case Block.FootnoteDefinition(l, bs, s) =>
+        Block.FootnoteDefinition(l, bs.map(touch(_, containers, inlines)), c(s))
 
   end touch
 
@@ -137,7 +150,7 @@ class MarkdownRoundTripTest extends UniTest:
   test("write unchanged documents back byte for byte") {
     val failures =
       for
-        e  <- examples
+        e  <- examples ++ footnoteExamples
         in <- variants(e.markdown)
         out = Markdown.parse(in, config).toMarkdown
         if out != in
@@ -148,7 +161,7 @@ class MarkdownRoundTripTest extends UniTest:
   test("rebuild every container from its children and trivia") {
     val failures =
       for
-        e  <- examples
+        e  <- examples ++ footnoteExamples
         in <- variants(e.markdown)
         doc = Markdown.parse(in, config)
         out =
@@ -163,7 +176,7 @@ class MarkdownRoundTripTest extends UniTest:
   test("rewrite every inline node canonically") {
     val failures =
       for
-        e  <- examples
+        e  <- examples ++ footnoteExamples
         in <- variants(e.markdown)
         doc = Markdown.parse(in, config)
         out =

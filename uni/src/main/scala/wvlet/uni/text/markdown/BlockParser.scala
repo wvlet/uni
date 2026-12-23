@@ -30,7 +30,8 @@ private[markdown] enum BlockKind:
     ThematicBreakKind,
     Code,
     Html,
-    TableKind
+    TableKind,
+    Footnote
 
 /**
   * A block under construction. The parser keeps the open blocks as a chain of last children from
@@ -148,6 +149,9 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
       .getOrElse((None, 0))
 
   val refMap = mutable.Map.empty[String, (String, Option[String])]
+
+  /** The normalized labels of the footnotes defined so far */
+  val footnotes = mutable.Set.empty[String]
 
   private val doc                    = BlockNode(BlockKind.Document, 0, 0)
   private var tip: BlockNode         = doc
@@ -314,7 +318,7 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
 
   end incorporateLine
 
-  private def maybeSpecial(c: Int): Boolean = c >= 0 && "#`~*+_=<>0123456789-|".indexOf(c) >= 0
+  private def maybeSpecial(c: Int): Boolean = c >= 0 && "#`~*+_=<>0123456789-|[".indexOf(c) >= 0
 
   /**
     * 0: matched, 1: not matched, 2: the line was consumed (closing code fence)
@@ -347,6 +351,15 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
           1
       case BlockKind.Heading | BlockKind.ThematicBreakKind =>
         1
+      case BlockKind.Footnote =>
+        if indent >= CodeIndent then
+          advanceOffset(CodeIndent, columns = true)
+          0
+        else if blank && b.children.nonEmpty then
+          advanceNextNonspace()
+          0
+        else
+          1
       case BlockKind.Code =>
         if b.fenced then
           val closing =
@@ -389,7 +402,7 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
 
   private def canContain(parent: BlockKind, child: BlockKind): Boolean =
     parent match
-      case BlockKind.Document | BlockKind.BlockQuote | BlockKind.Item =>
+      case BlockKind.Document | BlockKind.BlockQuote | BlockKind.Item | BlockKind.Footnote =>
         child != BlockKind.Item
       case BlockKind.ListKind =>
         child == BlockKind.Item
@@ -404,6 +417,7 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
     startAtxHeading,
     startFencedCode,
     startHtmlBlock,
+    startFootnote,
     startTable,
     startSetextHeading,
     startThematicBreak,
@@ -534,6 +548,25 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
     else
       0
 
+  private def startFootnote(container: BlockNode): Int =
+    if !gfm || indented || peek(nextNonspace) != '[' || container.depth >= MaxNesting then
+      0
+    else
+      footnoteLabel(currentLine, nextNonspace) match
+        case Some(label) if peek(nextNonspace + label.length + 3) == ':' =>
+          val start = nextNonspace
+          advanceNextNonspace()
+          advanceOffset(label.length + 4, columns = false)
+          findNextNonspace()
+          advanceNextNonspace()
+          closeUnmatchedBlocks()
+          val b = addChild(BlockKind.Footnote, start)
+          b.info = label
+          footnotes += Footnote.key(label)
+          1
+        case _ =>
+          0
+
   private def startListItem(container: BlockNode): Int =
     if indented && container.kind != BlockKind.ListKind || container.depth >= MaxNesting then
       0
@@ -590,7 +623,12 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
             closeUnmatchedBlocks()
             val parent = container.parent.nn
             // The paragraph's last line is the previous source line
-            val table = BlockNode(BlockKind.TableKind, lineNumber - 1, container.startCol)
+            val startCol =
+              if headerStart == 0 then
+                container.startCol
+              else
+                lines(lineNumber - 1).lastIndexOf(headerLine).max(0)
+            val table = BlockNode(BlockKind.TableKind, lineNumber - 1, startCol)
             table.tableHeader = headerLine
             table.tableAlignments = alignments
             if headerStart == 0 then
@@ -603,6 +641,7 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
             tip = table
             advanceOffset(currentLine.length - offset, columns = false)
             2
+      end match
 
   // ---- List markers ----
 
@@ -840,6 +879,22 @@ private[markdown] class BlockParser(input: String, gfm: Boolean, frontmatter: Bo
 end BlockParser
 
 private[markdown] object BlockParser:
+  /**
+    * The label of `[^label]` at `start`: one or more characters without spaces, brackets, or
+    * backslashes
+    */
+  def footnoteLabel(s: String, start: Int): Option[String] =
+    if !s.startsWith("[^", start) then
+      None
+    else
+      var i = start + 2
+      while i < s.length && i - start <= 1000 && "[]\\ \t\n".indexOf(s.charAt(i)) < 0 do
+        i += 1
+      if i > start + 2 && i < s.length && s.charAt(i) == ']' then
+        Some(s.substring(start + 2, i))
+      else
+        None
+
   val CodeIndent = 4
 
   /**
