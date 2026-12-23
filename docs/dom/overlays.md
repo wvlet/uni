@@ -67,7 +67,8 @@ All overlays behave the same way:
   `parent-close`.
 - **Modal.** While a dialog is open, the rest of the page is `inert`. Pointers, the keyboard,
   screen readers, and [agents](./agents) reach only the dialog and the overlays opened from it.
-  The `Toaster` region stays live.
+  The `Toaster` region stays live. So does an element that is added to `<body>` after the dialog
+  opened, such as a date picker's popup from another library.
 - **Focus.** Opening moves focus into the overlay, and closing moves it back to the trigger. A
   dialog keeps Tab and Shift+Tab inside it and focuses the element with `autofocus` first. If the
   trigger is gone, focus moves to the element in its place, or else to the one before it.

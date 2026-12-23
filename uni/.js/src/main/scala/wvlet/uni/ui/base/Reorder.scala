@@ -110,7 +110,7 @@ class Reorder[K] private[ui] (
 
   /**
     * Tells which items the list shows, so the arrow keys step past the rest, such as rows a filter
-    * hides. Without it, the items whose [[item]] is mounted count as shown.
+    * hides. Without it, the items whose [[item]] is mounted and not hidden by CSS count as shown.
     */
   private[ui] def showing(f: K => Boolean): this.type =
     shownTest = Some(f)
@@ -238,11 +238,11 @@ class Reorder[K] private[ui] (
       moveByKey(k, e)
     isMove
 
-  // A standalone list renders an item for each key it shows, so an unmounted item is hidden
-  private def isMounted(k: K): Boolean = elements.get(k).exists(_.isConnected)
+  // A standalone list hides an item by not rendering it, or with CSS
+  private def isShown(k: K): Boolean = elements.get(k).exists(Visibility.isShown)
 
   private def moveByKey(k: K, e: dom.KeyboardEvent): Unit =
-    val shown = shownTest.getOrElse(isMounted)
+    val shown = shownTest.getOrElse(isShown)
     val o     = store.current
     val group = groupOf(k)
     // The block's position among the other items, taken where the pressed item is: a scattered

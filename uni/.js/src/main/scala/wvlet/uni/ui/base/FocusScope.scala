@@ -150,30 +150,37 @@ private[ui] object FocusReturn:
 end FocusReturn
 
 /**
-  * Where a focusable element sits: its ancestors, and how many focusable elements precede it in
-  * each. Recorded while the element is in the document, so that once it is removed,
-  * [[FocusPlace.resolve]] can find what took its place, even when its neighbors were rendered again
-  * along with it.
+  * Where a focusable element sits, in each of its ancestors. Recorded while the element is in the
+  * document, so that once it is removed, [[FocusPlace.resolve]] can find what took its place, even
+  * when its neighbors were rendered again along with it.
   */
-private[ui] class FocusPlace(levels: Seq[(dom.Element, Int)]):
+private[ui] class FocusPlace(levels: Seq[FocusPlace.Level]):
 
   /**
     * The element now at this place, among those `allowed`: in the nearest ancestor still in the
-    * document, the focusable element at the same index, else its last one, else the ancestor itself
-    * when it can take focus. None when nothing is left.
+    * document, the matching control of the row that took the place of the removed one, else the
+    * next element, else the one before, else the ancestor itself when it can take focus. None when
+    * nothing is left.
     */
   def resolve(allowed: dom.Element => Boolean): Option[dom.HTMLElement] = levels
     .iterator
-    .filter((a, _) => a.isConnected)
-    .map { (a, index) =>
-      val candidates = FocusPlace
-        .candidates(a)
-        .filter(h => allowed(h) && h.closest("[inert]") == null)
-      // The first visible one from the index on, else the last visible one before it
-      candidates
-        .drop(index)
-        .find(FocusPlace.visible)
-        .orElse(candidates.take(index).reverseIterator.find(FocusPlace.visible))
+    .filter(_.ancestor.isConnected)
+    .map { level =>
+      val a               = level.ancestor
+      val all             = FocusPlace.focusables(a).filter(allowed)
+      val shown           = all.filter(Visibility.isShown)
+      val (before, after) = shown.splitAt(level.shownBefore)
+      def inRow           = after
+        .headOption
+        .flatMap { first =>
+          val row = FocusPlace.childHolding(a, first)
+          // Hidden controls of a row keep their place, as they show only while it is hovered
+          val (left, right) = all.filter(row.contains).splitAt(level.inRow)
+          right.find(FocusPlace.usable).orElse(left.reverseIterator.find(FocusPlace.usable))
+        }
+      inRow
+        .orElse(after.find(FocusPlace.usable))
+        .orElse(before.reverseIterator.find(FocusPlace.usable))
         .orElse(
           a match
             case AnyRealm.HTMLElement(h)
@@ -190,18 +197,26 @@ private[ui] class FocusPlace(levels: Seq[(dom.Element, Int)]):
 end FocusPlace
 
 private[ui] object FocusPlace:
-  // Without the visibility check of Focus.getFocusableElements, which reads a computed style per
-  // element: a place is recorded over the whole page each time an overlay opens
-  private def candidates(container: dom.Element): Seq[dom.HTMLElement] = container
+  /**
+    * The place in one ancestor. Its child that holds the element is called the row.
+    *
+    * @param shownBefore
+    *   how many focusable elements that show come before the row. Inert ones count, as the page is
+    *   inert while a dialog is open and live again when the place is resolved.
+    * @param inRow
+    *   how many focusable elements, hidden ones too, come before the element in its row
+    */
+  case class Level(ancestor: dom.Element, shownBefore: Int, inRow: Int)
+
+  private def focusables(container: dom.Element): Seq[dom.HTMLElement] = container
     .querySelectorAll(Focus.focusableSelector)
     .toSeq
     .collect { case AnyRealm.HTMLElement(h) =>
       h
     }
 
-  private def visible(el: dom.HTMLElement): Boolean =
-    val style = AnyRealm.windowOf(el).getComputedStyle(el)
-    style.display != "none" && style.visibility != "hidden"
+  private def usable(el: dom.HTMLElement): Boolean =
+    Visibility.isShown(el) && el.closest("[inert]") == null
 
   private def parentOf(e: dom.Element): Option[dom.Element] =
     e.parentNode match
@@ -210,22 +225,35 @@ private[ui] object FocusPlace:
       case _ =>
         None
 
+  private def ancestorsOf(e: dom.Element): Iterator[dom.Element] =
+    Iterator.iterate(parentOf(e))(_.flatMap(parentOf)).takeWhile(_.isDefined).flatten
+
+  // The child of `ancestor` that holds `e`
+  private def childHolding(ancestor: dom.Element, e: dom.Element): dom.Element =
+    (Iterator.single(e) ++ ancestorsOf(e)).takeWhile(_ ne ancestor).foldLeft(e)((_, c) => c)
+
   def of(el: dom.Element): FocusPlace =
-    val ancestors =
-      Iterator.iterate(parentOf(el))(_.flatMap(parentOf)).takeWhile(_.isDefined).flatten.toSeq
-    // One query for the whole page, then count the candidates before `el` within each ancestor.
-    // Those inside an ancestor are a suffix of `before`, so one backward scan counts them all
+    // One query for the whole page, then count the elements before `el` within each ancestor. Those
+    // inside an ancestor are a suffix of `before`, so one backward scan counts them all
     val before =
-      candidates(AnyRealm.documentOf(el).body)
+      focusables(AnyRealm.documentOf(el).body)
         .takeWhile(f => (el.compareDocumentPosition(f) & dom.Node.DOCUMENT_POSITION_PRECEDING) != 0)
+        // An ancestor that can take focus is not before `el`: it goes away with it, or stays
+        .filterNot(_.contains(el))
         .toIndexedSeq
     var i = before.size
     FocusPlace(
-      ancestors.map { a =>
-        while i > 0 && a.contains(before(i - 1)) do
-          i -= 1
-        (a, before.size - i)
-      }
+      ancestorsOf(el)
+        .map { a =>
+          val inRow = before.size - i
+          var shown = 0
+          while i > 0 && a.contains(before(i - 1)) do
+            i -= 1
+            if Visibility.isShown(before(i)) then
+              shown += 1
+          Level(a, shown, inRow)
+        }
+        .toSeq
     )
 
 end FocusPlace
