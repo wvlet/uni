@@ -305,6 +305,24 @@ object LayoutStories:
   end gridAlign
   // #endregion
 
+  // #region scroll-area/vertical
+  inline def scrollAreaVertical: RxElement =
+    ScrollArea(
+      div(
+        styleAttr -> "width: max-content; padding: 12px 16px",
+        (1 to 30).map(i =>
+          p(
+            styleAttr -> "margin: 0 0 8px; white-space: nowrap",
+            s"${i}. A note that is too wide for this box, so it scrolls sideways as well as up and down"
+          )
+        )
+      )
+    ).withVerticalScroll()(
+      styleAttr +=
+        "width: 320px; max-height: 200px; border: 1px solid var(--uni-line); border-radius: 6px"
+    )
+  // #endregion
+
   // #region separator/basic
   inline def separatorBasic: RxElement = Stack(
     Stack.row(
@@ -398,6 +416,19 @@ object LayoutStories:
         )(gridAlign)
       ),
       ApiDoc.of[Grid] ++ ApiDoc.of[GridItem]
+    ),
+    ComponentPage(
+      "scroll-area",
+      "Scroll area",
+      "Scrolling with thin thumbs that show on hover and take no room beside the content.",
+      Seq(
+        Story(
+          "scroll-area/vertical",
+          "Both directions",
+          "Point at the box: drag either thumb, or use the wheel."
+        )(scrollAreaVertical)
+      ),
+      ApiDoc.of[ScrollArea]
     ),
     ComponentPage(
       "separator",

@@ -342,6 +342,40 @@ object CollectionStories:
   end dataTableCells
   // #endregion
 
+  // #region data-table/grid
+  case class City(name: String, country: String, population: Long, founded: Int)
+
+  inline def dataTableGrid: RxElement =
+    val cities = Rx.const(
+      Seq(
+        City("Tokyo", "Japan", 14094034, 1457),
+        City("San Francisco", "United States", 873965, 1776),
+        City("Rio de Janeiro", "Brazil", 6211223, 1565),
+        City("Oslo", "Norway", 709037, 1040)
+      )
+    )
+    ScrollArea(
+      DataTable(
+        cities,
+        key = _.name,
+        columns = Seq(
+          Column[City]("name", "name", cell = c => span(c.name))
+            .withSubtitle("varchar")
+            .sortBy(_.name),
+          Column[City]("country", "country", cell = c => span(c.country)).withSubtitle("varchar"),
+          Column[City]("population", "population", cell = c => span(f"${c.population}%,d"))
+            .withSubtitle("bigint")
+            .sortBy(_.population)
+            .alignEnd,
+          Column[City]("founded", "founded", cell = c => span(c.founded.toString))
+            .withSubtitle("int")
+            .alignEnd
+        )
+      ).withLabel("Cities").noSelection().withAutoHeight(maxRows = 10).withGridStyle()
+    )
+  end dataTableGrid
+  // #endregion
+
   // #region data-table/widgets
   case class Job(id: Int, name: String, status: String)
 
@@ -587,6 +621,11 @@ object CollectionStories:
           "Cell ranges",
           "Shift with an arrow key or a click extends the selected cells."
         )(dataTableCells),
+        Story(
+          "data-table/grid",
+          "Grid style",
+          "Cell lines, a shaded header, and columns as wide as their content."
+        )(dataTableGrid),
         Story(
           "data-table/widgets",
           "Buttons in cells",

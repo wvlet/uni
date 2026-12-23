@@ -2268,6 +2268,30 @@
     text-align: center;
   }
 
+  /*
+   * withGridStyle: lines between the cells, a shaded header, and a box no wider than its columns,
+   * which the table sizes to their content
+   */
+  .uni-table--grid {
+    width: fit-content;
+    max-width: 100%;
+    border: 1px solid var(--uni-line);
+  }
+
+  /* In a ScrollArea, the area scrolls the table sideways */
+  .uni-scroll-area__view > .uni-table--grid {
+    width: max-content;
+    max-width: none;
+  }
+
+  .uni-table--grid .uni-table__cell:not(:last-child) {
+    border-inline-end: 1px solid var(--uni-line);
+  }
+
+  .uni-table--grid .uni-table__header-row > .uni-table__cell {
+    background: color-mix(in srgb, var(--uni-fg) 5%, var(--uni-surface));
+  }
+
   .uni-table__sort-icon {
     width: 8px;
     color: var(--uni-faint);
@@ -2333,8 +2357,8 @@
   }
 
   /*
-   * ScrollArea: sideways scrolling with no native scrollbar, which would take room below the
-   * content; a thin thumb shows over the bottom edge on hover
+   * ScrollArea: scrolling with no native scrollbar, which would take room beside the content; a
+   * thin thumb shows over the bottom edge on hover, and over the end edge with withVerticalScroll
    */
   .uni-scroll-area {
     position: relative;
@@ -2366,6 +2390,29 @@
     left: 2px;
     height: 6px;
     pointer-events: none;
+  }
+
+  /* A flex column, so the view also shrinks to a max-height set on the area */
+  .uni-scroll-area--vertical {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .uni-scroll-area--vertical > .uni-scroll-area__view {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  /* Each bar stops short of the corner where the two would meet */
+  .uni-scroll-area--vertical > .uni-scroll-area__bar {
+    inset-inline-end: 10px;
+  }
+
+  .uni-scroll-area--vertical > .uni-scroll-area__bar--vertical {
+    inset-block: 2px 10px;
+    inset-inline: auto 2px;
+    width: 6px;
+    height: auto;
   }
 
   .uni-scroll-area__thumb {

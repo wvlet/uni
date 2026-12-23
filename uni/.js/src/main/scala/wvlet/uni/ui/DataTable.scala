@@ -83,6 +83,9 @@ class Column[A] private (
 end Column
 
 object Column:
+  /** The width of a column without [[Column.withWidth]]: an equal share. */
+  private[ui] val shared = "minmax(0, 1fr)"
+
   // `new` is required in this file: the `apply` below replaces the constructor proxy
   def apply[A](id: String, header: String, cell: A => DomNode): Column[A] =
     new Column(
@@ -90,7 +93,7 @@ object Column:
       header,
       cell,
       ordering = None,
-      width = "minmax(0, 1fr)",
+      width = Column.shared,
       end = false,
       subtitle = None
     )
@@ -154,7 +157,8 @@ class DataTable[A, K] private (
     centerHeaders: Boolean,
     previewRows: Option[Int],
     autoHeightRows: Option[Int],
-    rowHeights: Option[A => Int]
+    rowHeights: Option[A => Int],
+    gridStyle: Boolean
 ) extends RxElement:
 
   private def copy(
@@ -173,7 +177,8 @@ class DataTable[A, K] private (
       centerHeaders: Boolean = centerHeaders,
       previewRows: Option[Int] = previewRows,
       autoHeightRows: Option[Int] = autoHeightRows,
-      rowHeights: Option[A => Int] = rowHeights
+      rowHeights: Option[A => Int] = rowHeights,
+      gridStyle: Boolean = gridStyle
   ): DataTable[A, K] =
     new DataTable(
       rows,
@@ -194,7 +199,8 @@ class DataTable[A, K] private (
       centerHeaders,
       previewRows,
       autoHeightRows,
-      rowHeights
+      rowHeights,
+      gridStyle
     )
 
   /** The accessible name of the table. */
@@ -265,6 +271,18 @@ class DataTable[A, K] private (
 
   /** Aligns each header as its column's cells (the default). */
   def noCenteredHeaders(): DataTable[A, K] = copy(centerHeaders = false)
+
+  /**
+    * Draws the table as a grid of query results: lines between the cells, a shaded header, and
+    * columns as wide as their content (up to 400px) instead of sharing the table's width. A column
+    * with [[Column.withWidth]] keeps that width. The content of the header and of the rows shown so
+    * far counts, so a column can grow while the user scrolls; other `rows` start over. The table is
+    * no wider than its columns, and past its container it scrolls, or a [[ScrollArea]] around it.
+    */
+  def withGridStyle(): DataTable[A, K] = copy(gridStyle = true)
+
+  /** Lines between the rows only, and columns that share the width (the default). */
+  def noGridStyle(): DataTable[A, K] = copy(gridStyle = false)
 
   /**
     * Shows only the first `n` rows, after sorting all of them, as a preview of a query result. When
@@ -653,6 +671,67 @@ class DataTable[A, K] private (
           }
   }
 
+  // With withGridStyle, the widths of the columns' content so far; empty for new rows
+  private var contentWidths: Seq[Int] = Nil
+
+  // Set each column without a width of its own to the widest content in the header and the `added`
+  // rows, or in every rendered row to start over. It runs before the browser paints the rows, so no
+  // other widths show.
+  private def fitColumns(el: dom.HTMLElement, added: Seq[dom.Element]): Unit =
+    // Null while the table is still rendering
+    val header = el.querySelector(":scope > .uni-table__header > .uni-table__header-row")
+    if gridStyle && header != null && el.isConnected && (added.nonEmpty || contentWidths.isEmpty)
+    then
+      val rowsToMeasure =
+        if contentWidths.isEmpty then
+          el.querySelectorAll(":scope > .uni-list__spacer > .uni-list__row").toSeq
+        else
+          added
+      val setColumns =
+        (widths: Seq[String]) => el.style.setProperty("--uni-table-columns", widths.mkString(" "))
+      val scrollers = (
+        Seq(el) ++
+          Option(el.closest(".uni-scroll-area__view")).collect { case AnyRealm.HTMLElement(v) =>
+            v
+          }
+      ).map(s => (s, s.scrollLeft))
+      setColumns(columns.map(_ => "max-content"))
+      val measured = (header +: rowsToMeasure).map(
+        _.children
+          .toSeq
+          .collect { case AnyRealm.HTMLElement(c) =>
+            c.offsetWidth.toInt
+          }
+      )
+      contentWidths = columns
+        .indices
+        .map { i =>
+          val widest = measured.iterator.flatMap(_.lift(i)).maxOption.getOrElse(0)
+          // One more pixel, since offsetWidth rounds
+          math.max(
+            contentWidths.lift(i).getOrElse(0),
+            math.min(widest + 1, DataTable.maxContentWidth)
+          )
+        }
+      setColumns(
+        columns
+          .zip(contentWidths)
+          .map { (c, w) =>
+            if c.width == Column.shared then
+              s"${w}px"
+            else
+              c.width
+          }
+      )
+      // Narrower columns while measuring may have moved a scroll position
+      scrollers.foreach { (s, left) =>
+        if s.scrollLeft != left then
+          s.scrollLeft = left
+      }
+    end if
+
+  end fitColumns
+
   // Keep widgets in body cells out of the tab order as rows render, and bring the focus back to
   // the grid when the row of a focused widget scrolls out and unmounts
   private def watchCells(el: dom.HTMLElement): Cancelable =
@@ -662,7 +741,27 @@ class DataTable[A, K] private (
         _.setAttribute("tabindex", "-1")
       )
     demote(el)
+    // Text in a web font that loads late has other widths
+    if gridStyle then
+      AnyRealm
+        .documentOf(el)
+        .asInstanceOf[js.Dynamic]
+        .fonts
+        .ready
+        .`then` { (_: js.Any) =>
+          if el.isConnected then
+            contentWidths = Nil
+            fitColumns(el, Nil)
+        }
     val observer = dom.MutationObserver { (records, _) =>
+      fitColumns(
+        el,
+        for
+          r <- records.toSeq
+          case AnyRealm.Element(n) <- r.addedNodes.toSeq
+          if n.isConnected && n.matches(".uni-list__row")
+        yield n
+      )
       records.foreach(
         _.addedNodes
           .toSeq
@@ -780,6 +879,7 @@ class DataTable[A, K] private (
   // `flatMap`, not `join`: it subscribes to the sort anew after each `rows` value, so rows derived
   // from the sort always come before the sort itself, and are never ordered by the wrong one.
   private val shown: Rx[Seq[A]] = rows.flatMap { xs =>
+    contentWidths = Nil
     Rx.join(sort, toggled)
       .map { (by, _) =>
         val open = expandedRows.exists(DataTable.sameRows(_, xs))
@@ -978,6 +1078,7 @@ class DataTable[A, K] private (
       containerClass = Seq(
         Some("uni-table"),
         Option.when(centerHeaders)("uni-table--center-headers"),
+        Option.when(gridStyle)("uni-table--grid"),
         Option.when(autoHeightRows.nonEmpty)("uni-list--auto-height")
       ).flatten.mkString(" "),
       agentKind = "table",
@@ -1116,7 +1217,8 @@ object DataTable:
       centerHeaders = false,
       previewRows = None,
       autoHeightRows = None,
-      rowHeights = None
+      rowHeights = None,
+      gridStyle = false
     )
 
   /**
@@ -1173,6 +1275,9 @@ object DataTable:
           Some(count - 1)
         case _ =>
           None
+
+  // The widest column withGridStyle makes for its content; a longer text is cut off
+  private val maxContentWidth = 400
 
   // Focus without the browser's own scrolling, which would scroll a clipped row; the table reveals
   // the cell's column itself
