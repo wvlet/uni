@@ -217,10 +217,10 @@ case class HttpServerConfig(
     copy(maxDecompressedRequestSize = Some(bytes))
 
   /**
-    * Limit the number of concurrently open long-lived connections; more get 503. The built-in JVM
-    * server and Scala Native count Server-Sent Events streams and WebSockets, Netty only
-    * Server-Sent Events streams. Default: 256 (Scala Native: the worker threads minus a reserve of
-    * up to 4). Ignored on Node.js.
+    * Limit the number of concurrent streamed responses (Server-Sent Events, `Response.byteStream`,
+    * and streaming RPC); more get 503. The built-in JVM server and Scala Native also count
+    * WebSockets and streamed uploads. Default: 256 (Scala Native: the worker threads minus a
+    * reserve of up to 4). Ignored on Node.js.
     */
   def withMaxStreamingConnections(n: Int): HttpServerConfig =
     require(n > 0, "maxStreamingConnections must be positive")

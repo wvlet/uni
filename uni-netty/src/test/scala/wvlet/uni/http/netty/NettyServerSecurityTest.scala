@@ -516,4 +516,27 @@ class NettyServerSecurityTest extends UniTest:
     }
   }
 
+  test("count a byte stream toward the streaming limit") {
+    val logs = captureLogs {
+      NettyServerConfig()
+        .withPort(0)
+        .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 5)
+        .withHandler(_ => Response.byteStream(Rx.variable("hello".getBytes)))
+        .withMaxStreamingConnections(1)
+        .start { server =>
+          val request = s"GET / HTTP/1.1\r\nHost: localhost:${server.localPort}\r\n\r\n"
+          val first   = Socket("127.0.0.1", server.localPort)
+          try
+            first.setSoTimeout(10000)
+            first.getOutputStream.write(request.getBytes(StandardCharsets.ISO_8859_1))
+            first.getOutputStream.flush()
+            readHead(first.getInputStream) shouldContain " 200 "
+            rawRequest(server.localPort, request) shouldContain " 503 "
+          finally
+            first.close()
+        }
+    }
+    logs.warnings shouldContain "Too many concurrent streams (limit 1)"
+  }
+
 end NettyServerSecurityTest
