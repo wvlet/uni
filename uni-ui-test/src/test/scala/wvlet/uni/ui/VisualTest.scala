@@ -17,10 +17,11 @@ import org.scalajs.dom
 import wvlet.uni.dom.{DomRenderer, RxElement, SizeRange}
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
-import wvlet.uni.dom.testing.fireEvent
+import wvlet.uni.dom.testing.{fireEvent, settle}
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 import wvlet.uni.test.playwright.Playwright
+import wvlet.uni.ui.base.Side
 
 import scala.language.implicitConversions
 
@@ -328,6 +329,125 @@ class VisualTest extends UniTest:
         )
       )
     )
+  }
+
+  /**
+    * A golden of the whole window, `width` by `height`, since overlays are placed in the window.
+    * The shot then has the backdrop and the shadows too.
+    */
+  private def overlay(
+      name: String,
+      width: Int,
+      height: Int,
+      prepare: dom.Element => Unit = _ => (),
+      release: () => Unit = () => ()
+  )(elem: => RxElement): Unit = themes.foreach { theme =>
+    val themeName = theme.toString.toLowerCase
+    test(s"${name} (${themeName})") {
+      ColorScheme.applyTo(dom.document.documentElement, theme)
+      Playwright
+        .withViewportSize(width, height) {
+          val (node, c) = DomRenderer.createNode(
+            div(
+              style :=
+                "position: fixed; inset: 0; padding: 16px; background: var(--uni-surface); " +
+                  "color: var(--uni-fg); font-family: var(--uni-font-sans);",
+              elem
+            )
+          )
+          dom.document.body.appendChild(node)
+          settle()
+            .map(_ => prepare(node.asInstanceOf[dom.Element]))
+            .flatMap(_ => settle())
+            .flatMap(_ => Playwright.expectScreenshot(s"${name}-${themeName}"))
+            .transformRx { result =>
+              release()
+              c.cancel
+              dom.document.body.removeChild(node)
+              Rx.fromTry(result)
+            }
+        }
+        .transformRx { result =>
+          ColorScheme.applyTo(dom.document.documentElement, ColorScheme.System)
+          Rx.fromTry(result)
+        }
+    }
+  }
+
+  overlay("menu", width = 280, height = 240) {
+    Menu(
+      Rx.variable(true),
+      trigger = Button("Edit"),
+      entries = Seq(
+        MenuItem("Copy").withShortcut("⌘C"),
+        MenuItem("Paste").withShortcut("⌘V").withDisabled(true),
+        MenuSeparator,
+        MenuItem("Wrap lines").withChecked(Rx.const(true)),
+        MenuItem("Show line numbers").withChecked(Rx.const(false))
+      )
+    )
+  }
+
+  overlay("popover", width = 280, height = 160) {
+    Popover(Rx.variable(true), trigger = Button("Details"), content = div("12 calls in 4.2 ms"))
+  }
+
+  overlay(
+    "tooltip",
+    width = 200,
+    height = 120,
+    prepare = e => fireEvent.pointerEnter(e.querySelector("button"))
+  ) {
+    Tooltip("Copy the reply", IconButton("Copy", "⧉")).withSide(Side.Bottom).withDelay(0)
+  }
+
+  // The typed text is marked in each option, and the first option is active
+  overlay(
+    "combobox-list",
+    width = 280,
+    height = 240,
+    prepare = e => fireEvent.input(e.querySelector("input"), "on")
+  ) {
+    Combobox(
+      Rx.variable(Option.empty[String]),
+      options = Seq("Berlin", "Boston", "London", "Tokyo"),
+      optionLabel = s => s
+    ).withLabel("City")
+  }
+
+  overlay("dialog", width = 520, height = 260) {
+    Dialog(Rx.variable(true), Input(Rx.variable("main")).withLabel("Name"))
+      .withTitle("Rename the branch")
+      .withDescription("Open pull requests move to the new name.")
+      .withActions(Button("Cancel"), Button("Rename").primary)
+  }
+
+  overlay("alert-dialog", width = 520, height = 220) {
+    AlertDialog(Rx.variable(true), title = "Delete this session?")
+      .withDescription("Its messages can't be restored.")
+      .withConfirmLabel("Delete")
+      .danger
+  }
+
+  overlay("command-palette", width = 640, height = 420) {
+    CommandPalette(
+      Rx.variable(true),
+      Rx.const(
+        Seq(
+          Command("new", "New session").withGroup("Sessions").withShortcut("⌘N"),
+          Command("rename", "Rename session").withGroup("Sessions").withHint("Current session"),
+          Command("theme", "Change theme").withGroup("View")
+        )
+      )
+    )
+  }
+
+  overlay("toasts", width = 440, height = 240) {
+    val toasts = Toaster()
+    toasts.show("Copied to the clipboard", durationMs = 0)
+    toasts.success("Session saved", durationMs = 0)
+    toasts.error("Couldn't reach the server", durationMs = 0)
+    toasts
   }
 
 end VisualTest
