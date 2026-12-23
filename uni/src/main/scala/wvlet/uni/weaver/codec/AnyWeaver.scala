@@ -140,7 +140,7 @@ class AnyWeaverImpl(knownWeavers: Map[Class[?], Weaver[?]]) extends Weaver[Any]:
       val buffer = ListBuffer.empty[Any]
       var i      = 0
       while i < len do
-        val elemContext = WeaverContext(context.config)
+        val elemContext = context.newChild
         unpack(u, elemContext)
         if elemContext.hasError then
           context.setError(elemContext.getError.get)
@@ -166,7 +166,7 @@ class AnyWeaverImpl(knownWeavers: Map[Class[?], Weaver[?]]) extends Weaver[Any]:
       var i      = 0
       while i < len do
         // Unpack key
-        val keyContext = WeaverContext(context.config)
+        val keyContext = context.newChild
         unpack(u, keyContext)
         if keyContext.hasError then
           context.setError(keyContext.getError.get)
@@ -182,7 +182,7 @@ class AnyWeaverImpl(knownWeavers: Map[Class[?], Weaver[?]]) extends Weaver[Any]:
         val key = keyContext.getLastValue
 
         // Unpack value
-        val valContext = WeaverContext(context.config)
+        val valContext = context.newChild
         unpack(u, valContext)
         if valContext.hasError then
           context.setError(valContext.getError.get)

@@ -602,7 +602,7 @@ object PrimitiveWeaver:
             u.unpackNil
             context.setObject(None)
           case _ =>
-            val elementContext = WeaverContext(context.config)
+            val elementContext = context.newSibling
             elementWeaver.unpack(u, elementContext)
             if elementContext.hasError then
               context.setError(elementContext.getError.get)
@@ -692,7 +692,7 @@ object PrimitiveWeaver:
                 if u.getNextValueType == ValueType.NIL then
                   // First is nil -> Right
                   u.unpackNil
-                  val rightContext = WeaverContext(context.config)
+                  val rightContext = context.newChild
                   rightWeaver.unpack(u, rightContext)
                   if rightContext.hasError then
                     context.setError(rightContext.getError.get)
@@ -700,7 +700,7 @@ object PrimitiveWeaver:
                     context.setObject(Right(rightContext.getLastValue))
                 else
                   // First is non-nil -> Left
-                  val leftContext = WeaverContext(context.config)
+                  val leftContext = context.newChild
                   leftWeaver.unpack(u, leftContext)
                   if leftContext.hasError then
                     context.setError(leftContext.getError.get)
@@ -946,7 +946,7 @@ object PrimitiveWeaver:
         headWeaver.pack(p, v.head, config)
         tailElementWeaver.packElements(p, v.tail, config)
       def unpackElements(u: Unpacker, context: WeaverContext): Option[H *: T] =
-        val headContext = WeaverContext(context.config)
+        val headContext = context.newChild
         headWeaver.unpack(u, headContext)
         if headContext.hasError then
           context.setError(headContext.getError.get)

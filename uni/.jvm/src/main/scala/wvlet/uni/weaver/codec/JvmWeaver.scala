@@ -70,7 +70,7 @@ object JvmWeaver:
             u.unpackNil
             context.setObject(java.util.Optional.empty[A]())
           case _ =>
-            val elementContext = WeaverContext(context.config)
+            val elementContext = context.newSibling
             elementWeaver.unpack(u, elementContext)
             if elementContext.hasError then
               context.setError(elementContext.getError.get)
