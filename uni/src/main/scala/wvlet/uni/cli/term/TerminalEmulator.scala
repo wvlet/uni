@@ -92,6 +92,7 @@ class TerminalEmulator(config: TerminalConfig = TerminalConfig()):
   private var _synchronizedOutput = false
   private val dataListeners       = mutable.ArrayBuffer.empty[String => Unit]
   private val changeListeners     = mutable.ArrayBuffer.empty[() => Unit]
+  private val resizeListeners     = mutable.ArrayBuffer.empty[() => Unit]
   private val titleListeners      = mutable.ArrayBuffer.empty[String => Unit]
   private val bellListeners       = mutable.ArrayBuffer.empty[() => Unit]
   private val commandListeners    = mutable.ArrayBuffer.empty[TerminalCommand => Unit]
@@ -187,6 +188,12 @@ class TerminalEmulator(config: TerminalConfig = TerminalConfig()):
     */
   def onChange(listener: () => Unit): Cancelable = register(changeListeners, listener)
 
+  /** Runs just before a resize, while line numbers still match what was drawn. */
+  private[uni] def onBeforeResize(listener: () => Unit): Cancelable = register(
+    resizeListeners,
+    listener
+  )
+
   /**
     * Register a callback for title changes
     */
@@ -230,6 +237,7 @@ class TerminalEmulator(config: TerminalConfig = TerminalConfig()):
     * Change the size. The program should also be told, for example with [[PtyProcess.resize]].
     */
   def resize(cols: Int, rows: Int): Unit =
+    resizeListeners.foreach(_())
     _screen.resize(cols, rows)
     notifyChange()
 

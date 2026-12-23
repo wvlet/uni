@@ -18,6 +18,7 @@ import wvlet.uni.cli.term.{TerminalConfig, TerminalEmulator}
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
+import wvlet.uni.rx.Rx
 
 import scala.collection.mutable
 import scala.scalajs.js
@@ -333,20 +334,238 @@ class TerminalViewTest extends DomTestSupport:
     }
   }
 
-  test("hold row redraws while the user drags a selection") {
+  private def paneOf(m: Mounted): dom.HTMLElement = m
+    .container
+    .querySelector(".uni-terminal")
+    .asInstanceOf[dom.HTMLElement]
+
+  test("draw every row but those at the ends of the selection while the user drags it") {
     val (term, view, m, _) = setup()
     settle().map { _ =>
-      term.write("hello")
+      term.write("hello\r\nsecond\r\nthird")
       view.renderNow()
-      val row = m.container.querySelectorAll(".uni-term-row")(0)
-      fireEvent.mouseDown(row)
-      term.write(" world")
+      val rows = m.container.querySelectorAll(".uni-term-row")
+      fireEvent.mouseDown(rows(0))
+      val text = rows(0).firstChild
+      val sel  = select(rows(0), 0, 4)
+      term.write("\u001b[1;6H world\u001b[2;1HSECOND\u001b[3;1Hthird!")
       view.renderNow()
-      rowTexts(m).head shouldBe "hello"
+      rowTexts(m).take(3) shouldBe Seq("hello", "SECOND", "third!")
+      // The drag goes on from the same text node
+      (rows(0).firstChild eq text) shouldBe true
+      sel.toString shouldBe "hell"
       fireEvent.mouseUp(dom.window)
       view.renderNow()
-      rowTexts(m).head shouldBe "hello world"
+      rowTexts(m).take(3) shouldBe Seq("hello world", "SECOND", "third!")
+      sel.toString shouldBe "hell"
     }
+  }
+
+  test("keep the dragged text in place while output scrolls, then follow the output") {
+    val term = TerminalEmulator(TerminalConfig(cols = 20, rows = 2, scrollbackLines = 8))
+    val view = TerminalView(term)
+    val m    = mount(div(styleAttr -> "width: 400px; height: 44px;", view))
+    settle().map { _ =>
+      term.write("a1\r\nb1\r\nc1")
+      view.renderNow()
+      val pane = paneOf(m)
+      val top  = pane.scrollTop
+      val row  = m.container.querySelectorAll(".uni-term-screen .uni-term-row")(0)
+      row.textContent.trim shouldBe "b1"
+      fireEvent.mouseDown(row)
+      val sel  = select(row, 0, 2)
+      val text = row.firstChild
+      term.write("\r\nd1")
+      view.renderNow()
+      // A burst longer than the screen
+      term.write((5 to 9).map(i => s"\r\nn${i}").mkString)
+      view.renderNow()
+      rowTexts(m) shouldBe Seq("a1", "b1", "c1", "d1", "n5", "n6", "n7", "n8", "n9")
+      (row.firstChild eq text) shouldBe true
+      pane.scrollTop shouldBe top
+      fireEvent.mouseUp(dom.window)
+      view.renderNow()
+      rowTexts(m) shouldBe Seq("a1", "b1", "c1", "d1", "n5", "n6", "n7", "n8", "n9")
+      m.container.querySelectorAll(".uni-term-screen .uni-term-row").length shouldBe 2
+      sel.toString shouldBe "b1"
+      (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) shouldBe true
+      // Rows keep matching their lines afterwards, also as the scrollback evicts
+      term.write((10 to 13).map(i => s"\r\nn${i}").mkString)
+      view.renderNow()
+      rowTexts(m) shouldBe
+        (4 to 13).map(i =>
+          if i == 4 then
+            "d1"
+          else
+            s"n${i}"
+        )
+      sel.toString shouldBe ""
+    }
+  }
+
+  test("keep the selection on its text through a resize") {
+    val (term, view, m, _) = setup()
+    settle().map { _ =>
+      term.write("first\r\n" + "0123456789" * 3)
+      view.renderNow()
+      val sel = select(m.container.querySelectorAll(".uni-term-row")(1), 8, 25)
+      sel.toString shouldBe "89012345678901234"
+      Seq((12, 6), (12, 2), (7, 9), (40, 5)).foreach { (cols, rows) =>
+        term.resize(cols, rows)
+        view.renderNow()
+        sel.toString.replaceAll("\\s", "") shouldBe "89012345678901234"
+      }
+      // Two resizes, and output, before the next frame
+      term.resize(9, 3)
+      term.write("\r\nmore")
+      term.resize(11, 4)
+      view.renderNow()
+      sel.toString.replaceAll("\\s", "") shouldBe "89012345678901234"
+      term.reset()
+      view.renderNow()
+      sel.toString shouldBe ""
+    }
+  }
+
+  test("a pane resized during a drag refits on release and keeps the final selection") {
+    val (term, view, m, _) = setup()
+    val pane               = paneOf(m)
+    def wait               = Rx.delay(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+    settle()
+      .flatMap { _ =>
+        term.write("hello world and more")
+        view.renderNow()
+        fireEvent.mouseDown(m.container.querySelector(".uni-term-row"))
+        select(m.container.querySelector(".uni-term-row"), 0, 3)
+        pane.parentElement.asInstanceOf[dom.HTMLElement].style.width = "100px"
+        wait
+      }
+      .flatMap { _ =>
+        (term.cols > 20) shouldBe true
+        select(m.container.querySelector(".uni-term-row"), 0, 15)
+        fireEvent.mouseUp(dom.window)
+        wait
+      }
+      .map { _ =>
+        (term.cols < 20) shouldBe true
+        dom.window.getSelection().toString.replaceAll("\\s", "") shouldBe "helloworldand"
+      }
+  }
+
+  test("a burst of output during a drag draws at most a scrollback of rows") {
+    val term = TerminalEmulator(TerminalConfig(cols = 20, rows = 2, scrollbackLines = 8))
+    val view = TerminalView(term)
+    val m    = mount(div(styleAttr -> "width: 400px; height: 44px;", view))
+    settle().map { _ =>
+      term.write("a")
+      view.renderNow()
+      fireEvent.mouseDown(m.container.querySelector(".uni-term-row"))
+      (1 to 40).foreach { i =>
+        term.write(s"\r\nn${i}")
+        view.renderNow()
+      }
+      (rowTexts(m).size <= 10) shouldBe true
+      fireEvent.mouseUp(dom.window)
+      view.renderNow()
+      rowTexts(m) shouldBe (31 to 40).map(i => s"n${i}")
+    }
+  }
+
+  test("bring the selection back when a program leaves the alternate screen") {
+    val (term, view, m, _) = setup()
+    val other              = mount(input(id -> "other-field"))
+    settle().map { _ =>
+      term.write("keep this")
+      view.renderNow()
+      def row                                = m.container.querySelectorAll(".uni-term-row")(0)
+      val sel                                = select(row, 5, 9)
+      def alternate(during: => Unit): String =
+        term.write("\u001b[?1049h\u001b[Hfull screen")
+        view.renderNow()
+        sel.toString shouldBe ""
+        during
+        term.write("\u001b[?1049l")
+        view.renderNow()
+        sel.toString
+      alternate(()) shouldBe "this"
+      alternate(term.resize(6, 5)).replaceAll("\\s", "") shouldBe "this"
+      // A click on the alternate screen replaces it
+      alternate {
+        fireEvent.mouseDown(row)
+        fireEvent.mouseUp(dom.window)
+      } shouldBe ""
+      // So does typing elsewhere, and focus stays there
+      select(row, 0, 4)
+      val field = other.get("#other-field")
+      alternate(field.asInstanceOf[dom.HTMLElement].focus()) shouldBe ""
+      (dom.document.activeElement eq field) shouldBe true
+    }
+  }
+
+  test("show the whole URL in the tooltip of a row drawn before the rest arrived") {
+    val term = TerminalEmulator(TerminalConfig(cols = 20, rows = 2))
+    val view = TerminalView(term)
+    val m    = mount(div(styleAttr -> "width: 400px; height: 44px;", view))
+    settle().map { _ =>
+      val url = "https://wvlet.org/" + "a" * (term.cols * 4)
+      term.write(url.take(term.cols * 3))
+      view.renderNow()
+      term.write(url.drop(term.cols * 3))
+      view.renderNow()
+      val link = links(m).head
+      link.getAttribute("title").endsWith(url) shouldBe false
+      link.dispatchEvent(
+        dom.MouseEvent(
+          "mouseover",
+          new dom.MouseEventInit:
+            bubbles = true
+        )
+      )
+      link.getAttribute("title").endsWith(s" ${url}") shouldBe true
+    }
+  }
+
+  test("select, drag, and draw in the window the view is in") {
+    val w    = dom.window.open("", "uni-term-test", "popup,width=500,height=300")
+    val term = TerminalEmulator(TerminalConfig(cols = 20, rows = 3))
+    val view = TerminalView(term)
+    val host = w.document.createElement("div").asInstanceOf[dom.HTMLElement]
+    host.style.height = "200px"
+    w.document.body.appendChild(host)
+    val rendered                              = DomRenderer.renderTo(host, view)
+    def fire(t: dom.EventTarget, tpe: String) = t.dispatchEvent(
+      js.Dynamic
+        .newInstance(w.asInstanceOf[js.Dynamic].MouseEvent)(tpe, js.Dynamic.literal(bubbles = true))
+        .asInstanceOf[dom.Event]
+    )
+    settle()
+      .flatMap { _ =>
+        term.write("hello window")
+        // Drawn by a frame of the popup
+        Rx.delay(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+      }
+      .map { _ =>
+        try
+          val row = w.document.querySelector(".uni-term-row")
+          row.textContent.trim shouldBe "hello window"
+          val range = w.document.createRange()
+          range.setStart(row.firstChild, 6)
+          range.setEnd(row.firstChild, 12)
+          val sel = w.getSelection()
+          sel.removeAllRanges()
+          sel.addRange(range)
+          fire(row, "mousedown")
+          term.write("!")
+          view.renderNow()
+          row.textContent.trim shouldBe "hello window"
+          fire(w, "mouseup")
+          view.renderNow()
+          row.textContent.trim shouldBe "hello window!"
+          sel.toString shouldBe "window"
+        finally
+          rendered.cancel
+          w.close()
+      }
   }
 
   test("draw again when a drag moves selected text instead of selecting") {
