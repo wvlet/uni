@@ -18,7 +18,14 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.{AnyRealm, DomRenderer, PointerDrag, Windows}
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
-import wvlet.uni.ui.agent.{AgentAction, AgentBinding, AgentRegistry}
+import wvlet.uni.ui.agent.{
+  AgentAction,
+  AgentBinding,
+  AgentInputError,
+  AgentRegistry,
+  UiItem,
+  UiJson
+}
 import wvlet.uni.ui.base.{
   Announce,
   DockBox,
@@ -127,8 +134,9 @@ object DockPanel:
   * `data-detached="true"`. The maximize toggle is a `button.uni-dock__maximize` with
   * `aria-pressed`, and the dock and its maximized group have `data-maximized="true"`.
   *
-  * Agents see the dock as a `dock` node that can maximize and restore a group, with the panels'
-  * components inside it, including those of panels detached into their own windows.
+  * Agents see the dock as a `dock` node that lists its panels and can move, split, float, dock, and
+  * maximize them. The panels' components are inside it, including those of panels detached into
+  * their own windows.
   *
   * @param label
   *   the accessible name of the tab lists, such as "Dock"
@@ -157,8 +165,8 @@ class Dock private (
   def onChange(f: ChangeHandler): Dock = copy(changeHandler = f)
 
   // Owns the layout for UiHistory, so an undo asks this dock's handler. Agents see the dock as one
-  // node that can maximize and restore a group, with the panels' components, those in detached
-  // windows included, inside it.
+  // node that lists its panels and can rearrange them, with the panels' components, those in
+  // detached windows included, inside it.
   private object agentBinding extends AgentBinding:
     override def kind: String                 = "dock"
     override def states: Seq[AnyRef]          = Seq(layout)
@@ -173,30 +181,134 @@ class Dock private (
         case other =>
           String.valueOf(other)
 
-    // The panels of the grid, whose groups can be maximized, by their titles
+    // Agents name a panel by its title. The grid's panels come first, and only their groups can be
+    // maximized
     private def gridPanels: Seq[String] = DockModel.panels(now.root)
-    private def labels: Seq[String]     = AgentBinding.itemLabels(gridPanels.map(titleOf))
+    private def allPanels: Seq[String]  = DockModel.panels(now)
+    private def labels: Seq[String]     = AgentBinding.itemLabels(allPanels.map(titleOf))
+
+    private def choosePanel(name: String, description: String, ids: Seq[String])(
+        run: String => Unit
+    ): AgentAction =
+      val named = allPanels.zip(labels).filter((id, _) => ids.contains(id))
+      AgentAction.choice(name, description, named.map(_._2))(i => run(named(i)._1))
+
+    private def panelNamed(label: String): String = allPanels
+      .lift(labels.indexOf(label))
+      .getOrElse(throw AgentInputError(s"No panel '${label}'. Panels: ${labels.mkString(", ")}"))
+
+    private def rearrange(l: DockLayout): Unit = setLayout(l, AgentAction.cause(ChangeReason.Press))
+
+    private def moveTo(panel: String, to: String): Unit = DockModel
+      .groupOf(now, to)
+      .foreach { path =>
+        DockModel.nodeAt(now, path) match
+          case Some(DockNode.Group(ps, _)) if panel != to =>
+            rearrange(DockModel.move(now, panel, path, ps.indexOf(to) + 1))
+          case _ =>
+            throw AgentInputError("panel and to must be two different panels")
+      }
+
+    private def splitBeside(panel: String, beside: String, side: DockSide): Unit = DockModel
+      .groupOf(now, beside)
+      .foreach { path =>
+        if DockModel.floatIndex(path).isDefined then
+          throw AgentInputError(s"'${titleOf(beside)}' floats, and a floating group can't be split")
+        if DockModel.nodeAt(now, path).contains(DockNode.group(panel)) then
+          throw AgentInputError(s"'${titleOf(panel)}' is the only panel of that group")
+        rearrange(DockModel.split(now, panel, path, side))
+      }
+
+    private val sides = Seq(DockSide.Left, DockSide.Right, DockSide.Top, DockSide.Bottom)
+    private def sideName(s: DockSide): String = s.toString.toLowerCase
+
+    override def items: Seq[UiItem] =
+      val shown = DockModel.visible(now) ++ detachedIds.get
+      allPanels.zip(labels).map((id, label) => UiItem(label, selected = shown(id)))
+
+    override def views: Option[Rx[Seq[(String, String)]]] = Some(
+      current
+        .join(detachedIds)
+        .map { (l, windows) =>
+          val shown = DockModel.visible(l)
+          DockModel.panels(l).filter(id => shown(id) || windows(id)).map(id => id -> titleOf(id))
+        }
+    )
 
     override def value: Option[String] = now
       .maximized
-      .flatMap(p => labels.lift(gridPanels.indexOf(p)))
+      .flatMap(p => labels.lift(allPanels.indexOf(p)))
 
     override def actions: Seq[AgentAction] =
       val l = now
       Option
-        .when(DockModel.groups(l).size > 1)(
-          AgentAction.choice("maximize", "Make the group of a panel fill the dock", labels) { i =>
-            setLayout(DockModel.maximize(now, gridPanels(i)), AgentAction.cause(ChangeReason.Press))
+        .when(DockModel.groups(l).size > 1 && gridPanels.nonEmpty)(
+          choosePanel("maximize", "Make the group of a panel fill the dock", gridPanels) { id =>
+            rearrange(DockModel.maximize(now, id))
           }
         )
         .toSeq ++
         Option
           .when(l.maximized.isDefined)(
             AgentAction("restore", "Show every group again") { () =>
-              setLayout(DockModel.restore(now), AgentAction.cause(ChangeReason.Press))
+              rearrange(DockModel.restore(now))
             }
           )
-          .toSeq
+          .toSeq ++ arrangeActions(l)
+
+    private def arrangeActions(l: DockLayout): Seq[AgentAction] =
+      val panel    = UiJson.text("The panel to move, as listed in items")
+      val (fs, gs) = allPanels.partition(id =>
+        DockModel.groupOf(l, id).exists(DockModel.floatIndex(_).isDefined)
+      )
+      val alone = l.floating.map(_.panels).filter(_.size == 1).flatten
+      val move  =
+        AgentAction.fields(
+          "move",
+          "Move a panel into the group of another panel, as the tab after it",
+          "panel" -> panel,
+          "to"    -> UiJson.text("The panel to put it after, as listed in items")
+        )(v => moveTo(panelNamed(v("panel")), panelNamed(v("to"))))
+      val split =
+        AgentAction.fields(
+          "split",
+          "Move a panel into a group of its own beside the group of another panel",
+          "panel"  -> panel,
+          "beside" ->
+            UiJson.text(
+              "A panel of the group to split, as listed in items; the panel itself splits it " +
+                "off its own group"
+            ),
+          "side" -> UiJson.choice("Where the panel goes", sides.map(sideName))
+        ) { v =>
+          val side = sides
+            .find(sideName(_) == v("side"))
+            .getOrElse(
+              throw AgentInputError(s"side must be one of ${sides.map(sideName).mkString(", ")}")
+            )
+          splitBeside(panelNamed(v("panel")), panelNamed(v("beside")), side)
+        }
+      Option.when(allPanels.size > 1)(move).toSeq ++
+        // A floating group can't be split
+        Option.when(allPanels.size > 1 && gs.nonEmpty)(split) ++
+        Option.when(gs.nonEmpty || fs.size > alone.size)(
+          choosePanel(
+            "float",
+            "Lift a panel into a floating group over the dock",
+            allPanels.filterNot(alone.contains)
+          )(id =>
+            DockModel
+              .groupOf(now, id)
+              .foreach(path => rearrange(DockModel.float(now, id, floatBox(path))))
+          )
+        ) ++
+        Option.when(fs.nonEmpty)(
+          choosePanel("dock", "Put a floating panel back into the grid", fs)(id =>
+            rearrange(DockModel.dock(now, id))
+          )
+        )
+
+    end arrangeActions
 
     override def windows: Seq[dom.Element] = popups.values.map(_.root).toSeq
 
@@ -570,7 +682,8 @@ class Dock private (
   // corner, at most its size
   private def floatBox(path: DockPath): DockBox =
     (dockRef.current, groupElement(path), dockSize) match
-      case (Some(d), Some(g), Some((dw, dh))) =>
+      // A group hidden behind a maximized one has no size
+      case (Some(d), Some(g), Some((dw, dh))) if g.getBoundingClientRect().width > 0 =>
         val base = d.getBoundingClientRect()
         val r    = g.getBoundingClientRect()
         val w    = math.max(minPanelSize.toDouble, r.width * 0.6)

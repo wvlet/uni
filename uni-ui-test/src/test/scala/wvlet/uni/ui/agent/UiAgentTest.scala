@@ -20,7 +20,8 @@ import wvlet.uni.dom.testing.*
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.{JSONArray, JSONObject, JSONString}
 import wvlet.uni.ai.mcp.MCPServer
-import wvlet.uni.rx.Rx
+import wvlet.uni.rx.{Rx, RxVar}
+import wvlet.uni.ui.base.DockModel
 import wvlet.uni.ui.*
 
 import scala.collection.mutable.ArrayBuffer
@@ -1047,7 +1048,8 @@ class UiAgentTest extends DomTestSupport:
     val dock  = agent.snapshot().head
     (dock.ref, dock.kind, dock.label, dock.value) shouldBe
       ("dock:workspace", "dock", "Workspace", None)
-    dock.actions.map(_.name) shouldBe Seq("maximize")
+    dock.items.map(i => (i.label, i.selected)) shouldBe Seq(("Files", true), ("Editor", true))
+    dock.actions.map(_.name) shouldBe Seq("maximize", "move", "split", "float")
     // The panels' components nest inside it
     dock.children.map(_.ref) shouldBe Seq("button:refresh")
 
@@ -1059,7 +1061,8 @@ class UiAgentTest extends DomTestSupport:
         seen.last shouldBe ChangeSource.Agent
         val after = node(agent, "dock")
         after.value shouldBe Some("Editor")
-        after.actions.map(_.name) shouldBe Seq("maximize", "restore")
+        after.items.map(_.selected) shouldBe Seq(false, true)
+        after.actions.map(_.name) shouldBe Seq("maximize", "restore", "move", "split", "float")
         // The hidden group's components are out of sight
         after.children shouldBe Nil
         cancel = true
@@ -1068,6 +1071,126 @@ class UiAgentTest extends DomTestSupport:
       .map { r =>
         r.status shouldBe ActStatus.Canceled
         layout.get.maximized shouldBe Some("editor")
+        agent.uninstall()
+      }
+  }
+
+  private def workspace(layout: RxVar[DockLayout]): Dock = Dock(
+    layout,
+    label = "Workspace",
+    panels = Seq("files" -> "Files", "editor" -> "Editor", "log" -> "Log").map((id, title) =>
+      DockPanel(id, title = title, content = div(title))
+    )
+  )
+
+  test("an agent moves, splits, floats, and docks panels, and undo puts them back") {
+    val start  = DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor")))
+    val layout = Rx.variable(start)
+    mount(workspace(layout))
+    val agent                                             = install()
+    val history                                           = UiHistory.record()
+    def act(action: String, value: String): Rx[ActStatus] = agent
+      .act("dock:workspace", action, Some(value))
+      .map(_.status)
+    act("move", """{"panel":"Log","to":"Editor"}""")
+      .flatMap { s =>
+        s shouldBe ActStatus.Applied
+        DockModel.groupOf(layout.get, "log") shouldBe Some(List(1))
+        layout.get.root shouldMatch {
+          case DockNode.Split(_, Seq(_, DockNode.Group(Seq("editor", "log"), Some("log"))), _) =>
+        }
+        act("split", """{"panel":"Log","beside":"Files","side":"bottom"}""")
+      }
+      .flatMap { s =>
+        s shouldBe ActStatus.Applied
+        DockModel.shape(layout.get).root shouldBe
+          DockModel.shape(
+            DockNode.row(
+              DockNode.column(DockNode.group("files"), DockNode.group("log")),
+              DockNode.group("editor")
+            )
+          )
+        act("float", "Editor")
+      }
+      .flatMap { s =>
+        s shouldBe ActStatus.Applied
+        layout.get.floating.map(_.panels) shouldBe Seq(Seq("editor"))
+        node(agent, "dock").actions.map(_.name) shouldBe
+          Seq("maximize", "move", "split", "float", "dock")
+        act("dock", "Editor")
+      }
+      .map { s =>
+        s shouldBe ActStatus.Applied
+        layout.get.floating shouldBe Nil
+        history.undoSource(ChangeSource.Agent).map(_.status).distinct shouldBe
+          Seq(UndoStatus.Reverted)
+        layout.get shouldBe start
+        history.close()
+        agent.uninstall()
+      }
+  }
+
+  test("a dock offers only the moves its panels can make") {
+    val layout = Rx.variable(DockModel.float(DockLayout.of("files", "log"), "log"))
+    mount(workspace(layout))
+    val agent                = install()
+    def actions: Seq[String] = node(agent, "dock").actions.map(_.name)
+    actions shouldBe Seq("maximize", "move", "split", "float", "dock")
+    // Both float: there is no group to split
+    layout := DockModel.float(layout.get, "files")
+    actions shouldBe Seq("move", "dock")
+    // The last panel can still come back to the grid
+    layout := DockModel.close(layout.get, "files")
+    actions shouldBe Seq("dock")
+    agent.uninstall()
+  }
+
+  test("an agent floats a panel of a hidden group at a usable size") {
+    val layout = Rx.variable(
+      DockModel.maximize(
+        DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor"))),
+        "editor"
+      )
+    )
+    mount(workspace(layout))
+    val agent = install()
+    agent
+      .act("dock:workspace", "float", Some("Files"))
+      .map { r =>
+        r.status shouldBe ActStatus.Applied
+        layout.get.maximized shouldBe None
+        layout.get.floating.map(_.box) shouldBe Seq(DockBox.default)
+        agent.uninstall()
+      }
+  }
+
+  test("an agent's panel move with a bad value is refused and changes nothing") {
+    val start = DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor")))
+      .copy(floating = Nil)
+    val layout = Rx.variable(DockModel.float(start, "log"))
+    val before = layout.get
+    mount(workspace(layout))
+    val agent = install()
+    val cases = Seq(
+      ("move", "Log")                                                 -> "panel, to",
+      ("move", """{"panel":"Log"}""")                                 -> "to",
+      ("move", """{"panel":"Nope","to":"Files"}""")                   -> "No panel 'Nope'",
+      ("move", """{"panel":"Files","to":"Files"}""")                  -> "two different panels",
+      ("split", """{"panel":"Log","beside":"Files","side":"up"}""")   -> "left, right, top, bottom",
+      ("split", """{"panel":"Files","beside":"Log","side":"left"}""") -> "floats",
+      ("split", """{"panel":"Editor","beside":"Editor","side":"left"}""") -> "only panel",
+      ("float", "Log")                                                    -> "No item 'Log'"
+    )
+    cases
+      .foldLeft(Rx.single(()): Rx[Unit]) { case (rx, ((action, value), message)) =>
+        rx.flatMap(_ => agent.act("dock:workspace", action, Some(value)))
+          .map { r =>
+            r.status shouldBe ActStatus.Refused
+            r.message shouldContain message
+          }
+      }
+      .map { _ =>
+        layout.get.toJSON shouldBe before.toJSON
         agent.uninstall()
       }
   }

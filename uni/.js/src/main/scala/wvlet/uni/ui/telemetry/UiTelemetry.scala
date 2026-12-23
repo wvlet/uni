@@ -14,7 +14,7 @@
 package wvlet.uni.ui.telemetry
 
 import org.scalajs.dom
-import wvlet.uni.rx.{Cancelable, RxTimeProvider}
+import wvlet.uni.rx.{Cancelable, Rx, RxTimeProvider}
 import wvlet.uni.telemetry.AttributeValue
 import wvlet.uni.ui.ChangeSource
 import wvlet.uni.ui.agent.{AgentBinding, AgentDom, AgentRegistry}
@@ -46,7 +46,8 @@ case class UiEvent(name: String, timeMillis: Long, attributes: Map[String, Attri
   *   the fraction of page sessions that record anything, decided once at install
   * @param valueKinds
   *   component kinds whose values are recorded (`ui.value`). Values can be what people typed or
-  *   picked, so only tab labels are recorded by default. Secret fields are always redacted
+  *   picked, so only tab labels are recorded by default. `dock` records how long each Dock panel is
+  *   on screen, by its title. Secret fields are always redacted
   * @param pressKinds
   *   component kinds whose clicks are recorded as `ui.press`
   * @param openKinds
@@ -112,7 +113,8 @@ end UiTelemetryConfig
   *     keyboard, or agent), merged per drag and typing burst;
   *   - `ui.open` / `ui.close`: a dialog, menu, or command palette, with `duration.ms` on close;
   *     they are also closed out by [[uninstall]];
-  *   - `ui.view`: the time a tab stayed selected (`duration.ms`);
+  *   - `ui.view`: the time a tab stayed selected, or a Dock panel stayed on screen when
+  *     `valueKinds` has `dock` (`duration.ms`);
   *   - `command.run`: a command palette command, by its id.
   *
   * Components hidden with `UiAgent.hidden` (or `hidden`, `inert`, `aria-hidden`) are left out, and
@@ -142,6 +144,8 @@ class UiTelemetry private (config: UiTelemetryConfig):
   // When each open component and selected tab started, by binding
   private val opened = js.Map.empty[AgentBinding, (String, String, Long)]
   private val views  = js.Map.empty[AgentBinding, (String, Option[String], Long)]
+  // The components that show several views at once, such as a dock
+  private val multiViews = js.Map.empty[AgentBinding, MultiView]
 
   private def now: Long = js.Date.now().toLong
 
@@ -154,6 +158,7 @@ class UiTelemetry private (config: UiTelemetryConfig):
         if dom.document.visibilityState == "hidden" then
           // The page may never come back: report the tab views so far, then keep timing
           views.keys.toSeq.foreach(rollView)
+          multiViews.values.toSeq.foreach(_.roll())
           flush(unloading = true)
     dom.document.addEventListener("visibilitychange", onHide)
     dom.window.addEventListener("pagehide", onHide)
@@ -175,6 +180,8 @@ class UiTelemetry private (config: UiTelemetryConfig):
     // Components already on the page when telemetry starts
     AgentRegistry.all.foreach(e => mount(e, true))
 
+  end start
+
   /** Stop recording, and send what is queued. */
   def uninstall(): Unit =
     if installed then
@@ -182,6 +189,8 @@ class UiTelemetry private (config: UiTelemetryConfig):
       views.keys.toSeq.foreach(endView)
       opened.keys.toSeq.foreach(closing)
       views.clear()
+      multiViews.values.toSeq.foreach(_.end())
+      multiViews.clear()
       pendingTimer.cancel
       installed = false
       cancelables.foreach(_.cancel)
@@ -259,7 +268,8 @@ class UiTelemetry private (config: UiTelemetryConfig):
     var attrs =
       target(en) ++
         Map("ui.key" -> d.key, "ui.reason" -> d.reason.name, "ui.source" -> sourceName(d.source))
-    if config.valueKinds.contains(kind) then
+    // A dock's value is its layout, too long to send, so its panels are recorded by ui.view alone
+    if kind != "dock" && config.valueKinds.contains(kind) then
       attrs += "ui.value" -> r.text(d.value)
     val event = UiEvent("ui.change", now, attrs)
     val ref   = attrs("ui.ref").asInstanceOf[String]
@@ -310,13 +320,22 @@ class UiTelemetry private (config: UiTelemetryConfig):
     pending.foreach((e, _, _, _) => add(e))
     pending = None
 
+  // A title inside a secret component is redacted, as its values are
+  private def titleIn(element: Option[dom.Element])(title: String): String =
+    if element.exists(AgentDom.isSecret) then
+      AgentDom.Redacted
+    else
+      title
+
   // The selected tab's label is read after the write lands
   private def startView(b: AgentBinding, ref: String): Unit =
     views(b) = (ref, None, now)
     config
       .timeProvider
       .scheduleOnce(0) {
-        views.get(b).foreach((r, _, since) => views(b) = (r, b.value, since))
+        views
+          .get(b)
+          .foreach((r, _, since) => views(b) = (r, b.value.map(titleIn(b.element)), since))
       }
 
   private def endView(b: AgentBinding): Unit = views
@@ -332,7 +351,75 @@ class UiTelemetry private (config: UiTelemetryConfig):
       add(UiEvent("ui.view", now, attrs))
     }
 
+  // The time each view of one component is on screen. Without titles the views can't be told apart,
+  // so it runs only for `valueKinds`
+  private class MultiView(kind: String, ref: String, shown: Rx[Seq[(String, String)]]):
+    // By id, the title and when it came on screen
+    private var since        = Map.empty[String, (String, Long)]
+    private val subscription = shown.run { xs =>
+      val ids = xs.map(_._1).toSet
+      since.keys.filterNot(ids).toSeq.foreach(close)
+      xs.foreach { (id, title) =>
+        if !since.contains(id) then
+          since += id -> (title, now)
+      }
+    }
+
+    private def close(id: String): Unit = since
+      .get(id)
+      .foreach { (title, start) =>
+        since -= id
+        add(
+          UiEvent(
+            "ui.view",
+            now,
+            Map(
+              "ui.kind"     -> kind,
+              "ui.ref"      -> ref,
+              "duration.ms" -> (now - start),
+              "ui.value"    -> title
+            )
+          )
+        )
+      }
+
+    /** Report the views so far and keep timing them. */
+    def roll(): Unit =
+      val open = since
+      open.keys.toSeq.foreach(close)
+      since = open.map((id, v) => id -> (v._1, now))
+
+    def end(): Unit =
+      subscription.cancel
+      since.keys.toSeq.foreach(close)
+
+  end MultiView
+
+  private def mountViews(e: AgentRegistry.Entry, mounted: Boolean): Unit = e
+    .binding
+    .views
+    .filter(_ => config.valueKinds.contains(e.binding.kind))
+    .foreach { shown =>
+      // As for tabs: the ref resolves, and a re-render has mounted the binding again, a tick later
+      config
+        .timeProvider
+        .scheduleOnce(0) {
+          if mounted then
+            if installed && !multiViews.contains(e.binding) &&
+              e.binding.element.exists(_ eq e.element) && !AgentDom.isHidden(e.element)
+            then
+              multiViews(e.binding) = MultiView(
+                e.binding.kind,
+                AgentRegistry.refOf(e),
+                shown.map(_.map((id, title) => id -> titleIn(Some(e.element))(title)))
+              )
+          else if e.binding.element.isEmpty then
+            multiViews.remove(e.binding).foreach(_.end())
+        }
+    }
+
   private def mount(e: AgentRegistry.Entry, mounted: Boolean): Unit =
+    mountViews(e, mounted)
     val kind = e.binding.kind
     if (config.openKinds.contains(kind) && !config.openStateKinds.contains(kind)) || kind == "tabs"
     then

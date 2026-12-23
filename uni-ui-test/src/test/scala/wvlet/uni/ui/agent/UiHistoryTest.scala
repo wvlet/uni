@@ -366,8 +366,9 @@ class UiHistoryTest extends DomTestSupport:
     history.undo(entry).status shouldBe UndoStatus.Reverted
     layout.get shouldBe DockLayout.of("a", "b")
     seen.last shouldBe ChangeReason.Undo
-    // One group: nothing to maximize, so the dock lists no actions
-    agent.snapshot().map(n => (n.kind, n.actions)) shouldBe Seq(("dock", Nil))
+    // One group: nothing to maximize
+    agent.snapshot().map(n => (n.kind, n.actions.map(_.name))) shouldBe
+      Seq(("dock", Seq("move", "split", "float")))
     history.close()
     agent.uninstall()
   }
