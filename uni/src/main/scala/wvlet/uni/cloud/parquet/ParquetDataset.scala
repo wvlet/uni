@@ -284,11 +284,21 @@ class ParquetDataset private[parquet] (
         .indices
         .forall(j =>
           raw.schema(j).fieldId.exists(isReservedId) || renamed.schema(j).name == raw.schema(j).name
-        ) && (
+        ) &&
+      tableFields.forall { ts =>
+        // Files without field IDs keep the names of dropped fields
+        ParquetSchema
+          .fromElements(raw.schema)
+          .fields
+          .filterNot(_.fieldId.exists(isReservedId))
+          .forall(f => ts.find(_.name == f.name).exists(holdsOnlyTableFields(f, _)))
+      } && (
         partitionColumns.isEmpty ||
           tableFields.isDefined && partitionColumns.forall(c => names.contains(c.name))
       ) && requiredInFiles.forall(names.contains) && columnDefaults.keys.forall(names.contains)
     }
+
+  end readsAsPlainFile
 
   private lazy val filePaths: Set[String] = files.map(_.path).toSet
 
@@ -1071,6 +1081,9 @@ class ParquetDataset private[parquet] (
             case g: ParquetField.Group if Assembly.isList(g) =>
               if isThreeLevel(g) then
                 pos += 1
+              else if g.children(0).name == s"${g.name}_tuple" then
+                // Marks the 2-level layout by the list's name, which may change here
+                names(pos) = TwoLevelElement
               visitType(listElement(g))
             case g: ParquetField.Group if Assembly.isMap(g) =>
               pos += 1
@@ -2848,7 +2861,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
               case r: ParquetField.Group if isThreeLevel(g) =>
                 r.copy(children = IndexedSeq(e))
               case _ =>
-                e
+                // A struct left with one field would otherwise look like a 3-level list
+                withName(e, TwoLevelElement)
           )
         )
       case (g: ParquetField.Group, h: ParquetField.Group)
@@ -2862,6 +2876,27 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         )
       case _ =>
         f
+
+  /** Whether every struct field of a file's field is in the table's, so none is hidden on read */
+  private def holdsOnlyTableFields(f: ParquetField, t: ParquetField): Boolean =
+    (f, t) match
+      case (g: ParquetField.Group, h: ParquetField.Group) if isVariant(g) || isVariant(h) =>
+        true
+      case (g: ParquetField.Group, h: ParquetField.Group)
+          if Assembly.isList(g) && Assembly.isList(h) =>
+        holdsOnlyTableFields(listElement(g), listElement(h))
+      case (g: ParquetField.Group, h: ParquetField.Group)
+          if Assembly.isMap(g) && Assembly.isMap(h) =>
+        def keyValue(m: ParquetField.Group) =
+          m.children(0).asInstanceOf[ParquetField.Group].children
+        keyValue(g).zip(keyValue(h)).forall(holdsOnlyTableFields)
+      case (g: ParquetField.Group, h: ParquetField.Group) if !isCollection(g) && !isCollection(h) =>
+        g.children.forall(c => h.field(c.name).exists(holdsOnlyTableFields(c, _)))
+      case _ =>
+        true
+
+  /** A repeated group's name that marks a 2-level list, whatever the group holds */
+  private val TwoLevelElement = "array"
 
   private def isCollection(g: ParquetField.Group): Boolean = Assembly.isList(g) || Assembly.isMap(g)
 
