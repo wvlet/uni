@@ -1,5 +1,5 @@
 name = "uni-spec"
-defaultTargets = ["UniSpec", "Check", "gen-rx-cases", "gen-msgpack-cases", "gen-rx-nested-cases", "gen-http-reader-cases", "gen-rx-live-cases", "gen-dom-render-cases", "gen-rx-r3-cases", "gen-decode-bounds-cases", "http-reader-oracle"]
+defaultTargets = ["UniSpec", "Check", "gen-rx-cases", "gen-msgpack-cases", "gen-rx-nested-cases", "gen-http-reader-cases", "gen-rx-live-cases", "gen-dom-render-cases", "gen-rx-r3-cases", "gen-decode-bounds-cases", "gen-rx-pause-cases", "http-reader-oracle"]
 
 [[lean_lib]]
 name = "UniSpec"
@@ -40,6 +40,10 @@ root = "GenRxR3Cases"
 [[lean_exe]]
 name = "gen-decode-bounds-cases"
 root = "GenDecodeBoundsCases"
+
+[[lean_exe]]
+name = "gen-rx-pause-cases"
+root = "GenRxPauseCases"
 
 # A fuzz oracle, not a generator: HttpReaderFuzzTest sends it inputs and compares outcomes
 [[lean_exe]]

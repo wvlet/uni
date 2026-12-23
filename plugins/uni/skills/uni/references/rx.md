@@ -197,7 +197,7 @@ Rx.parallel.parTraverseN(4)(1 to 10)(limited) // Rx[Seq[Int]], order kept (Rx.pa
 Rx.parallel.race(Rx.single(1), Rx.single(2))  // first to finish wins
 
 Rx.fromSeq(1 to 10).parMapN(4)(_ * 2)         // f on RxScheduler.default, completion order
-Rx.fromSeq(1 to 3).parFlatMap(2)(i => Rx.fromSeq(Seq(i, i * 10))) // <= 2 nested streams at once
+Rx.fromSeq(1 to 3).parFlatMap(2)(i => Rx.fromSeq(Seq(i, i * 10))) // <= 2 nested streams at once; the input waits
 Rx.fromSeq(Seq(1, 2)).merge(Rx.single(3))     // interleaved; completes after both
 
 val res = RxResource.make(Rx.single("conn"))(c => Rx.single(println(s"close ${c}")))

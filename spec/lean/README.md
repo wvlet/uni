@@ -11,6 +11,7 @@ oracle here, never a dependency: no published artifact and no sbt project uses i
 | `UniSpec/RxRecover.lean` | `recover` and the old default and continuous modes, kept as the baseline `RxR3.lean` compares against | none (the R3 cases replace them) | none |
 | `UniSpec/RxLive.lean`, `UniSpec/RxLiveFanIn.lean` | `flatMap`/`transformRx` switching, `recoverWith`, `split`, `zip`/`join`, `merge`, `parFlatMap` permits, `take`, and cancel over live `RxVar`s, under `RxRunner`'s single semantics | `uni/src/test/scala/wvlet/uni/rx/RxLiveSpecCases.scala` | `RxLiveSpecTest` (JVM, JS, Native) |
 | `UniSpec/RxR3.lean`, `UniSpec/RxR3Ops.lean` | The target event model (`OnError` never ends a stream, `OnCompletion` with a result does), proofs that the old default and continuous modes are projections of it, and `flatMap`, `take`, `recoverWith` under it (see `plans/2026-11-21-rx-r3-event-model.md`) | `uni/src/test/scala/wvlet/uni/rx/RxR3SpecCases.scala` (`map`, `filter`, `take`, `recover`, `flatMap`, `recoverWith`) | `RxR3SpecTest` (JVM, JS, Native), through `run` and `runContinuously` |
+| `UniSpec/RxPause.lean` | The order in which the paused sources of a `flatMap` go on, with a proof that pausing never changes the output | `uni/src/test/scala/wvlet/uni/rx/RxPauseSpecCases.scala` | `RxPauseSpecTest` (JVM, JS, Native) |
 | `UniSpec/MsgPack.lean` | MessagePack integer, str/bin/array/map/ext header, float, and timestamp bytes | `uni/src/test/scala/wvlet/uni/msgpack/spi/MsgPackSpecCases.scala` | `MsgPackSpecTest` (JVM, JS, Native) |
 | `UniSpec/HttpReader.lean`, `UniSpec/HttpSmuggle.lean`, `UniSpec/HttpSmuggleProof.lean`, `UniSpec/HttpReaderExtend.lean`, `UniSpec/HttpReaderLimits.lean` | HTTP/1.1 request framing on a keep-alive connection (the built-in JVM and Native servers); agreement with a family of lenient parsers on every request it keeps the connection open after (no request smuggling, proven as `no_smuggling`); a proof that bytes after a decided outcome never change it; and the size limits, with a bound on the bytes a head needs | `uni/.jvm-native/src/test/scala/wvlet/uni/http/HttpReaderSpecCases.scala` | `HttpReaderSpecTest` (JVM, Native) |
 | `UniSpec/DecodeBounds.lean` | The decoders' input-range check and declared-size bound under 32- and 64-bit wraparound: the range check accepts exactly the ranges inside the array, while the naive `offset + length <= size` does not | `uni/src/test/scala/wvlet/uni/io/codec/DecodeBoundsSpecCases.scala` | `DecodeBoundsSpecTest` (JVM, JS, Native) |
@@ -34,6 +35,7 @@ lake exe gen-msgpack-cases   # rewrite MsgPackSpecCases.scala from the MessagePa
 lake exe gen-http-reader-cases # rewrite HttpReaderSpecCases.scala from the request-framing model; fails if a lenient parser frames a request differently
 lake exe gen-rx-live-cases   # rewrite RxLiveSpecCases.scala from the live-RxVar models
 lake exe gen-dom-render-cases  # rewrite DomRenderSpecCases.scala; fails if the model's renderer disagrees with its spec
+lake exe gen-rx-pause-cases  # rewrite RxPauseSpecCases.scala from the pause model
 lake exe gen-decode-bounds-cases # rewrite DecodeBoundsSpecCases.scala from the decoder bounds model
 ```
 

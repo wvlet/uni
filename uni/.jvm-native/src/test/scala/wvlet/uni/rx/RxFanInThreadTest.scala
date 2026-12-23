@@ -488,6 +488,7 @@ class RxFanInThreadTest extends UniTest:
     val nested  = Map(1 -> RxQueue[Int](), 2 -> RxQueue[Int](), 3 -> RxQueue[Int]())
     val entered = CountDownLatch(1)
     val release = CountDownLatch(1)
+    val ended   = CountDownLatch(1)
     val seen    = ConcurrentLinkedQueue[String]()
     RxRunner().run(inputs.parFlatMap(2)(nested)) {
       case OnNext(v) =>
@@ -498,6 +499,8 @@ class RxFanInThreadTest extends UniTest:
         RxResult.Continue
       case ev =>
         seen.add(ev.getClass.getSimpleName.stripSuffix("$"))
+        if ev == OnCompletion then
+          ended.countDown()
         answer(ev)
     }
     Seq(1, 2, 3).foreach(inputs.put)
@@ -513,6 +516,8 @@ class RxFanInThreadTest extends UniTest:
     release.countDown()
     t.join(20000)
     Seq(nested(1), nested(3), inputs).foreach(_.stop())
+    // The input was paused, so a pool thread reads its end
+    await(ended) shouldBe true
     seen.asScala.toSeq shouldBe Seq("1", "OnError", "3", "OnCompletion")
   }
 
