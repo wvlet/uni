@@ -140,9 +140,10 @@ class IcebergTransformWriteTest extends UniTest with IcebergTableFixtures:
   test("name partition folders and values as iceberg-java does") {
     val written = Parquet.writeDataset(newRoot(), visits, by("at", Hour))
     written.head.partitions shouldBe Map("at_hour" -> (start.getEpochSecond / 3600).toInt)
-    written.head.path shouldContain "/data/at_hour=2026-11-20-22/"
-    Parquet.writeDataset(newRoot(), visits, by("at", Day)).head.path shouldContain
-      "/data/at_day=2026-11-20/"
+    // Local paths use backslashes on Windows
+    written.head.path.replace('\\', '/') shouldContain "/data/at_hour=2026-11-20-22/"
+    val byDay = Parquet.writeDataset(newRoot(), visits, by("at", Day))
+    byDay.head.path.replace('\\', '/') shouldContain "/data/at_day=2026-11-20/"
   }
 
   test("write column batches by day") {
