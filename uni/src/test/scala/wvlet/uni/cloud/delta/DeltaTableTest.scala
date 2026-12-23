@@ -134,6 +134,13 @@ class DeltaTableTest extends UniTest:
       try ds.readRows().map(_("id")).toSeq shouldBeInAnyOrder Seq(1L, 1L, 2L, 3L, 3L)
       finally ds.close()
     }
+    // A table whose own folder looks like a partition
+    val regional = tableDir(
+      fixtureFiles("partitioned").map((p, b) => s"region=us/${p}" -> b)*
+    )
+    intercept[ParquetException] {
+      Parquet.dataset(regional.resolve("region=us/dt=2026-11-19").path)
+    }.getMessage shouldContain "/region=us/, whose log"
     // One file, and partition folders of no table
     val file = Parquet.dataset(Parquet.dataset(table).files.head.path)
     try file.files.size shouldBe 1
