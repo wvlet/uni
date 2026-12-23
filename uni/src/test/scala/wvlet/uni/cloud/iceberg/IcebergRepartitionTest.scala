@@ -84,7 +84,8 @@ class IcebergRepartitionTest extends UniTest with IcebergTableFixtures:
     val name = f("file_path").toString
     val ds   = Parquet.dataset(root)
     try
-      val file = ds.files.find(x => name.endsWith(x.path)).get
+      // Local paths have `\` separators on Windows, and the manifest's have `/`
+      val file = ds.files.find(x => name.endsWith(x.path.replace('\\', '/'))).get
       f("partition").asInstanceOf[Map[String, Any]] ->
         ds.withFiles(Seq(file)).readAs[RepartitionRow]().toSeq
     finally
