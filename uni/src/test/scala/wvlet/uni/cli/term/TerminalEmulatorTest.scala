@@ -396,4 +396,23 @@ class TerminalEmulatorTest extends UniTest:
     replies.result() shouldBe ""
   }
 
+  test("a refused reply is dropped, and refused user input fails") {
+    var output: String => Unit = _ => ()
+    val full                   =
+      new PtyProcess:
+        override def write(data: String): Unit = throw java.io.IOException("the input is full")
+        override def resize(cols: Int, rows: Int): Unit     = ()
+        override def onData(listener: String => Unit): Unit = output = listener
+        override def onExit(listener: Int => Unit): Unit    = ()
+        override def kill(): Unit                           = ()
+    val t = term()
+    PtyProcess.connect(t, full)
+    // Asks for the cursor position
+    output("a\u001b[6nb")
+    t.screen.text shouldBe "ab"
+    intercept[java.io.IOException] {
+      t.paste("x")
+    }
+  }
+
 end TerminalEmulatorTest
