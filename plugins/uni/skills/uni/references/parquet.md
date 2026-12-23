@@ -265,8 +265,9 @@ def typedDataset(root: String) = Parquet.dataset(
 - A root with a `_delta_log/` folder is read as a Delta Lake table: only the live files of the
   latest version (`withVersion(n)` for time travel), with partition columns typed by the table
   schema (string, byte/short/integer, long, date; others need `withPartitionType(key,
-  ParquetType.STRING)`). Deletion vectors are applied, so deleted rows are left out; column mapping
-  and v2 checkpoints fail by name.
+  ParquetType.STRING)`). Deletion vectors are applied, so deleted rows are left out, and column
+  mapping (by name or ID) reads under the current names; v2 checkpoints fail by name. Filters skip
+  files by the log's `add.stats`.
   `withTableFormat(ParquetTableFormat.Files)` reads the raw files; `ParquetTableFormat.Delta`
   requires a log.
 - `ParquetDatasetWriteOptions.default.withTableFormat(ParquetTableFormat.Delta).withPartitionBy("dt")`

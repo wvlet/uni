@@ -46,6 +46,11 @@ val rawFiles = Parquet.dataset(
   the table's root, since only the log there tells which files are live. Read the root with a filter
   on the partition column instead. When the credentials can't list the root's `_delta_log/`, the
   folder reads as plain files, with a warning.
+- **Columns** are those of the table's schema in the log, followed by the partition columns. A
+  column that a file lacks reads as null. Tables with column mapping, by name or by ID, read under
+  their current names, so renamed and dropped columns need no rewrite.
+- **Skipped files.** A filter skips files by the statistics in the log before it opens them. They
+  cover top-level integer, string, date, and timestamp columns, and null counts of every type.
 - **Versions.** `withVersion(n)` reads version `n` while the log still holds a checkpoint at or
   before it and every commit after it. Otherwise the error names the readable range.
 - **Damaged checkpoints.** The page checksums (CRCs) of checkpoint files are always checked, by reads
@@ -114,8 +119,9 @@ Parquet.writeDataset(
 
 ## What is not supported
 
-- **Column mapping and v2 checkpoints** fail when the dataset opens, and the error names the
-  feature. Spark, delta-rs, and DuckDB read these tables.
+- **V2 checkpoints** fail when the dataset opens, and the error names the feature. Spark, delta-rs,
+  and DuckDB read these tables.
+- **Writing to a table with column mapping** fails before any file is written.
 - **More than 268 million deleted rows** in one table's deletion vectors fail when the dataset
   opens. Rewrite the files with Spark's `OPTIMIZE` or `REORG TABLE ... APPLY (PURGE)` first. The
   positions of a table's deleted rows take 8 bytes of memory each.

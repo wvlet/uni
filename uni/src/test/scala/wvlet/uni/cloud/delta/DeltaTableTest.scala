@@ -6,7 +6,8 @@ import wvlet.uni.cloud.parquet.*
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.io.IOPath
-import wvlet.uni.json.JSON.JSONString
+import wvlet.uni.json.JSON
+import wvlet.uni.json.JSON.*
 import wvlet.uni.cloud.parquet.ParquetFilter.*
 import wvlet.uni.rx.Rx
 import wvlet.uni.cloud.storage.{ObjectInfo, ObjectUri}
@@ -14,11 +15,13 @@ import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
 import java.nio.charset.StandardCharsets
-import java.time.LocalDate
+import java.time.{Instant, LocalDate}
 
 case class DeltaEvent(id: Long, name: String, dt: Option[LocalDate], country: String) derives Weaver
 
 case class DeltaPoint(id: Int, v: Double) derives Weaver
+
+case class DeltaAdded(id: Int, v: Double, added: String) derives Weaver
 
 // The columns of a Delta checkpoint that the reader uses, for generated checkpoints
 case class CpAdd(path: String, partitionValues: Map[String, String], size: Long) derives Weaver
@@ -89,8 +92,18 @@ class DeltaTableTest extends UniTest:
         .map(p => s"\"${p}\"")
         .mkString(",")}],"configuration":{}}}"""
 
-  private def addLine(path: String, size: Long, partitions: String = "{}"): String =
-    s"""{"add":{"path":"${path}","partitionValues":${partitions},"size":${size},"modificationTime":0,"dataChange":true}}"""
+  private def addLine(
+      path: String,
+      size: Long,
+      partitions: String = "{}",
+      stats: String = ""
+  ): String =
+    val st =
+      if stats.isEmpty then
+        ""
+      else
+        s""","stats":${JSONString(stats).toJSON}"""
+    s"""{"add":{"path":"${path}","partitionValues":${partitions},"size":${size},"modificationTime":0,"dataChange":true${st}}}"""
 
   private def points(ids: Int*): Array[Byte] = Parquet.writeBytes(
     ids.map(i => DeltaPoint(i, i * 1.5))
@@ -157,6 +170,212 @@ class DeltaTableTest extends UniTest:
     finally
       ds.close()
   }
+
+  test("skip files by the statistics in the log") {
+    val ds                                           = Parquet.dataset(fixture("partitioned"))
+    def selected(f: ParquetFilter): Seq[DatasetFile] = ds.selectFiles(
+      ParquetReadOptions.default.withFilter(f)
+    )
+    try
+      ds.files.size shouldBe 3
+      // Files of ids 1-3, 4-5, and 6
+      selected(col("id") === 4L).size shouldBe 1
+      selected(col("id") >= 3L).size shouldBe 3
+      selected(col("id") > 100L).size shouldBe 0
+      selected(col("name") === "n6").size shouldBe 1
+      selected(col("name").isNull).size shouldBe 0
+      selected(col("country") === "US" && col("id") === 6L).size shouldBe 0
+      ds.readRows(ParquetReadOptions.default.withFilter(col("id") >= 5L))
+        .map(_("id"))
+        .toSeq shouldBeInAnyOrder Seq(5L, 6L)
+    finally
+      ds.close()
+    // From a checkpoint too
+    val cp = Parquet.dataset(fixture("checkpoint"), ParquetDatasetOptions.default.withVersion(3))
+    try
+      cp.files.size shouldBe 4
+      cp.selectFiles(ParquetReadOptions.default.withFilter(col("id") === 1)).size shouldBe 1
+    finally
+      cp.close()
+  }
+
+  test("statistics that are missing, cut, or unclear don't skip a file") {
+    val schema =
+      """{"type":"struct","fields":[{"name":"id","type":"long","nullable":true,"metadata":{}},{"name":"s","type":"string","nullable":true,"metadata":{}},{"name":"t","type":"timestamp","nullable":true,"metadata":{}},{"name":"d","type":"date","nullable":true,"metadata":{}},{"name":"x","type":"double","nullable":true,"metadata":{}}]}"""
+    def mayRead(stats: String, f: ParquetFilter): Boolean =
+      val dir = tableDir(
+        commit(0) ->
+          utf8(
+            Seq(protocolLine(1), metaLine(schema), addLine("a.parquet", 1L, stats = stats))
+              .mkString("\n")
+          )
+      )
+      val ds = Parquet.dataset(dir.path)
+      try ds.selectFiles(ParquetReadOptions.default.withFilter(f)).nonEmpty
+      finally ds.close()
+    def range(column: String, min: String, max: String): String =
+      s"""{"numRecords":3,"minValues":{"${column}":${min}},"maxValues":{"${column}":${max}},"nullCount":{"${column}":0}}"""
+
+    mayRead(range("id", "1", "3"), col("id") === 4L) shouldBe false
+    Seq(
+      "",
+      "not JSON",
+      "[]",
+      "{}",
+      """{"numRecords":3}""",
+      """{"numRecords":3,"minValues":{"id":5}}""",
+      """{"minValues":{"id":1},"maxValues":{"id":3}}""",
+      range("id", "\"1\"", "\"3\""),
+      range("id", "1.5", "3.5"),
+      range("id", "null", "null")
+    ).foreach(st => mayRead(st, col("id") === 4L) shouldBe true)
+
+    // Spark cuts strings to 32 characters. Its max gets U+FFFD, which sorts below an emoji, and
+    // other writers may add nothing
+    val cut = "a" * 32
+    Seq(s"${cut}\uFFFD", cut).foreach { max =>
+      val st = range("s", s"\"${cut}\"", s"\"${max}\"")
+      mayRead(st, col("s") === s"${cut}\uD83D\uDE00") shouldBe true
+      mayRead(st, col("s") === s"${cut}b") shouldBe true
+      mayRead(st, col("s") === "ab") shouldBe false
+    }
+    mayRead(range("s", "\"a\"", "\"b\""), col("s") === "bb") shouldBe false
+
+    // A max cut to milliseconds, and a time zone other than UTC
+    val t     = Instant.parse("2026-12-23T01:02:03.004567Z")
+    val times = Seq(
+      "2026-12-23T01:02:03.004Z",
+      "2026-12-23T10:02:03.004+09:00",
+      "2026-12-23 01:02:03.004Z"
+    )
+    times.foreach { s =>
+      val st = range("t", s"\"${s}\"", s"\"${s}\"")
+      mayRead(st, col("t") === t) shouldBe true
+      mayRead(st, col("t") > t.plusMillis(1)) shouldBe false
+      mayRead(st, col("t") < t.minusMillis(1)) shouldBe false
+    }
+    // Without a zone, the text doesn't tell the instant
+    val local = range("t", "\"2026-12-23T01:02:03.004\"", "\"2026-12-23T01:02:03.004\"")
+    mayRead(local, col("t") > t.plusMillis(1)) shouldBe true
+    val dates = range("d", "\"2026-12-01\"", "\"2026-12-05\"")
+    mayRead(dates, col("d") === LocalDate.of(2026, 12, 5)) shouldBe true
+    mayRead(dates, col("d") === LocalDate.of(2026, 12, 6)) shouldBe false
+    // A float's max may leave out NaN
+    mayRead(range("x", "1.0", "2.0"), col("x") > 5.0) shouldBe true
+    // Every value is null
+    val nulls = """{"numRecords":3,"nullCount":{"id":3,"x":3}}"""
+    mayRead(nulls, col("id") === 1L) shouldBe false
+    mayRead(nulls, col("x") > 5.0) shouldBe false
+    mayRead(nulls, col("id").isNull) shouldBe true
+  }
+
+  test("a read keeps the table's columns when it skips the files that have them") {
+    val schema =
+      """{"type":"struct","fields":[{"name":"id","type":"integer","nullable":true,"metadata":{}},{"name":"V","type":"double","nullable":true,"metadata":{}},{"name":"added","type":"string","nullable":true,"metadata":{}}]}"""
+    val a   = points(1)
+    val b   = Parquet.writeBytes(Seq(DeltaAdded(2, 3.0, "x")))
+    val dir = tableDir(
+      "a.parquet" -> a,
+      "b.parquet" -> b,
+      commit(0)   ->
+        utf8(
+          Seq(
+            protocolLine(1),
+            metaLine(schema),
+            addLine("a.parquet", a.length, stats = idStats(1)),
+            addLine("b.parquet", b.length, stats = idStats(2))
+          ).mkString("\n")
+        )
+    )
+    val ds = Parquet.dataset(dir.path)
+    try
+      // The files name the table's V in another case
+      def rows(id: Int) = ds.readRows(ParquetReadOptions.default.withFilter(col("id") === id)).toSeq
+      rows(1) shouldBe Seq(Map("id" -> 1, "V" -> 1.5, "added" -> null))
+      rows(2) shouldBe Seq(Map("id" -> 2, "V" -> 3.0, "added" -> "x"))
+      rows(3) shouldBe Seq.empty
+    finally
+      ds.close()
+  }
+
+  private def idStats(id: Int): String =
+    s"""{"numRecords":1,"minValues":{"id":${id}},"maxValues":{"id":${id}},"nullCount":{"id":0}}"""
+
+  test("read tables with column mapping by name and by ID") {
+    // Rows that Spark reads, after columns, struct fields, and the partition column were renamed,
+    // dropped, and added again under old names
+    val expected = String(
+      FileSystem.readBytes(TestFiles.path("delta/mapped_expected.jsonl")),
+      StandardCharsets.UTF_8
+    ).trim.split("\n").toSeq.map(line => withoutNulls(JSON.parse(line)))
+    Seq("mapped_name", "mapped_id").foreach { name =>
+      val ds = Parquet.dataset(fixture(name))
+      try
+        ds.schema.fields.map(_.name) shouldBe
+          IndexedSeq("id", "name", "s", "items", "attrs", "gone", "old", "part")
+        ds.readJson().map(withoutNulls).toSeq shouldBeInAnyOrder expected
+        // Statistics and partition values are under physical names
+        def files(f: ParquetFilter) = ds.selectFiles(ParquetReadOptions.default.withFilter(f)).size
+        files(col("name") === "c") shouldBe 1
+        files(col("name") === "z") shouldBe 0
+        files(col("part") === "p1") shouldBe 1
+        // A file from before the column was added says nothing about it
+        files(col("old") === 30) shouldBe 2
+        ds.readRows(ParquetReadOptions.default.withFilter(col("old") === 30).withColumns("id"))
+          .toSeq shouldBe Seq(Map("id" -> 3L))
+        ds.files.exists(ds.readsAsPlainFile) shouldBe false
+      finally
+        ds.close()
+      // The names of an older version
+      val v1 = Parquet.dataset(fixture(name), ParquetDatasetOptions.default.withVersion(1))
+      try
+        v1.schema.fields.map(_.name) shouldBe
+          IndexedSeq("id", "old", "gone", "s", "items", "attrs", "p")
+        v1.readRows().map(r => (r("old"), r("gone"))).toSeq shouldBe Seq("a" -> 10, "b" -> 20)
+      finally
+        v1.close()
+    }
+  }
+
+  test("column mapping by ID needs field IDs, and an unknown mode is refused") {
+    val a                   = points(1)
+    def table(mode: String) =
+      tableDir(
+        "a.parquet" -> a,
+        commit(0)   ->
+          utf8(
+            Seq(
+              protocolLine(2),
+              metaLine(pointSchema).replace(
+                "\"configuration\":{}",
+                s""""configuration":{"delta.columnMapping.mode":"${mode}"}"""
+              ),
+              addLine("a.parquet", a.length)
+            ).mkString("\n")
+          )
+      ).path
+    val ds = Parquet.dataset(table("id"))
+    try intercept[ParquetException](ds.readRows().toSeq).getMessage shouldContain "has no field IDs"
+    finally ds.close()
+    intercept[ParquetException](Parquet.dataset(table("other"))).getMessage shouldContain
+      "columnMapping mode other"
+  }
+
+  private def withoutNulls(v: JSONValue): JSONValue =
+    v match
+      case o: JSONObject =>
+        JSONObject(
+          o.v
+            .collect {
+              case (k, x) if !x.isInstanceOf[JSONNull] =>
+                k -> withoutNulls(x)
+            }
+            .sortBy(_._1)
+        )
+      case JSONArray(xs) =>
+        JSONArray(xs.map(withoutNulls))
+      case other =>
+        other
 
   test("time travel with withVersion") {
     val v0 = Parquet.dataset(fixture("partitioned"), ParquetDatasetOptions.default.withVersion(0))
@@ -250,16 +469,13 @@ class DeltaTableTest extends UniTest:
       Parquet.dataset(table(protocolLine(3, Seq("deletionVectors", "v2Checkpoint"))))
     }
     v2.getMessage shouldContain "doesn't support: v2Checkpoint"
-    val mapped = intercept[ParquetException] {
-      Parquet.dataset(table(protocolLine(3, Seq("deletionVectors", "columnMapping"))))
-    }
-    mapped.getMessage shouldContain "doesn't support: columnMapping"
-    val cm = intercept[ParquetException](Parquet.dataset(table(protocolLine(2))))
-    cm.getMessage shouldContain "columnMapping"
-    // Features that don't change reads are fine
-    val ok = Parquet.dataset(table(protocolLine(3, Seq("timestampNtz", "deletionVectors"))))
-    try ok.readAs[DeltaPoint]().toSeq shouldBe Seq(DeltaPoint(1, 1.5))
-    finally ok.close()
+    // Features that don't change reads are fine, and column mapping is off without its property
+    Seq(protocolLine(2), protocolLine(3, Seq("timestampNtz", "deletionVectors", "columnMapping")))
+      .foreach { protocol =>
+        val ok = Parquet.dataset(table(protocol))
+        try ok.readAs[DeltaPoint]().toSeq shouldBe Seq(DeltaPoint(1, 1.5))
+        finally ok.close()
+      }
   }
 
   test("the newest protocol at the target version decides") {
@@ -273,7 +489,7 @@ class DeltaTableTest extends UniTest:
               "\n"
             )
           ),
-        commit(1) -> utf8(protocolLine(3, Seq("columnMapping")))
+        commit(1) -> utf8(protocolLine(3, Seq("v2Checkpoint")))
       ).path
     intercept[ParquetException](Parquet.dataset(root))
     val v0 = Parquet.dataset(root, ParquetDatasetOptions.default.withVersion(0))
