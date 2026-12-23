@@ -320,8 +320,12 @@ private[io] object FileSystemJvm extends FileSystemBase:
     */
   private def walkTolerant(root: Path, maxDepth: Int): Seq[Path] =
     if Files.isSymbolicLink(root) then
-      val target = root.toRealPath()
-      walkFolder(target, maxDepth).map(p => root.resolve(target.relativize(p)))
+      try
+        val target = root.toRealPath()
+        walkFolder(target, maxDepth).map(p => root.resolve(target.relativize(p)))
+      catch
+        case _: java.nio.file.NoSuchFileException =>
+          Seq.empty
     else
       walkFolder(root, maxDepth)
 
