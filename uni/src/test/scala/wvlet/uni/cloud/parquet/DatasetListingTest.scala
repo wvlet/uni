@@ -174,19 +174,43 @@ class DatasetListingTest extends UniTest:
       Seq(true, true, true)
   }
 
-  test("list the same files with async calls") {
-    val l       = Listings(files*)
-    val options = ParquetDatasetWriteOptions.default
-    val want    = list(l).map(_._1)
-    val before  = l.requests.size
-    l.stores
-      .zip(want)
-      .foldLeft(Rx.single(()): Rx[Unit]) { case (acc, ((store, root), paths)) =>
-        acc
-          .flatMap(_ => DatasetWriterCore.listTargetAsync(store, ObjectUri.parse(root), options))
-          .map(_.map(_.path) shouldBe paths)
-      }
-      .map(_ => l.requests.size - before shouldBe 9)
+  test("list a root that fits in one page once") {
+    list(Listings(files.take(2)*)).map(_._2) shouldBe Seq(1, 1, 1)
   }
+
+  test("look for a table only when the format is Auto") {
+    for f <- Seq(ParquetTableFormat.Files, ParquetTableFormat.Delta, ParquetTableFormat.Iceberg) do
+      list(Listings(files*), ParquetDatasetWriteOptions.default.withTableFormat(f)).map(
+        _._2
+      ) shouldBe Seq(1, 1, 1)
+  }
+
+  test("end the listing of a cached store early") {
+    val l             = Listings(files*)
+    val (store, root) = l.stores.head
+    val options       = ParquetDatasetWriteOptions.default
+    val cached        = ObjectStore.cached(store)
+    l.countOf(DatasetWriterCore.listTarget(cached, ObjectUri.parse(root), options))._2 shouldBe 3
+  }
+
+  for (layout, keys) <- Seq(
+      "many files"        -> files,
+      "one page of files" -> files.take(2),
+      "an Iceberg table"  ->
+        (files ++ Seq("a.avro", "b.avro", "v1.metadata.json").map("t/metadata/" + _)),
+      "a Delta table" -> (files.map(_.replace("country=JP", "2026")) :+ "t/_delta_log/0.json")
+    )
+  do
+    test(s"list the same files with async calls: ${layout}") {
+      val options = ParquetDatasetWriteOptions.default
+      val stores  = Listings(keys*).stores
+      (stores :+ (ObjectStore.cached(stores.head._1), stores.head._2))
+        .map { (store, root) =>
+          val uri  = ObjectUri.parse(root)
+          val want = DatasetWriterCore.listTarget(store, uri, options)
+          DatasetWriterCore.listTargetAsync(store, uri, options).map(_ shouldBe want)
+        }
+        .reduce[Rx[Any]]((a, b) => a.flatMap(_ => b))
+    }
 
 end DatasetListingTest

@@ -22,7 +22,6 @@ import wvlet.uni.http.HttpMultiMap
 import wvlet.uni.http.HttpStatus
 import wvlet.uni.http.HttpContent
 import wvlet.uni.http.Response
-import wvlet.uni.cloud.storage.AzureObjectStore.ListPage
 import wvlet.uni.cloud.storage.AzureObjectStore.StorageCall
 import wvlet.uni.test.UniTest
 

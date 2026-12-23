@@ -1868,11 +1868,11 @@ private[cloud] object DatasetWriterCore:
     if options.mode != ParquetWriteMode.ErrorIfExists then
       ParquetDataset.listObjects(store, root)
     else
-      val listing = ParquetDataset.listObjectsUntil(store, root)(isDataFile)
-      if needsTableProbe(listing, options) then
+      val (listing, complete) = ParquetDataset.listObjectsUntil(store, root)(isDataFile)
+      if !complete && needsTableProbe(listing, options) then
         listing ++
           tableProbes.flatMap((folder, found) =>
-            ParquetDataset.listObjectsUntil(store, root, folder)(l => found(Seq(l)))
+            ParquetDataset.listObjectsUntil(store, root, folder)(l => found(Seq(l)))._1
           )
       else
         listing
@@ -1887,14 +1887,14 @@ private[cloud] object DatasetWriterCore:
     else
       ParquetDataset
         .listObjectsUntilAsync(store, root)(isDataFile)
-        .flatMap { listing =>
-          if needsTableProbe(listing, options) then
+        .flatMap { (listing, complete) =>
+          if !complete && needsTableProbe(listing, options) then
             tableProbes.foldLeft(Rx.single(listing): Rx[Seq[ParquetDataset.Listed]]) {
               case (acc, (folder, found)) =>
                 acc.flatMap(files =>
                   ParquetDataset
                     .listObjectsUntilAsync(store, root, folder)(l => found(Seq(l)))
-                    .map(files ++ _)
+                    .map((probed, _) => files ++ probed)
                 )
             }
           else

@@ -1585,20 +1585,24 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   private[parquet] def listObjectsAsync(store: ObjectStore, root: ObjectUri): Rx[Seq[Listed]] =
     store.listAsync(root, recursive = true).map(_.flatMap(objectListed(root, _)))
 
-  /** The listing up to the first page with a matching file, under a folder of the root */
+  /**
+    * The listing up to the first page with a matching file, under a folder of the root, and whether
+    * that is all of it
+    */
   private[parquet] def listObjectsUntil(store: ObjectStore, root: ObjectUri, folder: String = "")(
       found: Listed => Boolean
-  ): Seq[Listed] = store
-    .listUntil(root.copy(key = s"${root.key}${folder}"))(objectListed(root, _).exists(found))
-    .flatMap(objectListed(root, _))
+  ): (Seq[Listed], Boolean) =
+    val page =
+      store.listUntil(root.copy(key = s"${root.key}${folder}"))(objectListed(root, _).exists(found))
+    (page.entries.flatMap(objectListed(root, _)), page.nextToken.isEmpty)
 
   private[parquet] def listObjectsUntilAsync(
       store: ObjectStore,
       root: ObjectUri,
       folder: String = ""
-  )(found: Listed => Boolean): Rx[Seq[Listed]] = store
+  )(found: Listed => Boolean): Rx[(Seq[Listed], Boolean)] = store
     .listUntilAsync(root.copy(key = s"${root.key}${folder}"))(objectListed(root, _).exists(found))
-    .map(_.flatMap(objectListed(root, _)))
+    .map(page => (page.entries.flatMap(objectListed(root, _)), page.nextToken.isEmpty))
 
   private def objectListed(
       root: ObjectUri,
