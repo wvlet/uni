@@ -28,8 +28,9 @@ import scala.util.{Failure, Success}
   * This implementation supports only async operations since blocking is not possible in JavaScript.
   *
   * `DefaultHttpAsyncClient` follows redirects, except in a browser, which hides the status and
-  * `Location` of a redirect. There `fetch` follows them itself, and only when that can't break the
-  * client's rules (see `browserMayFollow`). Otherwise a redirect fails the request.
+  * `Location` of a redirect. There `fetch` follows them itself, by the browser's rules. If the
+  * caller turned redirects off or set a lower limit than the browser's, a redirect fails the
+  * request.
   */
 class FetchChannel extends HttpAsyncChannel:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
