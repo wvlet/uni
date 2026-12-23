@@ -2578,8 +2578,14 @@
   }
   .uni-code-current-line[data-state='visible'],
   .uni-code-bracket-match[data-state='visible'],
-  .uni-code-find-match[data-state] {
+  .uni-code-find-match[data-state],
+  .uni-code-find-scope[data-state] {
     display: block;
+  }
+  .uni-code-find-scope {
+    position: absolute;
+    display: none;
+    background: var(--uni-accent-soft);
   }
   .uni-code-find-match {
     position: absolute;
@@ -2632,6 +2638,10 @@
     align-items: center;
     gap: 2px;
   }
+  /* In a narrow editor, the buttons go below the query */
+  .uni-code-find-row:first-child {
+    flex-wrap: wrap;
+  }
   .uni-code-find-replace {
     display: none;
   }
@@ -2675,7 +2685,15 @@
     font: inherit;
     cursor: pointer;
   }
-  .uni-code-find-button:hover {
+  .uni-code-find-word {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .uni-code-find-button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .uni-code-find-button:where(:enabled):hover {
     background: var(--uni-hover);
   }
   .uni-code-find-button:focus-visible {
