@@ -604,6 +604,10 @@ for await (const batch of file.batches()) {
 - `writeParquet` takes `{ name, type, optional? }` columns, where `type` is a name such as
   `"int64"`, or `{ decimal: { precision, scale } }`, `{ list: T }`, `{ map: { key, value } }`, or
   `{ struct: [...] }`. Columns are optional unless they say `optional: false`.
+- Files carry a [checksum (CRC)](#verifying-page-checksums) of each page. To check them on read, pass
+  `{ verifyChecksums: true }` to `readRows` or `batches`, of a file or a dataset. A damaged page
+  then fails with an `Error` that names the column. To write files without checksums, pass
+  `{ writeChecksums: false }`.
 - In browsers, the bundler must leave out the Node.js built-ins `os`, `path`, and `zlib`. Vite does
   this by default. With webpack, set `resolve.fallback: { os: false, path: false, zlib: false }`.
 

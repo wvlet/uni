@@ -220,7 +220,7 @@ private[npm] object JsWriter:
       case _ =>
         v
 
-  /** The file options of a JS options object: `compression` and `compressionLevel` */
+  /** The file options of a JS `WriteOptions` object */
   def fileOptions(options: js.Dynamic): ParquetWriteOptions =
     val hasOptions = !js.isUndefined(options) && options != null
     val codec      =
@@ -234,6 +234,8 @@ private[npm] object JsWriter:
       if js.typeOf(level) != "number" || !level.asInstanceOf[Double].isWhole then
         fail(s"compressionLevel must be an integer: ${js.JSON.stringify(level)}")
       opts = opts.withCompressionLevel(level.asInstanceOf[Double].toInt)
+    if hasOptions then
+      ParquetNpm.boolOf(options, "writeChecksums").foreach(b => opts = opts.withWriteChecksums(b))
     opts
 
   /** Writes rows to a Parquet file in memory */
