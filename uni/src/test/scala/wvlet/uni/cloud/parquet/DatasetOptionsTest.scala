@@ -1,6 +1,8 @@
 package wvlet.uni.cloud.parquet
 
 import wvlet.uni.cloud.parquet.ParquetFilter.*
+import wvlet.uni.cloud.parquet.format.LogicalType
+import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.io.IOPath
@@ -82,6 +84,67 @@ class DatasetOptionsTest extends UniTest:
       "p=2" -> file(struct(long))(Map("x" -> 1L))
     )
     intercept[ParquetException](read(nested, strict)).getMessage shouldContain "column s.x is"
+  }
+
+  test("accept different layouts of the same type under a strict schema") {
+    val nested = Seq(
+      ParquetColumn.optional("l", ParquetType.list(ParquetType.INT32)),
+      ParquetColumn.optional("m", ParquetType.map(ParquetType.STRING, ParquetType.INT64)),
+      ParquetColumn.optional(
+        "s",
+        ParquetType.struct(
+          ParquetColumn.optional("x", ParquetType.INT32),
+          ParquetColumn.optional("y", ParquetType.STRING)
+        )
+      )
+    )
+    val row = Seq(Seq(1, 2), Map("a" -> 1L), Map("x" -> 1, "y" -> "b"))
+    // Other names for the wrappers, other struct field order, and annotated integers
+    def relayout(f: ParquetField): ParquetField =
+      val rename = Map(
+        "list"      -> "bag",
+        "element"   -> "item",
+        "key_value" -> "entries",
+        "key"       -> "k",
+        "value"     -> "v"
+      )
+      f match
+        case p: ParquetField.Primitive =>
+          val annotated =
+            if p.physicalType == PhysicalType.INT32 then
+              Some(LogicalType.Integer(32, true))
+            else
+              p.logicalType
+          p.copy(name = rename.getOrElse(p.name, p.name), logicalType = annotated)
+        case g: ParquetField.Group =>
+          val children = g.children.map(relayout)
+          g.copy(
+            name = rename.getOrElse(g.name, g.name),
+            children =
+              if g.name == "s" then
+                children.reverse
+              else
+                children
+          )
+    val schema = ParquetSchema.fromColumns("schema", nested)
+    val moved  = ParquetSchema(schema.root.copy(children = schema.root.children.map(relayout)))
+    val other  = ParquetSchema.fromElements(SchemaElements.of(moved))
+    def write(schema: ParquetSchema): Array[Byte] =
+      val out = ByteArrayOutputStream()
+      val w   = Parquet.newRecordWriter(out, schema)
+      try w.write(row)
+      finally w.close()
+      out.toByteArray
+    val root = dataset("p=1" -> write(schema), "p=2" -> write(other))
+    val rows = read(root, strict).map(_ - "p")
+    rows shouldBe read(root, ParquetDatasetOptions.default).map(_ - "p")
+    rows.size shouldBe 2
+    // Two files that shred a VARIANT into different fields
+    def variant(name: String) =
+      val f = Parquet.open(TestFiles.bytes(s"duckdb/variant_${name}.parquet"))
+      try f.schema.field("v").toIndexedSeq
+      finally f.close()
+    ParquetDataset.schemaDifference(variant("types"), variant("object")) shouldBe None
   }
 
   test("read key=value folders as plain folders") {

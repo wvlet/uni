@@ -1949,7 +1949,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         None
     option.foreach { o =>
       throw IllegalArgumentException(
-        s"${o} reads plain Parquet files, but ${root} is a table, whose metadata gives its schema and partitions. withTableFormat(ParquetTableFormat.Files) reads every file under it, live or not"
+        s"${o} reads plain Parquet files, but ${root} is a table, whose metadata gives its schema and partitions"
       )
     }
 
@@ -2128,11 +2128,11 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   ): (IndexedSeq[String], IndexedSeq[Array[Byte]] => ParquetDataset) =
     val tableRoot = rootNameOf(root)
     checkTableOptions(tableRoot, options)
-    val snapshot  = DeltaLog.replay(tableRoot, log.plan, log.bytes)
-    val fields    = DeltaLog.fields(snapshot.schema)
-    val keys      = snapshot.partitionColumns
-    val mapped    = DeltaColumns.of(snapshot.schema, snapshot.columnMapping)
-    val unknown   = options.partitionTypes.keySet -- keys
+    val snapshot = DeltaLog.replay(tableRoot, log.plan, log.bytes)
+    val fields   = DeltaLog.fields(snapshot.schema)
+    val keys     = snapshot.partitionColumns
+    val mapped   = DeltaColumns.of(snapshot.schema, snapshot.columnMapping)
+    val unknown  = options.partitionTypes.keySet -- keys
     if unknown.nonEmpty then
       throw IllegalArgumentException(
         s"withPartitionType names ${unknown
@@ -3561,50 +3561,84 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       case _ =>
         false
 
-  /** How a file's columns differ from the first file's, by name, type, or nullability */
-  private def schemaDifference(
+  /**
+    * How a file's columns differ from the first file's, by name, type, or nullability. Layouts that
+    * read as the same type are equal: list and map wrapper names, how a file shreds a VARIANT, and
+    * an INT32 with or without its integer annotation.
+    */
+  private[parquet] def schemaDifference(
       first: IndexedSeq[ParquetField],
       file: IndexedSeq[ParquetField]
   ): Option[String] =
-    val byName                        = file.map(f => f.name -> f).toMap
     def full(f: ParquetField): String = s"${f.repetition.toString.toLowerCase} ${describe(f)}"
+
+    def fields(
+        a: IndexedSeq[ParquetField],
+        b: IndexedSeq[ParquetField],
+        parent: String
+    ): Option[String] =
+      val byName = b.map(f => f.name -> f).toMap
+      a.iterator
+        .map(f =>
+          byName.get(f.name) match
+            case Some(g) =>
+              compare(f, g, s"${parent}${f.name}")
+            case None =>
+              Some(s"it has no column ${parent}${f.name}")
+        )
+        .collectFirst { case Some(d) =>
+          d
+        }
+        .orElse {
+          val names = a.map(_.name).toSet
+          b.find(f => !names.contains(f.name))
+            .map(f => s"it has another column, ${parent}${f.name}")
+        }
+
     def compare(a: ParquetField, b: ParquetField, path: String): Option[String] =
       (a, b) match
+        case _ if a.repetition != b.repetition =>
+          Some(s"column ${path} is ${full(b)}, not ${full(a)}")
+        case (g: ParquetField.Group, h: ParquetField.Group) if isVariant(g) && isVariant(h) =>
+          None
         case (g: ParquetField.Group, h: ParquetField.Group)
-            if g.repetition == h.repetition && g.logicalType == h.logicalType &&
-              g.children.map(_.name) == h.children.map(_.name) =>
-          g.children
-            .zip(h.children)
-            .flatMap((x, y) => compare(x, y, s"${path}.${x.name}"))
+            if Assembly.isList(g) && Assembly.isList(h) =>
+          compare(
+            asElement(listElement(g), isThreeLevel(g)),
+            asElement(listElement(h), isThreeLevel(h)),
+            s"${path}.element"
+          )
+        case (g: ParquetField.Group, h: ParquetField.Group)
+            if Assembly.isMap(g) && Assembly.isMap(h) =>
+          def entry(m: ParquetField.Group) = m.children(0).asInstanceOf[ParquetField.Group].children
+          entry(g)
+            .zip(entry(h))
+            .zip(Seq("key", "value"))
+            .flatMap { case ((x, y), name) =>
+              compare(x, y, s"${path}.${name}")
+            }
             .headOption
-        case _ if a.repetition == b.repetition && sameShape(a, b) =>
+        case (g: ParquetField.Group, h: ParquetField.Group)
+            if g.logicalType == h.logicalType && !isCollection(g) && !isCollection(h) =>
+          fields(g.children, h.children, s"${path}.")
+        case _ if sameShape(a, b) || numKind(a).exists(numKind(b).contains) =>
           None
         case _ =>
           Some(s"column ${path} is ${full(b)}, not ${full(a)}")
-    first
-      .iterator
-      .map { a =>
-        byName.get(a.name) match
-          case None =>
-            Some(s"it has no column ${a.name}")
-          case Some(b) =>
-            compare(a, b, a.name)
-      }
-      .collectFirst { case Some(d) =>
-        d
-      }
-      .orElse(
-        file
-          .find(f => !first.exists(_.name == f.name))
-          .map(f => s"it has another column, ${f.name}")
-      )
+
+    fields(first, file, "")
 
   end schemaDifference
 
   private def describe(f: ParquetField): String =
     f match
       case p: ParquetField.Primitive =>
-        s"${p.physicalType}${p.logicalType.map(t => s" ${t}").getOrElse("")}"
+        val length =
+          if p.physicalType == PhysicalType.FIXED_LEN_BYTE_ARRAY then
+            s"(${p.typeLength})"
+          else
+            ""
+        s"${p.physicalType}${length}${p.logicalType.map(t => s" ${t}").getOrElse("")}"
       case g: ParquetField.Group =>
         s"group${g.logicalType.map(t => s" ${t}").getOrElse("")} of ${g
             .children

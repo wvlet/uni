@@ -32,8 +32,9 @@ import java.time.Instant
   * @param strictSchema
   *   fail a read when the files it opens don't have the same columns: the same names, types, and
   *   nullability, in any order. By default, a column that a file lacks reads as null, and numeric
-  *   types widen. Files that a partition filter skips are not checked. Only for plain Parquet
-  *   files: the schema of a Delta or Iceberg table tells how its files evolved.
+  *   types widen. Different layouts of one type, such as list wrapper names, are not differences.
+  *   Files that a partition filter skips are not checked. Only for plain Parquet files: the schema
+  *   of a Delta or Iceberg table tells how its files evolved.
   * @param tableFormat
   *   how a root is read: [[ParquetTableFormat.Auto]] reads a root with a `_delta_log/` folder as a
   *   Delta Lake table, a root with a `metadata/` folder with `.metadata.json` files as an Apache
