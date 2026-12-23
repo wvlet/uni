@@ -463,6 +463,8 @@ class DataTable[A, K] private (
       case "Enter" | "F2" if plain(e) && !e.shiftKey =>
         activeCellWidgets(core).headOption match
           case Some(w) =>
+            // The user may have scrolled away from the active cell
+            core.container.foreach(revealColumn(_, activeColumn.get))
             DataTable.focusInPlace(w)
             true
           case None =>
@@ -607,7 +609,7 @@ class DataTable[A, K] private (
       n = n.parentNode
     Option(widget.closest(".uni-table__cell"))
       .flatMap(c => Option(c.getAttribute("aria-colindex")).flatMap(_.toIntOption))
-      .foreach(i => revealColumn(el, i - 1))
+      .foreach(i => revealColumn(el, i - 1, inScrollArea = false))
 
   private def writeSort(c: Column[A], cause: ChangeCause): Unit =
     ChangeGate.write(sort, "sort", DataTable.nextSort(sort.get, c.id), cause, changeHandler): Unit
@@ -639,21 +641,26 @@ class DataTable[A, K] private (
 
   // Scroll a table wider than its box, and then a ScrollArea around the table, so that column `c`
   // is in view. The header cell has the same track as the column's cells and is always rendered.
-  private def revealColumn(el: dom.HTMLElement, c: Int): Unit = Option(
-    el.querySelector(s":scope > .uni-table__header > .uni-table__header-row > :nth-child(${c + 1})")
-  ).foreach { cell =>
-    def reveal(box: dom.HTMLElement): Unit =
-      val rect = cell.getBoundingClientRect()
-      val left = rect.left - box.getBoundingClientRect().left + box.scrollLeft
-      Windowing
-        .revealSpan(left, rect.width, box.scrollLeft, box.clientWidth)
-        .foreach(x => box.scrollLeft = x)
-    reveal(el)
-    el.closest(".uni-scroll-area__view") match
-      case AnyRealm.HTMLElement(view) =>
-        reveal(view)
-      case _ =>
-  }
+  // Without `inScrollArea` the area stays: scrolling it as a mouse press focuses a widget would
+  // move the widget from under the pointer before the click.
+  private def revealColumn(el: dom.HTMLElement, c: Int, inScrollArea: Boolean = true): Unit =
+    Option(
+      el.querySelector(
+        s":scope > .uni-table__header > .uni-table__header-row > :nth-child(${c + 1})"
+      )
+    ).foreach { cell =>
+      def reveal(box: dom.HTMLElement): Unit =
+        val rect = cell.getBoundingClientRect()
+        val left = rect.left - box.getBoundingClientRect().left + box.scrollLeft
+        Windowing
+          .revealSpan(left, rect.width, box.scrollLeft, box.clientWidth)
+          .foreach(x => box.scrollLeft = x)
+      reveal(el)
+      el.closest(".uni-scroll-area__view") match
+        case AnyRealm.HTMLElement(view) if inScrollArea =>
+          reveal(view)
+        case _ =>
+    }
 
   private def cellClass(c: Column[A]): String =
     if c.end then

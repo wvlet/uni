@@ -20,6 +20,7 @@ import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.Rx
 
 import scala.language.implicitConversions
+import scala.scalajs.js
 
 class ScrollAreaTest extends DomTestSupport:
 
@@ -125,6 +126,38 @@ class ScrollAreaTest extends DomTestSupport:
       (1 to 2).foreach(_ => fireEvent.keyDown(table, "ArrowRight"))
       view.scrollLeft shouldBe -300
       fireEvent.keyDown(table, "Home")
+      view.scrollLeft shouldBe 0
+    }
+  }
+
+  test("a press on a widget in a partly visible column doesn't scroll the area, and Enter does") {
+    val m = mount(
+      div(
+        styleAttr -> "width: 200px",
+        ScrollArea(
+          DataTable(
+            Rx.const(Seq(Item(1))),
+            key = _.id,
+            columns = Seq(
+              Column[Item]("a", "A", cell = _ => button("Go")).withWidth("300px").alignEnd,
+              Column[Item]("b", "B", cell = r => span(r.id.toString)).withWidth("300px")
+            )
+          )(styleAttr += "width: max-content")
+        )
+      )
+    )
+    val view  = m.get(".uni-scroll-area__view").asInstanceOf[dom.HTMLElement]
+    val table = m.get(".uni-table").asInstanceOf[dom.HTMLElement]
+    settle().map { _ =>
+      view.scrollLeft = 150
+      // As a mouse press focuses it, without the browser's scrolling
+      val go = m.getByText("Go").asInstanceOf[js.Dynamic]
+      go.focus(js.Dynamic.literal(preventScroll = true))
+      (dom.document.activeElement eq m.getByText("Go")) shouldBe true
+      view.scrollLeft shouldBe 150
+      table.asInstanceOf[js.Dynamic].focus(js.Dynamic.literal(preventScroll = true))
+      fireEvent.keyDown(table, "Enter")
+      (dom.document.activeElement eq m.getByText("Go")) shouldBe true
       view.scrollLeft shouldBe 0
     }
   }
