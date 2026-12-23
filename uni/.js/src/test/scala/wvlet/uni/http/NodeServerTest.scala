@@ -348,6 +348,30 @@ class NodeServerTest extends UniTest:
       }
   }
 
+  test("stop the server stream when the client refuses an SSE line over its limit") {
+    import scala.concurrent.Promise
+
+    val serverCancelled = Promise[Boolean]()
+    val tooLong         = "x" * (ServerSentEventParser.DefaultMaxLineLength + 1)
+    // An endless stream: it ends only when the server cancels it
+    val events = Rx.variable(ServerSentEvent.data(tooLong))
+    NodeServerConfig()
+      .withRxHandler { _ =>
+        Rx.single(Response.eventStream(events.onCancel(serverCancelled.trySuccess(true))))
+      }
+      .withPort(0)
+      .startAndAwait { server =>
+        asyncClient(server)
+          .sendSSE(Request.get("/events"))
+          .transform(_.failed.toOption)
+          .flatMap { e =>
+            e shouldMatch { case Some(_: ServerSentEventParser.EventTooLargeException) =>
+            }
+            Rx.future(serverCancelled.future).map(_ shouldBe true)
+          }
+      }
+  }
+
   test("start a streaming fetch only when it is subscribed") {
     import scala.concurrent.Promise
 
