@@ -109,7 +109,11 @@ lazy val sbtUni = project
     // uni runs in-process (Scala 3 metabuild enables this)
     libraryDependencies ++= Seq("org.wvlet.uni" %% "uni" % UNI_IN_PROCESS_VERSION),
     scriptedLaunchOpts ++=
-      Seq(s"-Duni.version=${UNI_VERSION}", s"-Dscala.version=${UNI_SCALA_VERSION}"),
+      Seq(
+        s"-Duni.version=${UNI_VERSION}",
+        s"-Dscala.version=${UNI_SCALA_VERSION}",
+        s"-Dscalajs.version=${CROSSPROJECT_SCALAJS_VERSION}"
+      ),
     minimizePluginJavadoc(guide = "build/sbt-uni", sourceDir = "sbt-plugins/sbt-uni/src/main/scala")
   )
 
