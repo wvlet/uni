@@ -9,8 +9,6 @@ import wvlet.uni.json.JSON.*
 
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneOffset
 import scala.util.control.NonFatal
 
 /**
@@ -85,7 +83,8 @@ private[cloud] object DeltaStats:
   private val TieBreaker = '\uFFFD'
 
   private val Timestamp =
-    """(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?)(Z|[+-]\d{2}:\d{2})?""".r
+    """(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:(Z)|([+-])(\d{2}):(\d{2}))?"""
+      .r
 
   /** None for text that doesn't parse, or a value out of range */
   private def attempt[A](body: => Option[A]): Option[A] =
@@ -135,18 +134,32 @@ private[cloud] object DeltaStats:
         None
 
   /** Epoch microseconds, or None when only one of the column and the text has a time zone */
+  // Without LocalDateTime and ZoneOffset, which Uni's Scala.js build doesn't have
   private def micros(s: String, utc: Boolean): Option[Long] =
     s match
-      case Timestamp(date, time, zone) if (zone != null) == utc =>
-        val offset =
-          if zone == null then
-            ZoneOffset.UTC
+      case Timestamp(date, hour, minute, second, fraction, z, sign, zoneHour, zoneMinute)
+          if (z != null || sign != null) == utc && hour.toInt < 24 && minute.toInt < 60 &&
+            second.toInt < 60 &&
+            (sign == null || zoneHour.toInt <= 18 && zoneMinute.toInt < 60) =>
+        val zone =
+          if sign == null then
+            0
           else
-            ZoneOffset.of(zone)
-        val t = LocalDateTime.parse(s"${date}T${time}").toInstant(offset)
-        Some(
-          Math.addExact(Math.multiplyExact(t.getEpochSecond, 1000000L), (t.getNano / 1000).toLong)
-        )
+            val seconds = zoneHour.toInt * 3600 + zoneMinute.toInt * 60
+            if sign == "-" then
+              -seconds
+            else
+              seconds
+        val seconds =
+          LocalDate.parse(date).toEpochDay * 86400L + hour.toInt * 3600 + minute.toInt * 60 +
+            second.toInt - zone
+        val micros =
+          if fraction == null then
+            0
+          else
+            fraction.padTo(6, '0').take(6).toInt
+        // A four-digit year can't overflow
+        Some(seconds * 1000000L + micros)
       case _ =>
         None
 

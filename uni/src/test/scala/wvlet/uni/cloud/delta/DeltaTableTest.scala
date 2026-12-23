@@ -246,6 +246,7 @@ class DeltaTableTest extends UniTest:
     val times = Seq(
       "2026-12-23T01:02:03.004Z",
       "2026-12-23T10:02:03.004+09:00",
+      "2026-12-22T21:32:03.004-03:30",
       "2026-12-23 01:02:03.004Z"
     )
     times.foreach { s =>
@@ -254,6 +255,13 @@ class DeltaTableTest extends UniTest:
       mayRead(st, col("t") > t.plusMillis(1)) shouldBe false
       mayRead(st, col("t") < t.minusMillis(1)) shouldBe false
     }
+    val early = Instant.parse("1969-12-31T23:59:58.5Z")
+    val old   = range("t", "\"1969-12-31T23:59:58.5Z\"", "\"1969-12-31T23:59:58.5Z\"")
+    mayRead(old, col("t") === early) shouldBe true
+    mayRead(old, col("t") > early.plusMillis(1)) shouldBe false
+    mayRead(old, col("t") < early) shouldBe false
+    for bad <- Seq("2026-02-30T01:02:03Z", "2026-12-23T24:00:00Z", "2026-12-23T01:02:03+19:00") do
+      mayRead(range("t", s"\"${bad}\"", s"\"${bad}\""), col("t") === early) shouldBe true
     // Without a zone, the text doesn't tell the instant
     val local = range("t", "\"2026-12-23T01:02:03.004\"", "\"2026-12-23T01:02:03.004\"")
     mayRead(local, col("t") > t.plusMillis(1)) shouldBe true
