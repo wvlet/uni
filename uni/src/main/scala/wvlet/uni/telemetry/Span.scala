@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import scala.collection.mutable
 
 /** A span attribute value: the scalar types OpenTelemetry attributes allow. */
-type AttributeValue = String | Long | Double | Boolean
+type AttributeValue = String | Long | Double | Boolean | Seq[String]
 
 /** The role of a span, as in OpenTelemetry. */
 enum SpanKind:
@@ -74,6 +74,7 @@ trait Span:
   def setAttribute(key: String, value: Long): Span
   def setAttribute(key: String, value: Double): Span
   def setAttribute(key: String, value: Boolean): Span
+  def setAttribute(key: String, value: Seq[String]): Span
   def addEvent(name: String, attributes: Map[String, AttributeValue] = Map.empty): Span
   def setStatus(status: SpanStatus, message: Option[String] = None): Span
 
@@ -97,6 +98,7 @@ private[telemetry] class NonRecordingSpan(val context: TraceContext) extends Spa
   override def setAttribute(key: String, value: Long): Span                          = this
   override def setAttribute(key: String, value: Double): Span                        = this
   override def setAttribute(key: String, value: Boolean): Span                       = this
+  override def setAttribute(key: String, value: Seq[String]): Span                   = this
   override def addEvent(name: String, attributes: Map[String, AttributeValue]): Span = this
   override def setStatus(status: SpanStatus, message: Option[String]): Span          = this
   override def recordException(e: Throwable): Span                                   = this
@@ -131,10 +133,11 @@ private[telemetry] class RecordingSpan(
 
   override def updateName(name: String): Span = update(this.name = name)
 
-  override def setAttribute(key: String, value: String): Span  = update(attributes(key) = value)
-  override def setAttribute(key: String, value: Long): Span    = update(attributes(key) = value)
-  override def setAttribute(key: String, value: Double): Span  = update(attributes(key) = value)
-  override def setAttribute(key: String, value: Boolean): Span = update(attributes(key) = value)
+  override def setAttribute(key: String, value: String): Span      = update(attributes(key) = value)
+  override def setAttribute(key: String, value: Long): Span        = update(attributes(key) = value)
+  override def setAttribute(key: String, value: Double): Span      = update(attributes(key) = value)
+  override def setAttribute(key: String, value: Boolean): Span     = update(attributes(key) = value)
+  override def setAttribute(key: String, value: Seq[String]): Span = update(attributes(key) = value)
 
   override def addEvent(name: String, attributes: Map[String, AttributeValue]): Span = update(
     events += SpanEvent(name, now, attributes)

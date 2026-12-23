@@ -127,6 +127,16 @@ case class UiTelemetryRelay(
                     attrs += k -> d
                   case JSONBoolean(b) =>
                     attrs += k -> b
+                  case JSONArray(items) =>
+                    // Like the attributes themselves, bounded in number and length
+                    attrs += k ->
+                      items
+                        .iterator
+                        .collect { case JSONString(s) =>
+                          s.take(maxValueLength)
+                        }
+                        .take(maxAttributes)
+                        .toSeq
                   case _ =>
               }
           case _ =>

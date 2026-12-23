@@ -428,7 +428,7 @@ class LlmClientJvmTest extends UniTest:
     span.attributes("gen_ai.request.temperature") shouldBe 0.5
     span.attributes("gen_ai.response.model") shouldBe "claude"
     span.attributes("gen_ai.response.id") shouldBe "msg_1"
-    span.attributes("gen_ai.response.finish_reasons") shouldBe "end_turn"
+    span.attributes("gen_ai.response.finish_reasons") shouldBe Seq("end_turn")
     span.attributes("gen_ai.usage.input_tokens") shouldBe 3L
     span.attributes("gen_ai.usage.output_tokens") shouldBe 2L
     span.attributes("server.address") shouldBe "127.0.0.1"
@@ -468,7 +468,7 @@ class LlmClientJvmTest extends UniTest:
     span.parentSpanId shouldBe Some(parent.context.spanId)
     span.attributes("gen_ai.request.stream") shouldBe true
     span.attributes("gen_ai.response.id") shouldBe "msg_1"
-    span.attributes("gen_ai.response.finish_reasons") shouldBe "end_turn"
+    span.attributes("gen_ai.response.finish_reasons") shouldBe Seq("end_turn")
     span.attributes("gen_ai.usage.input_tokens") shouldBe 3L
     span.attributes("gen_ai.usage.output_tokens") shouldBe 2L
     // Running the stream again is a new call with a new span
@@ -502,7 +502,7 @@ class LlmClientJvmTest extends UniTest:
     r.name shouldBe "chat gpt"
     r.attributes("gen_ai.provider.name") shouldBe "openai"
     r.attributes("gen_ai.response.id") shouldBe "resp_1"
-    r.attributes("gen_ai.response.finish_reasons") shouldBe "stop"
+    r.attributes("gen_ai.response.finish_reasons") shouldBe Seq("stop")
     r.attributes("gen_ai.usage.input_tokens") shouldBe 5L
 
     val chat = oa.OpenAIClient(
@@ -513,7 +513,7 @@ class LlmClientJvmTest extends UniTest:
     val c = t.genAi.last
     c.attributes("gen_ai.response.id") shouldBe "c1"
     c.attributes("gen_ai.response.model") shouldBe "m"
-    c.attributes("gen_ai.response.finish_reasons") shouldBe "stop"
+    c.attributes("gen_ai.response.finish_reasons") shouldBe Seq("stop")
     c.attributes("gen_ai.usage.input_tokens") shouldBe 4L
     c.attributes("gen_ai.usage.output_tokens") shouldBe 1L
 
@@ -531,7 +531,7 @@ class LlmClientJvmTest extends UniTest:
     g.name shouldBe "generate_content gemini-2.5-flash"
     g.attributes("gen_ai.provider.name") shouldBe "gcp.gemini"
     g.attributes("gen_ai.response.model") shouldBe "gemini-2.5-flash"
-    g.attributes("gen_ai.response.finish_reasons") shouldBe "STOP"
+    g.attributes("gen_ai.response.finish_reasons") shouldBe Seq("STOP")
     g.attributes("gen_ai.usage.input_tokens") shouldBe 2L
     g.attributes("gen_ai.usage.output_tokens") shouldBe 2L
     Seq(responses, chat, gemini).foreach(_.close())

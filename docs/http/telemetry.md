@@ -238,8 +238,8 @@ The spans follow the OpenTelemetry
 - `gen_ai.provider.name` names the host: `anthropic`, `openai`, `gcp.gemini`,
   `gcp.vertex_ai`, or `aws.bedrock`. An OpenAI-compatible server reports
   `openai`, and `server.address` names it.
-- Attributes include the request and response model, `gen_ai.response.finish_reasons`,
-  and `gen_ai.usage.*` token counts.
+- Attributes include the request and response model, `gen_ai.response.finish_reasons`
+  (an array with the reason of each choice), and `gen_ai.usage.*` token counts.
 - A streaming call's span ends when the stream ends, fails, or is cancelled.
 - A failed call sets `error.type` to the vendor's error type, e.g.
   `overloaded_error`, or else to the HTTP status.
