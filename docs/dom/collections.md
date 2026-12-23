@@ -5,8 +5,9 @@ description: uni-ui collections for Scala.js, with virtualized VirtualList, Tree
 # Collections
 
 Lists, trees, and tables render only the rows in view. Every row has the same height in pixels,
-and the component scrolls inside its own box. Give it a height, or put it in a flex column that
-bounds it. Add styles with `+=` so the component keeps its own `style`.
+unless `.withRowHeights` gives each row its own. The component scrolls inside its own box. Give it
+a height, or put it in a flex column that bounds it. Add styles with `+=` so the component keeps
+its own `style`.
 
 ```scala
 import wvlet.uni.dom.all.*
@@ -56,6 +57,12 @@ The live table below shows its source in the **Code** tab:
 
 - **Keys.** Each row is keyed, as with `each`, so a row keeps its DOM node while it stays in view.
   Only changed rows render again.
+- **Row heights.** `.withRowHeights(row => pixels)` on a list, tree, or table gives rows different
+  heights, such as a log entry of several lines. The component doesn't measure the content, so the
+  function computes the height from the row. It runs for every row when the rows change.
+
+<UiGallery story="virtual-list/heights" embed height="330px" />
+
 - **Keyboard.** A list, tree, or table is one tab stop. The arrow keys, Home, End, PageUp, and
   PageDown move the highlighted row, and Enter or a click selects it. In a tree, Right opens a row
   and Left closes it. A table moves by cell, as in the WAI-ARIA grid pattern, and Enter or Space

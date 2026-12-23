@@ -59,7 +59,8 @@ class Tree[A, K] private (
     typeahead: Option[A => String],
     changeHandler: ChangeHandler,
     rowLabel: Option[A => String],
-    agentConfirm: Option[A => Option[String]]
+    agentConfirm: Option[A => Option[String]],
+    rowHeights: Option[A => Int]
 ) extends RxElement:
 
   private def copy(
@@ -72,7 +73,8 @@ class Tree[A, K] private (
       typeahead: Option[A => String] = typeahead,
       changeHandler: ChangeHandler = changeHandler,
       rowLabel: Option[A => String] = rowLabel,
-      agentConfirm: Option[A => Option[String]] = agentConfirm
+      agentConfirm: Option[A => Option[String]] = agentConfirm,
+      rowHeights: Option[A => Int] = rowHeights
   ): Tree[A, K] =
     new Tree(
       roots,
@@ -88,7 +90,8 @@ class Tree[A, K] private (
       typeahead,
       changeHandler,
       rowLabel,
-      agentConfirm
+      agentConfirm,
+      rowHeights
     )
 
   /** The accessible name of the tree. */
@@ -124,6 +127,18 @@ class Tree[A, K] private (
 
   /** The height of every row in pixels (28 by default). */
   def withRowHeight(h: Int): Tree[A, K] = copy(rowHeight = h)
+
+  /**
+    * The height of each row in pixels, for rows of different heights, such as a log line that may
+    * hold several lines of text. The tree computes `f` for every row when its rows change, so `f`
+    * should be quick and depend only on the row. Without it, every row has the same height.
+    *
+    * {{{
+    *   .withRowHeights(line => 8 + 16 * line.text.linesIterator.size)
+    * }}}
+    */
+  def withRowHeights(f: A => Int): Tree[A, K] = copy(rowHeights = Some(f))
+  def noRowHeights(): Tree[A, K]              = copy(rowHeights = None)
 
   /** Typing a letter moves to the next row whose label starts with it. */
   def withTypeahead(label: A => String): Tree[A, K] = copy(typeahead = Some(label))
@@ -278,7 +293,8 @@ class Tree[A, K] private (
     slot = "tree",
     agentKind = "tree",
     itemLabel = rowLabel.map(f => (r: TreeRow[A, K]) => f(r.item)),
-    agentConfirm = agentConfirm.map(f => (r: TreeRow[A, K]) => f(r.item))
+    agentConfirm = agentConfirm.map(f => (r: TreeRow[A, K]) => f(r.item)),
+    rowHeightOf = rowHeights.map(f => (r: TreeRow[A, K]) => f(r.item))
   )
 
 end Tree
@@ -305,5 +321,6 @@ object Tree:
       typeahead = None,
       changeHandler = ChangeGate.noHandler,
       rowLabel = None,
-      agentConfirm = None
+      agentConfirm = None,
+      rowHeights = None
     )

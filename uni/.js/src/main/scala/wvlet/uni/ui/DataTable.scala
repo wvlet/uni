@@ -19,7 +19,7 @@ import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.ui.agent.AgentAction
-import wvlet.uni.ui.base.{Ids, ListNavigation, Reorder, TextDirection, Windowing}
+import wvlet.uni.ui.base.{Ids, Reorder, TextDirection, Windowing}
 
 import scala.language.implicitConversions
 import scala.scalajs.js
@@ -153,7 +153,8 @@ class DataTable[A, K] private (
     selectable: Boolean,
     centerHeaders: Boolean,
     previewRows: Option[Int],
-    autoHeightRows: Option[Int]
+    autoHeightRows: Option[Int],
+    rowHeights: Option[A => Int]
 ) extends RxElement:
 
   private def copy(
@@ -171,7 +172,8 @@ class DataTable[A, K] private (
       selectable: Boolean = selectable,
       centerHeaders: Boolean = centerHeaders,
       previewRows: Option[Int] = previewRows,
-      autoHeightRows: Option[Int] = autoHeightRows
+      autoHeightRows: Option[Int] = autoHeightRows,
+      rowHeights: Option[A => Int] = rowHeights
   ): DataTable[A, K] =
     new DataTable(
       rows,
@@ -191,7 +193,8 @@ class DataTable[A, K] private (
       selectable,
       centerHeaders,
       previewRows,
-      autoHeightRows
+      autoHeightRows,
+      rowHeights
     )
 
   /** The accessible name of the table. */
@@ -336,6 +339,18 @@ class DataTable[A, K] private (
   /** The height of every row in pixels (32 by default). */
   def withRowHeight(h: Int): DataTable[A, K] = copy(rowHeight = h)
 
+  /**
+    * The height of each row in pixels, for rows of different heights, such as a cell that may hold
+    * several lines of text. The table computes `f` for every row when its rows change, so `f`
+    * should be quick and depend only on the row. Without it, every row has the same height.
+    *
+    * {{{
+    *   .withRowHeights(line => 8 + 16 * line.text.linesIterator.size)
+    * }}}
+    */
+  def withRowHeights(f: A => Int): DataTable[A, K] = copy(rowHeights = Some(f))
+  def noRowHeights(): DataTable[A, K]              = copy(rowHeights = None)
+
   // The active column; the row comes from the list's active row, or the header while `onHeader`
   private val activeColumn = Rx.variable(0)
   private val onHeader     = Rx.variable(false)
@@ -444,7 +459,7 @@ class DataTable[A, K] private (
         if rowEnd && !toRow then
           None
         else
-          ListNavigation.nextIndex(e.key, row, core.rows.size, core.pageSize)
+          core.nextIndex(e.key, row)
       if newColumn.isEmpty && newRow.isEmpty then
         false
       else
@@ -1069,7 +1084,8 @@ class DataTable[A, K] private (
       footer = footer(core),
       footerActive = onFooter,
       footerCellId = footerCellId,
-      autoHeightRows = autoHeightRows
+      autoHeightRows = autoHeightRows,
+      rowHeightOf = rowHeights
     )
     list = Some(core)
     core
@@ -1099,7 +1115,8 @@ object DataTable:
       selectable = true,
       centerHeaders = false,
       previewRows = None,
-      autoHeightRows = None
+      autoHeightRows = None,
+      rowHeights = None
     )
 
   /**

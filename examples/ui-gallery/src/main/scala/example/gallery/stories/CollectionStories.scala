@@ -424,6 +424,31 @@ object CollectionStories:
   end virtualListLarge
   // #endregion
 
+  // #region virtual-list/heights
+  case class LogEntry(id: Int, lines: Seq[String])
+
+  inline def virtualListHeights: RxElement =
+    val log = Rx.const(
+      (1 to 10000).map { i =>
+        LogEntry(i, s"Request ${i}" +: (1 to i % 4).map(n => s"  at step ${n}"))
+      }
+    )
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      VirtualList(
+        log,
+        rowHeight = 28,
+        key = _.id,
+        render =
+          e => div(e.lines.map(l => div(styleAttr -> "line-height: 18px; white-space: pre", l)))
+      ).withLabel("Log")
+        // 5px above and below the lines
+        .withRowHeights(e => 10 + 18 * e.lines.size)(styleAttr += "height: 220px")
+    )
+  end virtualListHeights
+  // #endregion
+
   // #region virtual-list/filter
   case class Fruit(id: Int, name: String)
 
@@ -591,6 +616,11 @@ object CollectionStories:
           "Ten thousand rows",
           "Scroll, or press End: only the rows in view render."
         )(virtualListLarge),
+        Story(
+          "virtual-list/heights",
+          "Rows of different heights",
+          "Each row is as tall as its lines."
+        )(virtualListHeights),
         Story(
           "virtual-list/filter",
           "Filter and multi-select",
