@@ -821,6 +821,64 @@ object PrimitiveWeaver:
             u.skipValue
             context.setError(new IllegalArgumentException(s"Cannot convert ${other} to LocalTime"))
 
+  private val durationPattern =
+    """(?i)([-+]?)P(?:([-+]?\d+)D)?(T(?:([-+]?\d+)H)?(?:([-+]?\d+)M)?(?:([-+]?\d+)(?:[.,](\d{0,9}))?S)?)?"""
+      .r
+
+  /**
+    * Parses the ISO-8601 durations that `java.time.Duration.parse` reads, such as `PT1H30M` and
+    * `P2DT-0.5S`. Scala.js's java.time has no `Duration.parse`, so this works on every platform.
+    */
+  private[uni] def parseDuration(s: String): java.time.Duration =
+    def fail = throw java.time.DateTimeException(s"Invalid duration: ${s}")
+    s match
+      // `P` and a `T` at the end need a number after them
+      case durationPattern(sign, days, time, hours, minutes, seconds, fraction)
+          if (days != null || time != null) && (time == null || time.length > 1) =>
+        def number(digits: String, unitSeconds: Long): Long =
+          if digits == null then
+            0L
+          else
+            Math.multiplyExact(digits.stripPrefix("+").toLong, unitSeconds)
+        try
+          val total = Seq(
+            number(days, 86400L),
+            number(hours, 3600L),
+            number(minutes, 60L),
+            number(seconds, 1L)
+          ).reduce(Math.addExact(_, _))
+          val nanos =
+            if fraction == null || fraction.isEmpty then
+              0L
+            else
+              fraction.padTo(9, '0').toLong
+          // The sign of `-0.5` is lost in its whole part
+          val signedNanos =
+            if seconds != null && seconds.startsWith("-") then
+              -nanos
+            else
+              nanos
+          val duration = java.time.Duration.ofSeconds(total, signedNanos)
+          if sign == "-" then
+            duration.negated()
+          else
+            duration
+        catch
+          case _: ArithmeticException | _: NumberFormatException =>
+            fail
+      case _ =>
+        fail
+    end match
+
+  end parseDuration
+
+  /** Packs a java.time.Duration as an ISO-8601 string ("PT1H30M") */
+  given javaDurationWeaver: Weaver[java.time.Duration] = stringBasedWeaver(
+    "Duration",
+    _.toString,
+    parseDuration
+  )
+
   given uuidWeaver: Weaver[UUID] =
     new Weaver[UUID]:
       override def pack(p: Packer, v: UUID, config: WeaverConfig): Unit = p.packString(v.toString)

@@ -25,7 +25,7 @@ object JvmWeaver:
     ZonedDateTime.parse(_)
   )
 
-  // LocalDate is built in on every platform now; kept so `import JvmWeaver.given` code still compiles
+  // LocalDate and Duration are built in on every platform now; kept so `import JvmWeaver.given` code still compiles
   given localDateWeaver: Weaver[LocalDate] = PrimitiveWeaver.localDateWeaver
 
   given localDateTimeWeaver: Weaver[LocalDateTime] = stringBasedWeaver(
@@ -34,11 +34,7 @@ object JvmWeaver:
     LocalDateTime.parse(_)
   )
 
-  given durationWeaver: Weaver[Duration] = stringBasedWeaver(
-    "Duration",
-    _.toString,
-    Duration.parse(_)
-  )
+  given durationWeaver: Weaver[Duration] = PrimitiveWeaver.javaDurationWeaver
 
   given offsetDateTimeWeaver: Weaver[OffsetDateTime] = stringBasedWeaver(
     "OffsetDateTime",
