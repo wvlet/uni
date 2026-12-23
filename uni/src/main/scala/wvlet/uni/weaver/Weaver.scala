@@ -385,7 +385,7 @@ object Weaver:
           if isOuterMost then
             pending.clear()
 
-  end fromSurface
+  end fromResolvedSurface
 
   /**
     * Extensible weaver factories for runtime weaver construction. Each factory is a partial
