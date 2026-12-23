@@ -191,7 +191,6 @@ class ArrowReaderTest extends UniTest:
 
   for name <- Seq(
       "generated_primitive.stream",
-      "generated_decimal.stream",
       "generated_null.stream",
       "generated_map.stream",
       "generated_zstd.stream",
@@ -211,6 +210,36 @@ class ArrowReaderTest extends UniTest:
       else
         rowsOf(readFileBytes(bytes)) shouldBe ArrowTestReader.readFile(bytes).rows
     }
+
+  test("read generated_decimal.stream, whose values exceed their precision") {
+    val bytes = golden("generated_decimal.stream")
+    val r     = readStreamBytes(bytes)
+    val rows  =
+      for
+        b <- r.batches
+        i <- 0 until b.numRows
+      yield b
+        .columns
+        .map { c =>
+          c.name -> (
+            if c.isNull(i) then
+              null
+            else
+              c match
+                case l: LongColumn =>
+                  BigInt(l.values(i))
+                case d: BinaryColumn =>
+                  BigInt(d.data.slice(d.offsets(i), d.offsets(i + 1)))
+                case other =>
+                  fail(s"unexpected ${other}")
+          )
+        }
+        .toMap
+    rows shouldBe ArrowTestReader.readStream(bytes).rows
+    // As pyarrow's full validation does
+    intercept[ArrowException](rowsOf(r)).getMessage shouldContain
+      "holds the unscaled value 12810, which does not fit in decimal128(3, 2)"
+  }
 
   test("name unsupported columns of Arrow C++ files") {
     intercept[ArrowException] {

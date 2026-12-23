@@ -350,6 +350,32 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
     else
       val nulls                          = validity(p, v, n)
       inline def isNull(i: Int): Boolean = nulls != null && nulls(i)
+
+      def precision: Int =
+        p.arrow.tpe match
+          case ArrowType.Decimal(digits, _, _) =>
+            digits
+          case other =>
+            fail(p, s"${other} is not a decimal")
+
+      def overPrecision(i: Int, value: Any): Nothing = fail(
+        p,
+        s"row ${i} holds the unscaled value ${value}, which does not fit in ${p.arrow.tpe}"
+      )
+
+      // The precision also bounds the bytes: 9, 18, 38, and 76 digits fit in 4, 8, 16, and 32
+      inline def checkPrecision(inline value: Int => Long): Unit =
+        val digits = precision
+        // Every Long has at most 19 digits
+        if digits < 19 then
+          val limit = java.math.BigInteger.TEN.pow(digits).longValue
+          var i     = 0
+          while i < n do
+            val x = value(i)
+            if (x >= limit || x <= -limit) && !isNull(i) then
+              overPrecision(i, x)
+            i += 1
+
       p.leaf match
         case Leaf.Null =>
         case Leaf.Bool =>
@@ -472,30 +498,27 @@ private[arrow] final class BatchEncoder(options: ArrowWriteOptions):
           }
         case Leaf.DecimalFromInt(bytes) =>
           val values = v.asInstanceOf[IntColumn].values
+          checkPrecision(values(_).toLong)
           if bytes == 4 then
             buffer(_.writeIntsLE(values, 0, n))
           else
             buffer(b => decimals(b, n, bytes, values(_).toLong))
         case Leaf.DecimalFromLong(bytes) =>
           val values = v.asInstanceOf[LongColumn].values
+          checkPrecision(values(_))
           if bytes == 4 then
-            var i = 0
-            while i < n do
-              if !isNull(i) && values(i).toInt != values(i) then
-                fail(p, s"row ${i} holds ${values(i)}, which does not fit in ${p.arrow.tpe}")
-              i += 1
             buffer(b => ints(b, n, values(_).toInt))
           else if bytes == 8 then
             buffer(_.writeLongsLE(values, 0, n))
           else
             buffer(b => decimals(b, n, bytes, values(_)))
         case Leaf.DecimalFromBinary(bytes) =>
-          val c = v.asInstanceOf[BinaryColumn]
-          var i = 0
+          val c     = v.asInstanceOf[BinaryColumn]
+          val limit = java.math.BigInteger.TEN.pow(precision)
+          var i     = 0
           while i < n do
-            if !isNull(i) && !BatchEncoder.fitsDecimal(c.data, c.offsets(i), c.length(i), bytes)
-            then
-              fail(p, s"row ${i} has a ${c.length(i)}-byte unscaled value, over ${bytes} bytes")
+            if !isNull(i) && !BatchEncoder.isBelow(limit, c.data, c.offsets(i), c.length(i)) then
+              overPrecision(i, BigInt(c.data.slice(c.offsets(i), c.offsets(i + 1))))
             i += 1
           buffer { b =>
             var k = BatchEncoder.reserve(b, n, bytes)
@@ -548,25 +571,20 @@ private[arrow] object BatchEncoder:
       k += 1
       i += 8
 
-  /**
-    * Whether a big-endian value fits in `bytes` bytes: any extra leading bytes only extend the sign
-    */
-  def fitsDecimal(data: Array[Byte], off: Int, len: Int, bytes: Int): Boolean =
-    if len <= bytes then
+  /** Whether the absolute value of a big-endian two's complement value is below `limit` */
+  def isBelow(limit: java.math.BigInteger, data: Array[Byte], off: Int, len: Int): Boolean =
+    if len == 0 then
       true
     else
-      val signByte =
-        if data(off) < 0 then
-          -1
-        else
-          0
-      var i = 0
-      while i < len - bytes do
-        if data(off + i) != signByte then
-          return false
-        i += 1
-      // The kept top byte must carry the same sign
-      (data(off + len - bytes) < 0) == (signByte == -1)
+      // Leading bytes that only repeat the sign don't count
+      val sign = data(off) >> 7
+      val end  = off + len
+      var k    = off
+      while k < end - 1 && data(k) == sign && (data(k + 1) >> 7) == sign do
+        k += 1
+      // n bytes hold at most 2^(8n - 1), and `limit` is at least 2^(bitLength - 1)
+      (end - k) * 8 < limit.bitLength ||
+      java.math.BigInteger(data.slice(k, end)).abs.compareTo(limit) < 0
 
   /** A big-endian two's complement value as `bytes` little-endian bytes at a(k), sign-extended */
   def putBigEndianDecimal(
