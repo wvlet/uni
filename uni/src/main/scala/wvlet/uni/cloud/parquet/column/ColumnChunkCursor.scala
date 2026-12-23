@@ -5,6 +5,7 @@ import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.ParquetReadOptions
 import wvlet.uni.cloud.parquet.codec.Codecs
 import wvlet.uni.cloud.parquet.encoding.BitPacking
+import wvlet.uni.cloud.parquet.encoding.DeltaDecoder
 import wvlet.uni.cloud.parquet.encoding.NullMask
 import wvlet.uni.cloud.parquet.encoding.RleBitPackedDecoder
 import wvlet.uni.cloud.parquet.encoding.ValueDecoder
@@ -143,7 +144,7 @@ private[parquet] final class ColumnChunkCursor(
       val end: Int
   ):
     /** An upper bound of the bytes its values add to a binary column's data array, else 0 */
-    val dataBytes: Long =
+    lazy val dataBytes: Long =
       values match
         case _: BinaryBuffer =>
           encoding match
@@ -153,6 +154,8 @@ private[parquet] final class ColumnChunkCursor(
                   nonNull.toLong * d.maxLength
                 case _ =>
                   0L
+            case Encoding.DELTA_BYTE_ARRAY if nonNull > 0 =>
+              DeltaDecoder.maxByteArrayBytes(buf, start, end, nonNull)
             case _ =>
               (end - start).toLong
         case _ =>
@@ -636,9 +639,7 @@ private[parquet] final class ColumnChunkCursor(
       h.nonNull,
       values,
       dictionary,
-      indices,
-      // DELTA_BYTE_ARRAY values can outgrow the page's bytes, which dataBytes assumes they don't
-      maxDecodedBytes - pendingBytes - (added - h.dataBytes)
+      indices
     )
     if rowSlots then
       val written =

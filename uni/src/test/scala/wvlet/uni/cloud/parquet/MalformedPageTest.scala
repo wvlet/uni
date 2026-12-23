@@ -228,6 +228,29 @@ class MalformedPageTest extends UniTest:
       .getMessage shouldContain "maxDecodedBytes"
   }
 
+  test("a DELTA_BYTE_ARRAY page that doesn't fit with the rows before it ends the batch") {
+    // Each page decodes 2 KB to 1 MB
+    val page = dataPage(1000, Encoding.DELTA_BYTE_ARRAY, prefixBomb(1000, 1000))
+    val file = withChunk(strFile, 3000, page ++ page ++ page)
+    def sizes(hardLimit: Long, options: ParquetReadOptions): Seq[Int] =
+      val f = Parquet.open(file)
+      try
+        f.batchHardLimit = hardLimit
+        f.readBatches(options)
+          .map { b =>
+            b.columns(0).getValue(b.numRows - 1) shouldBe "x" * 1000
+            b.numRows
+          }
+          .toSeq
+      finally
+        f.close()
+    val default = ParquetReadOptions.default
+    sizes(Int.MaxValue, default) shouldBe Seq(3000)
+    sizes(2500 * 1000, default) shouldBe Seq(2000, 1000)
+    sizes(1500 * 1000, default) shouldBe Seq(1000, 1000, 1000)
+    sizes(Int.MaxValue, default.withMaxDecodedBytes(1500 * 1000)) shouldBe Seq(1000, 1000, 1000)
+  }
+
   test("null list elements count what assembling them costs against maxDecodedBytes") {
     // Each 30-byte page is a row of 2^20 null elements: 2 MiB of levels, but about 27 MiB once
     // Assembly gives each element a value slot, a null flag, and its indexes
