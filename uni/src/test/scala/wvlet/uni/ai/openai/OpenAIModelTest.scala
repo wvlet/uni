@@ -71,14 +71,58 @@ class OpenAIModelTest extends UniTest:
         "{\"a\":",
         2
       )
-    events(6) shouldMatch { case _: ResponseStreamEvent.Unknown =>
-    }
+    events(6) shouldBe
+      ResponseStreamEvent.ToolCallProgress("response.web_search_call.searching", "ws_1", 3, 6)
     events
       .zip(lines)
-      .take(6)
+      .take(7)
       .foreach { (e, l) =>
         sameJson(JsonCodec[ResponseStreamEvent].toJson(e), l)
       }
+  }
+
+  test("OpenAI built-in tool stream events round-trip") {
+    import ResponseStreamEvent as E
+    def event(tpe: String, fields: String): ResponseStreamEvent = roundTrip[ResponseStreamEvent](
+      s"""{"type":"${tpe}","sequence_number":3,"item_id":"i1","output_index":2${fields}}"""
+    )
+    for (tool, status) <- Seq(
+        "web_search_call"       -> "searching",
+        "file_search_call"      -> "completed",
+        "code_interpreter_call" -> "interpreting",
+        "image_generation_call" -> "generating",
+        "mcp_call"              -> "failed",
+        "mcp_list_tools"        -> "in_progress"
+      )
+    do
+      event(s"response.${tool}.${status}", "") shouldMatch { case p: E.ToolCallProgress =>
+        p.tool shouldBe tool
+        p.status shouldBe status
+        p.itemId shouldBe "i1"
+      }
+    for (tpe, key) <- Seq(
+        "code_interpreter_call_code" -> "code",
+        "mcp_call_arguments"         -> "arguments",
+        "custom_tool_call_input"     -> "input"
+      )
+    do
+      event(s"response.${tpe}.delta", ""","delta":"ab"""") shouldBe
+        E.TextDelta(s"response.${tpe}.delta", "i1", 2, 0, "ab", 3)
+      event(s"response.${tpe}.done", s""","${key}":"abc"""") shouldBe
+        E.TextDone(s"response.${tpe}.done", "i1", 2, 0, "abc", 3)
+    event(
+      "response.image_generation_call.partial_image",
+      ""","partial_image_index":1,"partial_image_b64":"aGk=","output_format":"png""""
+    ) shouldBe E.PartialImage("i1", 2, 1, "aGk=", outputFormat = Some("png"), sequenceNumber = 3)
+    event(
+      "response.output_text.annotation.added",
+      ""","content_index":0,"annotation_index":1,"annotation":{"type":"url_citation","url":"https://a.test"}"""
+    ) shouldMatch { case a: E.AnnotationAdded =>
+      a.annotationIndex shouldBe 1
+    }
+    // A status added later is kept as it is
+    event("response.web_search_call.paused", "") shouldMatch { case _: E.Unknown =>
+    }
   }
 
   test("Chat Completions request, response, and chunks round-trip") {

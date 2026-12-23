@@ -415,8 +415,9 @@ object GeminiConverter:
   // ---------------------------------------------------------------- streams
 
   /**
-    * Converts `streamGenerateContent` chunks to neutral stream parts. Each chunk holds new parts;
-    * function calls arrive whole. Call [[finish]] when the stream ends.
+    * Converts `streamGenerateContent` chunks to neutral stream parts. Each chunk holds new parts; a
+    * function call becomes neutral parts once it is whole, also when its arguments are streamed
+    * (`streamFunctionCallArguments`). Call [[finish]] when the stream ends.
     */
   class StreamDecoder(model: String = ""):
     import LlmStreamPart as P
@@ -433,6 +434,7 @@ object GeminiConverter:
     private var reason: Option[String]      = None
     private var blockReason: Option[String] = None
     private var sawCalls                    = false
+    private val calls                       = FunctionCallAssembler()
     private var usage                       = LlmUsage()
     private var finished                    = false
     // Calls without ids get the same ids as in toLlmRequest: per name, in order
@@ -495,17 +497,24 @@ object GeminiConverter:
                         P.TextDelta(s"${block}", text)
                     )
                   s.foreach(x => sig = Some(x))
-              case Part.FunctionCall(name, args, id, s, _, _) =>
+              case chunk: Part.FunctionCall =>
                 out ++= close()
-                sawCalls = true
-                val tid = id.getOrElse {
-                  val n = callCount(name)
-                  callCount(name) = n + 1
-                  LlmConvert.generatedToolId(name, n)
-                }
-                out += P.ToolInputStart(tid, name, providerMetadata = sigMeta(s))
-                out += P.ToolInputDelta(tid, args.toJSON)
-                out += P.ToolInputEnd(tid)
+                calls
+                  .add(chunk)
+                  .foreach { f =>
+                    sawCalls = true
+                    val tid = f
+                      .id
+                      .getOrElse {
+                        val n = callCount(f.name)
+                        callCount(f.name) = n + 1
+                        LlmConvert.generatedToolId(f.name, n)
+                      }
+                    out +=
+                      P.ToolInputStart(tid, f.name, providerMetadata = sigMeta(f.thoughtSignature))
+                    out += P.ToolInputDelta(tid, f.args.toJSON)
+                    out += P.ToolInputEnd(tid)
+                  }
               case other =>
                 out ++= close()
                 out += P.Raw(vendor, JsonCodec[Part].encode(other))

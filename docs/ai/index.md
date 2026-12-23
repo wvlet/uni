@@ -18,6 +18,11 @@ The types use Scala names, and their codecs write each vendor's exact JSON, such
 and `type: "tool_use"`. Unknown block, item, and event types decode to an `Unknown` case that keeps
 the raw JSON. Put request fields that the types don't model in `extra`.
 
+Streams of the OpenAI Responses API include the progress and input of built-in tools
+(`ToolCallProgress`, `PartialImage`, and `TextDelta` for code, MCP, and custom tool inputs). With
+Gemini's `streamFunctionCallArguments`, each chunk has typed `partialArgs`.
+`GenerateContentAccumulator` and `GeminiConverter.StreamDecoder` join them into whole function calls.
+
 The packages run on the JVM, Scala.js, and Scala Native, and come with the `uni` artifact. See
 [Installation](../guide/installation).
 

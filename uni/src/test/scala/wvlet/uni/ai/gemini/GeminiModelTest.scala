@@ -1,6 +1,10 @@
 package wvlet.uni.ai.gemini
 
 import wvlet.uni.ai.JsonCodec
+import wvlet.uni.ai.JsonCodecException
+import wvlet.uni.ai.LlmPart
+import wvlet.uni.ai.LlmStreamAccumulator
+import wvlet.uni.ai.LlmStreamPart
 import wvlet.uni.ai.TestJson
 import wvlet.uni.http.ServerSentEventParser
 import wvlet.uni.json.JSON
@@ -45,6 +49,68 @@ class GeminiModelTest extends UniTest:
     )
     acc.result.text shouldBe "Hello"
     acc.result.candidates.head.finishReason shouldBe Some("STOP")
+  }
+
+  private def chunks(parts: String*): Seq[GenerateContentResponse] = parts.map(p =>
+    roundTrip[GenerateContentResponse](
+      s"""{"candidates":[{"content":{"role":"model","parts":[${p}]}}]}"""
+    )
+  )
+
+  private val streamedCalls = Seq(
+    """{"functionCall":{"id":"c1","name":"light","willContinue":true},"thoughtSignature":"c2ln"}""",
+    """{"functionCall":{"partialArgs":[{"jsonPath":"$.room.name","stringValue":"living","willContinue":true}],"willContinue":true}}""",
+    """{"functionCall":{"partialArgs":[{"jsonPath":"$.room.name","stringValue":" room"},{"jsonPath":"$.level","numberValue":50}],"willContinue":true}}""",
+    """{"functionCall":{"partialArgs":[{"jsonPath":"$.tags[0]","stringValue":"a"},{"jsonPath":"$.tags[1]","stringValue":"b"},{"jsonPath":"$['is on']","boolValue":true},{"jsonPath":"$.timer","nullValue":null}],"willContinue":true}}""",
+    """{"functionCall":{}}""",
+    """{"functionCall":{"name":"whole","args":{"a":1}}}"""
+  )
+
+  private val lightArgs =
+    """{"room":{"name":"living room"},"level":50,"tags":["a","b"],"is on":true,"timer":null}"""
+
+  test("join the chunks of a Gemini function call with streamed arguments") {
+    val acc = GenerateContentAccumulator()
+    chunks(streamedCalls*).foreach(acc.add)
+    val calls = acc.result.functionCalls
+    calls.map(_.name) shouldBe Seq("light", "whole")
+    calls.head.id shouldBe Some("c1")
+    calls.head.thoughtSignature shouldBe Some("c2ln")
+    sameJson(calls.head.args.toJSON, lightArgs)
+    sameJson(calls.last.args.toJSON, """{"a":1}""")
+  }
+
+  test("convert a Gemini function call with streamed arguments to neutral parts") {
+    val dec = GeminiConverter.StreamDecoder()
+    val acc = LlmStreamAccumulator()
+    (chunks(streamedCalls*).flatMap(dec.decode) ++ dec.finish()).foreach(acc.add)
+    val calls = acc
+      .result
+      .content
+      .collect { case c: LlmPart.ToolCall =>
+        c
+      }
+    calls.map(_.name) shouldBe Seq("light", "whole")
+    sameJson(calls.head.input.toJSON, lightArgs)
+
+    // A call cut short must not run with a part of its arguments
+    val cut = GeminiConverter.StreamDecoder()
+    (chunks(streamedCalls.take(3)*).flatMap(cut.decode) ++ cut.finish()).exists {
+      case _: LlmStreamPart.ToolInputEnd =>
+        true
+      case _ =>
+        false
+    } shouldBe false
+  }
+
+  test("reject partialArgs whose path Uni can't follow") {
+    for path <- Seq("room", "$.", "$..a", "$[*]", "$['a", "$[-1]", "$.tags[5]") do
+      val json =
+        s"""{"functionCall":{"name":"f","partialArgs":[{"jsonPath":"${path}","numberValue":1}]}}"""
+      intercept[JsonCodecException] {
+        val acc = GenerateContentAccumulator()
+        chunks(json).foreach(acc.add)
+      }
   }
 
   test("Gemini request with tools and thinking config round-trips") {
