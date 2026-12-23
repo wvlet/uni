@@ -98,10 +98,8 @@ case class StaticMethodParameter(
       case None =>
         null
 
-  // Evaluated on the first use, as a default argument can fail or have side effects
-  private lazy val evaluatedDefault: Option[Any] = defaultValue.map(_())
-
-  override def getDefaultValue: Option[Any]                            = evaluatedDefault
+  override def getDefaultValue: Option[Any]                            = defaultValue.map(_())
+  override def hasDefaultValue: Boolean                                = defaultValue.isDefined
   override def getMethodArgDefaultValue(methodOwner: Any): Option[Any] = methodArgAccessor.map {
     acc =>
       acc(methodOwner)

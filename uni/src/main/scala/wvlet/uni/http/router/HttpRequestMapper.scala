@@ -112,7 +112,7 @@ class HttpRequestMapper:
         case Some(defaultValue) =>
           defaultValue
         // Try constructor default value
-        case None if param.getDefaultValue.isDefined =>
+        case None if param.hasDefaultValue =>
           param.getDefaultValue.get
         // A body we could not read explains the missing value better than the parameter name
         case None if isRequired(param) && body.errorFor(paramName).isDefined =>

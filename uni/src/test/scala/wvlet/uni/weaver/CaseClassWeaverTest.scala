@@ -1,6 +1,9 @@
 package wvlet.uni.weaver
 
 import wvlet.uni.test.UniTest
+import wvlet.uni.util.ULID
+
+import java.util.concurrent.atomic.AtomicInteger
 
 // Test case classes defined outside the test class
 case class Person(name: String, age: Int) derives Weaver
@@ -16,6 +19,14 @@ case class Team(name: String, members: List[Person]) derives Weaver
 case class User(firstName: String, lastName: String) derives Weaver
 
 case class ConfigWithDefaults(name: String, timeout: Int = 30, retries: Int = 3) derives Weaver
+
+object GeneratedDefaults:
+  val evaluated = AtomicInteger(0)
+
+case class GeneratedDefaults(
+    requestId: ULID = ULID.newULID,
+    n: Int = GeneratedDefaults.evaluated.incrementAndGet()
+) derives Weaver
 
 class CaseClassWeaverTest extends UniTest:
 
@@ -93,6 +104,16 @@ class CaseClassWeaverTest extends UniTest:
     val json     = """{"name":"MyConfig"}"""
     val restored = Weaver.fromJson[ConfigWithDefaults](json)
     restored shouldBe ConfigWithDefaults("MyConfig", 30, 3)
+  }
+
+  test("default values are evaluated on each decode, and only for missing fields") {
+    def decode(json: String) = Weaver.fromJson[GeneratedDefaults](json)
+    val first                = decode("{}")
+    val second               = decode("{}")
+    second.requestId shouldNotBe first.requestId
+    second.n shouldBe first.n + 1
+    decode("""{"n":0}""").n shouldBe 0
+    decode("{}").n shouldBe first.n + 2
   }
 
   test("default values can be overridden") {

@@ -49,10 +49,17 @@ trait Parameter extends ParameterBase:
 
   /**
     * Get the default value of this parameter. For example the default value of x in class A(x:Int =
-    * 10) is 10
+    * 10) is 10. The default expression is evaluated on each call, as in a constructor call, so that
+    * a generated default (an id or the current time) differs between calls.
     *
     * @return
     */
   def getDefaultValue: Option[Any]
+
+  /**
+    * Whether this parameter has a default value. Override it when [[getDefaultValue]] evaluates an
+    * expression, so that asking doesn't evaluate it.
+    */
+  def hasDefaultValue: Boolean = getDefaultValue.isDefined
 
 end Parameter

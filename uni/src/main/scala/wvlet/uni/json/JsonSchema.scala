@@ -76,8 +76,7 @@ private[uni] object JsonSchema:
 
   // Constructor-parameter variant of the required check above: case-class field defaults are
   // captured statically, so no owner instance is needed
-  private def isRequiredParam(p: Parameter): Boolean =
-    p.getDefaultValue.isEmpty && !p.surface.isOption
+  private def isRequiredParam(p: Parameter): Boolean = !p.hasDefaultValue && !p.surface.isOption
 
   /**
     * Options for JSON schemas. MCP tool schemas set only the discriminator name; OpenAPI sets the
