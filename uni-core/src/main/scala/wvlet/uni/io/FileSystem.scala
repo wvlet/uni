@@ -276,7 +276,8 @@ trait FileSystemBase:
     * Reads the file in fixed-size byte chunks. Returns an Iterator over byte arrays for processing
     * large files incrementally.
     *
-    * On JVM and Native, the returned iterator implements AutoCloseable.
+    * The returned iterator implements AutoCloseable. It closes the file at the end; close it
+    * yourself if you stop earlier.
     *
     * @throws UnsupportedOperationException
     *   in browser environments

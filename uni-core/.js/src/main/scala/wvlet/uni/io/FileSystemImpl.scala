@@ -168,12 +168,19 @@ private[io] object FileSystemJS extends FileSystemBase:
 
   override def readLines(path: IOPath): Seq[String] = readString(path).split("\n").toSeq
 
-  override def readChunks(path: IOPath, chunkSize: Int): Iterator[Array[Byte]] = readBytes(path)
-    .grouped(chunkSize)
+  override def readChunks(path: IOPath, chunkSize: Int): Iterator[Array[Byte]] =
+    val in = readStream(path)
+    // The first chunk is read eagerly, so a failure there must close the stream
+    try
+      CloseableChunkIterator(in, chunkSize)
+    catch
+      case e: Throwable =>
+        in.close()
+        throw e
 
   override def readStream(path: IOPath): InputStream =
     if isNodeEnv then
-      ByteArrayInputStream(readBytes(path))
+      NodeFileInputStream.open(path)
     else if isBrowserEnv then
       ByteArrayInputStream(BrowserFileSystem.readBytes(path))
     else

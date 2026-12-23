@@ -222,8 +222,8 @@ class CSVFormat(
     CSVReader(CSVDecoder(this, parser, weaver), () => CSVReader.closeSource(chunks))
 
   /**
-    * Stream the rows of a UTF-8 file decoded into `A`. Files stream on the JVM and Native; on
-    * Node.js the whole file is read first, and browsers can't read files.
+    * Stream the rows of a UTF-8 file decoded into `A`. In browsers, pass the chunks to [[reader]]
+    * instead.
     */
   def readFile[A](path: IOPath)(using weaver: Weaver[A]): CSVReader[A] = reader[A](
     CSVReader.decodeUTF8(FileSystem.readChunks(path, CSVFormat.fileChunkSize))

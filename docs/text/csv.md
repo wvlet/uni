@@ -38,7 +38,7 @@ finally reader.close()
 
 `reader` streams from any `Iterator[String]` of chunks. Use `CSVReader.decodeUTF8` to read bytes, for example an object downloaded from S3 or an HTTP response body. A field, a quote, or a UTF-8 character may span chunks.
 
-Files stream on the JVM and Native. On Node.js, `readFile` reads the whole file first. In a browser, `readFile` can't read files, so pass the chunks to `reader` instead.
+Files stream on the JVM, Native, and Node.js. In a browser, `readFile` can't read files, so pass the chunks to `reader` instead.
 
 ## Write rows
 

@@ -161,7 +161,7 @@ val semi    = CSV.withDelimiter(';').noHeader().read[Member]("Carol;41;\n")
 val tsvRows = TSV.parse("a\tb\nx\\ty\t\\N\n")        // Seq(Vector(a, b), Vector(x\ty, ""))
 ```
 
-`readFile` streams a file row by row (on Node.js it reads the whole file first). For bytes from S3
+`readFile` streams a file row by row. For bytes from S3
 or HTTP, pass `CSVReader.decodeUTF8(chunks)` to `CSV.reader[A]`. Close the reader if you stop early:
 
 ```scala skip
