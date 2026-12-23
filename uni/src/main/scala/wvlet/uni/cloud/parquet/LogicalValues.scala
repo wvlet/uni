@@ -21,7 +21,7 @@ private[cloud] object LogicalValues:
       case Some(LogicalType.Date) =>
         LocalDate.ofEpochDay(v.toLong)
       case Some(LogicalType.Time(_, TimeUnit.MILLIS)) =>
-        localTime(v.toLong * 1000000L)
+        localTime(v.toLong, TimeUnit.MILLIS)
       case Some(LogicalType.Decimal(scale, _)) =>
         BigDecimal(BigInt(v), scale)
       case Some(LogicalType.Integer(32, false)) =>
@@ -37,12 +37,8 @@ private[cloud] object LogicalValues:
     lt match
       case Some(LogicalType.Timestamp(_, unit)) =>
         timestamp(v, unit)
-      case Some(LogicalType.Time(_, TimeUnit.MICROS)) =>
-        localTime(v * 1000L)
-      case Some(LogicalType.Time(_, TimeUnit.NANOS)) =>
-        localTime(v)
-      case Some(LogicalType.Time(_, TimeUnit.MILLIS)) =>
-        localTime(v * 1000000L)
+      case Some(LogicalType.Time(_, unit)) =>
+        localTime(v, unit)
       case Some(LogicalType.Decimal(scale, _)) =>
         BigDecimal(BigInt(v), scale)
       case Some(LogicalType.Integer(64, false)) =>
@@ -54,10 +50,19 @@ private[cloud] object LogicalValues:
         v
 
   /** A TIME value as LocalTime; values outside one day are corrupt */
-  def localTime(nanos: Long): LocalTime =
-    if nanos < 0 || nanos >= NanosPerDay then
-      throw ParquetException.corrupt(s"TIME value ${nanos} ns is outside one day")
-    LocalTime.ofNanoOfDay(nanos)
+  def localTime(v: Long, unit: TimeUnit): LocalTime =
+    val nanosPerUnit =
+      unit match
+        case TimeUnit.MILLIS =>
+          1000000L
+        case TimeUnit.MICROS =>
+          1000L
+        case TimeUnit.NANOS =>
+          1L
+    // Checked before multiplying, which can wrap a corrupt value into the valid range
+    if v < 0 || v >= NanosPerDay / nanosPerUnit then
+      throw ParquetException.corrupt(s"TIME value ${v} (${unit}) is outside one day")
+    LocalTime.ofNanoOfDay(v * nanosPerUnit)
 
   def timestamp(v: Long, unit: TimeUnit): Instant =
     unit match

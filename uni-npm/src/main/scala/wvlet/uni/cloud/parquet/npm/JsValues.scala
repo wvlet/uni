@@ -2,6 +2,7 @@ package wvlet.uni.cloud.parquet.npm
 
 import wvlet.uni.cloud.parquet.ColumnVector
 import wvlet.uni.cloud.parquet.ColumnVector.*
+import wvlet.uni.cloud.parquet.LogicalValues
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.TimeUnit
@@ -46,15 +47,6 @@ private[npm] object JsValues:
     val nanos = nanosOfDay % 1000000000L
     val secs  = nanosOfDay / 1000000000L
     s"${pad(secs / 3600, 2)}:${pad((secs / 60) % 60, 2)}:${pad(secs % 60, 2)}.${pad(nanos, 9)}"
-
-  private def nanosOf(v: Long, unit: TimeUnit): Long =
-    unit match
-      case TimeUnit.MILLIS =>
-        v * 1000000L
-      case TimeUnit.MICROS =>
-        v * 1000L
-      case TimeUnit.NANOS =>
-        v
 
   private def epochMillis(v: Long, unit: TimeUnit): Double =
     unit match
@@ -116,7 +108,7 @@ private[npm] object JsValues:
       case Some(LogicalType.Date) =>
         new js.Date(v.toDouble * MillisPerDay)
       case Some(LogicalType.Time(_, unit)) =>
-        timeString(nanosOf(v.toLong, unit))
+        timeString(LogicalValues.localTime(v.toLong, unit).toNanoOfDay)
       case Some(LogicalType.Decimal(scale, _)) =>
         decimal(BigInt(v), scale)
       case Some(LogicalType.Integer(32, false)) =>
@@ -136,7 +128,7 @@ private[npm] object JsValues:
         else
           new js.Date(epochMillis(v, unit))
       case Some(LogicalType.Time(_, unit)) =>
-        timeString(nanosOf(v, unit))
+        timeString(LogicalValues.localTime(v, unit).toNanoOfDay)
       case Some(LogicalType.Decimal(scale, _)) =>
         decimal(BigInt(v), scale)
       case Some(LogicalType.Integer(64, false)) =>

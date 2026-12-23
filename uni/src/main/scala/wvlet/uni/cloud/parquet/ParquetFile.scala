@@ -718,7 +718,7 @@ object ParquetFile:
           val ctx = WeaverContext()
           weaver.unpack(MessagePack.newUnpacker(p.toByteArray), ctx)
           if ctx.hasError then
-            throw ctx.getError.get
+            throw readError(ctx.getError.get)
           ctx.getLastValue.asInstanceOf[A]
         }
     else
@@ -731,9 +731,17 @@ object ParquetFile:
           val ctx = WeaverContext()
           weaver.unpack(unpacker, ctx)
           if ctx.hasError then
-            throw ctx.getError.get
+            throw readError(ctx.getError.get)
           ctx.getLastValue.asInstanceOf[A]
         }
+
+  /** Weaver wraps the error of a corrupt value it read as a string in its own conversion error */
+  private def readError(e: Throwable): Throwable =
+    e.getCause match
+      case p: ParquetException =>
+        p
+      case _ =>
+        e
 
   private def hasVariant(v: ColumnVector): Boolean =
     v match
