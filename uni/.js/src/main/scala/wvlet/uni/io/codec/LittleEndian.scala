@@ -1,10 +1,17 @@
 package wvlet.uni.io.codec
 
 /**
-  * Bulk reads and writes of little-endian values in byte arrays, for Parquet pages and Arrow
-  * buffers
+  * Bulk reads and writes of little-endian values in byte arrays, for Parquet pages, Arrow buffers,
+  * and heap canvases
   */
 private[uni] object LittleEndian:
+  def shorts(src: Array[Byte], off: Int, dst: Array[Short], dstOff: Int, n: Int): Unit =
+    var i = 0
+    while i < n do
+      val p = off + i * 2
+      dst(dstOff + i) = ((src(p) & 0xff) | (src(p + 1) << 8)).toShort
+      i += 1
+
   def ints(src: Array[Byte], off: Int, dst: Array[Int], dstOff: Int, n: Int): Unit =
     var i = 0
     while i < n do
@@ -33,6 +40,15 @@ private[uni] object LittleEndian:
     var i = 0
     while i < n do
       dst(dstOff + i) = java.lang.Double.longBitsToDouble(Word8.le64(src, off + i * 8))
+      i += 1
+
+  def putShorts(dst: Array[Byte], off: Int, src: Array[Short], srcOff: Int, n: Int): Unit =
+    var i = 0
+    while i < n do
+      val p = off + i * 2
+      val v = src(srcOff + i)
+      dst(p) = v.toByte
+      dst(p + 1) = (v >> 8).toByte
       i += 1
 
   def putInts(dst: Array[Byte], off: Int, src: Array[Int], srcOff: Int, n: Int): Unit =

@@ -5,11 +5,15 @@ import scala.scalanative.unsafe.*
 import scala.scalanative.unsigned.*
 
 /**
-  * Bulk reads and writes of little-endian values in byte arrays, for PLAIN Parquet pages and Arrow
-  * buffers. Scala Native targets are little-endian, so same-width copies are one `memcpy`. Callers
-  * check the ranges.
+  * Bulk reads and writes of little-endian values in byte arrays, for PLAIN Parquet pages, Arrow
+  * buffers, and heap canvases. Scala Native targets are little-endian, so same-width copies are one
+  * `memcpy`. Callers check the ranges.
   */
 private[uni] object LittleEndian:
+  def shorts(src: Array[Byte], off: Int, dst: Array[Short], dstOff: Int, n: Int): Unit =
+    if n > 0 then
+      memcpy(dst.atUnsafe(dstOff), src.atUnsafe(off), (n * 2).toCSize)
+
   def ints(src: Array[Byte], off: Int, dst: Array[Int], dstOff: Int, n: Int): Unit =
     if n > 0 then
       memcpy(dst.atUnsafe(dstOff), src.atUnsafe(off), (n * 4).toCSize)
@@ -31,6 +35,10 @@ private[uni] object LittleEndian:
   def doubles(src: Array[Byte], off: Int, dst: Array[Double], dstOff: Int, n: Int): Unit =
     if n > 0 then
       memcpy(dst.atUnsafe(dstOff), src.atUnsafe(off), (n * 8).toCSize)
+
+  def putShorts(dst: Array[Byte], off: Int, src: Array[Short], srcOff: Int, n: Int): Unit =
+    if n > 0 then
+      memcpy(dst.atUnsafe(off), src.atUnsafe(srcOff), (n * 2).toCSize)
 
   def putInts(dst: Array[Byte], off: Int, src: Array[Int], srcOff: Int, n: Int): Unit =
     if n > 0 then
