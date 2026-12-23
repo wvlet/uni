@@ -15,6 +15,10 @@ import scala.collection.immutable.ArraySeq
   */
 private[cloud] object IcebergDeletes:
 
+  // Page CRCs are always checked, as those of deletion vectors are: a damaged delete file would
+  // silently drop or restore rows
+  private val readOptions = ParquetReadOptions.default.withVerifyChecksums(true)
+
   /** A live delete file of a snapshot */
   case class DeleteFile(
       /** The resolved path of the delete file */
@@ -85,7 +89,7 @@ private[cloud] object IcebergDeletes:
       else if d.format.equalsIgnoreCase("parquet") then
         val f = Parquet.open(b)
         try f
-            .readBatches(ParquetReadOptions.default.withColumns("file_path", "pos"))
+            .readBatches(readOptions.withColumns("file_path", "pos"))
             .foreach { batch =>
               val paths = batch.column("file_path")
               val pos   = batch.column("pos")
@@ -211,7 +215,7 @@ private[cloud] object IcebergDeletes:
             .name
         }
       val keys = scala.collection.mutable.HashSet.empty[Any]
-      f.readBatches(ParquetReadOptions.default.withColumns(fileColumns*))
+      f.readBatches(readOptions.withColumns(fileColumns*))
         .foreach { batch =>
           val reader = KeyReader(fileColumns.map(n => batch.column(n)))
           var i      = 0

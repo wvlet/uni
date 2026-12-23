@@ -26,6 +26,10 @@ import wvlet.uni.cloud.parquet.*
   *   those files are rewritten whole, rows the filter doesn't match included
   * @param writeOptions
   *   the Parquet options of the new files (codec, row group size)
+  * @param verifyChecksums
+  *   check the page CRCs of the data files before their rows are written again, and fail without
+  *   committing on a mismatch. The new files get CRCs of their own, so a damaged page that still
+  *   decodes would otherwise look intact from then on. Pages without a CRC are read as they are.
   */
 case class IcebergCompactionOptions(
     targetFileSize: Option[Long] = None,
@@ -34,7 +38,8 @@ case class IcebergCompactionOptions(
     fileMerging: Boolean = true,
     minDeleteRatio: Double = 0.0,
     filter: Option[ParquetFilter] = None,
-    writeOptions: ParquetWriteOptions = ParquetWriteOptions.default
+    writeOptions: ParquetWriteOptions = ParquetWriteOptions.default,
+    verifyChecksums: Boolean = true
 ):
   def withTargetFileSize(bytes: Long): IcebergCompactionOptions =
     require(bytes > 0, s"targetFileSize must be positive: ${bytes}")
@@ -67,6 +72,11 @@ case class IcebergCompactionOptions(
 
   def withWriteOptions(options: ParquetWriteOptions): IcebergCompactionOptions = copy(writeOptions =
     options
+  )
+
+  /** Whether to check the page CRCs of the files read (see the class doc) */
+  def withVerifyChecksums(enabled: Boolean): IcebergCompactionOptions = copy(verifyChecksums =
+    enabled
   )
 
 end IcebergCompactionOptions

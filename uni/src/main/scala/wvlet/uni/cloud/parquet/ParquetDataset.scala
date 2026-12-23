@@ -209,13 +209,17 @@ class ParquetDataset private[parquet] (
   /**
     * The rows a filter matches that the table hasn't deleted yet, by file: each file with matches,
     * their positions in the file (sorted), and the positions its delete files already delete. For
-    * committing row deletes; an Iceberg table's dataset only. Only the filter's columns are read.
+    * committing row deletes; an Iceberg table's dataset only. Only the filter's columns are read,
+    * with their page CRCs checked, so a damaged page can't pick the rows to delete.
     */
   private[cloud] def matchingPositions(
       filter: ParquetFilter
   ): IndexedSeq[(DatasetFile, Array[Long], Array[Long])] =
     val found = IndexedSeq.newBuilder[(DatasetFile, Array[Long], Array[Long])]
-    scanMatches[Nothing](ParquetReadOptions.default.withColumns().withFilter(filter), None) { m =>
+    scanMatches[Nothing](
+      ParquetReadOptions.default.withVerifyChecksums(true).withColumns().withFilter(filter),
+      None
+    ) { m =>
       found += ((m.file, m.positions, m.deleted))
     }
     found.result()
@@ -224,13 +228,17 @@ class ParquetDataset private[parquet] (
     * Calls `each` with the rows a filter matches that the table hasn't deleted yet, one file at a
     * time: every column of the rows, their positions, and their row IDs. For committing row
     * updates; an Iceberg table's dataset only. `decode` turns a batch of matching rows into rows,
-    * such as maps ([[ColumnBatch.rows]]) or case classes.
+    * such as maps ([[ColumnBatch.rows]]) or case classes. Page CRCs are checked, since the rows are
+    * written again with new ones.
     */
   private[cloud] def foreachMatchingRows[R](
       filter: ParquetFilter,
       decode: ColumnBatch => Iterator[R]
   )(each: ParquetDataset.MatchedRows[R] => Unit): Unit =
-    scanMatches(ParquetReadOptions.default.withFilter(filter), Some(decode))(each)
+    scanMatches(
+      ParquetReadOptions.default.withVerifyChecksums(true).withFilter(filter),
+      Some(decode)
+    )(each)
 
   /**
     * What reading a data file's live rows depends on: the positions its delete files delete, the
@@ -380,13 +388,15 @@ class ParquetDataset private[parquet] (
   /**
     * Reads every row of one file that the table hasn't deleted, with all of the dataset's columns,
     * passing each batch with its rows' lineage when `inherited` is given (see [[lineageOf]]). For
-    * compacting an Iceberg table, whose new files keep the rows' lineage.
+    * compacting an Iceberg table, whose new files keep the rows' lineage. `verifyChecksums` checks
+    * the CRC of every page (see [[ParquetReadOptions.verifyChecksums]]).
     */
   private[cloud] def foreachLiveBatch(
       file: DatasetFile,
-      inherited: Option[ParquetDataset.Inherited] = None
+      inherited: Option[ParquetDataset.Inherited] = None,
+      verifyChecksums: Boolean = true
   )(f: (ColumnBatch, Option[ParquetDataset.Lineage]) => Unit): Unit =
-    val options  = ParquetReadOptions.default
+    val options  = ParquetReadOptions.default.withVerifyChecksums(verifyChecksums)
     val selected = IndexedSeq(Selected(file, None, None))
     val metas    = selected.map(s => footer(s.file))
     val plan     = buildPlan(options, selected, metas)

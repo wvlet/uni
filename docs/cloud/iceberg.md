@@ -260,6 +260,12 @@ Iceberg.compactTable(
 `write.target-file-size-bytes`, or 512 MiB. The old files stay for time travel until
 `Iceberg.expireSnapshots` deletes them.
 
+Compaction checks the page checksums (CRCs) of the data files it rewrites. When one doesn't match,
+the call fails with a `ParquetException` and commits nothing. Without this check, the damaged values
+would be copied into a new file with valid checksums, and later reads couldn't detect the damage.
+`withVerifyChecksums(false)` turns the check off. `Iceberg.updateRows` and `Iceberg.deleteRows` always
+check the pages they read.
+
 ## Changing and dropping tables
 
 ```scala

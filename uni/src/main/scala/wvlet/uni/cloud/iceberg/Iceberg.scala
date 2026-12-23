@@ -724,7 +724,7 @@ object Iceberg:
             // Rows keep their lineage: stored values, or the source file's inherited ones
             val inherited =
               Option.when(lineage)(ParquetDataset.Inherited(f.firstRowId, Some(f.sequence)))
-            ds.foreachLiveBatch(file, inherited) { (b, rowLineage) =>
+            ds.foreachLiveBatch(file, inherited, options.verifyChecksums) { (b, rowLineage) =>
               val batch = rowLineage
                 .map(l => b.copy(columns = b.columns ++ lineageColumns(schema, l)))
                 .getOrElse(b)
