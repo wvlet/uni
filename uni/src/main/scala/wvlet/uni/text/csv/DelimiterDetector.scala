@@ -26,34 +26,48 @@ private[csv] object DelimiterDetector:
 
   def detect(format: CSVFormat, sample: String): Option[Char] =
     val text = sample.take(CSVFormat.fileChunkSize)
-    candidates
-      .filter { c =>
-        format.escapeStyle != CSVEscapeStyle.Quoted || c != format.quote
-      }
-      .map(c => c -> score(format.withDelimiter(c), text))
-      .filter(_._2 > 0.5)
-      .maxByOption(_._2)
-      .map(_._1)
+    // A strict parse comes first, because its errors rule out wrong delimiters
+    find(format.noLenient(), text).orElse {
+      if format.lenient then
+        find(format, text)
+      else
+        None
+    }
+
+  private def find(format: CSVFormat, text: String): Option[Char] = candidates
+    .filter { c =>
+      format.escapeStyle != CSVEscapeStyle.Quoted || c != format.quote
+    }
+    .map(c => c -> matchingRecords(format.withDelimiter(c), text))
+    .filter(_._2 > 0)
+    .maxByOption(_._2)
+    .map(_._1)
 
   /**
-    * The share of records with as many fields as the first one, or 0 if that has a single field
+    * The number of records with the expected number of fields, or 0 if that is a single field or
+    * most records differ
     */
-  private def score(format: CSVFormat, text: String): Double =
-    val counts = fieldCounts(format.withRaggedRows().noLenient(), text)
+  private def matchingRecords(format: CSVFormat, text: String): Int =
+    val counts = fieldCounts(format.withRaggedRows(), text)
     // The sample may end in the middle of a record
     val complete =
       if counts.size > 1 && !text.endsWith("\n") && !text.endsWith("\r") then
         counts.init
       else
         counts
-    if complete.isEmpty || complete.head < 2 then
-      0.0
+    val expected =
+      if format.columns.nonEmpty && !format.hasHeader then
+        format.columns.size
+      else
+        complete.headOption.getOrElse(0)
+    val matching = complete.count(_ == expected)
+    if expected < 2 || matching * 2 <= complete.size then
+      0
     else
-      complete.count(_ == complete.head).toDouble / complete.size
+      matching
 
   /**
-    * A quote in the wrong place ends the list: with the wrong delimiter, a quoted field is often
-    * followed by other text
+    * The field counts of the first records, up to the first error
     */
   private def fieldCounts(format: CSVFormat, text: String): IndexedSeq[Int] =
     val parser = CSVParser(format, Iterator.single(text))

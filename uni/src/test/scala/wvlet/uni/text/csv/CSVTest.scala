@@ -413,6 +413,26 @@ class CSVTest extends UniTest:
     detect("a;b;c\n1;2;3\n4") shouldBe ';'
   }
 
+  test("detect the delimiter by the number of records it splits") {
+    // A `;` or a comma in the header, and quoted fields that end the parse with the wrong delimiter
+    CSV
+      .withDetectedDelimiter("Name,Price (USD; excl. tax)\n\"Smith, John\",10\n\"Doe, Jane\",20\n")
+      .delimiter shouldBe ','
+    CSV
+      .withDetectedDelimiter("Name;Price, EUR\n\"Tea\";1,50\n\"Coffee\";2,75\n\"Total: 2 rows\"\n")
+      .delimiter shouldBe ';'
+    CSV
+      .withLenient()
+      .noHeader()
+      .withDetectedDelimiter("5\" pipe;10\n6\" pipe;12\n")
+      .delimiter shouldBe ';'
+    CSV
+      .noHeader()
+      .withColumns("id", "tags", "qty")
+      .withDetectedDelimiter("1,red;blue,5\n2,green;black,3\n")
+      .delimiter shouldBe ','
+  }
+
   test("keep the delimiter when the input doesn't show one") {
     CSV.withDetectedDelimiter("").delimiter shouldBe ','
     CSV.withDetectedDelimiter("name\nSmith, John\n").delimiter shouldBe ','

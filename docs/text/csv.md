@@ -100,7 +100,7 @@ CSV.withDetectedDelimiter(text).parse(text)
 // Seq(Vector(name, price), Vector(Tea, 1,50), Vector(Coffee, 2,75))
 ```
 
-For a file, pass its `IOPath`, then call `readFile` on the result. The delimiter is the one that splits the most lines into as many fields as the first line. If none fits, as in a file with one column, the format keeps its own delimiter.
+For a file, pass its `IOPath`, then call `readFile` on the result. The delimiter is the one that splits the most of the first 100 records into as many fields as the first record. If none fits, as in a file with one column, the format keeps its own delimiter.
 
 ## Errors
 

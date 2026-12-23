@@ -126,9 +126,9 @@ class CSVFormat(
 
   /**
     * Use the delimiter that fits a sample of the input: a tab, `|`, `;`, or `,`. It is the one that
-    * splits the most lines into as many fields as the first line. The delimiter stays as it is when
-    * none fits, for example for a single column. The sample can be the whole text, of which the
-    * first 64 KiB count.
+    * splits the most records into as many fields as the first record, or as the columns of a format
+    * without a header. The delimiter stays as it is when none fits, for example for a single
+    * column. The sample can be the whole text: the first 100 records within 64 KiB count.
     */
   def withDetectedDelimiter(sample: String): CSVFormat =
     DelimiterDetector.detect(this, sample).fold(this)(withDelimiter)
