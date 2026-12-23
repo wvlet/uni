@@ -172,6 +172,8 @@ class IcebergNestedSchemaTest extends UniTest with IcebergTableFixtures:
     failure(RenameColumn("prices.value", "v")) shouldContain "the value of a map"
     failure(WidenColumn("prices.key", ParquetType.STRING)) shouldContain "map keys"
     failure(WidenColumn("address", ParquetType.INT64)) shouldContain "not a primitive column"
+    failure(AddColumn(optional("address.city", ParquetType.INT32))) shouldContain
+      "would have the name address.city"
     failure(AddColumn(optional("x", ParquetType.INT32), parent = Some("scores"))) shouldContain
       "is not a struct"
     failure(AddColumn(optional("city", ParquetType.INT32), parent = Some("address"))) shouldContain
@@ -227,7 +229,9 @@ class IcebergNestedSchemaTest extends UniTest with IcebergTableFixtures:
         |{"id":3,"name":"b","required":false,"type":"int"},{"id":4,"name":"c","required":false,"type":"int"}]}},
         |{"id":2,"name":"a.b","required":false,"type":"int"},
         |{"id":5,"name":"l","required":false,"type":{"type":"list","element-id":6,"element-required":false,
-        |"element":{"type":"struct","fields":[{"id":7,"name":"element","required":false,"type":"int"}]}}}]"""
+        |"element":{"type":"struct","fields":[{"id":7,"name":"element","required":false,"type":"int"}]}}},
+        |{"id":8,"name":"m","required":false,"type":{"type":"map","key-id":9,"key":"string","value-id":10,"value-required":false,
+        |"value":{"type":"struct","fields":[{"id":11,"name":"key","required":false,"type":"int"}]}}}]"""
         .stripMargin
     )
     def idAt(name: String): Option[String] = IcebergColumnPath
@@ -238,6 +242,8 @@ class IcebergNestedSchemaTest extends UniTest with IcebergTableFixtures:
     idAt("a.c") shouldBe Some("4")
     idAt("l.element") shouldBe Some("6")
     idAt("l.element.element") shouldBe Some("7")
+    idAt("m.value.key") shouldBe Some("11")
+    intercept[ParquetException](idAt("m.key")).getMessage shouldContain "map keys"
     idAt("a.x") shouldBe None
     idAt("l.x") shouldBe None
   }

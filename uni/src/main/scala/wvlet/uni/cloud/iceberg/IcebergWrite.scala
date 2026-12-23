@@ -872,6 +872,16 @@ private[cloud] object IcebergWrite:
       case change =>
         schemaChanged = true
         schemaChange(change)
+        // Iceberg libraries can't load a schema with a column `a.b` and a field `b` in `a`
+        val names = IcebergColumnPath.names(fields)
+        names
+          .diff(names.distinct)
+          .headOption
+          .foreach(n =>
+            throw ParquetException(
+              s"Can't change ${layout.root}: two of its columns would have the name ${n}"
+            )
+          )
     }
     def schemaChange(change: IcebergTableChange): Unit =
       change match

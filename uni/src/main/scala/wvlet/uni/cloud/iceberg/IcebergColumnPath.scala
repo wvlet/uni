@@ -55,11 +55,10 @@ private[iceberg] object IcebergColumnPath:
       case t: JSONObject if isType(t, "list") =>
         through(t, "element", Element, name)
       case t: JSONObject if isType(t, "map") =>
-        through(t, "value", Value, name).orElse {
-          if name == "key" || name.startsWith("key.") then
-            throw ParquetException(s"Iceberg can't change map keys: ${name}")
-          None
-        }
+        // The key comes before a value's field of that name, which is `value.key`
+        if name == "key" || name.startsWith("key.") then
+          throw ParquetException(s"Iceberg can't change map keys: ${name}")
+        through(t, "value", Value, name)
       case _ =>
         None
 
@@ -82,6 +81,25 @@ private[iceberg] object IcebergColumnPath:
               None
         )
         .map(step :: _)
+
+  /** The full names of all columns, nested ones included */
+  def names(fields: Fields, prefix: String = ""): Seq[String] = fields.flatMap { f =>
+    val name = s"${prefix}${nameOf(f)}"
+    name +: namesInType(typeOf(f), name)
+  }
+
+  private def namesInType(tpe: JSONValue, name: String): Seq[String] =
+    def inner(t: JSONObject, label: String): Seq[String] =
+      s"${name}.${label}" +: namesInType(t.get(label).getOrElse(JSONNull()), s"${name}.${label}")
+    tpe match
+      case t: JSONObject if isType(t, "struct") =>
+        names(fieldsOf(t), s"${name}.")
+      case t: JSONObject if isType(t, "list") =>
+        inner(t, "element")
+      case t: JSONObject if isType(t, "map") =>
+        inner(t, "key") ++ inner(t, "value")
+      case _ =>
+        Seq.empty
 
   /** The column at `path`: a field's JSON, also for a list element or a map value */
   def get(fields: Fields, path: List[Step]): JSONObject =
