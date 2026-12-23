@@ -1585,6 +1585,21 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
   private[parquet] def listObjectsAsync(store: ObjectStore, root: ObjectUri): Rx[Seq[Listed]] =
     store.listAsync(root, recursive = true).map(_.flatMap(objectListed(root, _)))
 
+  /** The listing up to the first page with a matching file, under a folder of the root */
+  private[parquet] def listObjectsUntil(store: ObjectStore, root: ObjectUri, folder: String = "")(
+      found: Listed => Boolean
+  ): Seq[Listed] = store
+    .listUntil(root.copy(key = s"${root.key}${folder}"))(objectListed(root, _).exists(found))
+    .flatMap(objectListed(root, _))
+
+  private[parquet] def listObjectsUntilAsync(
+      store: ObjectStore,
+      root: ObjectUri,
+      folder: String = ""
+  )(found: Listed => Boolean): Rx[Seq[Listed]] = store
+    .listUntilAsync(root.copy(key = s"${root.key}${folder}"))(objectListed(root, _).exists(found))
+    .map(_.flatMap(objectListed(root, _)))
+
   private def objectListed(
       root: ObjectUri,
       info: wvlet.uni.cloud.storage.ObjectInfo

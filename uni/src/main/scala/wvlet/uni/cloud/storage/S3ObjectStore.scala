@@ -348,6 +348,11 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
       checked(call, resp)
 
   override def list(uri: ObjectUri, recursive: Boolean): Seq[ObjectInfo] =
+    listUntil(uri, recursive)(_ => false)
+
+  override private[cloud] def listUntil(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): Seq[ObjectInfo] =
     val result = Seq.newBuilder[ObjectInfo]
     var token  = Option.empty[String]
     var more   = true
@@ -356,19 +361,24 @@ class S3ObjectStore(val config: S3Config) extends ObjectStore with LogSupport:
       val page = parseListing(uri, bodyOf(checked(call, send(call))))
       result ++= page.entries
       token = page.nextToken
-      more = token.isDefined
+      more = token.isDefined && !page.entries.exists(found)
     result.result()
 
   override def listAsync(uri: ObjectUri, recursive: Boolean): Rx[Seq[ObjectInfo]] =
+    listUntilAsync(uri, recursive)(_ => false)
+
+  override private[cloud] def listUntilAsync(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): Rx[Seq[ObjectInfo]] =
     def loop(token: Option[String], acc: Vector[ObjectInfo]): Rx[Seq[ObjectInfo]] =
       val call = listCall(uri, recursive, token)
       sendAsync(call).flatMap { resp =>
         val page = parseListing(uri, bodyOf(checked(call, resp)))
         val all  = acc ++ page.entries
         page.nextToken match
-          case Some(t) =>
+          case Some(t) if !page.entries.exists(found) =>
             loop(Some(t), all)
-          case None =>
+          case _ =>
             Rx.single(all)
       }
     loop(None, Vector.empty)

@@ -252,6 +252,14 @@ final class CachedObjectStore private[storage] (
     recursive
   )
 
+  override private[cloud] def listUntil(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): Seq[ObjectInfo] = store.listUntil(uri, recursive)(found)
+
+  override private[cloud] def listUntilAsync(uri: ObjectUri, recursive: Boolean)(
+      found: ObjectInfo => Boolean
+  ): Rx[Seq[ObjectInfo]] = store.listUntilAsync(uri, recursive)(found)
+
   override def presign(uri: ObjectUri, method: HttpMethod, expiresSeconds: Long): String = store
     .presign(uri, method, expiresSeconds)
 

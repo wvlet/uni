@@ -20,6 +20,7 @@ import wvlet.uni.cloud.storage.CachedObjectStore
 import wvlet.uni.cloud.storage.ObjectStore
 import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.cloud.storage.S3ObjectStore
+import wvlet.uni.rx.Rx
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.WeaverConfig
 
@@ -1652,7 +1653,7 @@ private[cloud] final class DatasetWriterCore private (
             // staged creates and other writers' uncommitted files may be there
             Seq.empty
           case DatasetTarget.Objects(store, root, _, None) =>
-            ParquetDataset.listObjects(store, root)
+            DatasetWriterCore.listTarget(store, root, options)
 
   private def checkExisting(): Seq[ParquetDataset.Listed] =
     val visible = listedRoot
@@ -1848,6 +1849,70 @@ private[cloud] object DatasetWriterCore:
         hasDeltaLog(listing)
       case _ =>
         false
+
+  /** A data file, whatever the table format, so it makes an ErrorIfExists write fail */
+  private def isDataFile(l: ParquetDataset.Listed): Boolean =
+    l.segments.nonEmpty && l.segments.head != IcebergTable.MetadataDir &&
+      !l.segments.exists(s => s.startsWith("_") || s.startsWith("."))
+
+  /**
+    * The files under the root that a write needs to know. An ErrorIfExists write fails at the first
+    * data file, so its listing ends there, with enough of the table folders, which may sort later,
+    * to tell whether the root is a table.
+    */
+  def listTarget(
+      store: ObjectStore,
+      root: ObjectUri,
+      options: ParquetDatasetWriteOptions
+  ): Seq[ParquetDataset.Listed] =
+    if options.mode != ParquetWriteMode.ErrorIfExists then
+      ParquetDataset.listObjects(store, root)
+    else
+      val listing = ParquetDataset.listObjectsUntil(store, root)(isDataFile)
+      if needsTableProbe(listing, options) then
+        listing ++
+          tableProbes.flatMap((folder, found) =>
+            ParquetDataset.listObjectsUntil(store, root, folder)(l => found(Seq(l)))
+          )
+      else
+        listing
+
+  def listTargetAsync(
+      store: ObjectStore,
+      root: ObjectUri,
+      options: ParquetDatasetWriteOptions
+  ): Rx[Seq[ParquetDataset.Listed]] =
+    if options.mode != ParquetWriteMode.ErrorIfExists then
+      ParquetDataset.listObjectsAsync(store, root)
+    else
+      ParquetDataset
+        .listObjectsUntilAsync(store, root)(isDataFile)
+        .flatMap { listing =>
+          if needsTableProbe(listing, options) then
+            tableProbes.foldLeft(Rx.single(listing): Rx[Seq[ParquetDataset.Listed]]) {
+              case (acc, (folder, found)) =>
+                acc.flatMap(files =>
+                  ParquetDataset
+                    .listObjectsUntilAsync(store, root, folder)(l => found(Seq(l)))
+                    .map(files ++ _)
+                )
+            }
+          else
+            Rx.single(listing)
+        }
+
+  private def needsTableProbe(
+      listing: Seq[ParquetDataset.Listed],
+      options: ParquetDatasetWriteOptions
+  ): Boolean =
+    options.tableFormat == ParquetTableFormat.Auto && listing.exists(isDataFile) &&
+      !hasDeltaLog(listing) && !IcebergTable.isTable(listing)
+
+  /** The folder of each table format, and whether files in it make the root a table */
+  private val tableProbes: Seq[(String, Seq[ParquetDataset.Listed] => Boolean)] = Seq(
+    s"${DeltaLog.LogDir}/"          -> hasDeltaLog,
+    s"${IcebergTable.MetadataDir}/" -> IcebergTable.isTable
+  )
 
   private def hasDeltaLog(listing: Seq[ParquetDataset.Listed]): Boolean = listing.exists(
     _.segments.headOption.contains(DeltaLog.LogDir)

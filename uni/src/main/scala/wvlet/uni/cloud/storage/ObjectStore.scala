@@ -129,6 +129,14 @@ trait ObjectStore extends AutoCloseable:
     */
   def list(uri: ObjectUri, recursive: Boolean = true): Seq[ObjectInfo]
 
+  /**
+    * The listing up to the first page that has a matching object. A store that doesn't list in
+    * pages returns everything.
+    */
+  private[cloud] def listUntil(uri: ObjectUri, recursive: Boolean = true)(
+      found: ObjectInfo => Boolean
+  ): Seq[ObjectInfo] = list(uri, recursive)
+
   /** Deletes the object. Deleting a missing object succeeds. */
   def delete(uri: ObjectUri): Unit
 
@@ -173,6 +181,12 @@ trait ObjectStore extends AutoCloseable:
   ): Rx[Option[String]]
 
   def listAsync(uri: ObjectUri, recursive: Boolean = true): Rx[Seq[ObjectInfo]]
+
+  /** The async form of [[listUntil]] */
+  private[cloud] def listUntilAsync(uri: ObjectUri, recursive: Boolean = true)(
+      found: ObjectInfo => Boolean
+  ): Rx[Seq[ObjectInfo]] = listAsync(uri, recursive)
+
   def deleteAsync(uri: ObjectUri): Rx[Unit]
 
   // String overloads for `s3://bucket/key` or `gs://bucket/key`

@@ -292,8 +292,8 @@ private[parquet] object AsyncDatasetDriver:
         // Checked before listing, so a bucket root is never listed in full
         Rx.single(DatasetWriterCore.create(target, schema, options, None))
       else
-        ParquetDataset
-          .listObjectsAsync(store, uri)
+        DatasetWriterCore
+          .listTargetAsync(store, uri, options)
           .flatMap { listing =>
             val metadata = listing.find(_.segments == Seq(DatasetMetadata.CommonMetadata))
             val bytes: Rx[Option[Array[Byte]]] =
