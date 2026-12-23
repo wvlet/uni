@@ -10,6 +10,7 @@ import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.cloud.parquet.format.Repetition
 import wvlet.uni.cloud.parquet.format.RowGroupMeta
 import wvlet.uni.cloud.parquet.format.TimeUnit
+import wvlet.uni.cloud.parquet.writer.DatasetSort
 
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
@@ -1535,7 +1536,12 @@ private[cloud] object IcebergWrite:
     )
 
   /** A manifest's `data_file` record of a new data file, with its column metrics */
-  def dataFileRecord(f: DataFile, uri: String, partition: Any): Map[String, Any] =
+  def dataFileRecord(
+      f: DataFile,
+      uri: String,
+      partition: Any,
+      sortOrderId: Option[Int] = None
+  ): Map[String, Any] =
     def mapOf[V](xs: Seq[(Int, V)]): Any =
       if xs.isEmpty then
         null
@@ -1554,7 +1560,7 @@ private[cloud] object IcebergWrite:
       "lower_bounds"       -> mapOf(f.columns.flatMap(c => c.lower.map(c.fieldId -> _))),
       "upper_bounds"       -> mapOf(f.columns.flatMap(c => c.upper.map(c.fieldId -> _))),
       "split_offsets"      -> f.splitOffsets
-    )
+    ) ++ sortOrderId.map("sort_order_id" -> _)
 
   /**
     * How to compare the PLAIN-encoded min and max of a column, for types whose Iceberg bound bytes
@@ -3534,6 +3540,126 @@ private[cloud] object IcebergWrite:
         .filter(_ > 0)
     )
     .getOrElse(DefaultTargetFileSize)
+
+  /**
+    * The table's default sort order for files of `schema`, and its ID; none for an unsorted table.
+    * Left says why Uni can't sort by it.
+    */
+  def sortOrder(t: Table, schema: ParquetSchema): Either[String, Option[(Int, DatasetSort)]] =
+    val id     = long(t.metadata, "default-sort-order-id").getOrElse(0L)
+    val fields = objects(t.metadata, "sort-orders")
+      .filter(long(_, "order-id").contains(id))
+      .flatMap(objects(_, "fields"))
+    val columns = structFields(currentSchema(t)._2)
+    if fields.isEmpty then
+      Right(None)
+    else
+      val keys = fields.map { f =>
+        val name   = string(f, "transform").getOrElse("")
+        val column = columns.find(c => long(f, "source-id").exists(long(c, "id").contains))
+        for
+          c <- column.flatMap(string(_, "name")).toRight("it reads a field that isn't a column")
+          p <- schema
+            .field(c)
+            .collect { case p: ParquetField.Primitive =>
+              p
+            }
+            .toRight(s"column ${c} isn't primitive")
+          tr      <- IcebergTransform.parse(name).toRight(s"Uni doesn't compute ${name} of ${c}")
+          derived <- sortValue(p, tr).toRight(s"Uni doesn't compute ${name} of ${c}")
+        yield ParquetSortKey(
+          c,
+          descending = string(f, "direction").exists(_.equalsIgnoreCase("desc")),
+          nullsFirst = string(f, "null-order").exists(_.equalsIgnoreCase("nulls-first"))
+        ) -> derived
+      }
+      keys
+        .collectFirst { case Left(e) =>
+          Left(e)
+        }
+        .getOrElse {
+          val ks = keys.collect { case Right(k) =>
+            k
+          }
+          try
+            Right(Some(id.toInt -> DatasetSort(schema, ks.map(_._1), ks.map(_._2))))
+          catch
+            case e: IllegalArgumentException =>
+              Left(e.getMessage)
+        }
+    end if
+
+  end sortOrder
+
+  /** How a transform's values come from a column's physical values; None if Uni can't tell */
+  private def sortValue(
+      p: ParquetField.Primitive,
+      transform: IcebergTransform
+  ): Option[Option[DatasetSort.Derived]] =
+    import IcebergTransform.*
+    val isDate = p.logicalType.contains(LogicalType.Date)
+    val units  = p
+      .logicalType
+      .collect { case LogicalType.Timestamp(_, unit) =>
+        unit match
+          case TimeUnit.MILLIS =>
+            1000L
+          case TimeUnit.MICROS =>
+            1000000L
+          case TimeUnit.NANOS =>
+            1000000000L
+      }
+    val isInt =
+      p.logicalType match
+        case None =>
+          p.physicalType == PhysicalType.INT32 || p.physicalType == PhysicalType.INT64
+        case Some(LogicalType.Integer(_, signed)) =>
+          signed
+        case _ =>
+          false
+    val isString  = p.logicalType.contains(LogicalType.String)
+    val supported =
+      transform match
+        case Identity =>
+          true
+        case Bucket(_) =>
+          isInt || isString || isDate
+        case Truncate(_) =>
+          isInt || isString
+        case Hour =>
+          units.isDefined
+        case Year | Month | Day =>
+          units.isDefined || isDate
+    def value(v: Any): Any =
+      v match
+        case d: Int if isDate =>
+          LocalDate.ofEpochDay(d.toLong)
+        case b: Array[Byte] =>
+          String(b, StandardCharsets.UTF_8)
+        case other =>
+          other
+    def key(v: Any): Any =
+      v match
+        case d: LocalDate =>
+          d.toEpochDay.toInt
+        case s: String =>
+          s.getBytes(StandardCharsets.UTF_8)
+        case other =>
+          other
+    if !supported then
+      None
+    else if transform == Identity then
+      Some(None)
+    else
+      val toInt =
+        transform match
+          case Truncate(_) =>
+            false
+          case _ =>
+            true
+      Some(Some(DatasetSort.Derived(toInt, v => key(transform.of(value(v), units.getOrElse(1L))))))
+
+  end sortValue
 
   /**
     * Picks the files to rewrite: per spec and partition, the files deletes apply to (past the

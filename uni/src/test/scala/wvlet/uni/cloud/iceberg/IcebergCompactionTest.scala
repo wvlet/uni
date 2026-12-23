@@ -108,36 +108,9 @@ class IcebergCompactionTest extends UniTest:
       }
       .flatten
 
-  private def live(root: String): IcebergWrite.LiveFiles =
-    val target = DatasetTarget.Local(IOPath.parse(root))
-    val layout = DatasetWriterCore.icebergLayout(target)
-    val t      = DatasetWriterCore.runStepsSync(target, IcebergWrite.load(layout)).get
-    DatasetWriterCore.runStepsSync(target, IcebergWrite.liveFiles(layout, t))
+  private def live(root: String): IcebergWrite.LiveFiles = IcebergLineage.live(root)
 
-  /** Each row's `_row_id` and `_last_updated_sequence_number`, by its `id` */
-  private def lineage(root: String): Map[Long, (Long, Long)] =
-    val files = live(root).data.map(f => f.key -> f).toMap
-    val ds    = Parquet.dataset(root)
-    try
-      ds.files
-        .flatMap { file =>
-          val f   = files(file.path)
-          val out = Seq.newBuilder[(Long, (Long, Long))]
-          ds.foreachLiveBatch(
-            file,
-            Some(ParquetDataset.Inherited(f.firstRowId, Some(f.sequence)))
-          ) { (b, lineage) =>
-            val l        = lineage.get
-            val idColumn = b.column("id")
-            (0 until b.numRows).foreach { r =>
-              l.rowIdNulls(r) shouldBe false
-              out += idColumn.getValue(r).asInstanceOf[Long] -> (l.rowIds(r), l.lastUpdated(r))
-            }
-          }
-          out.result()
-        }
-        .toMap
-    finally ds.close()
+  private def lineage(root: String): Map[Long, (Long, Long)] = IcebergLineage.of(root)
 
   test("compact a version 2 table with position deletes") {
     val root = create()

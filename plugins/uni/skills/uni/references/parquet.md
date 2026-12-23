@@ -356,7 +356,8 @@ def typedDataset(root: String) = Parquet.dataset(
   `Iceberg.compactTable(root)` (or with `IcebergCompactionOptions.default
   .withTargetFileSize(bytes).withFilter(f).noFileMerging()`) rewrites files with deletes applied,
   merges small files per partition, and removes delete files no file needs, in one `replace`
-  snapshot; v3 row IDs are kept. It returns an `IcebergCompaction` with the counts.
+  snapshot; v3 row IDs are kept. In a table with a sort order, the rewritten rows are sorted by
+  it (`noSorting()` turns that off; `withMaxSortBytes` is the memory budget). It returns an `IcebergCompaction` with the counts.
   Identity partitions on string, int, long, or date only; overwrite modes, other transforms,
   schema changes, and catalog-owned tables (`00003-<uuid>.metadata.json`) fail by name.
 
