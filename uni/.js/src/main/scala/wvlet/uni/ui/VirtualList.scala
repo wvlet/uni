@@ -50,7 +50,8 @@ class VirtualList[A, K] private (
     multiSelected: Option[RxVar[Set[K]]],
     reorderable: Option[RxVar[Seq[A]]],
     rowLabel: Option[A => String],
-    agentConfirm: Option[A => Option[String]]
+    agentConfirm: Option[A => Option[String]],
+    rowHeights: Option[A => Int]
 ) extends RxElement:
 
   private def copy(
@@ -63,7 +64,8 @@ class VirtualList[A, K] private (
       multiSelected: Option[RxVar[Set[K]]] = multiSelected,
       reorderable: Option[RxVar[Seq[A]]] = reorderable,
       rowLabel: Option[A => String] = rowLabel,
-      agentConfirm: Option[A => Option[String]] = agentConfirm
+      agentConfirm: Option[A => Option[String]] = agentConfirm,
+      rowHeights: Option[A => Int] = rowHeights
   ): VirtualList[A, K] =
     new VirtualList(
       items,
@@ -79,7 +81,8 @@ class VirtualList[A, K] private (
       multiSelected,
       reorderable,
       rowLabel,
-      agentConfirm
+      agentConfirm,
+      rowHeights
     )
 
   /** The accessible name of the list. */
@@ -120,6 +123,18 @@ class VirtualList[A, K] private (
     * `cancel()` keeps it. Keys: `selected` and `order`.
     */
   def onChange(f: ChangeHandler): VirtualList[A, K] = copy(changeHandler = f)
+
+  /**
+    * The height of each row in pixels, for rows of different heights, such as a log line that may
+    * hold several lines of text. The list computes `f` for every row when its rows change, so `f`
+    * should be quick and depend only on the row. Without it, every row has the same height.
+    *
+    * {{{
+    *   .withRowHeights(line => 8 + 16 * line.text.linesIterator.size)
+    * }}}
+    */
+  def withRowHeights(f: A => Int): VirtualList[A, K] = copy(rowHeights = Some(f))
+  def noRowHeights(): VirtualList[A, K]              = copy(rowHeights = None)
 
   /** How many rows to render beyond each edge of the view (8 by default). */
   def withOverscan(n: Int): VirtualList[A, K] = copy(overscan = math.max(0, n))
@@ -171,7 +186,8 @@ class VirtualList[A, K] private (
     slot = "virtual-list",
     reorderable = reorderable,
     itemLabel = rowLabel,
-    agentConfirm = agentConfirm
+    agentConfirm = agentConfirm,
+    rowHeightOf = rowHeights
   )
 
   end render
@@ -202,5 +218,6 @@ object VirtualList:
       multiSelected = None,
       reorderable = None,
       rowLabel = None,
-      agentConfirm = None
+      agentConfirm = None,
+      rowHeights = None
     )

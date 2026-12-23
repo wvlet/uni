@@ -74,6 +74,8 @@ import scala.language.implicitConversions
   *   with a row count, the list is as tall as its header, its rows up to that count, its footer,
   *   and its horizontal scrollbar; it writes that height to `--uni-list-auto-height`, which the
   *   class `uni-list--auto-height` reads
+  * @param rowHeightOf
+  *   the height of each row in pixels, in place of `rowHeight` for all
   */
 private[ui] class ListCore[A, K](
     items: Rx[Seq[A]],
@@ -111,20 +113,21 @@ private[ui] class ListCore[A, K](
     footer: DomNode = DomNode.empty,
     footerActive: RxVar[Boolean] = Rx.variable(false),
     footerCellId: String = "",
-    autoHeightRows: Option[Int] = None
+    autoHeightRows: Option[Int] = None,
+    rowHeightOf: Option[A => Int] = None
 ) extends RxElement:
 
   private val listId = Ids.next("uni-list")
   private val active = Rx.variable(Option.empty[K])
   // (first row in view, rows that fit); a guess until the container is measured
   private val viewport = Rx.variable((0, 30))
-  // (first rendered row, row count), for the spacer
-  private val window = Rx.variable((0, 0))
-  private val index  = Rx.variable(Map.empty[K, Int])
-  private val ids    = mutable.Map.empty[K, String]
+  private val window   = Rx.variable(ListCore.Window(count = 0, height = 0, above = 0))
+  private val index    = Rx.variable(Map.empty[K, Int])
+  private val ids      = mutable.Map.empty[K, String]
 
   // The latest list, for keyboard moves; kept in step by the rendered rows
   private var current: Seq[A]                    = Seq.empty
+  private var layout: RowLayout                  = layoutOf(current)
   private val typeahead                          = Typeahead()
   private var root: Option[dom.HTMLElement]      = None
   private var spacer: Option[dom.Element]        = None
@@ -213,9 +216,17 @@ private[ui] class ListCore[A, K](
   /** The scroll container, while mounted. */
   private[ui] def container: Option[dom.HTMLElement] = root
 
+  private def layoutOf(xs: Seq[A]): RowLayout =
+    rowHeightOf match
+      case Some(f) =>
+        RowLayout.Variable(xs.view.map(f))
+      case None =>
+        RowLayout.Fixed(rowHeight)
+
   private def sync(xs: Seq[A]): Unit =
     if xs ne current then
       current = xs
+      layout = layoutOf(xs)
       val idx = xs.iterator.map(key).zipWithIndex.toMap
       ids.filterInPlace((k, _) => idx.contains(k))
       index := idx
@@ -255,9 +266,9 @@ private[ui] class ListCore[A, K](
       .map(s => (s.getBoundingClientRect().top - box.top) / scale - el.clientTop + el.scrollTop)
       .getOrElse(0.0)
     val foot  = footerEl.map(_.getBoundingClientRect().height / scale).getOrElse(0.0)
-    val rows  = math.min(current.size, autoHeightRows.getOrElse(0))
+    val rows  = layout.top(math.min(current.size, autoHeightRows.getOrElse(0)))
     val frame = el.offsetHeight - el.clientHeight
-    s"${math.ceil(header + rows * rowHeight + foot + frame).toInt}px"
+    s"${math.ceil(header + rows + foot + frame).toInt}px"
 
   // Sets an auto height in the next frame, once the rows and the footer have rendered; resizing the
   // box inside its resize observer's callback would be a resize loop. The observer then measures
@@ -277,7 +288,7 @@ private[ui] class ListCore[A, K](
         }
 
   private def measure(): Unit = root.foreach { el =>
-    val v = Windowing.inView(el.scrollTop, viewportHeight(el), rowHeight)
+    val v = layout.inView(el.scrollTop, viewportHeight(el))
     if v != viewport.get then
       viewport := v
   }
@@ -292,7 +303,12 @@ private[ui] class ListCore[A, K](
     .foreach { a =>
       root.foreach { el =>
         Windowing
-          .reveal(i, rowHeight, el.scrollTop, viewportHeight(el))
+          .revealSpan(
+            layout.top(i),
+            layout.top(i + 1) - layout.top(i),
+            el.scrollTop,
+            viewportHeight(el)
+          )
           .foreach { top =>
             el.scrollTop = top
             measure()
@@ -488,7 +504,8 @@ private[ui] class ListCore[A, K](
           else
             None
         ),
-      rowAttrs(a, index.map(_.getOrElse(k, -1)), window.map(_._2)),
+      rowAttrs(a, index.map(_.getOrElse(k, -1)), window.map(_.count)),
+      rowHeightOf.map(f => styleAttr += s"--uni-row-height: ${f(a)}px").getOrElse(DomNode.empty),
       reorder.map { r =>
         DomNode.group(
           r.item(k),
@@ -701,15 +718,18 @@ private[ui] class ListCore[A, K](
   end agentBinding
 
   override def render: RxElement =
-    val rows = Rx
-      .join(items, viewport)
-      .map { (xs, v) =>
-        sync(xs)
-        fitHeight()
+    val rows = items.flatMap { xs =>
+      sync(xs)
+      fitHeight()
+      // Other heights put other rows at the same scroll position
+      if rowHeightOf.nonEmpty then
+        measure()
+      viewport.map { v =>
         val (start, end) = Windowing.range(v._1, v._2, xs.size, overscan)
-        window := (start, xs.size)
+        window := ListCore.Window(xs.size, height = layout.top(xs.size), above = layout.top(start))
         xs.slice(start, end)
       }
+    }
     div(
       cls          -> s"uni-list ${containerClass}",
       data("slot") -> slot,
@@ -743,10 +763,7 @@ private[ui] class ListCore[A, K](
       div(
         cls -> "uni-list__spacer",
         spacerAttrs,
-        styleAttr ->
-          window.map { (start, count) =>
-            s"height: ${count * rowHeight}px; padding-top: ${start * rowHeight}px"
-          },
+        styleAttr -> window.map(w => s"height: ${w.height}px; padding-top: ${w.above}px"),
         each(rows)(key)(row)
       ),
       footer
@@ -757,6 +774,11 @@ private[ui] class ListCore[A, K](
 end ListCore
 
 private[ui] object ListCore:
+  /**
+    * The spacer: how many rows the list has, their height, and the height above the first rendered.
+    */
+  case class Window(count: Int, height: Double, above: Double)
+
   /** What separates the row label from the column header in a cell's agent label. */
   val cellSeparator = "·"
 
