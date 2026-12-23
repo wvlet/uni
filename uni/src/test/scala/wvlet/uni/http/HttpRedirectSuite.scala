@@ -17,12 +17,12 @@ import wvlet.uni.auth.IdentityApi
 import wvlet.uni.auth.OAuthClient
 import wvlet.uni.auth.OAuthTokens
 import wvlet.uni.http.rpc.RPCClient
-import wvlet.uni.rx.Rx
+import wvlet.uni.rx.{OnCompletion, OnFailure, OnNext, Rx, RxDeferred, RxRunner}
 import wvlet.uni.test.UniTest
 
 /**
-  * Redirects followed by the default clients against an in-process server. Runs on the JVM and
-  * Node.js (see the subclasses in `.jvm` and `.js`).
+  * Redirects followed by the default clients against an in-process server. Runs on the JVM,
+  * Node.js, and Scala Native (see the subclasses in `.jvm`, `.js`, and `.native`).
   */
 abstract class HttpRedirectSuite extends UniTest:
 
@@ -53,8 +53,16 @@ abstract class HttpRedirectSuite extends UniTest:
         Response.redirect("/echo")
       case "/cross" =>
         Response.redirect(s"http://127.0.0.1:${port}/echo")
+      case "/events" =>
+        Response.eventStream(Rx.fromSeq(Seq("a", "b").map(ServerSentEvent.data(_))))
+      case "/old-events" =>
+        Response.redirect("/events")
+      case "/no-location" =>
+        Response(HttpStatus.Found_302)
       case _ =>
         echo
+
+  end handle
 
   protected def withServer[A](body: String => Rx[A]): Rx[A] =
     var port = 0
@@ -169,6 +177,135 @@ abstract class HttpRedirectSuite extends UniTest:
           )
         }
         .map(_.contentAsString shouldBe Some("GET|/echo||-|-"))
+    }
+  }
+
+  /** Every value of the stream, and its failure */
+  private def collect[A](rx: Rx[A]): Rx[(Seq[A], Option[Throwable])] =
+    val values = Seq.newBuilder[A]
+    val end    = RxDeferred[(Seq[A], Option[Throwable])]()
+    RxRunner.run(rx) {
+      case OnNext(v) =>
+        values += v.asInstanceOf[A]
+      case OnFailure(e) =>
+        end.complete((values.result(), Some(e))).run()
+      case OnCompletion =>
+        end.complete((values.result(), None)).run()
+    }
+    end.get
+
+  // The two forms of sendStreaming take different paths in the channels
+  private val streams: Seq[(String, (HttpAsyncClient, Request) => Rx[Array[Byte]])] = Seq(
+    "sendStreaming"               -> (_.sendStreaming(_)),
+    "sendStreaming with the head" -> (_.sendStreaming(_, _ => ()))
+  )
+
+  for (name, stream) <- streams do
+    def text(http: HttpAsyncClient, req: Request): Rx[String] = collect(stream(http, req)).map {
+      (chunks, failure) =>
+        failure shouldBe None
+        String(chunks.toArray.flatten, "UTF-8")
+    }
+
+    test(s"follow redirects with the rules of send (${name})") {
+      withServer { base =>
+        val http = client(base)
+        for
+          found     <- text(http, Request.get("/found"))
+          relative  <- text(http, Request.get("/dir/relative"))
+          seeOther  <- text(http, Request.post("/see-other").withTextContent("body"))
+          temporary <- text(http, Request.post("/temporary").withTextContent("body"))
+        yield
+          found shouldBe "GET|/echo||-|-"
+          relative shouldBe "GET|/dir/echo?q=1||-|-"
+          seeOther shouldBe "GET|/echo||-|-"
+          temporary shouldBe "POST|/echo|body|-|-"
+      }
+    }
+
+    test(s"send no credential across origins (${name})") {
+      withServer { base =>
+        def get(path: String) = Request
+          .get(path)
+          .withAuthorization("Basic secret")
+          .addHeader(HttpHeader.Cookie, "c=1")
+        val store = OAuthClient("my-app", s"${base}/token").tokenStore
+        store.save(OAuthTokens("t1"))
+        val bearer =
+          Http
+            .client
+            .noRetry
+            .withBaseUri(base)
+            .withAsyncRequestFilter(store.bearerFilter(base))
+            .newAsyncClient
+        for
+          same        <- text(client(base), get("/found"))
+          cross       <- text(client(base), get("/cross"))
+          bearerSame  <- text(bearer, Request.get("/found"))
+          bearerCross <- text(bearer, Request.get("/cross"))
+        yield
+          same shouldBe "GET|/echo||Basic secret|c=1"
+          cross shouldBe "GET|/echo||-|-"
+          bearerSame shouldBe "GET|/echo||Bearer t1|-"
+          bearerCross shouldBe "GET|/echo||-|-"
+      }
+    }
+
+    test(s"fail on a redirect that can't be followed (${name})") {
+      withServer { base =>
+        val http = Http.client.noRetry.withMaxRedirects(3).withBaseUri(base).newAsyncClient
+        for
+          loop       <- collect(stream(http, Request.get("/loop")))
+          noLocation <- collect(stream(http, Request.get("/no-location")))
+        yield
+          loop shouldMatch { case (Seq(), Some(e: HttpException)) =>
+            e.errorCode shouldBe HttpErrorCode.TooManyRedirects
+          }
+          noLocation shouldMatch { case (Seq(), Some(e: HttpException)) =>
+            e.errorCode shouldBe HttpErrorCode.InvalidResponse
+          }
+      }
+    }
+
+  end for
+
+  test("report only the followed response of a stream") {
+    withServer { base =>
+      val heads = Seq.newBuilder[Int]
+      collect(client(base).sendStreaming(Request.get("/found"), r => heads += r.statusCode)).map {
+        _ =>
+          heads.result() shouldBe Seq(200)
+      }
+    }
+  }
+
+  test("sendStreaming fails with the redirect with noFollowRedirects") {
+    withServer { base =>
+      val http  = Http.client.noRetry.noFollowRedirects.withBaseUri(base).newAsyncClient
+      val heads = Seq.newBuilder[Int]
+      collect(http.sendStreaming(Request.get("/found"), r => heads += r.statusCode)).map {
+        (_, failure) =>
+          heads.result() shouldBe Seq(302)
+          failure shouldMatch { case Some(e: HttpException) =>
+            e.statusCode shouldBe Some(302)
+          }
+      }
+    }
+  }
+
+  test("sendSSE follows a redirect") {
+    withServer { base =>
+      val connected = Seq.newBuilder[Int]
+      val handler   =
+        new ServerSentEventHandler:
+          override def onConnect(response: HttpResponse): Unit = connected += response.statusCode
+          override def onEvent(event: ServerSentEvent): Unit   = ()
+      collect(client(base).sendSSE(Request.get("/old-events").withEventHandler(handler))).map {
+        (events, failure) =>
+          failure shouldBe None
+          events.map(_.data) shouldBe Seq("a", "b")
+          connected.result() shouldBe Seq(200)
+      }
     }
   }
 

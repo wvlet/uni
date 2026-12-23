@@ -77,6 +77,10 @@ trait HttpAsyncChannel extends AutoCloseable:
   /**
     * Send an HTTP request and stream the response body as chunks.
     *
+    * When `config.followRedirects` is set and the server answers with a redirect to follow (301,
+    * 302, 303, 307, or 308), the stream fails with an [[HttpException]] that carries the response,
+    * without emitting any chunk, and the client follows the redirect.
+    *
     * @param request
     *   the HTTP request to send
     * @param config

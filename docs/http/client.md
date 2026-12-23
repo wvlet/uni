@@ -260,7 +260,8 @@ See [Retry](./retry) for the backoff settings.
 
 ## Redirects
 
-`send` follows 301, 302, 303, 307, and 308 responses, up to 10 times. A POST
+`send`, `sendStreaming`, and `sendSSE` follow 301, 302, 303, 307, and 308
+responses, up to 10 times. A POST
 answered with 301 or 302, and any method but GET or HEAD answered with 303,
 is sent again as a GET without its body. A
 redirect to another origin drops the `Authorization`, `Cookie`, and
@@ -273,14 +274,13 @@ val client = Http.client
 ```
 
 With `noFollowRedirects`, `send` returns the redirect response, and you read
-its `Location` with `response.location`. `sendStreaming` and `sendSSE` don't
-follow redirects on the JVM, Node.js, and Scala Native.
+its `Location` with `response.location`. `sendSSE`, and `sendStreaming` with an
+`onResponse` callback, fail with an `HttpException` that carries it.
 
 ### Redirects in a browser
 
 A browser hides redirect responses from the page and can only follow them
-itself, up to 20 times. The client lets it do so, for `send`, `sendStreaming`,
-and `sendSSE`, when you allow that many:
+itself, up to 20 times. The client lets it do so when you allow that many:
 
 ```scala
 val client = Http.client

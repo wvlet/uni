@@ -393,4 +393,35 @@ class RxRecoverWithTest extends UniTest:
     closed shouldBe true
   }
 
+  test("cancel a recovery stream that is being subscribed") {
+    def cancelledWhileRecovering(fail: RxVar[Int] => Unit): Boolean =
+      var cancelled    = false
+      var subscription = Cancelable.empty
+      val source       = Rx.variable(1)
+      val recovery     = Rx
+        .variable(2)
+        .onCancel {
+          cancelled = true
+        }
+      subscription =
+        RxRunner.runContinuously(
+          source
+            .map { x =>
+              if x < 0 then
+                throw IllegalArgumentException("negative")
+              x
+            }
+            .recoverWith { case _ =>
+              subscription.cancel
+              recovery
+            }
+        )(_ => ())
+      fail(source)
+      cancelled
+
+    // The failure ends the source, and the error doesn't
+    cancelledWhileRecovering(_.setException(IllegalStateException("failed"))) shouldBe true
+    cancelledWhileRecovering(_ := -1) shouldBe true
+  }
+
 end RxRecoverWithTest

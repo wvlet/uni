@@ -51,6 +51,10 @@ case class HttpClientConfig(
   def withFollowRedirects: HttpClientConfig = copy(followRedirects = true)
   def noFollowRedirects: HttpClientConfig   = copy(followRedirects = false)
 
+  /** True when the client follows a response of this status instead of returning it */
+  private[http] def follows(status: HttpStatus): Boolean =
+    followRedirects && status.isFollowableRedirect
+
   def withMaxRedirects(max: Int): HttpClientConfig = copy(maxRedirects = max)
 
   def withMaxResponseBytes(bytes: Int): HttpClientConfig = copy(maxResponseBytes = bytes)
