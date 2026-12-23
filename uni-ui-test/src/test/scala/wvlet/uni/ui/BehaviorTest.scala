@@ -14,12 +14,14 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
+import wvlet.uni.dom.PointerDrag
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.Rx
 import wvlet.uni.ui.base.*
 
+import java.util.concurrent.TimeUnit
 import scala.collection.mutable.ArrayBuffer
 import scala.language.implicitConversions
 
@@ -484,6 +486,197 @@ class BehaviorTest extends DomTestSupport:
     fireEvent.pointerMove(dom.window, clientX = gx, clientY = b.bottom - 2)
     fireEvent.pointerUp(dom.window, clientX = gx, clientY = b.bottom - 2)
     order.get shouldBe Seq("b", "a")
+  }
+
+  private def held: Rx[Unit] = Rx
+    .delay(PointerDrag.holdMillis.toLong + 100, TimeUnit.MILLISECONDS)
+    .map(_ => ())
+
+  private def touchDown(el: dom.Element): (Double, Double) =
+    val (x, y) = centerY(el)
+    fireEvent.pointerDown(el, clientX = x, clientY = y, pointerType = "touch")
+    (x, y)
+
+  private def touchMove(x: Double, y: Double): Unit = fireEvent.pointerMove(
+    dom.window,
+    clientX = x,
+    clientY = y,
+    pointerType = "touch"
+  )
+
+  private def isDragged(selector: String): Boolean =
+    find(selector).getAttribute("data-dragging") == "true"
+
+  // Whether the browser may scroll for the touch
+  private def scrolls(el: dom.Element): Boolean = el.dispatchEvent(
+    dom.Event(
+      "touchmove",
+      new dom.EventInit:
+        bubbles = true
+        cancelable = true
+    )
+  )
+
+  test("a long press drags an item without a grip by touch") {
+    val order = Rx.variable(Seq("a", "b", "c"))
+    reorderList(Reorder(order))
+    val bottom = find("li.item-c").getBoundingClientRect().bottom - 2
+    val (x, y) = touchDown(find("li.item-a"))
+    scrolls(find("li.item-a")) shouldBe true
+    isDragged("li.item-a") shouldBe false
+    held.map { _ =>
+      isDragged("li.item-a") shouldBe true
+      scrolls(find("li.item-a")) shouldBe false
+      // The browser's own long-press menu stays closed
+      fireEvent.contextMenu(find("li.item-a")) shouldBe false
+      isDragged("li.item-a") shouldBe true
+      touchMove(x, bottom)
+      fireEvent.pointerUp(dom.window, clientX = x, clientY = bottom, pointerType = "touch")
+      order.get shouldBe Seq("b", "c", "a")
+      isDragged("li.item-a") shouldBe false
+      // The next touch scrolls again
+      touchDown(find("li.item-a"))
+      scrolls(find("li.item-a")) shouldBe true
+    }
+  }
+
+  test("a swipe, a tap, or a second finger ends the wait of a long press") {
+    val order = Rx.variable(Seq("a", "b", "c"))
+    reorderList(Reorder(order))
+    val (x, y) = touchDown(find("li.item-a"))
+    touchMove(x, y + 30)
+    held
+      .flatMap { _ =>
+        isDragged("li.item-a") shouldBe false
+        touchDown(find("li.item-a"))
+        fireEvent.pointerUp(dom.window, clientX = x, clientY = y, pointerType = "touch")
+        held
+      }
+      .flatMap { _ =>
+        isDragged("li.item-a") shouldBe false
+        touchDown(find("li.item-a"))
+        // A second finger on an item doesn't start a wait of its own
+        find("li.item-b").dispatchEvent(
+          dom.PointerEvent(
+            "pointerdown",
+            new dom.PointerEventInit:
+              bubbles = true
+              pointerId = 2
+              pointerType = "touch"
+              isPrimary = false
+          )
+        )
+        held
+      }
+      .map { _ =>
+        isDragged("li.item-a") shouldBe false
+        isDragged("li.item-b") shouldBe false
+      }
+  }
+
+  test("a long press opens an item's own context menu instead of dragging it") {
+    val order   = Rx.variable(Seq("a", "b"))
+    val reorder = Reorder(order)
+    mount(
+      ul(
+        order.each(identity)(t =>
+          li(
+            cls -> s"item-${t}",
+            reorder.item(t),
+            oncontextmenu -> { (e: dom.Event) =>
+              e.preventDefault()
+            },
+            t
+          )
+        )
+      )
+    )
+    touchDown(find("li.item-a"))
+    held
+      .map { _ =>
+        isDragged("li.item-a") shouldBe true
+        fireEvent.contextMenu(find("li.item-a"))
+        isDragged("li.item-a") shouldBe false
+        order.get shouldBe Seq("a", "b")
+        // Also when the browser sees the long press before the wait ends
+        touchDown(find("li.item-a"))
+        fireEvent.contextMenu(find("li.item-a"))
+      }
+      .flatMap(_ => held)
+      .map(_ => isDragged("li.item-a") shouldBe false)
+  }
+
+  test("the browser's own long press picks an item up before the wait ends") {
+    val order = Rx.variable(Seq("a", "b"))
+    reorderList(Reorder(order))
+    touchDown(find("li.item-a"))
+    fireEvent.contextMenu(find("li.item-a")) shouldBe false
+    isDragged("li.item-a") shouldBe true
+    fireEvent.pointerUp(dom.window, pointerType = "touch")
+    order.get shouldBe Seq("a", "b")
+  }
+
+  test("a held item that isn't moved stays, and its release doesn't click it") {
+    val order   = Rx.variable(Seq("a", "b"))
+    val reorder = Reorder(order)
+    var clicks  = 0
+    mount(
+      ul(
+        order.each(identity)(t =>
+          li(
+            cls -> s"item-${t}",
+            reorder.item(t),
+            onclick -> { () =>
+              clicks += 1
+            },
+            t
+          )
+        )
+      )
+    )
+    val (x, y) = touchDown(find("li.item-a"))
+    held.map { _ =>
+      // Too small a move to be a drag
+      touchMove(x, y + 2)
+      fireEvent.pointerUp(dom.window, clientX = x, clientY = y + 2, pointerType = "touch")
+      // A browser clicks after an unprevented touchend
+      find("li.item-a").dispatchEvent(
+        dom.Event(
+          "touchend",
+          new dom.EventInit:
+            bubbles = true
+            cancelable = true
+        )
+      ) shouldBe false
+      fireEvent.click(find("li.item-a"))
+      clicks shouldBe 0
+      order.get shouldBe Seq("a", "b")
+    }
+  }
+
+  test("a touch on an item with a grip drags only from the grip, at once") {
+    val order   = Rx.variable(Seq("a", "b"))
+    val reorder = Reorder(order)
+    mount(
+      ul(
+        order.each(identity)(t =>
+          li(
+            cls -> s"item-${t}",
+            reorder.item(t),
+            span(cls -> s"grip-${t}", Reorder.handle, "::"),
+            span(cls -> s"text-${t}", t)
+          )
+        )
+      )
+    )
+    val bottom = find("li.item-b").getBoundingClientRect().bottom - 2
+    val (x, _) = touchDown(find(".grip-a"))
+    touchMove(x, bottom)
+    isDragged("li.item-a") shouldBe true
+    fireEvent.pointerUp(dom.window, clientX = x, clientY = bottom, pointerType = "touch")
+    order.get shouldBe Seq("b", "a")
+    touchDown(find(".text-a"))
+    held.map(_ => isDragged("li.item-a") shouldBe false)
   }
 
 end BehaviorTest

@@ -188,8 +188,10 @@ ul(
 ```
 
 - Put `reorder.item(k)` on each item. With `Reorder.grip`, or `Reorder.handle` on your own
-  element, only that element starts a drag, so the rest of the item can hold fields or buttons. On
-  a touch screen, a drag starts only from a grip.
+  element, only that element starts a drag, so the rest of the item can hold fields or buttons.
+- On a touch screen, a grip drags at once. An item without one drags after a long press, so swiping
+  still scrolls. If the item has its own context menu, the long press opens the menu instead: add a
+  grip there.
 - Space, Enter, and letter keys are left alone, so `Selection` and `Typeahead` work on the same
   items.
 - When the `RxVar` holds the items and not their keys, use `Reorder.by(items, label = _.title)(_.id)`.

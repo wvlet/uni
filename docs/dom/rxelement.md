@@ -330,4 +330,5 @@ drag. Escape during a drag restores the size. The size always stays within its r
 For other drags, such as sliders or movable cards, use `PointerDrag(onMove = (dx, dy) => ...)`.
 It reports the distance from the start point. To cancel on Escape, pass
 `onCancel = Some(e => ...)`, and put back what the drag changed. `onCancel` runs instead of
-`onEnd`.
+`onEnd`. On an element that also scrolls by touch, pass `hold = Some(_.pointerType == "touch")`, so
+a swipe scrolls and a long press drags.
