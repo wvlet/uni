@@ -65,17 +65,27 @@ private[syntax] object JavaScriptSyntax:
   )
 
   // The `(` of a condition, whose `)` a statement follows and not an operator
-  private val conditions: Seq[SyntaxRule] =
-    val open = "(if|while|with|for(?:\\s+await)?)(\\s*)(\\()"
-    Seq(
-      SyntaxRule.groups(s"${open}(\\s*)${regex}", Keyword, Text, Punctuation, Text, String),
-      SyntaxRule.groups(open, Keyword, Text, Punctuation)
-    ).map(_.push("condition"))
+  private val condition: SyntaxRule = SyntaxRule
+    .groups("(if|while|with|for(?:\\s+await)?)(\\s*)(\\()", Keyword, Text, Punctuation)
+    .push("conditionstart")
 
-  // A `(` inside a condition, so that its `)` doesn't end the condition
-  private val nested: Seq[SyntaxRule] = Seq(
-    SyntaxRule.groups(s"(\\()(\\s*)${regex}", Punctuation, Text, String).push("nested"),
-    SyntaxRule("\\(", Punctuation).push("nested")
+  // Right after a `(`, where an expression starts. A JSX tag comes back here when it ends.
+  private def startOf(state: String): SyntaxState = SyntaxState(
+    s"${state}start",
+    Seq(
+      SyntaxRule.groups(s"(\\s*)${regex}", Text, String).switchTo(state),
+      SyntaxRule.groups(s"(\\s*)(<)(${jsxName})", Text, Tag, Tag).push("jsxtag"),
+      SyntaxRule.groups("(\\s*)(<>)", Text, Tag).switchTo(state),
+      SyntaxRule("", Text).switchTo(state)
+    )
+  )
+
+  // What a condition holds: its own brackets, so that only its `)` ends it. An unmatched `}` ends
+  // one that is still being typed.
+  private val inCondition: Seq[SyntaxRule] = Seq(
+    SyntaxRule("\\(", Punctuation).push("nestedstart"),
+    SyntaxRule("\\{", Punctuation).push("splice"),
+    SyntaxRule("[)}]", Punctuation).pop
   )
 
   private val code: Seq[SyntaxRule] =
@@ -85,7 +95,7 @@ private[syntax] object JavaScriptSyntax:
       SyntaxRule("\"(?:[^\"\\\\]|\\\\.)*\"?", String),
       SyntaxRule("'(?:[^'\\\\]|\\\\.)*'?", String),
       SyntaxRule("`", String).push("template")
-    ) ++ conditions ++ afterPrefix(regex, String) ++
+    ) ++ Seq(condition) ++ afterPrefix(regex, String) ++
       afterPrefix(s"(<)(${jsxName})", Tag, Tag).map(_.push("jsxtag")) ++ afterPrefix("(<>)", Tag) ++
       Seq(
         SyntaxRule.groups(s"(\\s+)(<)(${jsxName})", Text, Tag, Tag).push("jsxtag"),
@@ -109,14 +119,14 @@ private[syntax] object JavaScriptSyntax:
   private val rules: Tokenizer = LineScopedTokenizer(
     RuleTokenizer(
       SyntaxState("root", code),
+      startOf("condition"),
       SyntaxState(
         "condition",
-        Seq(
-          SyntaxRule.groups(s"(\\))(\\s*)${regex}", Punctuation, Text, String).pop,
-          SyntaxRule("\\)", Punctuation).pop
-        ) ++ nested ++ code
+        SyntaxRule.groups(s"(\\))(\\s*)${regex}", Punctuation, Text, String).pop +:
+          (inCondition ++ code)
       ),
-      SyntaxState("nested", Seq(SyntaxRule("\\)", Punctuation).pop) ++ nested ++ code),
+      startOf("nested"),
+      SyntaxState("nested", inCondition ++ code),
       SyntaxState(
         "splice",
         Seq(SyntaxRule("\\{", Punctuation).push("splice"), SyntaxRule("\\}", Punctuation).pop) ++

@@ -432,6 +432,22 @@ class SyntaxHighlighterTest extends UniTest:
     strings("f(a) / b / c") shouldBe Seq()
     strings("x[0] / b / c") shouldBe Seq()
     strings("x.if(a) / b / c") shouldBe Seq()
+    // JSX right after a parenthesis
+    kinds("if (<A/>)", Language.javascript).map(_._2) shouldBe
+      IndexedSeq(Keyword, Text, Punctuation, Tag, Punctuation)
+    kinds("if (f(<A b=\"/\" />) && (<></>)) /c/.d", Language.javascript).filter(t =>
+      Set(Tag, Property, String)(t._2)
+    ) shouldBe
+      IndexedSeq(
+        "<A"    -> Tag,
+        "b"     -> Property,
+        "\"/\"" -> String,
+        "/>"    -> Tag,
+        "<></>" -> Tag,
+        "/c/"   -> String
+      )
+    // One still being typed ends at an unmatched brace
+    endState(Seq("if (a({}) {", "}", "}"), Language.javascript) shouldBe LineState.initial
     // A condition over several lines, and one in a template
     endState(Seq("if (a &&", "  f(b)"), Language.javascript) shouldBe
       LineState(List("condition", "root"))
