@@ -49,7 +49,9 @@ private[http] object StaticFilesCompat:
           FileType.Directory
         else
           FileType.Other
-      StaticFileStat(fileType, stats.size.toString.toLong, stats.mtimeNs.toString.toLong)
+      // A time after the year 2262 doesn't fit in a Long; wrap around as the other platforms do
+      val mtimeNs = js.BigInt.asIntN(64, stats.mtimeNs.asInstanceOf[js.BigInt])
+      StaticFileStat(fileType, stats.size.toString.toLong, mtimeNs.toString.toLong)
 
   /** Whether the file can be opened for reading now. */
   def canRead(path: IOPath): Boolean =

@@ -227,6 +227,8 @@ class StaticFilesTest extends UniTest:
   }
 
   test("tell apart two versions of the same size that differ by less than a millisecond") {
+    if IOPath.isWindows then
+      skip("Scala Native on Windows reports file times in milliseconds")
     val file = site / "assets" / "precise.txt"
     // A single write can fall on a whole millisecond by chance
     val nanos = (1 to 10).map { _ =>
