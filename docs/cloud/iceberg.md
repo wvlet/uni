@@ -108,7 +108,9 @@ Parquet.writeDataset(
   there is none. `OverwritePartitions` isn't supported. Under the default
   `ParquetTableFormat.Auto`, a write to a root that is already an Iceberg table goes to the table.
 - **Schemas.** An append matches columns to the table's current schema by name. To add columns,
-  call `Iceberg.alterTable` first.
+  call `Iceberg.alterTable` first. An `Overwrite` whose rows only lack some optional columns keeps
+  the table schema, and those columns read as nulls. Add `withOverwriteSchema(true)` to give the
+  table exactly the columns of the rows.
 - **Partitions** from `withPartitionBy` are identity partitions on string, int, long, and date
   columns. `withPartitionTransform` adds [transforms](#partition-transforms) after them. An append
   without either uses the table's partition spec.

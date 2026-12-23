@@ -112,6 +112,11 @@ object ParquetSortKey:
   * @param tableProperties
   *   Iceberg table properties the commit sets, keeping the others; see
   *   [[ParquetDataset.tableProperties]]
+  * @param overwriteSchema
+  *   with [[ParquetWriteMode.Overwrite]] of a whole Iceberg table: give the table exactly the
+  *   columns of the rows, in their order. Without it, rows that only lack some optional columns
+  *   keep the table schema, which reads those columns as nulls. A column that keeps its name and
+  *   type keeps its field ID
   */
 case class ParquetDatasetWriteOptions(
     partitionBy: Seq[String] = Seq.empty,
@@ -127,7 +132,8 @@ case class ParquetDatasetWriteOptions(
     tableFormat: ParquetTableFormat = ParquetTableFormat.Auto,
     replacedFiles: Seq[String] = Seq.empty,
     tableProperties: Map[String, String] = Map.empty,
-    partitionTransforms: Seq[(String, IcebergTransform)] = Seq.empty
+    partitionTransforms: Seq[(String, IcebergTransform)] = Seq.empty,
+    overwriteSchema: Boolean = false
 ):
   def withPartitionBy(columns: String*): ParquetDatasetWriteOptions =
     require(columns.distinct.size == columns.size, s"Duplicate partition columns: ${columns}")
@@ -237,6 +243,11 @@ case class ParquetDatasetWriteOptions(
   )
 
   def noTableProperties(): ParquetDatasetWriteOptions = copy(tableProperties = Map.empty)
+
+  /** Make an overwrite of an Iceberg table replace its columns too; see [[overwriteSchema]] */
+  def withOverwriteSchema(enabled: Boolean): ParquetDatasetWriteOptions = copy(overwriteSchema =
+    enabled
+  )
 
 end ParquetDatasetWriteOptions
 
