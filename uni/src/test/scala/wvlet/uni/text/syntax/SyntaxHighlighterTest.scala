@@ -515,6 +515,52 @@ class SyntaxHighlighterTest extends UniTest:
     endState(lines, Language.shell) shouldBe LineState.initial
   }
 
+  test("a slash after a JavaScript condition starts a regular expression") {
+    def strings(line: String) = kinds(line, Language.javascript).collect { case (s, String) =>
+      s
+    }
+    strings("if (/x/.test(f(a))) /b\"/.exec(c)") shouldBe Seq("/x/", "/b\"/")
+    strings("while ((a) / 2 > (/y/).z) /b/.exec(c)") shouldBe Seq("/y/", "/b/")
+    strings("for await (const x of y) /b/.exec(x)") shouldBe Seq("/b/")
+    // After other brackets, a slash divides
+    strings("(a) / b / c") shouldBe Seq()
+    strings("f(a) / b / c") shouldBe Seq()
+    strings("x[0] / b / c") shouldBe Seq()
+    strings("x.if(a) / b / c") shouldBe Seq()
+    // JSX right after a parenthesis
+    kinds("if (<A/>)", Language.javascript).map(_._2) shouldBe
+      IndexedSeq(Keyword, Text, Punctuation, Tag, Punctuation)
+    kinds("if (f(<A b=\"/\" />) && (<></>)) /c/.d", Language.javascript).filter(t =>
+      Set(Tag, Property, String)(t._2)
+    ) shouldBe
+      IndexedSeq(
+        "<A"    -> Tag,
+        "b"     -> Property,
+        "\"/\"" -> String,
+        "/>"    -> Tag,
+        "<></>" -> Tag,
+        "/c/"   -> String
+      )
+    // One still being typed ends at an unmatched brace
+    endState(Seq("if (a({}) {", "}", "}"), Language.javascript) shouldBe LineState.initial
+    // A condition over several lines, and one in a template
+    endState(Seq("if (a &&", "  f(b)"), Language.javascript) shouldBe
+      LineState(List("condition", "root"))
+    endState(Seq("if (a &&", "  f(b)) {"), Language.javascript) shouldBe LineState.initial
+    endState(Seq("`${() => { if (a) { f(b) } }}`"), Language.javascript) shouldBe LineState.initial
+  }
+
+  test("code in an indented Markdown fence drops the fence's indentation") {
+    val lines  = Seq("  ```yaml", "  %TAG", "    a: 1", " b: 2", "", "  ```", "text")
+    val tokens = Language.markdown.tokenizer.tokenizeAll(lines.mkString("\n"))
+    tokens(1) shouldBe IndexedSeq(Token(0, 2, Text), Token(2, 6, Keyword))
+    tokens(2).map(_.kind) shouldBe IndexedSeq(Text, Text, Property, Punctuation, Text, Number)
+    tokens(3).map(_.kind) shouldBe IndexedSeq(Text, Property, Punctuation, Text, Number)
+    tokens(4) shouldBe IndexedSeq()
+    tokens(5).map(_.kind) shouldBe IndexedSeq(Punctuation)
+    endState(lines, Language.markdown) shouldBe LineState.initial
+  }
+
   test("a line-start Markdown code span with three backticks is not a fence") {
     endState(Seq("```x``` is code"), Language.markdown) shouldBe LineState.initial
   }
