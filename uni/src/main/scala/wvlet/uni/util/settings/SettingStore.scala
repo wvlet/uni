@@ -192,38 +192,38 @@ class SettingStore[A] private (
 
   // Watch callbacks may run on another thread (e.g., the JVM file watcher), so updates, saves, and
   // reloads hold this lock. A reload reads the stored data under the lock, so a stale change event
-  // cannot revert a newer update.
+  // cannot revert a newer update. Subscribers are called outside it, as they may write other stores.
   private val watcher: Cancelable =
     if config.watchChanges then
       backend.watch(key)(() => reload())
     else
       Cancelable.empty
 
-  private def reload(): Unit = synchronized {
+  private def reload(): Unit =
     try
-      backend.read(key) match
-        case None =>
-          super.update(_ => default)
-        case Some(raw) =>
-          // Keep the current value while the data is unreadable, e.g., during a non-atomic save
-          SettingStore.decode(raw, config, weaver).foreach((v, _) => super.update(_ => v))
+      val deliver = synchronized {
+        backend.read(key) match
+          case None =>
+            store(default)
+          case Some(raw) =>
+            // Keep the current value while the data is unreadable, e.g., during a non-atomic save
+            store(SettingStore.decode(raw, config, weaver).map(_._1).getOrElse(get))
+      }
+      deliver()
     catch
       case NonFatal(e) =>
         warn(s"Failed to reload setting ${key}: ${e.getMessage}", e)
-  }
 
-  override def update(updater: A => A, force: Boolean = false): Unit = synchronized {
-    val before = get
-    var done   = false
-    try
-      super.update(updater, force)
-      done = true
-    finally
-      // A subscribed Rx.computed that misuses state throws here after the value was set
-      val after = get
-      if before != after || (force && done) then
-        save(after)
-  }
+  override def update(updater: A => A, force: Boolean = false): Unit =
+    val deliver = synchronized {
+      checkWrite()
+      val newValue = updater(get)
+      // Save first: nothing may fail between storing the value and delivering it
+      if force || get != newValue then
+        save(newValue)
+      store(newValue, force)
+    }
+    deliver()
 
   private def save(v: A): Unit =
     try
@@ -235,15 +235,17 @@ class SettingStore[A] private (
   /**
     * Remove the stored data and reset the value to the default
     */
-  def clear(): Unit = synchronized {
-    checkWrite()
-    try
-      backend.remove(key)
-    catch
-      case NonFatal(e) =>
-        warn(s"Failed to remove setting ${key}: ${e.getMessage}", e)
-    super.update(_ => default, force = true)
-  }
+  def clear(): Unit =
+    val deliver = synchronized {
+      checkWrite()
+      try
+        backend.remove(key)
+      catch
+        case NonFatal(e) =>
+          warn(s"Failed to remove setting ${key}: ${e.getMessage}", e)
+      store(default, force = true)
+    }
+    deliver()
 
   override def stop(): Unit =
     watcher.cancel

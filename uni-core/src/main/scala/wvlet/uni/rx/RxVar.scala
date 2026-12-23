@@ -97,16 +97,15 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
   // Let other threads deliver to the subscriber, and send what they skipped
   private def started(s: RxState.Subscriber): Unit =
     var d: RxState.Delivery = null
-    var run                 = Run.Left
     lock.synchronized {
       s.starting = null
       if (s.lastCell ne cell) || s.missedEnd != null then
         d = RxState.Delivery(cell, s.missedEnd, Vector(s), catchUp = true)
-        run = claim(d)
+        d.run = claim(d)
     }
     if d != null then
       try
-        RxState.delivering(perform(d, run))
+        RxState.delivering(perform(d))
       catch
         case e: Throwable =>
           // The caller gets no Cancelable to unsubscribe with
@@ -150,9 +149,20 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
       end: RxEvent = null,
       force: Boolean = false,
       replayEnd: Boolean = false
-  ): Unit =
+  ): Unit = deliver(enqueue(hasValue, value, end, force, replayEnd))
+
+  /**
+    * The locked step of `publish`. The caller must pass the result to `deliver`, since this thread
+    * may own the deliveries from here on
+    */
+  private def enqueue(
+      hasValue: Boolean,
+      value: A,
+      end: RxEvent,
+      force: Boolean,
+      replayEnd: Boolean
+  ): RxState.Delivery =
     var d: RxState.Delivery = null
-    var run                 = Run.Left
     lock.synchronized {
       var c: RxState.Cell = null
       if hasValue then
@@ -165,10 +175,28 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
       val computed = node.computedSubscribers
       if subscribers.nonEmpty || computed.nonEmpty then
         d = RxState.Delivery(c, end, subscribers, computed)
-        run = claim(d)
+        d.run = claim(d)
     }
+    d
+
+  end enqueue
+
+  // Call outside the lock
+  private def deliver(d: RxState.Delivery): Unit =
     if d != null then
-      RxState.delivering(perform(d, run))
+      RxState.delivering(perform(d))
+
+  /**
+    * Store a value as `update` does, for a subclass that writes under its own lock. The caller must
+    * run the returned delivery once, after it has released that lock.
+    */
+  private[uni] def store(newValue: A, force: Boolean = false): () => Unit =
+    RxState.checkWrite()
+    if force || currentValue != newValue then
+      val d = enqueue(hasValue = true, newValue, end = null, force = force, replayEnd = false)
+      () => deliver(d)
+    else
+      () => ()
 
   /** Who runs a delivery. Call under the lock */
   private def claim(d: RxState.Delivery): Run =
@@ -193,8 +221,8 @@ class RxVar[A](initialValue: A) extends Rx[A] with RxVarOps[A] with RxState[A]:
       Run.Left
 
   // Call outside the lock
-  private def perform(d: RxState.Delivery, run: Run): Unit =
-    run match
+  private def perform(d: RxState.Delivery): Unit =
+    d.run match
       case Run.Left   =>
       case Run.Nested =>
         send(d, late = d.catchUp)
