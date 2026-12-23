@@ -87,9 +87,9 @@ end TerminalViewConfig
   * open the same way, including URLs that wrap across rows (see
   * [[TerminalViewConfig.withUrlDetection]]).
   *
-  * A text selection stays on its text while rows redraw or scroll, until a resize or a switch to or
-  * from the alternate screen redraws the whole screen. While the user drags a selection, rows wait
-  * and redraw on mouseup.
+  * A text selection stays on its text while rows redraw, scroll, or rewrap on a resize, and comes
+  * back when a program leaves the alternate screen, unless the user clicked or typed in between.
+  * While the user drags a selection, only the rows at its two ends wait and redraw on mouseup.
   *
   * With shell integration (OSC 133), each prompt gets a marker in the left padding: dim while its
   * command runs, green when it succeeded, and red when it failed. Cmd+Up/Down (Ctrl+Shift+Up/Down
@@ -125,6 +125,10 @@ class TerminalView(
   private var cellWidth                     = 8.0
   private var cellHeight                    = 16.0
 
+  // The window the view is in, such as one a Dock panel is detached into
+  private var win: dom.Window       = dom.window
+  private var doc: dom.HTMLDocument = dom.document
+
   // Rendering state
   private val screenRows         = mutable.ArrayBuffer.empty[dom.HTMLElement]
   private var scrollbackRows     = 0
@@ -133,12 +137,24 @@ class TerminalView(
   private var renderedTotal      = 0L
   private var renderedMarks      = -1L
   private var cursorRowDrawn     = -1
-  private var frameRequested     = false
+  private var frame              = Option.empty[Int]
   private var focused            = false
   private var composing          = false
   private var mouseButton        = MouseButton.None
   private var selecting          = false
-  private val cleanups           = mutable.ArrayBuffer.empty[() => Unit]
+  private var renderedAlternate  = false
+  private var renderedNumbering  = -1L
+
+  // While the user drags a selection: rows that scrolled off but stay above the screen's rows, so
+  // their nodes survive, and rows whose redraw waits because an end of the selection is in them
+  private val scrolledOff                     = mutable.ArrayBuffer.empty[dom.HTMLElement]
+  private val stale                           = mutable.ArrayBuffer.empty[dom.HTMLElement]
+  private var pressedRow: Option[dom.Element] = None
+  // Where the pane was scrolled at the press, when it was following the output
+  private var followingFrom = Option.empty[Double]
+  // The normal screen's selection, during a resize or while the alternate screen shows
+  private var marked   = Option.empty[(HistoryMark, HistoryMark)]
+  private val cleanups = mutable.ArrayBuffer.empty[() => Unit]
 
   /**
     * Register a callback for size changes, in cells. Pass the size to the program, for example with
@@ -251,6 +267,10 @@ class TerminalView(
   override def beforeUnmount: Unit =
     cleanups.foreach(_())
     cleanups.clear()
+    frame.foreach(win.cancelAnimationFrame)
+    frame = None
+    dropMarks()
+    selecting = false
     container = null
 
   private def listen(
@@ -262,10 +282,14 @@ class TerminalView(
     cleanups += (() => target.removeEventListener(event, f))
 
   private def setup(): Unit =
-    val doc = dom.document
+    doc = AnyRealm.documentOf(container)
+    win = AnyRealm.windowOf(container)
     // A remounted view draws everything again
     screenRows.clear()
+    scrolledOff.clear()
+    stale.clear()
     scrollbackRows = 0
+    renderedAlternate = terminal.screen.isAlternate
     renderedGeneration = -1L
     renderedScrollback = -1L
     renderedMarks = -1L
@@ -314,6 +338,8 @@ class TerminalView(
 
     val changed = terminal.onChange(() => scheduleRender())
     cleanups += (() => changed.cancel)
+    val resizing = terminal.onBeforeResize(() => markSelection())
+    cleanups += (() => resizing.cancel)
 
     // From the container's window, such as a detached Dock window
     val observer = AnyRealm
@@ -337,7 +363,7 @@ class TerminalView(
   end setup
 
   private def measure(): Unit =
-    val probe = dom.document.createElement("span").asInstanceOf[dom.HTMLElement]
+    val probe = doc.createElement("span").asInstanceOf[dom.HTMLElement]
     probe.style.cssText = "position: absolute; visibility: hidden; white-space: pre;"
     probe.textContent = "W" * 32
     container.appendChild(probe)
@@ -370,66 +396,185 @@ class TerminalView(
   // ---- Rendering ----
 
   private def scheduleRender(): Unit =
-    if !frameRequested then
-      frameRequested = true
-      dom.window.requestAnimationFrame(_ => renderNow())
+    if frame.isEmpty then
+      frame = Some(win.requestAnimationFrame(_ => renderNow()))
 
   private[dom] def renderNow(): Unit =
-    frameRequested = false
-    // Chromium restarts a drag selection whose text was redrawn, so rows wait for the mouseup
-    if container != null && !selecting then
-      val screen   = terminal.screen
-      val atBottom = container.scrollTop + container.clientHeight >= container.scrollHeight - 2
-      val kept     = keptSelection()
-      val rebuild  =
-        screen.scrollbackVersion != renderedScrollback || screen.generation != renderedGeneration
-      if screen.scrollbackVersion != renderedScrollback then
-        rebuildScrollback(screen)
+    frame = None
+    if container != null then
+      if selecting then
+        renderWhileSelecting()
       else
-        appendScrollback(screen)
-        if screen.marksVersion != renderedMarks then
-          remarkScrollback(screen)
-      renderedMarks = screen.marksVersion
-      scrollbackEl.style.display =
-        if screen.isAlternate then
-          "none"
-        else
-          ""
-      if screen.generation != renderedGeneration then
-        rebuildScreen(screen)
-      else
-        val redraw =
-          Array.tabulate(screen.rows)(row =>
-            screen.isDirty(row) || row == cursorRowDrawn || row == screen.cursorRow
-          )
-        if detectsUrls then
-          // A changed row can change a URL that spans the other rows of its wrapped line
-          var up = screen.rows - 1
-          while up > 0 do
-            if redraw(up) && screen.line(up).isWrapped then
-              redraw(up - 1) = true
-            up -= 1
-          var down = 0
-          while down + 1 < screen.rows do
-            if redraw(down) && screen.line(down + 1).isWrapped then
-              redraw(down + 1) = true
-            down += 1
-        var row = 0
-        while row < screen.rows do
-          if redraw(row) then
-            drawRow(screenRows(row), screen.line(row), row)
-          row += 1
-      screen.clearDirty()
-      // A full rebuild moves lines, so the selection would land on other text
-      if !rebuild then
-        kept.foreach(restoreSelection)
-      cursorRowDrawn = screen.cursorRow
-      placeInput(screen)
-      if atBottom then
-        container.scrollTop = container.scrollHeight.toDouble
-    end if
+        renderAll()
 
-  end renderNow
+  private def isAtBottom: Boolean =
+    container.scrollTop + container.clientHeight >= container.scrollHeight - 2
+
+  private def renderAll(): Unit =
+    val screen   = terminal.screen
+    val atBottom = isAtBottom || followingFrom.exists(container.scrollTop >= _ - 1)
+    followingFrom = None
+    val switched  = screen.isAlternate != renderedAlternate
+    val selection =
+      if switched && !renderedAlternate then
+        // Set the normal screen's selection aside until the program leaves the alternate screen
+        markSelection()
+        if marked.isDefined then
+          win.getSelection().removeAllRanges()
+        None
+      else
+        keptSelection()
+    val screenTop = renderedTotal
+    val settled   = settleScrolledOff()
+    val rebuild   =
+      screen.scrollbackVersion != renderedScrollback || screen.generation != renderedGeneration
+    if screen.scrollbackVersion != renderedScrollback then
+      rebuildScrollback(screen)
+    else
+      appendScrollback(screen)
+      if screen.marksVersion != renderedMarks then
+        remarkScrollback(screen)
+    renderedMarks = screen.marksVersion
+    scrollbackEl.style.display =
+      if screen.isAlternate then
+        "none"
+      else
+        ""
+    if screen.generation != renderedGeneration then
+      rebuildScreen(screen)
+    else
+      drawChangedRows(screen, all = false)
+    screen.clearDirty()
+    val renumbered = screen.numberingVersion != renderedNumbering
+    renderedNumbering = screen.numberingVersion
+    renderedAlternate = screen.isAlternate
+    if switched && !screen.isAlternate then
+      restoreMarked(onlyIfUnused = true)
+    else if !switched then
+      if screen.isAlternate then
+        // Full-screen programs redraw in place, so the selection stays on its cells
+        selection.foreach(k => restoreSelection(k.shifted(renderedTotal - screenTop), rebuild))
+      else if marked.isDefined then
+        restoreMarked(onlyIfUnused = false)
+      else if !renumbered then
+        selection.foreach(restoreSelection(_, rebuild || settled))
+    cursorRowDrawn = screen.cursorRow
+    placeInput(screen)
+    if atBottom then
+      container.scrollTop = container.scrollHeight.toDouble
+
+  end renderAll
+
+  // Draw the screen rows that changed since the last frame, or all of them
+  private def drawChangedRows(screen: Screen, all: Boolean): Unit =
+    val redraw =
+      Array.tabulate(screen.rows)(row =>
+        all || screen.isDirty(row) || row == cursorRowDrawn || row == screen.cursorRow ||
+          (stale.nonEmpty && stale.contains(screenRows(row)))
+      )
+    if detectsUrls then
+      // A changed row can change a URL that spans the other rows of its wrapped line
+      var up = screen.rows - 1
+      while up > 0 do
+        if redraw(up) && screen.line(up).isWrapped then
+          redraw(up - 1) = true
+        up -= 1
+      var down = 0
+      while down + 1 < screen.rows do
+        if redraw(down) && screen.line(down + 1).isWrapped then
+          redraw(down + 1) = true
+        down += 1
+    val held = heldRows
+    var row  = 0
+    while row < screen.rows do
+      if redraw(row) then
+        drawUnlessHeld(screenRows(row), held)(drawRow(_, screen.line(row), row))
+      row += 1
+
+  // Chromium restarts a held drag when the text at an end of the selection is replaced, so the rows
+  // at its ends wait until the drag moves on or ends
+  private def heldRows: Seq[dom.Element] =
+    if !selecting then
+      Nil
+    else
+      val sel  = win.getSelection()
+      val ends =
+        if sel == null || sel.rangeCount == 0 then
+          Nil
+        else
+          Seq(sel.anchorNode, sel.focusNode).flatMap(rowOf)
+      pressedRow.toSeq ++ ends
+
+  private def drawUnlessHeld(el: dom.HTMLElement, held: Seq[dom.Element])(
+      draw: dom.HTMLElement => Unit
+  ): Unit =
+    if held.exists(_ eq el) then
+      if !stale.contains(el) then
+        stale += el
+    else
+      stale -= el
+      draw(el)
+
+  // Draw new output while the user drags a selection, without moving the rows it is in
+  private def renderWhileSelecting(): Unit =
+    val screen = terminal.screen
+    val added  = screen.scrollbackTotal - renderedTotal
+    // What redraws everything waits for the mouseup, as does output that outran the scrollback
+    if screen.scrollbackVersion == renderedScrollback && screen.generation == renderedGeneration &&
+      added <= screen.scrollback.size
+    then
+      if added > 0 then
+        scrollOff(screen, added.toInt)
+      drawChangedRows(screen, all = added > 0)
+      screen.clearDirty()
+      cursorRowDrawn = screen.cursorRow
+
+  // Lines scrolled off during a drag. Their rows stay in place, and new rows go below
+  private def scrollOff(screen: Screen, added: Int): Unit =
+    renderedTotal = screen.scrollbackTotal
+    val held    = heldRows
+    val leaving = math.min(added, screenRows.size)
+    var i       = screen.scrollback.size - added
+    screenRows
+      .take(leaving)
+      .foreach { el =>
+        val index = i
+        drawUnlessHeld(el, held)(drawRow(_, screen.scrollback(index), -1, index))
+        i += 1
+      }
+    scrolledOff ++= screenRows.take(leaving)
+    screenRows.remove(0, leaving)
+    while i < screen.scrollback.size do
+      val el = staticRow(screen.scrollback(i), i)
+      screenEl.appendChild(el)
+      scrolledOff += el
+      i += 1
+    while screenRows.size < screen.rows do
+      val el = newRow()
+      screenEl.appendChild(el)
+      screenRows += el
+    while scrollbackRows > 0 && scrollbackRows + scrolledOff.size > screen.scrollback.size do
+      scrollbackEl.removeChild(scrollbackEl.firstChild)
+      scrollbackRows -= 1
+      // The browser keeps the text in place, so the pane scrolls up by the row
+      followingFrom = followingFrom.map(_ - cellHeight)
+
+  // After a drag, move the rows that scrolled off during it to the scrollback, and draw those that
+  // waited. Returns true when it moved any.
+  private def settleScrolledOff(): Boolean =
+    val moved = scrolledOff.nonEmpty
+    if moved then
+      scrolledOff.foreach(scrollbackEl.appendChild)
+      scrollbackRows += scrolledOff.size
+      val waiting = scrolledOff.filter(stale.contains).toList
+      scrolledOff.clear()
+      waiting.foreach { el =>
+        stale -= el
+        val index = rowNumber(el).map(lineIndex).getOrElse(-1)
+        if index >= 0 && index < terminal.screen.scrollback.size then
+          drawRow(el, lineAt(index), -1, index)
+      }
+    moved
 
   private def rebuildScrollback(screen: Screen): Unit =
     scrollbackEl.textContent = ""
@@ -468,6 +613,7 @@ class TerminalView(
   private def rebuildScreen(screen: Screen): Unit =
     screenEl.textContent = ""
     screenRows.clear()
+    stale.clear()
     var row = 0
     while row < screen.rows do
       val el = newRow()
@@ -478,7 +624,7 @@ class TerminalView(
     renderedGeneration = screen.generation
 
   private def newRow(): dom.HTMLElement =
-    val el = dom.document.createElement("div").asInstanceOf[dom.HTMLElement]
+    val el = doc.createElement("div").asInstanceOf[dom.HTMLElement]
     el.className = "uni-term-row"
     el.style.height = s"${cellHeight}px"
     el
@@ -590,9 +736,9 @@ class TerminalView(
 
   private def span(text: String, style: String, link: Link, isCursor: Boolean): dom.Node =
     if style.isEmpty && link == null && !isCursor then
-      dom.document.createTextNode(text)
+      doc.createTextNode(text)
     else
-      val s = dom.document.createElement("span").asInstanceOf[dom.HTMLElement]
+      val s = doc.createElement("span").asInstanceOf[dom.HTMLElement]
       s.textContent = text
       if style.nonEmpty then
         s.style.cssText = style
@@ -603,7 +749,7 @@ class TerminalView(
         s.setAttribute("data-uri", link.uri)
         if link.detected then
           s.setAttribute("data-detected", "")
-        s.setAttribute("title", s"${linkModifierLabel}+click to open ${link.uri}")
+        s.setAttribute("title", linkTitle(link.uri))
       s
 
   // ---- Detected URLs ----
@@ -852,7 +998,7 @@ class TerminalView(
     key == "c" && (e.metaKey || (e.ctrlKey && e.shiftKey)) && selectedText.nonEmpty
 
   private def selectedText: String =
-    val sel = dom.window.getSelection()
+    val sel = win.getSelection()
     if sel == null then
       ""
     else
@@ -901,7 +1047,7 @@ class TerminalView(
             e.preventDefault()
             scrollToBottom()
 
-  private lazy val isMac: Boolean = dom.window.navigator.platform.toLowerCase.contains("mac")
+  private lazy val isMac: Boolean = win.navigator.platform.toLowerCase.contains("mac")
 
   // ---- Links ----
 
@@ -910,6 +1056,22 @@ class TerminalView(
       "Cmd"
     else
       "Ctrl"
+
+  private def linkTitle(uri: String): String = s"${linkModifierLabel}+click to open ${uri}"
+
+  // A scrollback row drawn before the rest of a long URL arrived has the cut-off URL, so read it
+  // again when the pointer enters the link
+  private def refreshLink(e: dom.Event): Unit =
+    e.target match
+      case AnyRealm.Element(el) =>
+        Option(el.closest(".uni-term-link[data-detected]")).foreach { l =>
+          currentUrl(l).foreach { uri =>
+            if l.getAttribute("data-uri") != uri then
+              l.setAttribute("data-uri", uri)
+              l.setAttribute("title", linkTitle(uri))
+          }
+        }
+      case _ =>
 
   // Cmd opens links on macOS, Ctrl elsewhere
   private def linkModifier(meta: Boolean, ctrl: Boolean): Boolean =
@@ -961,7 +1123,7 @@ class TerminalView(
         case Some(handler) =>
           handler(uri)
         case None =>
-          dom.window.open(uri, "_blank", "noopener,noreferrer")
+          win.open(uri, "_blank", "noopener,noreferrer")
 
   // Show the "open" affordance while the modifier is held
   private def showLinkModifier(held: Boolean): Unit =
@@ -979,16 +1141,58 @@ class TerminalView(
   private def endSelecting(): Unit =
     if selecting then
       selecting = false
+      pressedRow = None
       scheduleRender()
 
   // A selection end, by line number (see rowNumber) and cell column, with the DOM node it was in
   private case class SelectionEnd(number: Long, col: Int, node: dom.Node)
 
-  private case class KeptSelection(anchor: SelectionEnd, focus: SelectionEnd)
+  private case class KeptSelection(anchor: SelectionEnd, focus: SelectionEnd):
+    def shifted(lines: Long): KeptSelection = KeptSelection(
+      anchor.copy(number = anchor.number + lines),
+      focus.copy(number = focus.number + lines)
+    )
+
+  // Follow the normal screen's selection through a resize or behind the alternate screen
+  private def markSelection(): Unit =
+    if container != null && marked.isEmpty && !renderedAlternate &&
+      terminal.screen.numberingVersion == renderedNumbering
+    then
+      marked = keptSelection().map { k =>
+        val screen = terminal.screen
+        (screen.addMark(k.anchor.number, k.anchor.col), screen.addMark(k.focus.number, k.focus.col))
+      }
+
+  private def dropMarks(): Unit =
+    marked.foreach { (a, f) =>
+      terminal.screen.removeMark(a)
+      terminal.screen.removeMark(f)
+    }
+    marked = None
+
+  // Select the marked text again. With `onlyIfUnused`, only when the user neither typed nor
+  // selected something else meanwhile, here or in another field of the page.
+  private def restoreMarked(onlyIfUnused: Boolean): Unit =
+    marked.foreach { (a, f) =>
+      val sel    = win.getSelection()
+      val active = doc.activeElement
+      val unused =
+        (sel == null || sel.isCollapsed) &&
+          (active == null || (active eq doc.body) || (active eq container))
+      if !onlyIfUnused || unused then
+        restoreSelection(
+          KeptSelection(
+            SelectionEnd(a.lineNumber, a.column, null),
+            SelectionEnd(f.lineNumber, f.column, null)
+          ),
+          force = true
+        )
+    }
+    dropMarks()
 
   // The selection in the pane before rows redraw, when there is one to keep
   private def keptSelection(): Option[KeptSelection] =
-    val sel = dom.window.getSelection()
+    val sel = win.getSelection()
     if sel == null || sel.rangeCount == 0 || sel.isCollapsed then
       None
     else
@@ -998,6 +1202,14 @@ class TerminalView(
       yield KeptSelection(anchor, focus)
 
   private def selectionEnd(node: dom.Node, offset: Int): Option[SelectionEnd] =
+    for
+      row    <- rowOf(node)
+      number <- rowNumber(row)
+      col    <- columnAt(row, node, offset)
+    yield SelectionEnd(number, col, node)
+
+  // The drawn row a node is in
+  private def rowOf(node: dom.Node): Option[dom.Element] =
     val el =
       node match
         case AnyRealm.Element(e) =>
@@ -1010,27 +1222,19 @@ class TerminalView(
               e
             case _ =>
               null
-    val row =
-      if el == null || !container.contains(el) then
-        null
-      else
-        el.closest(".uni-term-row")
-    if row == null then
+    if el == null || !container.contains(el) then
       None
     else
-      for
-        number <- rowNumber(row)
-        col    <- columnAt(row, node, offset)
-      yield SelectionEnd(number, col, node)
+      Option(el.closest(".uni-term-row"))
 
   // Put the selection back on its lines after rows redrew. A selection whose line left the
   // scrollback is dropped.
-  private def restoreSelection(kept: KeptSelection): Unit =
+  private def restoreSelection(kept: KeptSelection, force: Boolean): Unit =
     // A redrawn row replaces its text nodes; an end in a row element itself shifts silently
     def moved(end: SelectionEnd): Boolean =
       !end.node.isConnected || end.node.nodeType == dom.Node.ELEMENT_NODE
-    if moved(kept.anchor) || moved(kept.focus) then
-      val sel = dom.window.getSelection()
+    if force || moved(kept.anchor) || moved(kept.focus) then
+      val sel = win.getSelection()
       (position(kept.anchor), position(kept.focus)) match
         case (Some((an, ao)), Some((fn, fo))) =>
           sel.asInstanceOf[js.Dynamic].setBaseAndExtent(an, ao, fn, fo)
@@ -1073,7 +1277,7 @@ class TerminalView(
   // The cell column of a DOM position in a row: the width of the row's text before it
   private def columnAt(row: dom.Element, node: dom.Node, offset: Int): Option[Int] =
     try
-      val range = dom.document.createRange()
+      val range = doc.createRange()
       range.setStart(row, 0)
       range.setEnd(node, offset)
       Some(DisplayWidth.of(range.toString))
@@ -1090,13 +1294,14 @@ class TerminalView(
       while sibling != null do
         i += 1
         sibling = sibling.previousElementSibling
-      Some(renderedTotal - scrollbackRows + i)
+      Some(renderedTotal - scrolledOff.size - scrollbackRows + i)
     else
       val r = screenRows.indexOf(row)
       if r >= 0 then
         Some(renderedTotal + r)
       else
-        None
+        val o = scrolledOff.indexOf(row)
+        Option.when(o >= 0)(renderedTotal - scrolledOff.size + o)
 
   // The drawn row of a line number
   private def rowElement(number: Long): Option[dom.Element] =
@@ -1123,17 +1328,22 @@ class TerminalView(
       "mousedown",
       (e: dom.Event) =>
         val me = e.asInstanceOf[dom.MouseEvent]
+        // A press replaces the selection set aside when the alternate screen opened
+        if renderedAlternate then
+          dropMarks()
         if tracking(me) && linkClick(me).isEmpty then
           me.preventDefault()
           mouseButton = buttonOf(me.button)
           sendMouse(me, MouseAction.Press, mouseButton)
           input.focus()
         else if me.button == 0 then
-          // The browser starts a text selection: hold redraws until the drag ends
+          // The browser starts a text selection: keep the rows at its ends until the drag ends
           selecting = true
+          pressedRow = rowOf(me.target.asInstanceOf[dom.Node])
+          followingFrom = Option.when(isAtBottom)(container.scrollTop)
     )
     listen(
-      dom.window,
+      win,
       "mouseup",
       (e: dom.Event) =>
         val me = e.asInstanceOf[dom.MouseEvent]
@@ -1156,10 +1366,10 @@ class TerminalView(
       (e: dom.Event) =>
         val ke = e.asInstanceOf[dom.KeyboardEvent]
         showLinkModifier(linkModifier(ke.metaKey, ke.ctrlKey))
-    listen(dom.window, "keydown", modifierKeys)
-    listen(dom.window, "keyup", modifierKeys)
+    listen(win, "keydown", modifierKeys)
+    listen(win, "keyup", modifierKeys)
     listen(
-      dom.window,
+      win,
       "blur",
       (_: dom.Event) =>
         showLinkModifier(false)
@@ -1167,6 +1377,7 @@ class TerminalView(
     )
     // Dragging selected text is a drag and drop, which ends without a mouseup
     listen(container, "dragstart", (_: dom.Event) => endSelecting())
+    listen(container, "mouseover", refreshLink)
     listen(container, "mouseleave", (_: dom.Event) => showLinkModifier(false))
     listen(
       container,

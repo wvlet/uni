@@ -269,6 +269,54 @@ class TerminalEmulatorTest extends UniTest:
     t.screen.scrollback.size shouldBe 0
   }
 
+  // The text of the history from one mark to another
+  private def between(t: TerminalEmulator, from: HistoryMark, until: HistoryMark): String =
+    val s     = t.screen
+    val first = s.scrollbackTotal - s.scrollback.size
+    (from.lineNumber to until.lineNumber)
+      .map { n =>
+        val text  = s.historyLine((n - first).toInt).text.padTo(s.cols, ' ')
+        val start =
+          if n == from.lineNumber then
+            from.column
+          else
+            0
+        val end =
+          if n == until.lineNumber then
+            until.column
+          else
+            s.cols
+        text.substring(start, end)
+      }
+      .mkString
+
+  test("marks follow their text through resizes") {
+    val t = TerminalEmulator(TerminalConfig(cols = 10, rows = 3))
+    t.write("one\r\nabcdefghij\r\nxyz")
+    // "defghij": it ends after the last column
+    val from  = t.screen.addMark(1, 3)
+    val until = t.screen.addMark(1, 10)
+    between(t, from, until) shouldBe "defghij"
+    for (cols, rows) <- Seq((4, 3), (4, 6), (20, 2), (7, 5), (10, 3)) do
+      t.resize(cols, rows)
+      between(t, from, until) shouldBe "defghij"
+    t.write("\r\n" * 5)
+    between(t, from, until) shouldBe "defghij"
+  }
+
+  test("a mark follows its text while the alternate screen shows, until a reset") {
+    val t = TerminalEmulator(TerminalConfig(cols = 10, rows = 3))
+    t.write("abcdefgh")
+    val from  = t.screen.addMark(0, 5)
+    val until = t.screen.addMark(0, 8)
+    t.write("\u001b[?1049hvim")
+    t.resize(4, 3)
+    t.write("\u001b[?1049l")
+    between(t, from, until) shouldBe "fgh"
+    t.reset()
+    from.lineNumber shouldBe -1L
+  }
+
   test("rewrapping keeps the cursor on the character it was on") {
     val t = term(cols = 10, rows = 4)
     t.write("0123456789ab\u001b[1;8H")
