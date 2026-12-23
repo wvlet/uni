@@ -181,7 +181,9 @@ Http
   matching `If-None-Match` gets 304. Change the policy with
   `withCacheControl("max-age=3600")` or drop it with `noCacheControl`.
 - Files stream from disk in chunks. A single `Range` gets 206 (`If-Range` must
-  match the ETag), one past the end gets 416, and several ranges get the whole file.
+  match the ETag), and one past the end gets 416. Several ranges get
+  `multipart/byteranges` (up to 16 ranges, no overlaps, 1 MiB in total), otherwise
+  the whole file.
 - Stream a file from a handler with
   `Response.ok(HttpContent.FileContent(path, offset, length))`.
 
