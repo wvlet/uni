@@ -258,6 +258,27 @@ class SocketServerStabilityTest extends UniTest:
     }
   }
 
+  test("cancel an idle stream soon after its client disconnects") {
+    val cancelled = CountDownLatch(1)
+    val idle      = Http
+      .server
+      .withRxHandler { (_: Request) =>
+        val events = Rx.variable(ServerSentEvent.data("hi")).onCancel(cancelled.countDown())
+        Rx.single(Response.eventStream(events))
+      }
+    // The idle timeout is 30 s
+    withServer(idle) { server =>
+      val s = connect(server)
+      try
+        send(s, "GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        awaitLine(s.getInputStream)
+        cancelled.getCount shouldBe 1L
+      finally
+        s.close()
+      cancelled.await(10, TimeUnit.SECONDS) shouldBe true
+    }
+  }
+
   test("answer a request that calls stop(), then stop") {
     withServer() { server =>
       get(server, "/shutdown") shouldBe (200, "stopping")

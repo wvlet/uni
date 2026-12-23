@@ -490,6 +490,31 @@ class NativeServerTest extends UniTest:
       }
   }
 
+  test("should cancel an idle stream soon after its client disconnects") {
+    import wvlet.uni.rx.Rx
+    val cancelled = java.util.concurrent.CountDownLatch(1)
+    NativeServerConfig()
+      .withRxHandler { _ =>
+        val events = Rx.variable(ServerSentEvent.data("hi")).onCancel(cancelled.countDown())
+        Rx.single(Response.eventStream(events))
+      }
+      .withPort(0)
+      .start { server =>
+        val fd = connectLoopback(server.localPort)
+        try
+          NativeSocket.sendAll(
+            fd,
+            "GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1)
+          )
+          String(NativeSocket.recvChunk(fd), StandardCharsets.ISO_8859_1) shouldContain " 200 "
+          cancelled.getCount shouldBe 1L
+        finally
+          NativeSocket.close(fd)
+        // The idle timeout is 30 s
+        cancelled.await(10, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+      }
+  }
+
   test("should keep workers free for ordinary requests by default") {
     // The default worker count follows the cores, so check the reserve on fixed counts too
     val w = NativeServerConfig.DefaultWorkerThreads

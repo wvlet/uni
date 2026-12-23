@@ -596,9 +596,10 @@ abstract class SocketHttpServer private[http] (
     * failed chunk write cancels the subscription. Returns whether the connection is still usable
     * for keep-alive.
     *
-    * The worker is parked until the stream terminates, but it periodically probes the socket (every
-    * idleTimeoutMillis) so a client that disconnects while the stream is *idle* is detected and the
-    * subscription cancelled, rather than leaking the worker until the next event fails to write.
+    * The worker is parked until the stream terminates, but it probes the socket every second (or
+    * idleTimeoutMillis, if shorter), so a client that disconnects while the stream is *idle* is
+    * detected and the subscription cancelled, rather than leaking the worker until the next event
+    * fails to write.
     */
   private def streamBody(
       state: ConnectionState,
@@ -663,10 +664,11 @@ abstract class SocketHttpServer private[http] (
       subscribed.set(true)
       // Wait for the stream to terminate, but probe the socket between waits so an idle client
       // disconnect is detected promptly (a disconnected peer reads as readable-then-EOF or a hangup).
-      var alive = true
-      val probe = new Array[Byte](64)
+      var alive       = true
+      val probe       = new Array[Byte](64)
+      val probeMillis = math.min(limits.idleTimeoutMillis, SocketHttpServer.DisconnectProbeMillis)
       try
-        while alive && !done.await(limits.idleTimeoutMillis.toLong, TimeUnit.MILLISECONDS) do
+        while alive && !done.await(probeMillis.toLong, TimeUnit.MILLISECONDS) do
           // SSE clients shouldn't send, so any bytes are discarded; -1 is a disconnect.
           if conn.read(probe, 0, probe.length, 0) < 0 then
             alive = false
@@ -973,6 +975,8 @@ private class ConnectionState(val conn: WriteTrackingConnection):
 private[http] object SocketHttpServer:
   // Bytes read from a file per send of a streamed response
   private val FileChunkSize = 64 * 1024
+  // How often the worker of an idle response stream checks whether the client has left
+  private final val DisconnectProbeMillis = 1000
   // How long stop() waits for in-flight requests, as Netty's default shutdown timeout
   private final val ForcedShutdownTimeoutMillis = 1000L
   private final val MinAcceptBackoffMillis      = 10L
