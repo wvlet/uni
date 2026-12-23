@@ -219,7 +219,8 @@ input(tpe -> "checkbox", checked.bind(subscribed))
 ```
 
 To update on the `change` event instead of on every keystroke, such as for `<select>`, use
-`value.bindOnChange(v)`. An `oninput` or `onchange` handler on the same element still runs.
+`value.bindOnChange(v)`. An `oninput` or `onchange` handler on the same element still runs, after the
+variable has the new value.
 
 ## Mounting and teardown
 

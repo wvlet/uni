@@ -157,4 +157,42 @@ class DomPropertyTest extends UniTest:
     selectNode.value shouldBe "b"
   }
 
+  test("a user's handler sees the bound value of its own event, in any modifier order") {
+    def edit(event: String)(modifiers: DomNode*): Unit =
+      val (node, c) = DomRenderer.createNode(input(modifiers*))
+      val inputNode = node.asInstanceOf[org.scalajs.dom.html.Input]
+      inputNode.value = "edited"
+      inputNode.checked = true
+      inputNode.dispatchEvent(new org.scalajs.dom.Event(event))
+      c.cancel
+      // Nothing updates the variable after the cancel
+      inputNode.value = "later"
+      inputNode.checked = false
+      inputNode.dispatchEvent(new org.scalajs.dom.Event(event))
+
+    val text                     = Rx.variable("")
+    var seen                     = List.empty[String]
+    val record                   = () => seen = text.get :: seen
+    edit("input")(oninput                   -> record, value.bind(text))
+    text := ""
+    edit("input")(value.bind(text), oninput -> record)
+    text := ""
+    edit("change")(onchange                 -> record, value.bindOnChange(text))
+    text := ""
+    edit("input")(EventListenerBinding("input", _ => record()), value.bind(text))
+    seen shouldBe List.fill(4)("edited")
+    text.get shouldBe "edited"
+
+    val flag  = Rx.variable(false)
+    var flags = List.empty[Boolean]
+    edit("change")(
+      onchange -> { () =>
+        flags = flag.get :: flags
+      },
+      checked.bind(flag)
+    )
+    flags shouldBe List(true)
+    flag.get shouldBe true
+  }
+
 end DomPropertyTest
