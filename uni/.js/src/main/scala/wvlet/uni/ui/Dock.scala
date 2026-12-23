@@ -472,23 +472,10 @@ class Dock private (
     val base = doc.createElement("base")
     base.setAttribute("href", dom.document.baseURI)
     doc.head.appendChild(base)
-    val sheets = dom.document.querySelectorAll("style, link[rel=stylesheet]")
-    (0 until sheets.length).foreach(i => doc.head.appendChild(doc.importNode(sheets(i), true)))
+    val styles                 = DockWindowStyles(dom.document, doc, base)
     def copyAttributes(): Unit =
-      for (from, to) <- Seq(
-          dom.document.documentElement -> doc.documentElement,
-          dom.document.body            -> doc.body
-        )
-      do
-        // Removed ones too: ColorScheme.System removes data-theme
-        val stale = (0 until to.attributes.length)
-          .map(to.attributes(_).name)
-          .filterNot(from.hasAttribute)
-        stale.foreach(to.removeAttribute)
-        val as = from.attributes
-        (0 until as.length).foreach { i =>
-          to.setAttribute(as(i).name, as(i).value)
-        }
+      DockWindowStyles.copyAttributes(dom.document.documentElement, doc.documentElement)
+      DockWindowStyles.copyAttributes(dom.document.body, doc.body)
     copyAttributes()
     // Keep following the page's theme, such as a switch to dark mode
     val observer = dom.MutationObserver((_, _) => copyAttributes())
@@ -511,6 +498,7 @@ class Dock private (
       doc.body,
       () =>
         observer.disconnect()
+        styles.cancel
         win.removeEventListener("pagehide", onHide)
         rendered.cancel
         registered.cancel
