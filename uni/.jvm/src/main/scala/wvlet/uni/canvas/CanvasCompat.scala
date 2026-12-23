@@ -21,8 +21,4 @@ private[canvas] object CanvasCompat:
     size
   )
 
-  def wrap(buf: ByteBuffer): Option[Canvas] =
-    if unsupportedReason.isEmpty then
-      Some(FfmCanvas.wrap(buf))
-    else
-      None
+  def wrap(buf: ByteBuffer): Option[Canvas] = Some(FfmCanvas.wrap(buf))

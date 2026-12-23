@@ -35,7 +35,6 @@ class FfmCanvasTest extends UniTest:
     FfmCanvas.allocate(allocator, size, useMalloc)
 
   test("wrap memory-mapped files") {
-    requireFfm()
     val file = Files.createTempFile("canvas", ".bin")
     try
       Files.write(file, Array.tabulate[Byte](64)(_.toByte))
@@ -61,7 +60,6 @@ class FfmCanvasTest extends UniTest:
   }
 
   test("wrap a read-only view of a heap buffer") {
-    requireFfm()
     val buf = ByteBuffer.wrap(Array.tabulate[Byte](12)(_.toByte)).position(1).asReadOnlyBuffer()
     val c   = Canvas.wrap(buf)
     c.isOffHeap shouldBe false
