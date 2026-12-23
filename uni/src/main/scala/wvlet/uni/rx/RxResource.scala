@@ -122,14 +122,9 @@ object RxResource:
                   if errors.isEmpty then
                     b
                   else
-                    val combined = errors.reduceLeft { (a, b) =>
-                      a.addSuppressed(b)
-                      a
-                    }
-                    throw combined
+                    throw RxRunner.combineErrors(errors.head, errors.tail)
                 case Failure(e) =>
-                  errors.foreach(e.addSuppressed)
-                  throw e
+                  throw RxRunner.combineErrors(e, errors)
             case Failure(e) =>
               throw e
           }
