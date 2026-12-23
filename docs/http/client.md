@@ -280,18 +280,14 @@ its `Location` with `response.location`. `sendSSE`, and `sendStreaming` with an
 ### Redirects in a browser
 
 A browser hides redirect responses from the page and can only follow them
-itself, up to 20 times. The client lets it do so when you allow that many:
+itself, up to 20 times. The client lets it do so by default:
 
-```scala
-val client = Http.client
-  .withMaxRedirects(20)
-  .newAsyncClient
-```
-
-- With a lower limit, including the default of 10, or with `noFollowRedirects`,
-  a redirect fails with an `HttpException`.
-- A redirect also fails for a request with an `Authorization` header, because
-  older browsers forward it to other origins.
+- A page can't lower the browser's limit. After `withMaxRedirects` with less
+  than 20, or with `noFollowRedirects`, a redirect fails with an
+  `HttpException`.
+- The browser drops the `Authorization` header when a redirect leaves the
+  origin. This needs Chrome 119, Firefox 111, or Safari 16.1. Older versions
+  send the header to the other origin.
 - The async request filter runs once, and telemetry doesn't count the
   redirects.
 - The CORS rules of the browser apply to every redirect.

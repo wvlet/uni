@@ -54,6 +54,7 @@ class HttpClientConfigTest extends UniTest:
 
     val config3 = HttpClientConfig.default.withMaxRedirects(5)
     config3.maxRedirects shouldBe 5
+    config3.noMaxRedirects.maxRedirects shouldBe 10
   }
 
   test("should configure retry") {
