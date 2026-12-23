@@ -21,6 +21,7 @@ import scala.scalajs.js
 import scala.scalajs.js.JSConverters.*
 import scala.scalajs.js.typedarray.*
 import scala.util.{Failure, Success}
+import scala.util.control.NonFatal
 
 /**
   * HTTP channel implementation using the Fetch API for Scala.js.
@@ -87,7 +88,15 @@ class FetchChannel extends HttpAsyncChannel:
       .flatMap { _ =>
         val controller = org.scalajs.dom.AbortController()
         Rx.future(fetch(request, config, Some(controller.signal)))
-          .flatMap(read)
+          .flatMap { resp =>
+            try
+              read(resp)
+            catch
+              case NonFatal(e) =>
+                // `onResponse` refused the response, so close the connection of the unread body
+                controller.abort()
+                Rx.exception(e)
+          }
           .onCancel(controller.abort())
       }
 
