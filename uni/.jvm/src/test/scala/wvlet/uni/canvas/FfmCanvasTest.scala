@@ -15,6 +15,11 @@ package wvlet.uni.canvas
 
 import wvlet.uni.test.UniTest
 
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.channels.FileChannel.MapMode
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption.{READ, WRITE}
 import java.util.concurrent.CountDownLatch
 
 class FfmCanvasTest extends UniTest:
@@ -28,6 +33,44 @@ class FfmCanvasTest extends UniTest:
 
   private def allocate(allocator: OffHeapMemoryAllocator, size: Long, useMalloc: Boolean): Canvas =
     FfmCanvas.allocate(allocator, size, useMalloc)
+
+  test("wrap memory-mapped files") {
+    requireFfm()
+    val file = Files.createTempFile("canvas", ".bin")
+    try
+      Files.write(file, Array.tabulate[Byte](64)(_.toByte))
+      val ch = FileChannel.open(file, READ, WRITE)
+      try
+        // An offset that is not aligned to a page
+        val written = Canvas.wrap(ch.map(MapMode.READ_WRITE, 3, 32))
+        written.isOffHeap shouldBe true
+        written.size shouldBe 32L
+        written.readInt(0) shouldBe 0x06050403
+        written.writeInt(1, 0x01020304)
+
+        val readOnly = Canvas.wrap(ch.map(MapMode.READ_ONLY, 0, ch.size()))
+        readOnly.readInt(4) shouldBe 0x01020304
+        intercept[IllegalArgumentException](readOnly.writeByte(0, 1))
+        intercept[IllegalArgumentException](readOnly.fill(0, 4, 1))
+        intercept[IllegalArgumentException](readOnly.writeBytes(0, Array[Byte](1), 0, 1))
+        readOnly.readByte(0) shouldBe 0.toByte
+      finally
+        ch.close()
+    finally
+      Files.deleteIfExists(file)
+  }
+
+  test("wrap a read-only view of a heap buffer") {
+    requireFfm()
+    val buf = ByteBuffer.wrap(Array.tabulate[Byte](12)(_.toByte)).position(1).asReadOnlyBuffer()
+    val c   = Canvas.wrap(buf)
+    c.isOffHeap shouldBe false
+    c.readLong(0) shouldBe 0x0807060504030201L
+    val heap = Canvas.newCanvas(11)
+    c.readBytes(0, heap, 0, 11)
+    heap.toByteArray.toSeq shouldBe (1 to 11).map(_.toByte)
+    intercept[IllegalArgumentException](c.writeInt(0, 1))
+  }
 
   test("use malloc when the JVM enables native access") {
     // ./sbt runs with --enable-native-access=ALL-UNNAMED, so CI covers the malloc path

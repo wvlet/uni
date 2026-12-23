@@ -75,7 +75,7 @@ object OffHeapMemoryAllocator:
   * One block of off-heap memory. It holds no reference to the canvases that use it, so a GC hook
   * registered on a canvas owner can still free it.
   */
-private[canvas] final class Allocation(
+private[canvas] class Allocation(
     val id: Long,
     val size: Long,
     free: () => Unit,
@@ -98,6 +98,14 @@ private[canvas] final class Allocation(
       throw IllegalStateException("This off-heap canvas is already closed")
 
 end Allocation
+
+private[canvas] object Allocation:
+  /**
+    * Memory that something else owns, such as a ByteBuffer. It is never released from here.
+    */
+  val borrowed: Allocation =
+    new Allocation(0, 0, () => (), OffHeapMemoryAllocator()):
+      override def release(): Unit = ()
 
 /**
   * The object that every canvas and slice over one allocation references. Platforms register their

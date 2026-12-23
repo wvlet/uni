@@ -159,6 +159,29 @@ class CanvasTest extends UniTest:
     c.toByteArray.toSeq shouldBe Seq[Byte](1, 2, 3, 4)
   }
 
+  test("wrap a direct ByteBuffer without copying") {
+    val buf = java.nio.ByteBuffer.allocateDirect(16)
+    (0 until 16).foreach(i => buf.put(i, i.toByte))
+    buf.position(2).limit(14)
+    val c = Canvas.wrap(buf)
+    c.size shouldBe 12L
+    c.readInt(0) shouldBe 0x05040302
+    c.slice(4, 4).writeInt(0, 0x0a0b0c0d)
+    buf.get(6) shouldBe 0x0d.toByte
+    buf.get(9) shouldBe 0x0a.toByte
+    buf.position() shouldBe 2
+
+    // A buffer that starts in the middle of its memory
+    val part = Canvas.wrap(buf.slice())
+    part.readInt(4) shouldBe 0x0a0b0c0d
+    intercept[IndexOutOfBoundsException](part.readInt(9))
+
+    // The memory belongs to the buffer
+    c.close()
+    c.readInt(4) shouldBe 0x0a0b0c0d
+    c.slice(0, 1).readByte(0) shouldBe 2.toByte
+  }
+
   test("wrap a ByteBuffer from its position") {
     val buf = java.nio.ByteBuffer.wrap(Array[Byte](1, 2, 3, 4, 5))
     buf.position(1)

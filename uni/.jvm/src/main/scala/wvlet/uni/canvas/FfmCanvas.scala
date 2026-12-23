@@ -18,6 +18,7 @@ import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
 import java.lang.ref.Cleaner
 import java.lang.ref.Reference
+import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
@@ -33,7 +34,7 @@ private[canvas] final class FfmCanvas(
   import FfmCanvas.*
 
   override def size: Long         = segment.byteSize()
-  override def isOffHeap: Boolean = true
+  override def isOffHeap: Boolean = segment.isNative
 
   // Keep the owner reachable until the access ends. Otherwise the JIT may treat this canvas as
   // unreachable during a long copy, and the cleaner could close the arena in the middle of it.
@@ -137,6 +138,12 @@ private[canvas] object FfmCanvas:
     * `Arena.allocate`. It needs native access for Uni's module (`--enable-native-access`).
     */
   def usesMalloc: Boolean = NativeMalloc.available
+
+  // The segment keeps the buffer reachable, so its memory outlives the canvas
+  def wrap(buf: ByteBuffer): Canvas = FfmCanvas(
+    MemorySegment.ofBuffer(buf),
+    MemoryOwner(Allocation.borrowed)
+  )
 
   def allocate(allocator: OffHeapMemoryAllocator, size: Long): Canvas = allocate(
     allocator,

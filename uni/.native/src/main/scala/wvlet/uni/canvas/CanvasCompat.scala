@@ -13,6 +13,7 @@
  */
 package wvlet.uni.canvas
 
+import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import scala.scalanative.libc.stdlib
 import scala.scalanative.libc.string
@@ -27,6 +28,9 @@ private[canvas] object CanvasCompat:
       throw OutOfMemoryError(s"Failed to allocate ${size} bytes of off-heap memory")
     val allocation = allocator.register(size, () => stdlib.free(ptr))
     NativeCanvas(ptr, size, MemoryOwner(allocation))
+
+  // Buffer.pointer() ignores the offset of a slice, and the address of a mapped buffer is private
+  def wrap(buf: ByteBuffer): Option[Canvas] = None
 
 /**
   * An off-heap canvas over memory from `malloc`. Scala Native has no GC hook for freeing it, so the

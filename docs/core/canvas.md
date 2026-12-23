@@ -31,10 +31,37 @@ Control.withResource(Canvas.newOffHeapCanvas(1024)) { c =>
 | `Canvas.newOffHeapCanvas(size: Long)` | Off-heap memory with unspecified contents (see [Allocation speed](#allocation-speed)). Free it with `close()` |
 | `Canvas.newCanvas(size: Int)` | A new zero-filled heap byte array |
 | `Canvas.wrap(bytes)`, `Canvas.wrap(bytes, offset, length)` | An existing byte array, without copying |
-| `Canvas.wrap(byteBuffer)` | The remaining bytes of an array-backed `ByteBuffer`, without copying |
+| `Canvas.wrap(byteBuffer)` | The remaining bytes of a `ByteBuffer`, without copying (see [Wrapping a ByteBuffer](#wrapping-a-bytebuffer)) |
 
 `canvas.slice(offset, length)` returns a view that shares memory with its parent. Closing any
 view frees the memory for all of them.
+
+### Wrapping a ByteBuffer
+
+`Canvas.wrap(byteBuffer)` shares the memory of the buffer. The memory stays with the buffer, so
+`close()` doesn't free or unmap it.
+
+| Platform | Supported buffers |
+|----------|-------------------|
+| JVM | Array-backed, direct, memory-mapped, and read-only buffers |
+| Scala.js | Array-backed buffers, and writable buffers over an `ArrayBuffer` |
+| Scala Native | Array-backed buffers, which include those of `ByteBuffer.allocateDirect` |
+
+Other buffers throw `IllegalArgumentException`, and so does writing to a canvas over a read-only
+buffer. To read a file on the JVM without copying it to the heap, map it and wrap the buffer:
+
+```scala
+import java.nio.channels.FileChannel
+import java.nio.channels.FileChannel.MapMode
+import java.nio.file.Path
+import wvlet.uni.canvas.Canvas
+import wvlet.uni.control.Control
+
+def firstInt(path: Path): Int =
+  Control.withResource(FileChannel.open(path)) { ch =>
+    Canvas.wrap(ch.map(MapMode.READ_ONLY, 0, ch.size())).readInt(0)
+  }
+```
 
 ## Reading and writing
 
