@@ -167,6 +167,35 @@ class DatasetFilterTest extends UniTest:
       ds.close()
   }
 
+  test("split filtered batches to keep each column within maxDecodedBytes") {
+    if FileSystem.isBrowser then
+      skip("Datasets of local files need a file system")
+    val dir = FileSystem.createTempDirectory("uni-parquet-dataset-limit")
+    try
+      val wide = (0 until 4000).map(i => DfWide(i, i % 7, Some(s"${i}-" * 60), i, inner(i), "e"))
+      FileSystem.writeBytes(
+        dir.resolve("data.parquet"),
+        Parquet.writeBytes(
+          wide,
+          ParquetWriteOptions.default.withPageSize(16 * 1024).withDictionaryEnabled(false)
+        )
+      )
+      val ds   = Parquet.dataset(dir.path)
+      val opts = ParquetReadOptions
+        .default
+        .withFilter(col("k") >= 0)
+        .withMaxDecodedBytes(256 * 1024)
+      try
+        val batches = ds.readBatches(opts).toSeq
+        batches.map(_.numRows).sum shouldBe 4000
+        // The strings take about 1.3 MB
+        (batches.size > 4) shouldBe true
+      finally
+        ds.close()
+    finally
+      FileSystem.deleteRecursively(dir)
+  }
+
   test("filter asynchronous reads the same way") {
     val f    = col("k") < 20 && col("x") < 5L && col("inner.a").isNotNull
     val opts = ParquetReadOptions.default.withFilter(f)

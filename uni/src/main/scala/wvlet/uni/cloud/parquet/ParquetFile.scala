@@ -129,8 +129,9 @@ class ParquetFile private[parquet] (
     }
 
   /** The position in the file of a row group's first row */
-  private[parquet] def firstRow(index: Int): Long =
-    rowGroups.iterator.take(index).map(_.numRows).sum
+  private[parquet] def firstRow(index: Int): Long = rowStarts(index)
+
+  private lazy val rowStarts: Array[Long] = rowGroups.map(_.numRows).scanLeft(0L)(_ + _).toArray
 
   /**
     * The batches of one row group, as [[readBatches]] splits them, without the rows whose positions
@@ -242,8 +243,21 @@ class ParquetFile private[parquet] (
         case _ =>
           kept
 
+  // The last options a filter was compiled for: a read passes the same ones for each row group
+  @volatile
+  private var compiled: (ParquetReadOptions, Option[Filtering]) = (null, None)
+
   /** The row filter of a read, which fails here when the filter can't be evaluated exactly */
-  private def filtering(options: ParquetReadOptions): Option[Filtering] = options
+  private def filtering(options: ParquetReadOptions): Option[Filtering] =
+    val (last, fl) = compiled
+    if last eq options then
+      fl
+    else
+      val f = compileFilter(options)
+      compiled = (options, f)
+      f
+
+  private def compileFilter(options: ParquetReadOptions): Option[Filtering] = options
     .filter
     .map { f =>
       val rf    = ParquetFilter.RowFilter(f, schema, options.binaryAsString)
@@ -273,15 +287,14 @@ class ParquetFile private[parquet] (
             current = Some((names, cs :+ c))
           case _ =>
             current.foreach(steps += _)
-            current = Some((added, Seq(c)))
+            current = Some((added, Vector(c)))
         decoded ++= added
       }
     current.foreach(steps += _)
     steps
       .result()
       .map { (names, cs) =>
-        names ->
-          ParquetFilter.RowFilter(cs.reduceLeft(ParquetFilter.And(_, _)), schema, binaryAsString)
+        names -> ParquetFilter.RowFilter(ParquetFilter.conjunction(cs).get, schema, binaryAsString)
       }
 
   end filterSteps
@@ -608,7 +621,7 @@ class ParquetFile private[parquet] (
         options.batchSize.getOrElse(ValueBuffer.MaxArrayLength)
     fl match
       case Some(f) if lateMaterialization =>
-        filterFirst(plan, inputs, options, f, asLong, codesOnly, batchSize, cursor, deletes)
+        filterFirst(plan, inputs, options, f, asLong, codesOnly, soft, batchSize, cursor, deletes)
       case _ =>
         val it = RowGroupBatches(
           plan.fields,
@@ -635,6 +648,7 @@ class ParquetFile private[parquet] (
       fl: Filtering,
       asLong: Set[Int],
       codesOnly: Set[Int],
+      soft: Long,
       batchSize: Int,
       cursor: ChunkPlan => ColumnChunkCursor,
       deletes: RowDeletes
@@ -658,7 +672,7 @@ class ParquetFile private[parquet] (
           maxDecodedBytes = options.maxDecodedBytes
         )
         selective(p.columnIndex) = s
-        s.decodedBound <= batchSoftLimit
+        s.decodedBound <= math.min(soft, batchSoftLimit)
       }
     }
     val firstNames = fl.steps.head._1.toSet

@@ -1260,8 +1260,8 @@ class ParquetDataset private[parquet] (
       .flatMap(ParquetFilter.conjuncts)
       .partition(c => pushDownFilters && c.columnNames.forall(sameInFile))
     (
-      opts.copy(filter = pushed.reduceLeftOption(ParquetFilter.And(_, _))),
-      s.copy(rowResidual = rest.reduceLeftOption(ParquetFilter.And(_, _)))
+      opts.copy(filter = ParquetFilter.conjunction(pushed)),
+      s.copy(rowResidual = ParquetFilter.conjunction(rest))
     )
 
   private def fileBatches(s: Selected, meta: FileMetaData, plan: Plan): Iterator[ColumnBatch] =
