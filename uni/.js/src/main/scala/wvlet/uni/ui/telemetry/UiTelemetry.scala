@@ -320,13 +320,22 @@ class UiTelemetry private (config: UiTelemetryConfig):
     pending.foreach((e, _, _, _) => add(e))
     pending = None
 
+  // A title inside a secret component is redacted, as its values are
+  private def titleIn(element: Option[dom.Element])(title: String): String =
+    if element.exists(AgentDom.isSecret) then
+      AgentDom.Redacted
+    else
+      title
+
   // The selected tab's label is read after the write lands
   private def startView(b: AgentBinding, ref: String): Unit =
     views(b) = (ref, None, now)
     config
       .timeProvider
       .scheduleOnce(0) {
-        views.get(b).foreach((r, _, since) => views(b) = (r, b.value, since))
+        views
+          .get(b)
+          .foreach((r, _, since) => views(b) = (r, b.value.map(titleIn(b.element)), since))
       }
 
   private def endView(b: AgentBinding): Unit = views
@@ -399,7 +408,11 @@ class UiTelemetry private (config: UiTelemetryConfig):
             if installed && !multiViews.contains(e.binding) &&
               e.binding.element.exists(_ eq e.element) && !AgentDom.isHidden(e.element)
             then
-              multiViews(e.binding) = MultiView(e.binding.kind, AgentRegistry.refOf(e), shown)
+              multiViews(e.binding) = MultiView(
+                e.binding.kind,
+                AgentRegistry.refOf(e),
+                shown.map(_.map((id, title) => id -> titleIn(Some(e.element))(title)))
+              )
           else if e.binding.element.isEmpty then
             multiViews.remove(e.binding).foreach(_.end())
         }

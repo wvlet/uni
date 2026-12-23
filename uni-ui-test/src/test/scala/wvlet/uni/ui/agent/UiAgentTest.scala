@@ -1130,6 +1130,40 @@ class UiAgentTest extends DomTestSupport:
       }
   }
 
+  test("a dock offers only the moves its panels can make") {
+    val layout = Rx.variable(DockModel.float(DockLayout.of("files", "log"), "log"))
+    mount(workspace(layout))
+    val agent                = install()
+    def actions: Seq[String] = node(agent, "dock").actions.map(_.name)
+    actions shouldBe Seq("maximize", "move", "split", "float", "dock")
+    // Both float: there is no group to split
+    layout := DockModel.float(layout.get, "files")
+    actions shouldBe Seq("move", "dock")
+    // The last panel can still come back to the grid
+    layout := DockModel.close(layout.get, "files")
+    actions shouldBe Seq("dock")
+    agent.uninstall()
+  }
+
+  test("an agent floats a panel of a hidden group at a usable size") {
+    val layout = Rx.variable(
+      DockModel.maximize(
+        DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor"))),
+        "editor"
+      )
+    )
+    mount(workspace(layout))
+    val agent = install()
+    agent
+      .act("dock:workspace", "float", Some("Files"))
+      .map { r =>
+        r.status shouldBe ActStatus.Applied
+        layout.get.maximized shouldBe None
+        layout.get.floating.map(_.box) shouldBe Seq(DockBox.default)
+        agent.uninstall()
+      }
+  }
+
   test("an agent's panel move with a bad value is refused and changes nothing") {
     val start = DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor")))
       .copy(floating = Nil)

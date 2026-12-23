@@ -92,7 +92,7 @@ class UiTelemetryTest extends DomTestSupport:
   }
 
   test("record how long each Dock panel was on screen when docks are recorded") {
-    def viewed(kinds: String*): Seq[(Option[String], AttributeValue)] =
+    def viewed(secret: Boolean, kinds: String*): Seq[(Option[String], AttributeValue)] =
       val r      = Recorder()
       val time   = RxTimeProvider.manual()
       val layout = Rx.variable(
@@ -105,7 +105,12 @@ class UiTelemetryTest extends DomTestSupport:
           DockPanel(id, title = title, content = div(title))
         )
       )
-      val m = mount(d)
+      val m = mount(
+        if secret then
+          div(UiAgent.secret, d)
+        else
+          div(d)
+      )
       val t = UiTelemetryConfig(r.sink).withTimeProvider(time).withValueKinds(kinds*).install()
       time.advance(0)
       // Shows Log over Files; the editor stays
@@ -121,11 +126,13 @@ class UiTelemetryTest extends DomTestSupport:
       r.named("ui.change").exists(_.attributes.contains("ui.value")) shouldBe false
       m.unmount()
       first ++ r.named("ui.view").drop(first.size).map(e => (e.ref, e.attributes("ui.value")))
+    end viewed
 
     val dock = Some("dock:workspace")
-    viewed("tabs", "dock") shouldBe Seq((dock, "Files"), (dock, "Log"), (dock, "Editor"))
+    viewed(false, "tabs", "dock") shouldBe Seq((dock, "Files"), (dock, "Log"), (dock, "Editor"))
     // Titles can be what people named, so they need the opt-in
-    viewed("tabs") shouldBe Nil
+    viewed(false, "tabs") shouldBe Nil
+    viewed(true, "tabs", "dock").map(_._2).distinct shouldBe Seq("<redacted>")
   }
 
   test("merge a typing burst into one change and leave text values out") {
