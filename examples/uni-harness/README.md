@@ -64,7 +64,8 @@ flowchart LR
   parses each reply with Uni's [Markdown parser](../../docs/text/markdown.md) and builds the
   elements from its AST, with no `innerHTML`: raw HTML shows as text, only `http`, `https`, and
   `mailto` links are clickable (they open in the system browser in Electron, a new tab on the web),
-  and images show as links, so a reply loads nothing from remote hosts. Prompts stay plain text.
+  and images show as links, so a reply loads nothing from remote hosts. Code blocks are colored when
+  their fence names a [built-in language](../../docs/dom/code-editor.md). Prompts stay plain text.
 - **Keyboard shortcuts.** `Keyboard.bindAll`: ⌘B / Ctrl+B folds the sidebar, ⌘⇧B / Ctrl+Shift+B
   toggles the dock, ⌘K / Ctrl+K searches chats.
 - **A composer that respects IME input.** Enter sends, Shift+Enter adds a newline, and Enter during
