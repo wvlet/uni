@@ -83,7 +83,7 @@ val newMd = Frontmatter.parse(md).update(JSON.parse("""{"name":"review-pr"}"""))
 ## Markdown
 
 `Markdown.toHtml` renders CommonMark with GitHub Flavored Markdown extensions (tables, task
-lists, strikethrough, autolinks). Raw HTML is escaped and `javascript:` links are dropped unless
+lists, strikethrough, autolinks, footnotes). Raw HTML is escaped and `javascript:` links are dropped unless
 you pass `MarkdownConfig().withRawHtml(true)` for trusted input. A leading `---` YAML header is
 read in the same pass into `frontmatter` and not rendered (`withFrontmatter(false)` for strict
 CommonMark). `doc.toMarkdown` writes the document back: unchanged nodes print their source

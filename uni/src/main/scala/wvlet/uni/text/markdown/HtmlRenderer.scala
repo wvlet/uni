@@ -15,16 +15,101 @@ package wvlet.uni.text.markdown
 
 import MarkdownText.escapeHtml
 
+import scala.collection.mutable
+
 /**
   * Renders a [[MarkdownDocument]] to HTML in the same layout as the CommonMark reference renderer
   */
 private[markdown] class HtmlRenderer(config: MarkdownConfig):
   private val out = StringBuilder()
+  // The document's footnotes by key, and how many references to each are written
+  private var footnotes = Map.empty[String, Footnote]
+  private var ids       = Map.empty[(Int, Int), String]
+  private val written   = mutable.Map.empty[String, Int].withDefaultValue(0)
 
   def render(doc: MarkdownDocument): String =
     out.clear()
+    footnotes = doc.footnotes.map(f => Footnote.key(f.definition.label) -> f).toMap
+    written.clear()
+    ids = footnoteIds(doc.footnotes)
     doc.blocks.foreach(renderBlock(_, tight = false))
+    renderFootnotes(doc.footnotes)
     out.result()
+
+  // The layout, classes, and attributes of GitHub's own renderer, cmark-gfm
+  private def renderFootnotes(notes: Seq[Footnote]): Unit =
+    if notes.nonEmpty then
+      cr()
+      out.append("<section class=\"footnotes\" data-footnotes>\n<ol>\n")
+      notes.foreach { f =>
+        out.append(s"<li id=\"${idOf(f)}\">")
+        cr()
+        f.definition.blocks.lastOption match
+          case Some(Block.Paragraph(last, _)) =>
+            f.definition.blocks.init.foreach(renderBlock(_, tight = false))
+            cr()
+            out.append("<p>")
+            renderInlines(last)
+            out.append(" ")
+            renderBackReferences(f)
+            out.append("</p>")
+          case _ =>
+            f.definition.blocks.foreach(renderBlock(_, tight = false))
+            cr()
+            renderBackReferences(f)
+        cr()
+        out.append("</li>\n")
+      }
+      out.append("</ol>\n</section>\n")
+
+  private def renderBackReferences(f: Footnote): Unit =
+    for i <- 1 to f.references do
+      val index =
+        if i == 1 then
+          s"${f.number}"
+        else
+          s"${f.number}-${i}"
+      if i > 1 then
+        out.append(" ")
+      out.append(
+        s"<a href=\"#${referenceId(
+            f,
+            i
+          )}\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"${index}\" aria-label=\"Back to reference ${index}\">\u21a9"
+      )
+      if i > 1 then
+        out.append(s"<sup class=\"footnote-ref\">${i}</sup>")
+      out.append("</a>")
+
+  private def idOf(f: Footnote): String = ids(f.number -> 0)
+
+  private def referenceId(f: Footnote, index: Int): String = ids(f.number -> index)
+
+  /**
+    * The id of each note (index 0) and of each reference to it (from 1). A second reference to `a`
+    * is `fnref-a-2`, unless a note with the label `a-2` has that id.
+    */
+  private def footnoteIds(notes: Seq[Footnote]): Map[(Int, Int), String] =
+    val out  = mutable.Map.empty[(Int, Int), String]
+    val used = mutable.Set.empty[String]
+    // A `%` in a label is not an escape
+    def base(f: Footnote): String = escapeHtml(
+      MarkdownText.normalizeUri(f.definition.label.replace("%", "%25"))
+    )
+    notes.foreach { f =>
+      out(f.number -> 0) = s"fn-${base(f)}"
+      out(f.number -> 1) = s"fnref-${base(f)}"
+      used += s"fnref-${base(f)}"
+    }
+    for
+      f <- notes
+      i <- 2 to f.references
+    do
+      var id = s"fnref-${base(f)}-${i}"
+      while !used.add(id) do
+        id += "-x"
+      out(f.number -> i) = id
+    out.toMap
 
   /**
     * Start a new line unless the output already ends with one
@@ -125,6 +210,7 @@ private[markdown] class HtmlRenderer(config: MarkdownConfig):
           out.append("</tbody>\n")
         out.append("</table>")
         cr()
+      case Block.FootnoteDefinition(_, _, _) =>
 
   private def renderCell(tag: String, cell: Seq[Inline], alignment: TableAlignment): Unit =
     val align =
@@ -178,6 +264,19 @@ private[markdown] class HtmlRenderer(config: MarkdownConfig):
       out.append('\n')
     case Inline.HardBreak(_) =>
       out.append("<br />\n")
+    case Inline.FootnoteReference(label, _) =>
+      val key = Footnote.key(label)
+      footnotes.get(key) match
+        case Some(f) =>
+          written(key) += 1
+          out.append(
+            s"<sup class=\"footnote-ref\"><a href=\"#${idOf(f)}\" id=\"${referenceId(
+                f,
+                written(key)
+              )}\" data-footnote-ref>${f.number}</a></sup>"
+          )
+        case None =>
+          out.append(escapeHtml(s"[^${label}]"))
   }
 
   /**

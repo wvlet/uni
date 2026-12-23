@@ -457,6 +457,19 @@ class ComponentTest extends DomTestSupport:
     blocks.drop(1).map(_.children.length) shouldBe Seq(0, 0)
   }
 
+  test("a reply numbers its footnotes and shows them at the end") {
+    val m = mount(
+      MarkdownView(
+        source = "One[^b], two[^a], [^none].\n\n[^a]: Note *a*\n[^b]: Note b\n\nEnd",
+        openLink = _ => ()
+      )
+    )
+    m.query.queryAll("sup").map(_.textContent) shouldBe Seq("1", "2")
+    m.get("p").textContent shouldBe "One1, two2, [^none]."
+    m.query.queryAll(".markdown-footnotes li").map(_.textContent) shouldBe Seq("Note b", "Note a")
+    m.get(".markdown").lastElementChild.getAttribute("class") shouldBe "markdown-footnotes"
+  }
+
   test("a reply shows raw HTML as text and links only safe URLs") {
     val opened = mutable.Buffer.empty[String]
     val m      = mount(

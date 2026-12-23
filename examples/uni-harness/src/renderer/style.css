@@ -417,6 +417,18 @@ body {
   font-size: 12.5px;
 }
 
+.markdown sup {
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+.markdown-footnotes {
+  margin-top: 1.25em;
+  padding-top: 0.75em;
+  border-top: 1px solid var(--h-line);
+  font-size: 0.9em;
+}
+
 .markdown pre.markdown-html {
   font-family: var(--font-mono);
   font-size: 12.5px;

@@ -28,7 +28,20 @@ import scala.language.implicitConversions
   */
 class MarkdownView(source: String, openLink: String => Unit) extends RxElement:
 
-  override def render: RxElement = div(cls -> "markdown", Markdown.parse(source).blocks.map(block))
+  private val doc = Markdown.parse(source)
+
+  // No links between a reference and its note: replies share one page, so ids would collide
+  override def render: RxElement = div(
+    cls -> "markdown",
+    doc.blocks.map(block),
+    if doc.footnotes.isEmpty then
+      DomNode.empty
+    else
+      section(
+        cls -> "markdown-footnotes",
+        ol(doc.footnotes.map(f => li(f.definition.blocks.map(block))))
+      )
+  )
 
   private def block(b: Block): RxElement =
     b match
@@ -60,6 +73,9 @@ class MarkdownView(source: String, openLink: String => Unit) extends RxElement:
         pre(cls -> "markdown-html", html)
       case Block.ThematicBreak(_) =>
         hr()
+      case Block.FootnoteDefinition(_, _, _) =>
+        // Shown at the end
+        RxElement.empty
       case Block.Table(header, alignments, rows, _) =>
         def cell(t: DomElement, i: Int, inlines: Seq[Inline]): RxElement = t(
           alignments.lift(i) match
@@ -164,6 +180,12 @@ class MarkdownView(source: String, openLink: String => Unit) extends RxElement:
         "\n"
       case Inline.HardBreak(_) =>
         br()
+      case Inline.FootnoteReference(label, _) =>
+        doc.footnotes.find(_.matches(label)) match
+          case Some(f) =>
+            HtmlTags.tag("sup")(f.number.toString)
+          case None =>
+            s"[^${label}]"
 
   private def link(url: String, title: Option[String], content: Seq[DomNode]): DomNode =
     if MarkdownView.isSafeLink(url) then

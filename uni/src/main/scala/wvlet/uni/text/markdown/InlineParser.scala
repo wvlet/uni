@@ -26,7 +26,8 @@ private[markdown] enum InlineKind:
     Image,
     Html,
     SoftBreak,
-    HardBreak
+    HardBreak,
+    Footnote
 
 /**
   * A mutable inline node. Emphasis and links are built by moving runs of siblings under a new node,
@@ -88,7 +89,9 @@ end InlineNode
 private[markdown] class InlineParser(
     subject: String,
     refMap: mutable.Map[String, (String, Option[String])],
-    gfm: Boolean
+    gfm: Boolean,
+    footnotes: collection.Set[String] = Set.empty,
+    smartPunctuation: Boolean = false
 ):
   import InlineParser.*
   import MarkdownText.*
@@ -119,7 +122,12 @@ private[markdown] class InlineParser(
         Autolinks.linkify(inlines)
       else
         inlines
-    Source.seal(linked)
+    Source.seal(
+      if smartPunctuation then
+        SmartPunctuation(linked)
+      else
+        linked
+    )
 
   private def parseInline(block: InlineNode): Boolean =
     val c      = peek
@@ -315,6 +323,11 @@ private[markdown] class InlineParser(
       delimiters = d.previous
 
   private def processEmphasis(stackBottom: Delim | Null): Unit =
+    // Without delimiters above the bottom, the search for the first one would walk the whole stack
+    if delimiters ne stackBottom then
+      processDelimiters(stackBottom)
+
+  private def processDelimiters(stackBottom: Delim | Null): Unit =
     val openersBottom = mutable.Map.empty[(Char, Boolean, Int), Delim | Null]
     var closer        = delimiters
     while closer != null && (closer.nn.previous ne stackBottom) do
@@ -408,7 +421,7 @@ private[markdown] class InlineParser(
     while delimiters != null && (delimiters ne stackBottom) do
       removeDelimiter(delimiters.nn)
 
-  end processEmphasis
+  end processDelimiters
 
   // ---- Links and images ----
 
@@ -517,12 +530,38 @@ private[markdown] class InlineParser(
         else
           brackets = opener.previous
           pos = startPos
-          block.appendChild(text("]"))
+          footnoteAt(opener, startPos) match
+            case Some(label) =>
+              processEmphasis(opener.previousDelimiter)
+              // The label is not text: drop what was read of it, but keep the `!` of `![^1]`
+              while opener.node.next != null do
+                opener.node.next.nn.unlink()
+              if opener.image then
+                opener.node.literal = "!"
+                opener.node.end = opener.index
+              else
+                opener.node.unlink()
+              val node = InlineNode(InlineKind.Footnote, s"[^${label}]")
+              node.destination = label
+              node.start = opener.index
+              node.end = startPos
+              block.appendChild(node)
+            case None =>
+              block.appendChild(text("]"))
         end if
     end match
     true
 
   end parseCloseBracket
+
+  /** The label when the brackets from `opener` to `end` refer to a defined footnote */
+  private def footnoteAt(opener: Bracket, end: Int): Option[String] =
+    if footnotes.isEmpty || opener.bracketAfter then
+      None
+    else
+      BlockParser
+        .footnoteLabel(subject, opener.index)
+        .filter(l => opener.index + l.length + 3 == end && footnotes(Footnote.key(l)))
 
   /**
     * Skip spaces and tabs, including up to one line break
@@ -794,6 +833,8 @@ private[markdown] class InlineParser(
             Some(Inline.SoftBreak(src(node)))
           case InlineKind.HardBreak =>
             Some(Inline.HardBreak(src(node)))
+          case InlineKind.Footnote =>
+            Some(Inline.FootnoteReference(node.destination, src(node)))
           case InlineKind.Root =>
             None
       inline.foreach { x =>

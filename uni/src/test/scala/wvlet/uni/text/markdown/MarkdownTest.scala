@@ -98,6 +98,12 @@ class MarkdownTest extends UniTest:
       // Deep inline nesting, unterminated HTML, and long autolink candidates
       "**" * 3000 + "a" + "**" * 3000,
       "a " + "<!--" * 5000,
+      "[^" * 5000 + "]" * 5000 + "\n\n[^a]: x",
+      "[^a]" * 5000 + "\n\n[^a]: x",
+      "x[^a]\n\n" + "[^a]: " * 2000,
+      // Unclosed emphasis before many brackets
+      "*a [^1] " * 40000 + "\n\n[^1]: x",
+      "*a [x](y) " * 40000,
       "(www." * 5000,
       "www.a.com" + ")" * 5000,
       "x\n" +
@@ -286,6 +292,198 @@ class MarkdownTest extends UniTest:
       .maxOption
       .getOrElse(0)
     quoteDepth(Markdown.parse("> " * 150 + "a").blocks) shouldBe 100
+  }
+
+  test("render footnotes in the order of their first reference") {
+    val md =
+      """B[^b] and A[^A], B again[^b].
+      |
+      |[^a]: Note *a*.
+      |[^b]: Note b.
+      |
+      |    ```
+      |    code
+      |    ```
+      |[^unused]: Nothing
+      |
+      |After, and [^missing].
+      |""".stripMargin
+    Markdown.toHtml(md) shouldBe
+      """<p>B<sup class="footnote-ref"><a href="#fn-b" id="fnref-b" data-footnote-ref>1</a></sup> and A<sup class="footnote-ref"><a href="#fn-a" id="fnref-a" data-footnote-ref>2</a></sup>, B again<sup class="footnote-ref"><a href="#fn-b" id="fnref-b-2" data-footnote-ref>1</a></sup>.</p>
+        |<p>After, and [^missing].</p>
+        |<section class="footnotes" data-footnotes>
+        |<ol>
+        |<li id="fn-b">
+        |<p>Note b.</p>
+        |<pre><code>code
+        |</code></pre>
+        |<a href="#fnref-b" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="1" aria-label="Back to reference 1">↩</a> <a href="#fnref-b-2" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="1-2" aria-label="Back to reference 1-2">↩<sup class="footnote-ref">2</sup></a>
+        |</li>
+        |<li id="fn-a">
+        |<p>Note <em>a</em>. <a href="#fnref-a" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="2" aria-label="Back to reference 2">↩</a></p>
+        |</li>
+        |</ol>
+        |</section>
+        |""".stripMargin
+    val doc = Markdown.parse(md)
+    doc.footnotes.map(f => (f.number, f.definition.label, f.references)) shouldBe
+      Seq((1, "b", 2), (2, "a", 1))
+    doc.footnotes.last.matches("A") shouldBe true
+    // A link or an image still wins, and labels have no spaces
+    Markdown
+      .toHtml("[^1](/u) ![^1]\n\n[^1]: x")
+      .startsWith("<p><a href=\"/u\">^1</a> !<sup") shouldBe true
+    Markdown.toHtml("[^a b] [^]\n\n[^a b]: x\n[^]: y").contains("footnotes") shouldBe false
+    Markdown.toHtml("a[^1]\n\n[^1]: x", MarkdownConfig().withGfm(false)) shouldBe
+      "<p>a<a href=\"x\">^1</a></p>\n"
+    // Labels are escaped in ids
+    Markdown.toHtml("a[^\"<b>]\n\n[^\"<b>]: x").contains("<b>") shouldBe false
+    // Footnotes that refer to each other, or to themselves
+    Markdown.parse("a[^1]\n\n[^1]: x[^2]\n[^2]: y[^1][^2]").footnotes.map(_.references) shouldBe
+      Seq(2, 2)
+  }
+
+  test("write footnotes back, unchanged and edited") {
+    val md =
+      "> See[^1] and[^1]\\: x\n>\n> [^1]:  Old *text*\n>     more\n>\n>     - item\n\nEnd[^2]\n\n[^2]:\n    late\n"
+    val doc = Markdown.parse(md)
+    doc.toMarkdown shouldBe md
+    Markdown.parse(md.replace("\n", "\r\n")).toMarkdown shouldBe md.replace("\n", "\r\n")
+
+    val edited = doc.copy(blocks =
+      doc
+        .blocks
+        .map {
+          case q: Block.BlockQuote =>
+            q.copy(blocks =
+              q.blocks
+                .map {
+                  case d: Block.FootnoteDefinition =>
+                    d.copy(blocks =
+                      Block.Paragraph(
+                        Seq(Inline.Text("New"), Inline.SoftBreak(), Inline.Text("text"))
+                      ) +: d.blocks.tail
+                    )
+                  case b =>
+                    b
+                }
+            )
+          case b =>
+            b
+        }
+    )
+    edited.toMarkdown shouldBe md.replace("Old *text*\n>     more", "New\n>     text")
+
+    // Built in code; `[^1]:` at the start of a paragraph must not define a footnote
+    val built = MarkdownDocument(
+      Seq(
+        Block.Paragraph(Seq(Inline.FootnoteReference("1"), Inline.Text(": see [^1]"))),
+        Block.FootnoteDefinition(
+          "1",
+          Seq(Block.Paragraph(Seq(Inline.Text("a"))), Block.CodeBlock("", "x\ny\n", fenced = true))
+        )
+      )
+    )
+    built.toMarkdown shouldBe "[^1]\\: see \\[^1\\]\n\n[^1]: a\n\n    ```\n    x\n    y\n    ```\n"
+    Markdown.parse(built.toMarkdown) shouldBe built
+  }
+
+  test("keep edited footnotes and their neighbors readable") {
+    def edit(md: String, config: MarkdownConfig = MarkdownConfig())(
+        f: PartialFunction[Block, Block]
+    ): String =
+      val doc    = Markdown.parse(md, config)
+      val edited = doc.copy(blocks = doc.blocks.map(b => f.applyOrElse(b, identity)))
+      val out    = edited.toMarkdown
+      Markdown.parse(out, config) shouldBe edited
+      out
+
+    // A table after a first line in the note
+    edit("[^n]: x\n    a | b\n    - | -\n    1 | 2\n") { case d: Block.FootnoteDefinition =>
+      d.copy(blocks =
+        d.blocks
+          .map {
+            case t: Block.Table =>
+              t.copy(rows = Nil)
+            case b =>
+              b
+          }
+      )
+    } shouldBe "[^n]: x\n    | a | b |\n    | --- | --- |\n"
+    // Indented code can't start on the marker's line
+    edit("[^1]:\n        code\n") { case d: Block.FootnoteDefinition =>
+      d.copy(label = "2")
+    } shouldBe "[^2]:\n        code\n"
+    val code = MarkdownDocument(
+      Seq(Block.FootnoteDefinition("1", Seq(Block.CodeBlock("", "x\n", fenced = false))))
+    )
+    Markdown.parse(code.toMarkdown) shouldBe code
+
+    // A colon after a reference, by what is written
+    def text(p: Block.Paragraph, t: String): Block.Paragraph = p.copy(inlines =
+      p.inlines
+        .map {
+          case x: Inline.Text =>
+            x.copy(text = t)
+          case x =>
+            x
+        }
+    )
+    edit("[^1]\\*foo\n\n[^1]: x") { case p: Block.Paragraph =>
+      text(p, ":new")
+    } shouldBe "[^1]\\:new\n\n[^1]: x"
+    edit("[^1]&#58; x *b*\n\n[^1]: x") { case p: Block.Paragraph =>
+      p.copy(inlines = p.inlines :+ Inline.Text(" c"))
+    } shouldBe "[^1]&#58; x *b* c\n\n[^1]: x"
+    edit("a[^1]: x *b*\n\n[^1]: x") { case p: Block.Paragraph =>
+      p.copy(inlines = p.inlines :+ Inline.Text(" c"))
+    } shouldBe "a[^1]: x *b* c\n\n[^1]: x"
+
+    // A quote whose partner is gone
+    edit("'a *b*' c", MarkdownConfig().withSmartPunctuation(true)) { case p: Block.Paragraph =>
+      p.copy(inlines = Seq(p.inlines.head, Inline.Code("d")))
+    } shouldBe "\u2018a `d`"
+  }
+
+  test("give each footnote reference its own id") {
+    def ids(md: String): Seq[String] =
+      "id=\"([^\"]*)\"".r.findAllMatchIn(Markdown.toHtml(md)).map(_.group(1)).toSeq
+    val clash = ids("x[^a] y[^a] z[^a-2]\n\n[^a]: 1\n[^a-2]: 2")
+    clash.distinct shouldBe clash
+    clash.size shouldBe 5
+    val encoded = ids("x[^é] y[^%C3%A9]\n\n[^é]: 1\n[^%C3%A9]: 2")
+    encoded.distinct shouldBe encoded
+  }
+
+  test("read smart punctuation only when it is on") {
+    val smart                   = MarkdownConfig().withSmartPunctuation(true)
+    def text(s: String): String = Markdown.toHtml(s, smart).stripPrefix("<p>").stripSuffix("</p>\n")
+    Markdown.toHtml("\"a\" -- 'b'...") shouldBe "<p>&quot;a&quot; -- 'b'...</p>\n"
+    text("\"Hello,\" said the spider. \"'Shelob' is my name.\"") shouldBe
+      "“Hello,” said the spider. “‘Shelob’ is my name.”"
+    text("'He said, \"I want to go.\"' Were you alive in the 70's? '90s, 'don't go'") shouldBe
+      "‘He said, “I want to go.”’ Were you alive in the 70’s? ’90s, ‘don’t go’"
+    // Next to code, emphasis, and links
+    text("\"`a`\" \"*b*\" *\"c\"* \"[d](/u)\"") shouldBe
+      "“<code>a</code>” “<em>b</em>” <em>“c”</em> “<a href=\"/u\">d</a>”"
+    text("\"stop.\"[^1] 'this.'[^1] \"stop.\"![i](u)") shouldBe
+      "“stop.”[^1] ‘this.’[^1] “stop.”<img src=\"u\" alt=\"i\" />"
+    Markdown.toHtml("\"stop.\"[^1]\n\n[^1]: x", smart).startsWith("<p>“stop.”<sup") shouldBe true
+    text("a--b a---b -- ---- ----- ------- x-y") shouldBe "a–b a—b – –– —– —–– x-y"
+    text("Ellipses...and...and.... ..") shouldBe "Ellipses…and…and…. .."
+    // Escapes, entities, code, and URLs keep their text
+    text("\\\"a\\\" 6\\-\\-7 \\.\\.. &quot;b&quot;") shouldBe "&quot;a&quot; 6--7 ... &quot;b&quot;"
+    text("`a--b` https://x.com/a--b <https://x.com/a--b> \"c\"") shouldBe
+      "<code>a--b</code> <a href=\"https://x.com/a--b\">https://x.com/a--b</a> <a href=\"https://x.com/a--b\">https://x.com/a--b</a> “c”"
+    // Writing back keeps the straight characters
+    val doc = Markdown.parse("\"a\" -- *b*\n\nc -- d\n", smart)
+    doc.toMarkdown shouldBe "\"a\" -- *b*\n\nc -- d\n"
+    val Seq(p: Block.Paragraph, q) = doc.blocks: @unchecked
+    doc
+      .copy(blocks =
+        Seq(p.copy(inlines = p.inlines.init :+ Inline.Strong(Seq(Inline.Text("-- \"x\"")))), q)
+      )
+      .toMarkdown shouldBe "\"a\" -- **\\-\\- \\\"x\\\"**\n\nc -- d\n"
   }
 
 end MarkdownTest

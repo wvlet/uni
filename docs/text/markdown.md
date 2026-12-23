@@ -44,7 +44,31 @@ Block containers, emphasis, and links nest at most 100 levels, so malicious inpu
 | Option | Default | Description |
 |--------|---------|-------------|
 | `withRawHtml(Boolean)` | `false` | Pass raw HTML and all link URLs through. Use it for trusted input only |
-| `withGfm(Boolean)` | `true` | Enable tables, task lists, strikethrough (`~~x~~`), and extended autolinks such as `www.example.com`, `https://...`, and emails. With `false`, the parser follows CommonMark only |
+| `withGfm(Boolean)` | `true` | Enable tables, task lists, strikethrough (`~~x~~`), [footnotes](#footnotes), and extended autolinks such as `www.example.com`, `https://...`, and emails. With `false`, the parser follows CommonMark only |
+| `withFrontmatter(Boolean)` | `true` | Read a leading YAML header into `frontmatter`. See [Frontmatter](#frontmatter) |
+| `withSmartPunctuation(Boolean)` | `false` | Turn straight quotes into curly ones, `--` and `---` into dashes, and `...` into an ellipsis |
+
+With smart punctuation, code, URLs, and escaped characters such as `\"` keep their text:
+
+```scala
+Markdown.toHtml("\"It's 5--6 days...\"", MarkdownConfig().withSmartPunctuation(true))
+// <p>“It’s 5–6 days…”</p>
+```
+
+## Footnotes
+
+`[^label]` refers to a footnote, and `[^label]: text` defines it, as on GitHub. The definition can be anywhere in the document. Indent its later paragraphs by four spaces:
+
+```scala
+Markdown.toHtml("""Uni runs on three platforms[^1].
+
+[^1]: The JVM, Scala.js, and Scala Native.
+""")
+```
+
+The HTML shows the notes at the end, numbered in the order of their first reference, with links in both directions. It uses the ids `fn-<label>` and `fnref-<label>`, so two documents on one page need different labels. A note without a reference isn't shown, and a reference without a note stays plain text.
+
+`Markdown.parse(text).footnotes` lists the notes with their numbers, for your own renderer.
 
 ## Work with the AST
 
@@ -74,8 +98,9 @@ doc.toHtml() // render the document
 | `HtmlBlock` | `html` |
 | `ThematicBreak` | |
 | `Table` | `header`, `alignments`, `rows` |
+| `FootnoteDefinition` | `label`, `blocks` |
 
-Inline nodes are `Text`, `Code`, `Emphasis`, `Strong`, `Strikethrough`, `Link`, `Image`, `HtmlInline`, `SoftBreak`, and `HardBreak`.
+Inline nodes are `Text`, `Code`, `Emphasis`, `Strong`, `Strikethrough`, `Link`, `Image`, `HtmlInline`, `SoftBreak`, `HardBreak`, and `FootnoteReference`.
 
 Every node also has a last field, `source`, which records the text it was parsed from. See [Edit and write back](#edit-and-write-back). `source` has a default, so you can build nodes without it. It doesn't take part in equality, so two nodes with the same content are equal however they were written. A block's `span` gives the start and end offsets of its text in the input.
 
@@ -122,5 +147,4 @@ If the header isn't a YAML mapping, as in `---\nSome text\n---`, or the YAML is 
 
 ## Not supported
 
-- The GFM tag filter, which escapes only some raw HTML tags. Raw HTML is either all escaped (the default) or all trusted.
-- Smart punctuation, such as curly quotes and dashes, and footnotes.
+The GFM tag filter, which escapes only some raw HTML tags. Raw HTML is either all escaped (the default) or all trusted.
