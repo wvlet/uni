@@ -23,6 +23,12 @@ private[uni] object HttpServerSecurity:
   final val InternalServerErrorMessage = "Internal Server Error"
 
   /**
+    * Set on each request by a server that enables `withDetailedErrors`, for filters that render
+    * errors themselves. Absent means that details stay hidden.
+    */
+  private[http] val DetailedErrors: RequestAttribute[Boolean] = RequestAttribute("detailedErrors")
+
+  /**
     * Build the response for an exception that no handler or filter turned into a response.
     *
     * A [[ServiceException]] becomes its mapped response: `status.httpStatus`, the `X-RPC-Status`

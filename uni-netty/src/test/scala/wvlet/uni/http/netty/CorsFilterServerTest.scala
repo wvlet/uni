@@ -45,7 +45,9 @@ class CorsFilterServerTest extends UniTest:
 
   private def withServer[A](f: String => A): A = withServer(HttpAccessLogWriter.inMemory())(f)
 
-  private def withServer[A](log: InMemoryHttpAccessLogWriter)(f: String => A): A =
+  private def withServer[A](log: InMemoryHttpAccessLogWriter, detailedErrors: Boolean = false)(
+      f: String => A
+  ): A =
     val server = NettyServerConfig()
       .withPort(0)
       .noNativeTransport
@@ -53,6 +55,7 @@ class CorsFilterServerTest extends UniTest:
       .withFilter(HttpAccessLogFilter(log))
       .withFilter(CorsFilter(CorsPolicy().withAllowedOrigins(App)))
       .withRxHandler(RouterHandler(Router.of[HelloController]))
+      .withDetailedErrors(detailedErrors)
       .start()
     try f(s"http://127.0.0.1:${server.localPort}")
     finally server.stop()
@@ -105,6 +108,18 @@ class CorsFilterServerTest extends UniTest:
         Seq(Some("java.lang.IllegalStateException"))
       log.entries.map(_.get("exception_message")) shouldBe Seq(Some("handler failed"))
       log.entries.map(_.get("status_code")) shouldBe Seq(Some(500))
+    }
+  }
+
+  test("show the exception message in the 500 with detailedErrors") {
+    withServer(HttpAccessLogWriter.inMemory(), detailedErrors = true) { base =>
+      var response: HttpResponse[String] = null
+      captureLogs {
+        response = send(HttpRequest.newBuilder(URI.create(s"${base}/fail")).GET())
+      }
+      response.statusCode() shouldBe 500
+      response.body() shouldBe "handler failed"
+      response.headers().firstValue("Access-Control-Allow-Origin").orElse("") shouldBe App
     }
   }
 

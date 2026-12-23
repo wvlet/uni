@@ -433,7 +433,7 @@ Http
 
 - `withAllowedOrigins` matches exactly. For patterns, use `withOriginFilter(o => pattern.matches(o))` and anchor the pattern at the end. You cannot combine `"*"` with `withAllowCredentials(true)`.
 - By default a preflight may ask for any request header. `withAllowedHeaders(...)` limits them, and `withExposedHeaders(...)` lets the page read more response headers, such as `X-RPC-Status`.
-- `CorsFilter` turns a failure on an allowed origin into a 500. Add an error filter that maps exceptions to statuses after `CorsFilter`, so that it runs inside it.
+- `CorsFilter` turns a failure on an allowed origin into a 500, whose body follows the server's [`withDetailedErrors`](#security-defaults). Add an error filter that maps exceptions to statuses after `CorsFilter`, so that it runs inside it.
 - CORS controls what a page can read. It does not authenticate requests. WebSocket upgrades use [`withAllowedOrigins`](#allowed-origins) on the server instead.
 
 ## Server configuration
