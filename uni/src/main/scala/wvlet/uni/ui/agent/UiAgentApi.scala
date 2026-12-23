@@ -60,7 +60,10 @@ trait UiAgentApi:
       ref: String,
       @description("An action listed for the component, such as press, setText, or select")
       action: String,
-      @description("The action's value, matching its JSON Schema; omit when it takes none")
+      @description(
+        "The action's value, matching its JSON Schema: plain text, or JSON text when the schema " +
+          "is an object; omit when it takes none"
+      )
       value: Option[String] = None
   ): Rx[String]
 

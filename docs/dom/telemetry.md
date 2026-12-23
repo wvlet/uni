@@ -26,6 +26,7 @@ it first, and then install.
 | `ui.change` | A component commits a change through `onChange` | `ui.kind`, `ui.ref`, `ui.key`, `ui.reason`, `ui.source` (`pointer`, `keyboard`, or `agent`), and `ui.value` for `valueKinds` |
 | `ui.open` / `ui.close` | A dialog, menu, or command palette opens or closes | `ui.kind`, `ui.ref`, and `duration.ms` on close |
 | `ui.view` | A tab stops being selected, the page is hidden, or telemetry is uninstalled | `ui.ref`, `duration.ms`, and the tab's label as `ui.value` |
+| `ui.view` | A Dock panel goes off screen, with `dock` in `valueKinds` | `ui.kind` (`dock`), the Dock's `ui.ref`, `duration.ms`, and the panel's title as `ui.value` |
 | `command.run` | A command palette runs a command | `command.id`, `ui.source` |
 
 `UiTelemetry` records events with these rules:
@@ -112,5 +113,6 @@ from npm, pass the `datadogRum` object instead. If the SDK isn't on the page, no
 
 - **Only bound components are seen.** `UiTelemetry` sees the uni-ui components that agents can
   see. A plain `div` with an `onclick` handler isn't recorded.
-- **Dock panels report no view time.** The Dock reports only its maximized panel, not which tab
-  is active.
+- **Dock panels need an opt-in.** A panel's title can be something a person named, such as a file, so
+  view time per panel is recorded only with `withValueKinds("tabs", "dock")`. A panel in a window of
+  its own counts as on screen until the window closes. The layout itself is never sent.

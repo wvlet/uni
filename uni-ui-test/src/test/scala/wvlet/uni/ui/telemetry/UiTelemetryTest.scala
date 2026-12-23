@@ -20,6 +20,7 @@ import wvlet.uni.dom.testing.*
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
 import wvlet.uni.rx.{Rx, RxTimeProvider}
+import wvlet.uni.telemetry.AttributeValue
 import wvlet.uni.ui.*
 import wvlet.uni.ui.agent.{AgentPolicy, UiAgent}
 
@@ -88,6 +89,43 @@ class UiTelemetryTest extends DomTestSupport:
     view.attributes("ui.value") shouldBe "Alpha"
     (view.attributes("duration.ms").asInstanceOf[Long] >= 0L) shouldBe true
     t.uninstall()
+  }
+
+  test("record how long each Dock panel was on screen when docks are recorded") {
+    def viewed(kinds: String*): Seq[(Option[String], AttributeValue)] =
+      val r      = Recorder()
+      val time   = RxTimeProvider.manual()
+      val layout = Rx.variable(
+        DockLayout(DockNode.row(DockNode.group("files", "log"), DockNode.group("editor")))
+      )
+      val d = Dock(
+        layout,
+        label = "Workspace",
+        panels = Seq("files" -> "Files", "editor" -> "Editor", "log" -> "Log").map((id, title) =>
+          DockPanel(id, title = title, content = div(title))
+        )
+      )
+      val m = mount(d)
+      val t = UiTelemetryConfig(r.sink).withTimeProvider(time).withValueKinds(kinds*).install()
+      time.advance(0)
+      // Shows Log over Files; the editor stays
+      d.open("log")
+      t.flush()
+      val first = r.named("ui.view").map(e => (e.ref, e.attributes("ui.value")))
+      // Hides every group but the editor's
+      d.maximize("editor")
+      t.uninstall()
+      r.named("ui.view")
+        .foreach(e => (e.attributes("duration.ms").asInstanceOf[Long] >= 0L) shouldBe true)
+      // The layout itself is never sent
+      r.named("ui.change").exists(_.attributes.contains("ui.value")) shouldBe false
+      m.unmount()
+      first ++ r.named("ui.view").drop(first.size).map(e => (e.ref, e.attributes("ui.value")))
+
+    val dock = Some("dock:workspace")
+    viewed("tabs", "dock") shouldBe Seq((dock, "Files"), (dock, "Log"), (dock, "Editor"))
+    // Titles can be what people named, so they need the opt-in
+    viewed("tabs") shouldBe Nil
   }
 
   test("merge a typing burst into one change and leave text values out") {

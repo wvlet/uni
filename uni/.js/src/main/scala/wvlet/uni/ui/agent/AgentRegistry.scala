@@ -15,7 +15,8 @@ package wvlet.uni.ui.agent
 
 import org.scalajs.dom
 import wvlet.uni.dom.{AnyRealm, DomNode, DomRef, RefBinding}
-import wvlet.uni.json.JSON.JSONObject
+import wvlet.uni.json.JSON
+import wvlet.uni.json.JSON.{JSONObject, JSONString}
 import wvlet.uni.rx.{Cancelable, Rx, RxVar}
 import wvlet.uni.ui.{ChangeCause, ChangeDetails, ChangeHandler, ChangeReason, ChangeSource}
 
@@ -102,6 +103,44 @@ private[ui] object AgentAction:
       run(i)
   )
 
+  /**
+    * An action that takes several named texts, as a JSON object. `run` gets the text of each field;
+    * a missing one is refused.
+    */
+  def fields(name: String, description: String, fields: (String, JSONObject)*)(
+      run: Map[String, String] => Unit
+  ): AgentAction = AgentAction(
+    name,
+    description,
+    Some(UiJson.fields(fields)),
+    v =>
+      val json =
+        try
+          v.map(JSON.parse)
+        catch
+          case NonFatal(_) =>
+            None
+      val texts =
+        json match
+          case Some(o: JSONObject) =>
+            fields
+              .flatMap((k, _) =>
+                o.get(k)
+                  .collect { case JSONString(s) =>
+                    k -> s
+                  }
+              )
+              .toMap
+          case _ =>
+            Map.empty[String, String]
+      val missing = fields.map(_._1).filterNot(texts.contains)
+      if missing.nonEmpty then
+        throw AgentInputError(
+          s"${name} needs a JSON object with the text of ${missing.mkString(", ")}"
+        )
+      run(texts)
+  )
+
   /** The most choices listed in a schema `enum`, matching the items a snapshot lists. */
   val maxChoices = 100
 
@@ -181,6 +220,12 @@ private[ui] trait AgentBinding extends StateOwner:
     * Agents see them as more children of this component.
     */
   def windows: Seq[dom.Element] = Nil
+
+  /**
+    * The views people can see now, as `(id, title)`, for a component that shows several at once,
+    * such as a Dock's panels. [[wvlet.uni.ui.telemetry.UiTelemetry]] times them.
+    */
+  def views: Option[Rx[Seq[(String, String)]]] = None
 
 end AgentBinding
 
