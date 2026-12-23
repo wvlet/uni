@@ -111,7 +111,15 @@ private[ui] class CodeGeometry(
     * wrap too.
     */
   def offsetAtPoint(x: Double, y: Double): Option[Int] =
-    val i = rows.lineAt(y - overlay().getBoundingClientRect().top)
+    val o = overlay()
+    val r = o.getBoundingClientRect()
+    // An ancestor may scale the editor
+    val scale =
+      if r.width > 0 then
+        r.width / o.offsetWidth
+      else
+        1.0
+    val i = rows.lineAt((y - r.top) / scale)
     rows
       .lineEl(i)
       .flatMap { el =>
@@ -137,6 +145,8 @@ private[ui] class CodeGeometry(
                 b = -1
           found.map(offsetOfLine(i) + _)
       }
+
+  end offsetAtPoint
 
   def offsetOfLine(i: Int): Int =
     var off = 0

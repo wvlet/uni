@@ -2722,6 +2722,13 @@
   .uni-code-ruler {
     width: 1000px;
   }
+  .uni-code-glyphs {
+    width: max-content;
+  }
+  .uni-code-glyphs::before {
+    content: '0000000000iiiiiiiiiiMMMMMMMMMM';
+    white-space: pre;
+  }
   .uni-code-editor[data-wrap='true'] .uni-code-probe {
     white-space: pre-wrap;
     overflow-wrap: anywhere;

@@ -444,7 +444,7 @@ class CodeEditor(
           find.redraw()
     )
     ro.observe(input)
-    ro.observe(rows.fontProbe)
+    rows.fontProbes.foreach(ro.observe(_))
     cleanups += (() => ro.disconnect())
     sync(input.value)
 
@@ -467,6 +467,8 @@ class CodeEditor(
           .setProperty("--uni-code-digits", math.max(2, doc.lines.size.toString.length).toString)
         val colored = doc.tokenizeChanged(c.added)
         rows.change(c)
+        // `change` drew the new lines
+        rows.repaint(colored.start until math.min(colored.end, c.at))
         rows.repaint(math.max(colored.start, c.at + c.added) until colored.end)
         // The first text of a mounted editor is where the app's marker lines point already
         if markerLines.nonEmpty && oldLen > 0 && markersText != t then
@@ -878,6 +880,7 @@ class CodeEditor(
   /** Line a closing bracket typed on a line of only indent up with its opening bracket's line */
   private def alignClosing(caret: Int, close: Char): Boolean =
     val pairs = currentLanguage.closingPairs
+    tokensOf(cursorLineIndex)
     AutoIndent.closingIndent(input.value, caret, close, doc.lines, doc.tokens, pairs) match
       case Some((from, to, indent)) =>
         replace(from, to, s"${indent}${close}", from + indent.length + 1)
@@ -948,14 +951,17 @@ class CodeEditor(
 
   /** Comment the lines of `[start, end)` out or back in; false when the language has no comments */
   private def toggleComment(start: Int, end: Int): Boolean =
-    val (from, to)                              = lineRange(start, end)
+    val (from, to) = lineRange(start, end)
+    val firstLine  = geometry.positionOf(from).line - 1
+    val endLine    = geometry.positionOf(to).line
+    rows.repaint(doc.tokenizeThrough(endLine - 1))
     def embeddedAt(line: Int): Option[Language] = currentLanguage
       .tokenizer
-      .embeddedLanguage(startStates(line))
-    val embedded = embeddedAt(geometry.positionOf(from).line - 1)
+      .embeddedLanguage(doc.startState(line))
+    val embedded = embeddedAt(firstLine)
     val lang     = embedded.getOrElse(currentLanguage)
     (lang.lineComment, lang.blockComment) match
-      case _ if embedded.nonEmpty && embeddedAt(geometry.positionOf(to).line).isEmpty =>
+      case _ if embedded.nonEmpty && embeddedAt(endLine).isEmpty =>
         // The lines include the end of a script or style, which no comment can hold
         true
       case (Some(prefix), _) =>

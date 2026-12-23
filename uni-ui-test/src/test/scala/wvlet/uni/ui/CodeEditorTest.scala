@@ -923,6 +923,18 @@ class CodeEditorTest extends DomTestSupport:
           val overlay = m.get(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
           waitUntil(math.abs(overlay.offsetHeight - ta.scrollHeight) <= 1)
         }
+        .flatMap { _ =>
+          // A font of the same height with other widths wraps lines elsewhere
+          val ta     = editorOf(m)
+          val before = ta.scrollHeight
+          m.get(".uni-code-editor")
+            .asInstanceOf[dom.HTMLElement]
+            .style
+            .setProperty("--uni-font-mono", "serif")
+          (ta.scrollHeight != before) shouldBe wrapped
+          val overlay = m.get(".uni-code-overlay").asInstanceOf[dom.HTMLElement]
+          waitUntil(math.abs(overlay.offsetHeight - ta.scrollHeight) <= 1)
+        }
         .map { _ =>
           val ta = editorOf(m)
           scrollTo(ta, ta.scrollHeight / 2)
@@ -983,6 +995,25 @@ class CodeEditorTest extends DomTestSupport:
         text.get.endsWith("select 5000 ''") shouldBe true
         lineOf("select 5000 ''").get.innerHTML shouldContain "uni-code-keyword"
       }
+  }
+
+  test("an edit below lines that wait for their color doesn't leave them plain") {
+    val text   = Rx.variable("a")
+    val editor = CodeEditor(text).withLanguage(Language.sql)
+    val m      = mount(div(style := "width: 400px; height: 200px;", editor))
+    settle()
+      .flatMap { _ =>
+        val ta = editorOf(m)
+        ta.focus()
+        text := (1 to 6000).map(i => s"select ${i}").mkString("\n")
+        // The first slice ends at line 2,000, and the next one at 2,500
+        editor.revealLine(2505)
+        val at = ta.value.indexOf("select 2505")
+        ta.setSelectionRange(at, at)
+        dom.document.execCommand("insertText", false, " ")
+        waitUntil(lineHtml(m).forall(_.contains("uni-code-keyword")), tries = 100)
+      }
+      .map(_ => lineHtml(m).size > 20 shouldBe true)
   }
 
   test("Mod-/ and Shift-Tab keep a collapsed caret on its line") {

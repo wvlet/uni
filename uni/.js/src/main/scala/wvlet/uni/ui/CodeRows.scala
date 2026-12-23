@@ -35,6 +35,7 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
   private var gutterInner: dom.HTMLElement = null
   private var probe: dom.HTMLElement       = null
   private var ruler: dom.HTMLElement       = null
+  private var glyphs: dom.HTMLElement      = null
   private var above: dom.HTMLElement       = null
   private var below: dom.HTMLElement       = null
   private var gutterAbove: dom.HTMLElement = null
@@ -45,6 +46,7 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
   private val gutterEls = ArrayBuffer.empty[dom.HTMLElement]
   private var rowHeight = 0.0
   // With word wrap: the text width, the rows each line takes, and the rows above each line
+  private var glyphWidth            = 0.0
   private var textWidth             = 0.0
   private val rowCounts             = ArrayBuffer.empty[Int]
   private var rowsAbove: Array[Int] = null
@@ -64,6 +66,8 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
     ruler = newDiv("uni-code-ruler")
     ruler.textContent = "\n" * rulerRows
     probe.appendChild(ruler)
+    glyphs = newDiv("uni-code-glyphs")
+    probe.appendChild(glyphs)
     above = newDiv("")
     below = newDiv("")
     gutterAbove = newDiv("")
@@ -76,10 +80,13 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
     rowCounts.clear()
     rowsAbove = null
     textWidth = 0
+    glyphWidth = glyphs.offsetWidth
     measureRow()
 
-  /** The element whose size changes with the font */
-  def fontProbe: dom.Element = ruler
+  end mount
+
+  /** Elements that change their height or width with the font */
+  def fontProbes: Seq[dom.Element] = Seq(ruler, glyphs)
 
   def firstLine: Int = first
   def endLine: Int   = first + lineEls.size
@@ -192,6 +199,8 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
           first = from
           insertEls(0, from, oldFirst)
       insertEls(lineEls.size, endLine, to)
+      if wordWrap then
+        sizeGutterRows(first until endLine)
       placeSpacers()
     changed
 
@@ -203,7 +212,9 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
     measureRow()
     if wordWrap then
       val widthChanged = fitWidth()
-      if widthChanged || oldHeight != rowHeight then
+      val oldGlyphs    = glyphWidth
+      glyphWidth = glyphs.offsetWidth
+      if widthChanged || oldHeight != rowHeight || oldGlyphs != glyphWidth then
         measureWraps(0, doc.lines.size)
         sizeGutterRows(first until endLine)
     placeSpacers()
@@ -225,10 +236,7 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
         el
       }
       val rows = (from until until).map { i =>
-        val row = newGutterRow()
-        if wordWrap then
-          sizeGutterRow(row, i)
-        row
+        newGutterRow()
       }
       els.foreach(overlay.insertBefore(_, anchor))
       rows.foreach(gutterInner.insertBefore(_, gutterAnchor))

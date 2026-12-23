@@ -10,7 +10,7 @@
 **Design** (pre-approved in the goal; no visible change)
 - Only the lines near the view have elements. Spacers stand for the others.
 - A line's position is its row number times the height of a row, measured over many rows so rounding doesn't add up.
-- With word wrap, the editor counts the rows of each line by laying out its plain text once, and again when the width or the font changes.
+- With word wrap, the editor counts the rows of each line by laying out its plain text once, and again when the width, the row height, or the glyph widths change.
 - Coloring runs in slices of 500 lines between other events. The first 2,000 lines color at once, so shorter texts look as before.
 - Texts of up to 200 lines keep an element per line.
 
