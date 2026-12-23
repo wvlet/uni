@@ -174,6 +174,9 @@ Use `==>`, or its alias `implies`, to discard samples that don't meet a
 precondition. UniTest draws a new sample instead, and fails the test only when
 it discards more than 500 samples.
 
+Calling `skip`, `pending`, `cancel`, or `ignore` in the body ends the whole test with
+that status, and so does a failure inside a `flaky` block.
+
 ```scala test
 test("division by non-zero is self-inverse") {
   forAll { (a: Int, b: Int) =>

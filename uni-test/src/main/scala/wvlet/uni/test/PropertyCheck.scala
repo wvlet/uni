@@ -172,6 +172,9 @@ trait PropertyCheck:
           catch
             case _: DiscardException =>
               Outcome.Discarded
+            case e: TestControlSignal =>
+              // The body ended the test on purpose, for example with `skip` or `flaky`
+              throw e
             case af: AssertionFailure =>
               Outcome.Failed(af)
             case e: Throwable =>
@@ -241,7 +244,7 @@ trait PropertyCheck:
             body(candidate)
             false
           catch
-            case _: DiscardException =>
+            case _: DiscardException | _: TestControlSignal =>
               false
             case _: Throwable =>
               true
@@ -254,6 +257,8 @@ trait PropertyCheck:
     current
 
   end minimise
+
+  private type TestControlSignal = TestSkipped | TestPending | TestCancelled | TestIgnored
 
   private enum Outcome:
     case Passed

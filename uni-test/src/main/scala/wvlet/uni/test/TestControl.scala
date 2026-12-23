@@ -14,6 +14,7 @@
 package wvlet.uni.test
 
 import wvlet.uni.log.Platform
+import wvlet.uni.test.check.DiscardException
 
 /**
   * Provides test control flow methods: fail, skip, pending, cancel
@@ -28,13 +29,14 @@ trait TestControl:
 
   /**
     * Run a block of code only for flaky tests. Failures, including failed assertions, are converted
-    * to skipped. Skip, pending, cancel, and ignore keep their own status.
+    * to skipped. Skip, pending, cancel, and ignore keep their own status, and a sample that `==>`
+    * discards in a property is still discarded.
     */
   inline def flaky[A](body: => A)(using source: TestSource): A =
     try
       body
     catch
-      case e: (TestSkipped | TestPending | TestCancelled | TestIgnored) =>
+      case e: (TestSkipped | TestPending | TestCancelled | TestIgnored | DiscardException) =>
         throw e
       case e: Throwable =>
         throw TestSkipped(s"[flaky] ${e.getMessage}", source)
