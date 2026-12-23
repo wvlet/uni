@@ -1038,8 +1038,9 @@ class ParquetDataset private[parquet] (
     .get(file.path)
     .filter(_.nonEmpty)
     .foreach { positions =>
-      // Positions are sorted
-      val rows = meta.numRows
+      // Positions are sorted, and count the rows of the row groups, which the footer's own total
+      // may contradict
+      val rows = meta.rowGroups.map(_.numRows).sum
       if positions.head < 0 || positions.last >= rows then
         val bad =
           if positions.head < 0 then
