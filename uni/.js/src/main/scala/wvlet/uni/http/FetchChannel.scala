@@ -26,12 +26,16 @@ import scala.util.{Failure, Success}
   * HTTP channel implementation using the Fetch API for Scala.js.
   *
   * This implementation supports only async operations since blocking is not possible in JavaScript.
+  *
+  * `DefaultHttpAsyncClient` follows redirects, except in a browser, which hides the status and
+  * `Location` of a redirect. There `fetch` follows them itself, and only when that can't break the
+  * client's rules (see `browserMayFollow`). Otherwise a redirect fails the request.
   */
 class FetchChannel extends HttpAsyncChannel:
   private given ExecutionContext = scala.scalajs.concurrent.JSExecutionContext.queue
 
   override def send(request: HttpRequest, config: HttpClientConfig): Rx[HttpResponse] =
-    val future = fetch(request).flatMap { resp =>
+    val future = fetch(request, config).flatMap { resp =>
       val head = readResponseHead(resp)
       resp.arrayBuffer().toFuture.map(buf => head.withContent(toContent(buf, head)))
     }
@@ -41,7 +45,7 @@ class FetchChannel extends HttpAsyncChannel:
   end send
 
   override def sendStreaming(request: HttpRequest, config: HttpClientConfig): Rx[Array[Byte]] =
-    streamResponse(request) { (resp, source) =>
+    streamResponse(request, config) { (resp, source) =>
       readChunks(resp, source)
     }
 
@@ -54,7 +58,7 @@ class FetchChannel extends HttpAsyncChannel:
       config: HttpClientConfig,
       onResponse: HttpResponse => Unit
   ): Rx[Array[Byte]] =
-    streamResponse(request) { (resp, source) =>
+    streamResponse(request, config) { (resp, source) =>
       val head = readResponseHead(resp)
       onResponse(head)
       if head.isSuccessful then
@@ -75,7 +79,7 @@ class FetchChannel extends HttpAsyncChannel:
 
   end sendStreaming
 
-  private def streamResponse(request: HttpRequest)(
+  private def streamResponse(request: HttpRequest, config: HttpClientConfig)(
       onFetched: (org.scalajs.dom.Response, RxVar[Option[Array[Byte]]]) => Unit
   ): Rx[Array[Byte]] =
     // Each subscription sends its own request, so cancelling one doesn't abort another's
@@ -85,7 +89,7 @@ class FetchChannel extends HttpAsyncChannel:
         val controller = org.scalajs.dom.AbortController()
         var started    = false
 
-        def start(): Unit = fetch(request, Some(controller.signal)).onComplete {
+        def start(): Unit = fetch(request, config, Some(controller.signal)).onComplete {
           case _ if controller.signal.aborted =>
           // Cancelled: the AbortError has no one to report to
           case Failure(e) =>
@@ -115,11 +119,23 @@ class FetchChannel extends HttpAsyncChannel:
 
   private def fetch(
       request: HttpRequest,
+      config: HttpClientConfig,
       signal: Option[org.scalajs.dom.AbortSignal] = None
   ): Future[org.scalajs.dom.Response] =
     val init = buildRequestInit(request)
+    if FetchChannel.isBrowserFetch && FetchChannel.browserMayFollow(request, config) then
+      init.redirect = RequestRedirect.follow
     signal.foreach(s => init.signal = s)
-    org.scalajs.dom.fetch(request.fullUri, init).toFuture
+    org
+      .scalajs
+      .dom
+      .fetch(request.fullUri, init)
+      .toFuture
+      .map { resp =>
+        if resp.`type`.asInstanceOf[String] == "opaqueredirect" then
+          throw FetchChannel.hiddenRedirect(request, config)
+        resp
+      }
 
   private def readResponseHead(resp: org.scalajs.dom.Response): HttpResponse =
     val headerBuilder = HttpMultiMap.newBuilder
@@ -187,12 +203,50 @@ class FetchChannel extends HttpAsyncChannel:
             }
             .toJSArray
         )
-      // Redirects handled by DefaultHttpAsyncClient
+      // Redirects handled by DefaultHttpAsyncClient, except in a browser (see fetch)
       redirect = RequestRedirect.manual
       body =
         if request.content.isEmpty then
           js.undefined
         else
           request.content.toContentBytes.toTypedArray
+
+end FetchChannel
+
+private[http] object FetchChannel:
+  /** The Fetch standard's limit, which a page can neither lower nor observe */
+  private val BrowserMaxRedirects = 20
+
+  /**
+    * True when `fetch` is a browser's. Electron's renderers and workers can have Node integration,
+    * which sets `process.versions.node`, but their `fetch` is Chromium's.
+    */
+  private def isBrowserFetch: Boolean =
+    !NodeModules.isNode || {
+      val processType: Any = js.Dynamic.global.process.`type`
+      Set[Any]("renderer", "worker", "service-worker").contains(processType)
+    }
+
+  /**
+    * Browsers before Chrome 119, Firefox 111, and Safari 16.1 forward `Authorization` to another
+    * origin. Pages can't set `Cookie` or `Proxy-Authorization`.
+    */
+  private def browserMayFollow(request: HttpRequest, config: HttpClientConfig): Boolean =
+    config.followRedirects && config.maxRedirects >= BrowserMaxRedirects &&
+      !request.hasHeader(HttpHeader.Authorization)
+
+  private def hiddenRedirect(request: HttpRequest, config: HttpClientConfig): HttpException =
+    val reason =
+      if !config.followRedirects then
+        "this client does not follow redirects, and a browser hides the redirect response"
+      else if config.maxRedirects < BrowserMaxRedirects then
+        s"a browser may follow up to ${BrowserMaxRedirects} redirects, more than maxRedirects " +
+          s"(${config.maxRedirects}). Allow it with withMaxRedirects(${BrowserMaxRedirects})"
+      else
+        "a request with an Authorization header is not redirected in a browser"
+    HttpException(
+      s"The server answered with a redirect: ${reason}",
+      HttpErrorCode.UnexpectedResponse
+    )
 
 end FetchChannel

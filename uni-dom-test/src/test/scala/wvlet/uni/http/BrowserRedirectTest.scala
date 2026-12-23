@@ -1,0 +1,97 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package wvlet.uni.http
+
+import wvlet.uni.rx.Rx
+import wvlet.uni.test.UniTest
+
+import scala.scalajs.js
+
+/**
+  * Redirects in a browser, where `fetch` follows them, against the `BrowserTestServer` of the
+  * build.
+  */
+class BrowserRedirectTest extends UniTest:
+
+  // localhost and 127.0.0.1 are different origins
+  private val base = s"http://localhost:${js.Dynamic.global.uniTestHttpPort}"
+
+  private val config = Http.client.noRetry.withBaseUri(base)
+  private val client = config.withMaxRedirects(20).newAsyncClient
+
+  private def failureOf(client: HttpAsyncClient, request: Request): Rx[HttpException] = client
+    .send(request)
+    .transform(_.failed.get)
+    .map {
+      case e: HttpException =>
+        e
+      case e =>
+        fail(s"unexpected ${e}")
+    }
+
+  test("follow a redirect") {
+    client
+      .send(Request.get("/found"))
+      .map { r =>
+        r.statusCode shouldBe 200
+        r.contentAsString shouldBe Some("GET|/echo||-")
+      }
+  }
+
+  test("turn a POST into a GET on 302 and 303 and keep it on 307") {
+    def post(path: String) = client
+      .send(Request.post(path).withTextContent("body"))
+      .map(_.contentAsString.getOrElse(""))
+    for
+      found     <- post("/found")
+      seeOther  <- post("/see-other")
+      temporary <- post("/temporary")
+    yield
+      found shouldBe "GET|/echo||-"
+      seeOther shouldBe "GET|/echo||-"
+      temporary shouldBe "POST|/echo|body|-"
+  }
+
+  test("never redirect a request with Authorization") {
+    failureOf(client, Request.get("/cross").withAuthorization("Bearer t1")).map { e =>
+      e.errorCode shouldBe HttpErrorCode.UnexpectedResponse
+      e.getMessage shouldContain "Authorization"
+    }
+  }
+
+  test("follow a redirect of a streamed request") {
+    client
+      .sendStreaming(Request.get("/found"))
+      .map(chunk => String(chunk, "UTF-8") shouldBe "GET|/echo||-")
+  }
+
+  test("noFollowRedirects fails and says why") {
+    failureOf(config.noFollowRedirects.newAsyncClient, Request.get("/found")).map { e =>
+      e.errorCode shouldBe HttpErrorCode.UnexpectedResponse
+      e.isRetryable shouldBe false
+      e.getMessage shouldContain "does not follow redirects"
+    }
+  }
+
+  test("follow none when maxRedirects is under the browser's limit") {
+    failureOf(config.newAsyncClient, Request.get("/found")).map(
+      _.getMessage shouldContain "withMaxRedirects(20)"
+    )
+  }
+
+  test("a redirect loop ends") {
+    client.send(Request.get("/loop")).transform(_.isFailure).map(_ shouldBe true)
+  }
+
+end BrowserRedirectTest
