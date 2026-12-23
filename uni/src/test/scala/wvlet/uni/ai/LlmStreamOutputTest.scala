@@ -23,10 +23,14 @@ import wvlet.uni.ai.openai.{
   Item,
   ResponseStreamEvent
 }
+import wvlet.uni.json.JSON
+import wvlet.uni.json.JSON.JSONObject
 import wvlet.uni.test.UniTest
 
 class LlmStreamOutputTest extends UniTest:
   import LlmStreamOutput.hasOutput
+
+  private def parseObject(s: String): JSONObject = JsonObj(JSON.parse(s)).value
 
   test("Anthropic: text, thinking, and tool calls are output; starts and signatures aren't") {
     def start(b: ContentBlock) = hasOutput(StreamEvent.ContentBlockStart(0, b))
@@ -39,6 +43,10 @@ class LlmStreamOutputTest extends UniTest:
     delta(Delta.ThinkingDelta("a")) shouldBe true
     delta(Delta.InputJsonDelta("{")) shouldBe true
     delta(Delta.SignatureDelta("s")) shouldBe false
+    start(ContentBlock.Unknown(parseObject("""{"type":"mcp_tool_use","name":"search"}"""))) shouldBe
+      true
+    start(ContentBlock.Unknown(parseObject("""{"type":"mcp_tool_result","name":"x"}"""))) shouldBe
+      false
     hasOutput(StreamEvent.Ping) shouldBe false
     hasOutput(StreamEvent.MessageStop) shouldBe false
   }
@@ -54,6 +62,21 @@ class LlmStreamOutputTest extends UniTest:
       E.OutputItem("response.output_item.added", 0, Item.Message("assistant", Nil))
     ) shouldBe false
 
+    def event(json: String) = hasOutput(
+      ResponseStreamEvent.fromServerSentEvent(wvlet.uni.http.ServerSentEvent(data = json))
+    )
+    event(
+      """{"type":"response.output_item.added","output_index":0,"item":{"type":"custom_tool_call","name":"run","input":""}}"""
+    ) shouldBe true
+    event(
+      """{"type":"response.output_item.added","output_index":0,"item":{"type":"web_search_call","id":"w"}}"""
+    ) shouldBe false
+    event("""{"type":"response.custom_tool_call_input.delta","delta":"a"}""") shouldBe true
+    event(
+      """{"type":"response.image_generation_call.partial_image","partial_image_b64":"aA=="}"""
+    ) shouldBe true
+    event("""{"type":"response.web_search_call.searching","item_id":"w"}""") shouldBe false
+
     def chunk(d: ChatDelta) = hasOutput(ChatCompletionChunk("c", "m", Seq(ChatChunkChoice(0, d))))
     chunk(ChatDelta(role = Some("assistant"), content = Some(""))) shouldBe false
     chunk(ChatDelta(content = Some("a"))) shouldBe true
@@ -61,6 +84,9 @@ class LlmStreamOutputTest extends UniTest:
     chunk(ChatDelta(toolCalls = Seq(ChatToolCallDelta(0, name = Some("search"))))) shouldBe true
     chunk(ChatDelta(toolCalls = Seq(ChatToolCallDelta(0, id = Some("c1"))))) shouldBe false
     hasOutput(ChatCompletionChunk("c", "m")) shouldBe false
+    def audio(json: String) = chunk(ChatDelta(audio = Some(parseObject(json))))
+    audio("""{"id":"a1"}""") shouldBe false
+    audio("""{"id":"a1","transcript":"hi"}""") shouldBe true
   }
 
   test("Gemini: parts with content are output; signatures and usage aren't") {
@@ -71,6 +97,10 @@ class LlmStreamOutputTest extends UniTest:
     chunk(Part.Text("a", thought = Some(true))) shouldBe true
     chunk(Part.Text("", thoughtSignature = Some("s"))) shouldBe false
     chunk(Part.FunctionCall("search")) shouldBe true
+    chunk(Part.FunctionCall("")) shouldBe false
+    chunk(Part.InlineData("image/png", "")) shouldBe false
+    chunk(Part.Unknown(parseObject("""{"executableCode":{"code":"1+1"}}"""))) shouldBe true
+    chunk(Part.Unknown(parseObject("""{"videoMetadata":{}}"""))) shouldBe false
     chunk() shouldBe false
   }
 

@@ -16,6 +16,7 @@ package wvlet.uni.ai
 import wvlet.uni.ai.anthropic.{ContentBlock, Delta, StreamEvent}
 import wvlet.uni.ai.gemini.{GenerateContentResponse, Part}
 import wvlet.uni.ai.openai.{ChatCompletionChunk, Item, ResponseStreamEvent}
+import wvlet.uni.json.JSON.{JSONObject, JSONString}
 
 /**
   * Whether a vendor's stream event carries new output: text, a refusal, reasoning, media, or a tool
@@ -23,6 +24,18 @@ import wvlet.uni.ai.openai.{ChatCompletionChunk, Item, ResponseStreamEvent}
   * only roles, ids, usage, signatures, or status don't count.
   */
 private[ai] object LlmStreamOutput:
+  // For types the vendor models keep as raw JSON
+  private def hasText(raw: JSONObject, keys: String*): Boolean = keys.exists { k =>
+    raw
+      .get(k)
+      .exists {
+        case JSONString(s) =>
+          s.nonEmpty
+        case _ =>
+          false
+      }
+  }
+
   def hasOutput(event: StreamEvent): Boolean =
     event match
       case StreamEvent.ContentBlockStart(_, block) =>
@@ -37,6 +50,8 @@ private[ai] object LlmStreamOutput:
             b.name.nonEmpty
           case b: ContentBlock.ServerToolUse =>
             b.name.nonEmpty
+          case b: ContentBlock.Unknown =>
+            b.blockType.endsWith("tool_use") && hasText(b.raw, "name")
           case _ =>
             false
       case StreamEvent.ContentBlockDelta(_, delta) =>
@@ -62,8 +77,14 @@ private[ai] object LlmStreamOutput:
             f.name.nonEmpty
           case r: Item.Reasoning =>
             r.encryptedContent.exists(_.nonEmpty)
+          case Item.Unknown(raw) =>
+            // Custom and MCP tool calls, and generated images
+            hasText(raw, "name", "input", "arguments", "result")
           case _ =>
             false
+      case ResponseStreamEvent.Unknown(raw) =>
+        // Such as response.custom_tool_call_input.delta; status events have neither field
+        hasText(raw, "delta", "partial_image_b64")
       case _ =>
         false
 
@@ -72,6 +93,7 @@ private[ai] object LlmStreamOutput:
     .exists { c =>
       val d = c.delta
       Seq(d.content, d.reasoningContent, d.refusal).flatten.exists(_.nonEmpty) ||
+      d.audio.exists(hasText(_, "data", "transcript")) ||
       d.toolCalls.exists(t => t.name.exists(_.nonEmpty) || t.arguments.exists(_.nonEmpty))
     }
 
@@ -82,8 +104,19 @@ private[ai] object LlmStreamOutput:
     .exists {
       case t: Part.Text =>
         t.text.nonEmpty
-      case _: Part.Unknown =>
-        false
+      case f: Part.FunctionCall =>
+        f.name.nonEmpty || f.partialArgs.nonEmpty
+      case d: Part.InlineData =>
+        d.data.nonEmpty
+      case Part.Unknown(raw) =>
+        raw
+          .get("executableCode")
+          .exists {
+            case code: JSONObject =>
+              hasText(code, "code")
+            case _ =>
+              false
+          }
       case _ =>
         true
     }
