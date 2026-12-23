@@ -465,12 +465,12 @@ lazy val exampleRestServer = project
   )
   .dependsOn(uni.jvm, netty, test.jvm % Test)
 
-// One RPC server, the same code on the JVM (Netty) and as a Scala Native binary (NativeServer, no JVM).
-// Benchmark scripts: examples/rpc-native/bench
 // LLVM 20 to 23 break valid IR in load PRE, which crashes a full-LTO link on Linux. Remove this once
 // CI's clang has llvm/llvm-project#211169 (see design/platforms.md)
 val disableLoadPRE = "-Wl,-plugin-opt=-enable-load-pre=false"
 
+// One RPC server, the same code on the JVM (Netty) and as a Scala Native binary (NativeServer, no JVM).
+// Benchmark scripts: examples/rpc-native/bench
 lazy val exampleRpcNative = crossProject(JVMPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .in(file("examples/rpc-native"))

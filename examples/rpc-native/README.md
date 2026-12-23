@@ -102,6 +102,21 @@ and the least memory at a smaller binary than `releaseFull` alone. Pick `release
 `LTO.full` instead when binary size matters most. Differences under 10% are within run-to-run
 noise on a laptop. Use the default `debug` mode while developing: it links fastest.
 
+On Linux with LLVM 20 to 23 (Ubuntu 26.04 ships 21), a full-LTO link of a Scala Native 0.5.14 program
+can crash with `clang: error: unable to execute command: Segmentation fault`. LLVM's optimizer breaks
+valid code there ([llvm-project#211169](https://github.com/llvm/llvm-project/pull/211169), fixed after
+23.1.8). This example turns off the step at fault when it links, and you can do the same:
+
+```scala
+nativeConfig ~= { c =>
+  c.withLinkingOptions(c.linkingOptions :+ "-Wl,-plugin-opt=-enable-load-pre=false")
+}
+```
+
+GNU ld rejects this option in a link without LTO, so remove it in a `Test / nativeConfig` that sets
+`LTO.none`. It has no measurable cost here: with clang 18, which doesn't have the bug, throughput, link time,
+and binary size were within 0.2% with and without it.
+
 Linked libraries: without LTO, the binary links only libc (`libSystem` on macOS) and zlib. With LTO it also links the system C++ runtime (`libc++`
 on macOS, `libstdc++` on Linux), which ships with the OS and with the `distroless/cc` container
 base.
