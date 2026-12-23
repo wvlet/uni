@@ -1741,14 +1741,12 @@ private[cloud] object IcebergWrite:
         * Data files (as [[ParquetDataset.files]] lists them) whose file-scoped deletes the new
         * deletion vectors hold, so their old entries are marked deleted
         */
-      replaces: Set[String],
-      /** The number of partitions the deletes touch */
-      partitions: Int
+      replaces: Set[String]
   ):
     def isEmpty: Boolean = manifests.isEmpty
 
   object DeleteChange:
-    val empty: DeleteChange = DeleteChange(IndexedSeq.empty, Set.empty, 0)
+    val empty: DeleteChange = DeleteChange(IndexedSeq.empty, Set.empty)
 
   /**
     * What a compaction commits: the data files it wrote, which carry the data sequence number of
@@ -1759,8 +1757,6 @@ private[cloud] object IcebergWrite:
       manifests: IndexedSeq[AddedManifest],
       removedDeletes: Set[String],
       baseSequence: Long,
-      /** The number of partitions the compaction touches */
-      partitions: Int,
       /** On a lost race: whether the commit can rebase on the newer table, or must plan again */
       canRebase: Table => Step[Boolean]
   )
@@ -1889,20 +1885,17 @@ private[cloud] object IcebergWrite:
         ) ++ dataSeq.map("min_sequence_number" -> _)
         put(path, bytes)(writeAddedManifests(i + 1)(next))
 
+    private def partitionRecord(f: DataFile): Map[String, Any] =
+      spec
+        .map(p => p.name -> avroPartitionValue(f.partitions.getOrElse(p.valueKey, null), p.tpe))
+        .toMap
+
     private def manifestBytes(): Array[Byte] =
       val entries = files.map { f =>
         Map(
           "status"      -> 1,
           "snapshot_id" -> snapshotId,
-          "data_file"   -> dataFileRecord(
-            f,
-            layout.uriOf(f.path),
-            spec
-              .map(p =>
-                p.name -> avroPartitionValue(f.partitions.getOrElse(p.valueKey, null), p.tpe)
-              )
-              .toMap
-          )
+          "data_file"   -> dataFileRecord(f, layout.uriOf(f.path), partitionRecord(f))
         )
       }
       val specJson = JSONArray(spec.map(specFieldJson))
@@ -1965,10 +1958,15 @@ private[cloud] object IcebergWrite:
         vectors: Long = 0,
         /** Equality-delete files a compaction removed, and their keys */
         equalityFiles: Long = 0,
-        equalities: Long = 0
+        equalities: Long = 0,
+        /** The partitions of the removed files */
+        partitions: Set[Map[String, Any]] = Set.empty
     ):
       def +(e: Map[String, Any], path: String): Removed =
         val d = dataFileOf(e)
+        copy(partitions = partitions + partitionOf(d)).counting(d, path)
+
+      private def counting(d: Map[String, Any], path: String): Removed =
         if num(d, "content") == 2 then
           copy(
             deleteFiles = deleteFiles + 1,
@@ -2033,6 +2031,14 @@ private[cloud] object IcebergWrite:
           d.asInstanceOf[Map[String, Any]]
         case _ =>
           throw ParquetException(s"A manifest entry of ${layout.root} has no data_file")
+
+    /** The partition of a `data_file` record */
+    private def partitionOf(d: Map[String, Any]): Map[String, Any] =
+      d.get("partition") match
+        case Some(p: Map[?, ?]) =>
+          IcebergDeletes.partitionKey(p.asInstanceOf[Map[String, Any]])
+        case _ =>
+          Map.empty
 
     private def num(m: Map[String, Any], key: String): Long =
       m.get(key) match
@@ -2589,8 +2595,6 @@ private[cloud] object IcebergWrite:
                   ).toString
                 )
               )
-      val partitions =
-        files.map(f => plan.spec.map(p => f.partitions.getOrElse(p.valueKey, null))).distinct.size
       val operation =
         if rewrite.isDefined then
           "replace"
@@ -2662,13 +2666,14 @@ private[cloud] object IcebergWrite:
               )
             )
         )
+      // Of every data and delete file the commit adds or removes, as iceberg-java counts them
       val changedPartitions =
-        if rewrite.isDefined then
-          rewrite.get.partitions
-        else if files.isEmpty then
-          deletes.partitions
-        else
-          partitions
+        (
+          files.map(f => IcebergDeletes.partitionKey(partitionRecord(f))).toSet ++
+            (
+              rewritten ++ addedDeletes
+            ).map(partitionOf) ++ removed.partitions
+        ).size
       val summary = JSONObject(
         Seq(
           "operation"        -> JSONString(operation),
@@ -3027,8 +3032,6 @@ private[cloud] object IcebergWrite:
                   rows.map(_.path).toSet
                 else
                   Set.empty
-                ,
-                rows.map(r => (found(r.path).specId, found(r.path).partition)).distinct.size
               )
               val c =
                 added match
@@ -3678,10 +3681,6 @@ private[cloud] object IcebergWrite:
           manifests,
           plan.removedDeletes.map(_.key).toSet,
           plan.live.sequence,
-          (
-            plan.groups.map(g => (g.head.specId, g.head.partitionKey)) ++
-              plan.removedDeletes.map(d => (d.specId, d.partitionKey))
-          ).distinct.size,
           canRebase(baseLayout, plan)
         )
       )
