@@ -1,0 +1,3 @@
+package wvlet.uni.cloud
+
+class OAuth2ClientCredentialsNativeTest extends OAuth2ClientCredentialsSuite

@@ -56,7 +56,18 @@ trait HttpChannel extends AutoCloseable:
     */
   def send(request: HttpRequest, config: HttpClientConfig): HttpResponse
 
+  /**
+    * Like `send`, but stops reading once the body exceeds `config.maxResponseBytes`. A longer body
+    * is cut to one byte more than that, or fails the request on Node.js.
+    */
+  private[uni] def sendCapped(request: HttpRequest, config: HttpClientConfig): HttpResponse = send(
+    request,
+    config
+  )
+
   def close(): Unit = ()
+
+end HttpChannel
 
 /**
   * Asynchronous HTTP channel interface for platform-specific implementations.

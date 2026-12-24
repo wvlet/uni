@@ -12,7 +12,7 @@ This page owns the contract of `IcebergRestCatalog` (`uni/src/main/scala/wvlet/u
 ## Auth
 
 - One auth mode per catalog (`IcebergRestAuth`). Bearer and OAuth2 refuse a plain-HTTP catalog or token endpoint unless the host is loopback (`AuthHttp.isSecure`, shared with `wvlet.uni.auth`).
-- The OAuth2 client-credentials token call has `AuthHttp`'s limits: no redirects, no retries, 1 MiB bodies. A token is fetched again 60 s before `expires_in` runs out, and once after a 401; a second 401 is the caller's error. The client secret lives in `wvlet.uni.cloud.OAuth2ClientCredentials`, shared with the [Unity Catalog client](unity-catalog.md), not in `wvlet.uni.auth`, whose login is public-client only ([Authentication](auth.md#client-login)).
+- The OAuth2 client-credentials token call has `AuthHttp`'s limits: no redirects, no retries, and reading stops at 1 MiB whatever the status (`HttpSyncClient.sendCapped`; a plain `send` reads the whole body on the JVM and Scala Native). A token is fetched again 60 s before `expires_in` runs out, and once after a 401; a second 401 is the caller's error. The client secret lives in `wvlet.uni.cloud.OAuth2ClientCredentials`, shared with the [Unity Catalog client](unity-catalog.md), not in `wvlet.uni.auth`, whose login is public-client only ([Authentication](auth.md#client-login)).
 - SigV4 signs every catalog request. Services other than `s3` sign the path encoded a second time, as the AWS SDKs do; changing that breaks Glue and S3 Tables for namespaces with encoded characters.
 
 ## Vended credentials

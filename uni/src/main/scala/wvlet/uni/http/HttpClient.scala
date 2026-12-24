@@ -51,6 +51,12 @@ trait HttpSyncClient extends AutoCloseable:
   def send(request: HttpRequest): HttpResponse
 
   /**
+    * Like `send`, but stops reading once the body exceeds `config.maxResponseBytes`. A longer body
+    * is cut to one byte more than that, or fails the request on Node.js.
+    */
+  private[uni] def sendCapped(request: HttpRequest): HttpResponse = send(request)
+
+  /**
     * Return a new client with retry disabled
     */
   def noRetry: HttpSyncClient

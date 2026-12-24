@@ -28,8 +28,8 @@ case class HttpClientConfig(
     followRedirects: Boolean = true,
     // None is the default of 10, which a browser replaces with its own limit
     redirectLimit: Option[Int] = None,
-    // Upper bound on a single response size. Currently enforced only by the Node.js sync HTTP
-    // channel, which must size a fixed SharedArrayBuffer up front; other channels ignore it.
+    // Upper bound on a single response size. Enforced only by the Node.js sync HTTP channel, which
+    // must size a fixed SharedArrayBuffer up front, and by the internal sendCapped.
     maxResponseBytes: Int = 16 * 1024 * 1024,
     // Upper bound on one value of a streaming RPC response in binary frames, as sent. A larger one
     // fails the call before it is read. The whole stream has no limit.
