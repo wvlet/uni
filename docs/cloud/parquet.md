@@ -401,8 +401,9 @@ with `write`, `writeAll`, `close`, and `abort`. `newDatasetRecordWriter` takes m
   Iceberg and Delta tables). They become folder names and are left out of the files.
 - **Write modes.** `withMode` sets what happens when the root already holds data files.
   `ErrorIfExists`, the default, fails. `Append` adds files. `Overwrite` replaces the dataset.
-  `OverwritePartitions` replaces only the partitions that the write touches. The writer deletes old
-  files only after it writes every new file.
+  `OverwritePartitions` replaces only the partitions that the write touches. It compares INT32,
+  INT64, and TIME partitions by value, so writing hour 1 also replaces files under `hour=01`. The
+  writer deletes old files only after it writes every new file.
 - **Failures.** When the write fails, or you call `abort()`, the writer deletes every file of the
   write.
 - **Root files.** The writer adds `_common_metadata`, which holds the schema and partition types,

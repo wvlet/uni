@@ -393,6 +393,49 @@ class DatasetWriterTest extends UniTest:
     readSales(root)._2 shouldBe expected.sortBy(_.id)
   }
 
+  test("overwrite integer partitions that another tool spelled differently") {
+    skipInBrowser()
+    for tpe <- Seq(ParquetType.INT32, ParquetType.INT64) do
+      val root = newRoot()
+      val file = ParquetSchema.builder().required("id", ParquetType.INT32).build()
+      // Files of hours 1 (twice), 0, 10, no hour, and folders that aren't hours
+      val old = Seq("01", "+1", "-0", "010", "10", "11", "", "1x", "1.0", "99999999999999999999")
+      old
+        .zipWithIndex
+        .foreach { (hour, i) =>
+          val folder =
+            if hour.isEmpty then
+              ParquetDataset.DefaultPartition
+            else
+              hour
+          val dir = root.resolve(s"hour=${folder}")
+          FileSystem.createDirectory(dir)
+          val w = Parquet.newRecordWriter(dir.resolve("old.parquet"), file)
+          try w.write(Seq(100 + i))
+          finally w.close()
+        }
+      val w = Parquet.newDatasetRecordWriter(
+        root.path,
+        ParquetSchema.builder().required("id", ParquetType.INT32).required("hour", tpe).build(),
+        ParquetDatasetWriteOptions
+          .default
+          .withPartitionBy("hour")
+          .withMode(ParquetWriteMode.OverwritePartitions)
+      )
+      try Seq(1, 0, 10).foreach(h => w.write(Map("id" -> h, "hour" -> h)))
+      finally w.close()
+      // Only the folders of hours 1, 0, and 10 are replaced
+      val ds = Parquet.dataset(
+        root.path,
+        ParquetDatasetOptions.default.withReadCommonMetadata(false)
+      )
+      try
+        ds.readRows().map(_("id").asInstanceOf[Int]).toSeq.sorted shouldBe
+          Seq(0, 1, 10) ++ Seq(105, 106, 107, 108, 109)
+      finally ds.close()
+    end for
+  }
+
   test("refuse to overwrite a file system root") {
     intercept[IllegalArgumentException] {
       Parquet.newDatasetWriter[Sale]("/", byDtCountry.withMode(ParquetWriteMode.Overwrite))
