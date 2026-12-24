@@ -121,6 +121,8 @@ class VariantTest extends UniTest:
     val names = (0 until 30000).map(CollisionSafeMapTest.colliding)
     decodeFirst(nullFields(names)) shouldMatch { case m: Map[?, ?] =>
       m.keys.toSeq shouldBe names
+      m.filter(_ => true).size shouldBe names.size
+      m.partition(_ => true)._1.size shouldBe names.size
     }
   }
 
@@ -149,6 +151,22 @@ class VariantTest extends UniTest:
       v.toString.nonEmpty shouldBe true
       (v == Variant.decode(column, 0)) shouldBe true
       (v.hashCode == Variant.decode(column, 0).hashCode) shouldBe true
+  }
+
+  test("an object behaves as an ordered map") {
+    val names = (0 until 5).map(i => s"k${9 - i}")
+    decodeFirst(nullFields(names)) shouldMatch { case m: Map[?, ?] =>
+      val o       = m.asInstanceOf[Map[String, Any]]
+      val entries = names.map(_ -> null)
+      (o == entries.toMap) shouldBe true
+      (entries.toMap == o) shouldBe true
+      o.hashCode shouldBe entries.toMap.hashCode
+      o.updated("a", 1).toSeq shouldBe entries :+ ("a" -> 1)
+      o.removed("k8").toSeq shouldBe entries.filter(_._1 != "k8")
+      o.filter((k, _) => k != "k8").toSeq shouldBe entries.filter(_._1 != "k8")
+      o.map((k, v) => k -> 1).toSeq shouldBe names.map(_ -> 1)
+      o.toString shouldBe names.map(n => s"${n} -> null").mkString("Map(", ", ", ")")
+    }
   }
 
   test("reject values nested past the depth limit") {
