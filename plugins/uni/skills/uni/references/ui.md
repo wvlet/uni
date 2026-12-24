@@ -337,7 +337,8 @@ Announce.polite("Response complete")  // screen readers only
 
 - Restyle with `--uni-*` variables set after `uni-ui.css`, not by changing Scala code:
   - colors: `--uni-canvas`, `--uni-surface`, `--uni-panel`, `--uni-raised`, `--uni-fg`,
-    `--uni-muted`, `--uni-line`, `--uni-accent`, `--uni-danger`, `--uni-success`;
+    `--uni-muted`, `--uni-line`, `--uni-accent`, `--uni-danger`, `--uni-success`, and the text
+    on a fill: `--uni-accent-fg`, `--uni-danger-fg`;
   - radii: `--uni-radius-sm`, `--uni-radius`, `--uni-radius-lg`;
   - fonts: `--uni-font-sans`, `--uni-font-mono`, `--uni-font-size`;
   - stacking: `--uni-z-popover`, `--uni-z-dialog`, `--uni-z-toast`.
