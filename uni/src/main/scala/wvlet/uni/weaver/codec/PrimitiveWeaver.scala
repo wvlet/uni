@@ -1,5 +1,6 @@
 package wvlet.uni.weaver.codec
 
+import wvlet.uni.util.BigNumberText
 import wvlet.uni.util.CollisionSafeMap
 import wvlet.uni.util.CollisionSafeSet
 import wvlet.uni.msgpack.spi.Packer
@@ -630,7 +631,7 @@ object PrimitiveWeaver:
           case ValueType.INTEGER =>
             safeUnpack(context, BigInt(u.unpackLong), context.setObject)
           case ValueType.STRING =>
-            safeConvertFromString(context, u, BigInt(_), context.setObject, "BigInt")
+            safeConvertFromString(context, u, BigNumberText.toBigInt, context.setObject, "BigInt")
           case ValueType.NIL =>
             safeUnpackNil(context, u)
           case other =>
@@ -646,7 +647,13 @@ object PrimitiveWeaver:
       override def unpack(u: Unpacker, context: WeaverContext): Unit =
         u.getNextValueType match
           case ValueType.STRING =>
-            safeConvertFromString(context, u, BigDecimal(_), context.setObject, "BigDecimal")
+            safeConvertFromString(
+              context,
+              u,
+              BigNumberText.toBigDecimal,
+              context.setObject,
+              "BigDecimal"
+            )
           case ValueType.FLOAT =>
             safeUnpack(context, BigDecimal(u.unpackDouble), context.setObject)
           case ValueType.INTEGER =>

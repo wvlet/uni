@@ -69,7 +69,8 @@ A `Weaver[A]` instance has the same methods, and a few more:
 `Weaver` has codecs for these types on every platform:
 
 - Primitives: `Int`, `Long`, `Short`, `Byte`, `Double`, `Float`, `Boolean`,
-  `Char`, `String`, `BigInt`, `BigDecimal`
+  `Char`, `String`, `BigInt`, `BigDecimal`. The text of a `BigInt` or `BigDecimal` can have up to
+  10,000 digits, not counting the sign, the decimal point, and the exponent. Longer text is refused
 - Value types: `UUID`, `java.time.Instant`, `java.time.LocalDate` (an ISO-8601 string
   such as `"2026-11-21"`), `java.time.LocalTime` (an ISO-8601 string such as `"09:30:15"`),
   `java.time.Duration` (an ISO-8601 string such as `"PT1H30M"`),

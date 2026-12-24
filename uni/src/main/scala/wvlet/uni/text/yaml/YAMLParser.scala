@@ -1268,11 +1268,16 @@ private[yaml] object YAMLParser:
         None
 
   private def radixNumber(digits: String, radix: Int): JSONValue =
-    val n = BigInt(digits, radix)
-    if n.isValidLong then
-      JSONLong(n.toLong)
+    val significant = digits.dropWhile(_ == '0')
+    // Reading this many octal or hex digits is slow, and gives infinity
+    if significant.length > 1024 then
+      JSONDouble(Double.PositiveInfinity)
     else
-      JSONDouble(n.toDouble)
+      val n = BigInt(s"0${significant}", radix)
+      if n.isValidLong then
+        JSONLong(n.toLong)
+      else
+        JSONDouble(n.toDouble)
 
   def parseFloat(s: String): Option[JSONValue] =
     s match

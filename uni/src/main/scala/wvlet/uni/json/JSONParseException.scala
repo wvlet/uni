@@ -30,5 +30,8 @@ class TooDeepNesting(line: Int, column: Int, pos: Int, maxDepth: Int)
 class UnexpectedEOF(line: Int, column: Int, pos: Int, message: String)
     extends JSONParseException(s"line:${line}, column:${column}: ${message}")
 
+/** An integer that has too many digits to be read for an IntegerOverflow */
+class TooManyDigits(message: String) extends JSONParseException(message)
+
 case class IntegerOverflow(bigInteger: BigInteger)
     extends JSONParseException(s"Too large integer for JSONLong: ${bigInteger.toString}")

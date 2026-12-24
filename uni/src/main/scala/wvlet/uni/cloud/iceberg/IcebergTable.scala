@@ -12,6 +12,7 @@ import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.cloud.parquet.format.Repetition
 import wvlet.uni.cloud.parquet.format.TimeUnit
 import wvlet.uni.cloud.storage.ObjectUri
+import wvlet.uni.util.BigNumberText
 
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
@@ -1090,7 +1091,9 @@ private[cloud] object IcebergTable:
       case FixedType(n) =>
         str.map(hex).filter(_.length == n.toInt)
       case DecimalType(_, sc) =>
-        str.map(s => BigDecimal(s).setScale(sc.toInt).bigDecimal.unscaledValue).map(BigInt(_))
+        str
+          .map(s => BigNumberText.toBigDecimal(s).setScale(sc.toInt).bigDecimal.unscaledValue)
+          .map(BigInt(_))
       case _ =>
         None
     end match

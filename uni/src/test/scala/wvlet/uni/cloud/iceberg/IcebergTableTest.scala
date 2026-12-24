@@ -827,6 +827,13 @@ class IcebergTableTest extends UniTest:
     val badDefault = edited(""""initial-default":7""", """"initial-default":"seven"""")
     intercept[ParquetException](Parquet.dataset(badDefault)).getMessage shouldContain
       "initial-default \"seven\""
+    val longDefault = edited(
+      """{"id":6,"name":"s",""",
+      s"""{"id":40,"name":"dec","required":false,"type":"decimal(9, 2)","initial-default":"${"7" *
+          1000000}"},{"id":6,"name":"s","""
+    )
+    intercept[ParquetException](Parquet.dataset(longDefault)).getMessage shouldContain
+      "initial-default"
     val structDefault = edited(
       """{"id":6,"name":"s",""",
       """{"id":40,"name":"st","required":false,"type":{"type":"struct","fields":[{"id":41,"name":"a","required":false,"type":"int","initial-default":1}]}},{"id":6,"name":"s","""

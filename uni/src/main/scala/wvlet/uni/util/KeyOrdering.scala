@@ -148,7 +148,9 @@ private[util] class KeyOrdering private (cooperative: Boolean) extends Ordering[
       if (sorted(i) >> 32) != (sorted(start) >> 32) then
         start = i
       val digits = sorted(i) - sorted(start)
-      if digits > MaxCheapDigits && (i - start + 1) * digits > MaxComparisons then
+      // Scaling takes quadratic time. A Double, since scales can differ by 2^32
+      val cost = digits.toDouble * digits / MaxCheapDigits
+      if digits > MaxCheapDigits && (i - start + 1) * cost > MaxComparisons then
         throw tooManyShared
       i += 1
 
@@ -339,7 +341,15 @@ private[util] object KeyOrdering:
       case d: BigDecimal =>
         f(d)
       case _ =>
-        partsOf(key).foreach(_.foreach(foreachBigDecimal(_)(f)))
+        partsOf(key) match
+          case Some(parts) =>
+            parts.foreach(foreachBigDecimal(_)(f))
+          case None =>
+            key match
+              // Case classes compare their fields
+              case p: Product =>
+                p.productIterator.foreach(foreachBigDecimal(_)(f))
+              case _ =>
 
   private def numberKind(key: Any): Int =
     key match
