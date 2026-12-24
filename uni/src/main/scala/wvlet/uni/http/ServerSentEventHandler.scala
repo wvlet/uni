@@ -13,6 +13,7 @@
  */
 package wvlet.uni.http
 
+import wvlet.uni.control.ErrorMessage
 import wvlet.uni.log.LogSupport
 
 /**
@@ -62,7 +63,7 @@ trait ServerSentEventHandler extends LogSupport:
     * @param e
     *   The exception that occurred
     */
-  def onError(e: Throwable): Unit = error(s"SSE error: ${e.getMessage}", e)
+  def onError(e: Throwable): Unit = error(s"SSE error: ${ErrorMessage.of(e)}", e)
 
   /**
     * Called when the SSE stream ends normally (server closes the connection).

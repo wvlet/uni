@@ -65,6 +65,21 @@ class HttpMaxRetryExceptionTest extends UniTest:
     ex.response.contentAsString shouldBe Some("Unknown error")
   }
 
+  test("name the exception when the cause has no message") {
+    val causes = Seq(
+      RuntimeException(),
+      new HttpException(null),
+      new HttpException(null, status = Some(HttpStatus.ServiceUnavailable_503))
+    )
+    causes.foreach { cause =>
+      val ex   = HttpMaxRetryException.fromCause(retryContext, cause)
+      val name = cause.getClass.getName
+      ex.getCause shouldBe cause
+      ex.getMessage shouldContain name
+      ex.response.contentAsString shouldBe Some(name)
+    }
+  }
+
   test("create HttpMaxRetryException from nested HttpMaxRetryException") {
     val response = Response.gatewayTimeout
     val inner    = HttpMaxRetryException(response, retryContext, RuntimeException("Inner"))

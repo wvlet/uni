@@ -95,7 +95,7 @@ object Retry extends LogSupport:
   case class MaxRetryException(retryContext: RetryContext)
       extends Exception(
         s"Reached the max retry count ${retryContext.retryCount}/${retryContext
-            .maxRetry}: ${retryContext.lastError.getMessage}",
+            .maxRetry}: ${ErrorMessage.of(retryContext.lastError)}",
         retryContext.lastError
       )
 
@@ -107,9 +107,9 @@ object Retry extends LogSupport:
   private def REPORT_RETRY_COUNT: RetryContext => Unit =
     (ctx: RetryContext) =>
       warn(
-        f"[${ctx.retryCount}/${ctx.maxRetry}] Execution failed: ${ctx
-            .lastError
-            .getMessage}. Retrying in ${ctx.nextWaitMillis / 1000.0}%.2f sec."
+        f"[${ctx.retryCount}/${ctx.maxRetry}] Execution failed: ${ErrorMessage.of(
+            ctx.lastError
+          )}. Retrying in ${ctx.nextWaitMillis / 1000.0}%.2f sec."
       )
 
   private def RETHROW_ALL: Throwable => ResultClass.Failed = (e: Throwable) => throw e

@@ -13,6 +13,7 @@
  */
 package wvlet.uni.http
 
+import wvlet.uni.control.ErrorMessage
 import wvlet.uni.control.Retry.RetryContext
 
 /**
@@ -24,8 +25,8 @@ class HttpMaxRetryException(
     val retryContext: RetryContext,
     cause: Throwable
 ) extends Exception(
-      s"Reached max retry count ${retryContext.retryCount}/${retryContext.maxRetry}: ${cause
-          .getMessage}",
+      s"Reached max retry count ${retryContext.retryCount}/${retryContext.maxRetry}: ${ErrorMessage
+          .of(cause)}",
       cause
     ):
 
@@ -56,14 +57,14 @@ object HttpMaxRetryException:
             .getOrElse {
               e.status match
                 case Some(s) =>
-                  Response(s).withTextContent(e.getMessage)
+                  Response(s).withTextContent(ErrorMessage.of(e))
                 case None =>
-                  Response.internalServerError(e.getMessage)
+                  Response.internalServerError(ErrorMessage.of(e))
             }
         case e: HttpMaxRetryException =>
           e.response
         case _ =>
-          Response.internalServerError(cause.getMessage)
+          Response.internalServerError(ErrorMessage.of(cause))
     new HttpMaxRetryException(response, retryContext, cause)
 
 end HttpMaxRetryException

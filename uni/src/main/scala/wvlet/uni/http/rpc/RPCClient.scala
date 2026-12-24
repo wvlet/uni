@@ -13,6 +13,7 @@
  */
 package wvlet.uni.http.rpc
 
+import wvlet.uni.control.ErrorMessage
 import wvlet.uni.http.*
 import wvlet.uni.rx.Rx
 import wvlet.uni.surface.{MethodSurface, Surface}
@@ -123,7 +124,7 @@ class RPCClient(val serviceName: String, val codecs: Map[String, MethodCodec]):
           .transformFailure {
             // Each platform reports a cut connection with an exception of its own
             case e if reader.isDefined && !e.isInstanceOf[HttpException] =>
-              HttpException.connectionFailed(s"The RPC stream was cut: ${e.getMessage}", e)
+              HttpException.connectionFailed(s"The RPC stream was cut: ${ErrorMessage.of(e)}", e)
           }
           // The failure is reported; don't let the end of the body report another one
           .tapOnFailure(_ => reader = None)
