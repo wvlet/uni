@@ -691,6 +691,14 @@ private[io] object FileSystemJvm extends FileSystemBase:
       fromNioPath(toNioPath(path).toRealPath())
     }
 
+  override private[uni] def isSameFile(a: IOPath, b: IOPath): Boolean =
+    val (x, y) = (toNioPath(a), toNioPath(b))
+    // Files.isSameFile fails for a missing file, or gives true if the paths are equal
+    Files.exists(x) && Files.exists(y) &&
+    FileErrors.guard(a, opensFile = false) {
+      Files.isSameFile(x, y)
+    }
+
   override def permissions(path: IOPath): PermSet =
     FileErrors.guard(path, opensFile = false) {
       posixPermsToPermSet(Files.getPosixFilePermissions(toNioPath(path)))

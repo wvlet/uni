@@ -63,6 +63,8 @@ trait GzipApi:
     *   The source file path
     * @param target
     *   The target file path (typically with .gz extension)
+    * @throws IOOperationException
+    *   if source and target are the same file, also through a link. The file is kept
     */
   def compressFile(source: IOPath, target: IOPath): Unit
 
@@ -82,6 +84,8 @@ trait GzipApi:
     *   The compressed file path
     * @param target
     *   The target file path for decompressed content
+    * @throws IOOperationException
+    *   if source and target are the same file, also through a link. The file is kept
     */
   def decompressFile(source: IOPath, target: IOPath): Unit
 
@@ -90,5 +94,12 @@ trait GzipApi:
     IOPath.parse(source),
     IOPath.parse(target)
   )
+
+  /** Opening the target empties it, so call this first */
+  private[io] def checkTarget(source: IOPath, target: IOPath): Unit =
+    if FileSystem.isSameFile(source, target) then
+      throw IOOperationException(
+        s"Can't write the gzip output of ${source} to ${target}: both are the same file"
+      )
 
 end GzipApi

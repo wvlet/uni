@@ -902,6 +902,24 @@ private[io] object FileSystemJS extends FileSystemBase:
       // Browser storage has no links
       path
 
+  override private[uni] def isSameFile(a: IOPath, b: IOPath): Boolean =
+    if isNodeEnv then
+      val id = nodeFileId(b)
+      id.isDefined && id == nodeFileId(a)
+    else
+      a == b && exists(a)
+
+  private def nodeFileId(path: IOPath): Option[String] =
+    try
+      // File numbers on Windows don't fit in a Double
+      val stats = NodeErrors.wrap(
+        NodeFSModule.statSync(path.path, js.Dynamic.literal(bigint = true))
+      )
+      Some(s"${stats.dev}:${stats.ino}")
+    catch
+      case _: NoSuchFileException =>
+        None
+
   override def permissions(path: IOPath): PermSet =
     if isNodeEnv then
       val stats = NodeErrors.wrap(NodeFSModule.statSync(path.path))

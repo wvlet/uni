@@ -853,6 +853,9 @@ trait FileSystemBase:
     */
   private[uni] def realPath(path: IOPath): IOPath
 
+  /** Whether two paths lead to one existing file, also through links, junctions, or hard links */
+  private[uni] def isSameFile(a: IOPath, b: IOPath): Boolean
+
   /** String-path overload of [[readSymlink]]. */
   def readSymlink(link: String): IOPath = readSymlink(IOPath.parse(link))
 
@@ -1064,6 +1067,7 @@ object FileSystem extends FileSystemBase:
   override def createSymlink(link: IOPath, target: IOPath): Unit = impl.createSymlink(link, target)
   override def readSymlink(link: IOPath): IOPath                 = impl.readSymlink(link)
   override private[uni] def realPath(path: IOPath): IOPath       = impl.realPath(path)
+  override private[uni] def isSameFile(a: IOPath, b: IOPath): Boolean = impl.isSameFile(a, b)
 
   override def permissions(path: IOPath): PermSet                       = impl.permissions(path)
   override def setPermissions(path: IOPath, permissions: PermSet): Unit = impl.setPermissions(

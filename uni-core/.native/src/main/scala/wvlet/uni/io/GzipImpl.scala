@@ -66,6 +66,7 @@ trait GzipCompat extends GzipApi:
       gzip.close()
 
   override def compressFile(source: IOPath, target: IOPath): Unit =
+    checkTarget(source, target)
     val fis  = FileInputStream(source.toString)
     val fos  = FileOutputStream(target.toString)
     val gzip = GZIPOutputStream(fos)
@@ -81,6 +82,7 @@ trait GzipCompat extends GzipApi:
       fis.close()
 
   override def decompressFile(source: IOPath, target: IOPath): Unit =
+    checkTarget(source, target)
     val fis  = FileInputStream(source.toString)
     val gzip = GzipStreams.decoder(fis, BufferSize)
     val fos  = FileOutputStream(target.toString)

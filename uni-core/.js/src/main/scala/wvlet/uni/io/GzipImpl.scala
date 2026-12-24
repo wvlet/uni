@@ -80,6 +80,7 @@ trait GzipCompat extends GzipApi:
       throw UnsupportedOperationException(
         "Gzip file compression is not supported in browser environments"
       )
+    checkTarget(source, target)
     val data       = FileSystem.readBytes(source)
     val compressed = compress(data)
     FileSystem.writeBytes(target, compressed)
@@ -89,6 +90,7 @@ trait GzipCompat extends GzipApi:
       throw UnsupportedOperationException(
         "Gzip file decompression is not supported in browser environments"
       )
+    checkTarget(source, target)
     val compressed   = FileSystem.readBytes(source)
     val decompressed = decompress(compressed)
     FileSystem.writeBytes(target, decompressed)

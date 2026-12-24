@@ -36,6 +36,7 @@ private[io] object NodeFSModule extends js.Object:
   def rmSync(path: String, options: js.Object): Unit                          = js.native
   def unlinkSync(path: String): Unit                                          = js.native
   def statSync(path: String): NodeStats                                       = js.native
+  def statSync(path: String, options: js.Object): js.Dynamic                  = js.native
   def lstatSync(path: String): NodeStats                                      = js.native
   def copyFileSync(src: String, dest: String, mode: Int): Unit                = js.native
   def renameSync(oldPath: String, newPath: String): Unit                      = js.native

@@ -77,12 +77,12 @@ trait ZipCompat extends ZipApi:
 
   override def create(target: IOPath, sources: Seq[IOPath]): Unit =
     requireNode()
+    checkSources(target, sources)
 
-    val resolvedTarget = NodePathModule.resolve(target.path)
-    val targetDir      = NodePathModule.dirname(resolvedTarget)
+    val targetDir = NodePathModule.dirname(NodePathModule.resolve(target.path))
     NodeFSModule.mkdirSync(targetDir, js.Dynamic.literal(recursive = true))
 
-    val filesToAdd = collectFiles(sources, resolvedTarget)
+    val filesToAdd = collectFiles(sources, target)
     val buffers    = js.Array[js.Any]()
 
     case class EntryRecord(
@@ -302,14 +302,14 @@ trait ZipCompat extends ZipApi:
       pos -= 1
     throw IOOperationException("Invalid zip archive: end of central directory not found")
 
-  private def collectFiles(sources: Seq[IOPath], excludePath: String): Seq[(String, String)] =
+  private def collectFiles(sources: Seq[IOPath], target: IOPath): Seq[(String, String)] =
     val files = scala.collection.mutable.ArrayBuffer[(String, String)]()
     for source <- sources do
       val path = source.path
       if NodeFSModule.statSync(path).isDirectory() then
         val baseName = NodePathModule.basename(path)
-        collectDirectory(files, path, baseName, excludePath)
-      else if NodePathModule.resolve(path) != excludePath then
+        collectDirectory(files, path, baseName, target)
+      else
         files += ((NodePathModule.basename(path), path))
     files.toSeq
 
@@ -317,7 +317,7 @@ trait ZipCompat extends ZipApi:
       files: scala.collection.mutable.ArrayBuffer[(String, String)],
       dirPath: String,
       prefix: String,
-      excludePath: String
+      target: IOPath
   ): Unit =
     files += ((s"${prefix}/", dirPath))
     val entries = NodeFSModule.readdirSync(dirPath, js.Dynamic.literal(withFileTypes = true))
@@ -326,8 +326,8 @@ trait ZipCompat extends ZipApi:
       val childPath = NodePathModule.join(dirPath, dirent.name)
       val childName = s"${prefix}/${dirent.name}"
       if dirent.isDirectory() then
-        collectDirectory(files, childPath, childName, excludePath)
-      else if NodePathModule.resolve(childPath) != excludePath then
+        collectDirectory(files, childPath, childName, target)
+      else if !FileSystem.isSameFile(IOPath.parse(childPath), target) then
         files += ((childName, childPath))
 
   private def epochMillisToDosDateTime(millis: Double): (Int, Int) =
