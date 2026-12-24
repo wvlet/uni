@@ -553,14 +553,19 @@ private[io] object FileSystemJvm extends FileSystemBase:
     else if sameFile && isSameEntry(source, target) then
       if deletesSource then
         throw IOOperationException(s"Can't move ${source} to ${target}: both are the same file")
-    else if Files.isSymbolicLink(target) then
-      // Not every platform checks this before it deletes the link
-      if Files.isRegularFile(source) then
-        Files.newInputStream(source).close()
-      // Files.copy deletes the target link first, and the source may lead through it
-      Files.copy(source.toRealPath(), target, options*)
-    else if !sameFile then
-      Files.copy(source, target, options*)
+    else
+      val replacesLink = Files.isSymbolicLink(target)
+      if replacesLink || !sameFile then
+        // Not every platform checks this before it deletes the target
+        if Files.isRegularFile(source) then
+          Files.newInputStream(source).close()
+        // Files.copy deletes a target link first, and the source may lead through it
+        val from =
+          if replacesLink then
+            source.toRealPath()
+          else
+            source
+        Files.copy(from, target, options*)
 
   end copyFile
 

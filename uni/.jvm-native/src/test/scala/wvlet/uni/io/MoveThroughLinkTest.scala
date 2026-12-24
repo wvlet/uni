@@ -15,6 +15,9 @@ package wvlet.uni.io
 
 import wvlet.uni.test.UniTest
 
+import java.nio.file.Files
+import java.nio.file.Paths
+
 /** A move onto a non-empty folder can't rename, so it copies and then deletes the source. */
 class MoveThroughLinkTest extends UniTest:
   FileSystemInit.init()
@@ -22,6 +25,11 @@ class MoveThroughLinkTest extends UniTest:
   private inline def requireSymlinkSupport(): Unit =
     if IOPath.isWindows then
       skip("Symlinks are not supported on Scala Native + Windows")
+
+  private def hardLink(link: IOPath, file: IOPath): Unit = Files.createLink(
+    Paths.get(link.path),
+    Paths.get(file.path)
+  )
 
   test("a folder moved onto one that links to its file keeps the content") {
     requireSymlinkSupport()
@@ -51,6 +59,48 @@ class MoveThroughLinkTest extends UniTest:
     FileSystem.exists(source) shouldBe false
     FileSystem.readString(target / "a.txt") shouldBe "A"
     FileSystem.readString(target / "b.txt") shouldBe "B"
+  }
+
+  test("a folder moved onto one with a hard link to another file of the source keeps both files") {
+    // The copy order follows the folder listing, so link in both directions
+    Seq("a.txt" -> "b.txt", "b.txt" -> "a.txt").foreach { (linked, other) =>
+      val dir    = FileSystem.createTempDirectory("move-hard-link-test")
+      val source = dir / "source"
+      val target = dir / "target"
+      Seq("a.txt", "b.txt").foreach(name => FileSystem.writeString(source / name, name))
+      FileSystem.createDirectory(target)
+      hardLink(target / linked, source / other)
+
+      FileSystem.move(source, target, overwrite = true)
+      FileSystem.exists(source) shouldBe false
+      Seq("a.txt", "b.txt").foreach(name => FileSystem.readString(target / name) shouldBe name)
+    }
+  }
+
+  test("a copy onto a hard link writes in place on Scala Native") {
+    if !isScalaNative then
+      skip("The JVM replaces the folder entry")
+    val dir = FileSystem.createTempDirectory("copy-hard-link-test")
+    FileSystem.writeString(dir / "source.txt", "new")
+    FileSystem.writeString(dir / "file.txt", "old")
+    hardLink(dir / "linked.txt", dir / "file.txt")
+
+    FileSystem.copy(dir / "source.txt", dir / "linked.txt", CopyOptions(overwrite = true))
+    FileSystem.readString(dir / "file.txt") shouldBe "new"
+  }
+
+  test("a file moved onto an empty folder keeps both on Scala Native") {
+    if !isScalaNative then
+      skip("The JVM replaces an empty folder")
+    val dir = FileSystem.createTempDirectory("move-onto-folder-test")
+    FileSystem.writeString(dir / "file.txt", "keep")
+    FileSystem.createDirectory(dir / "folder")
+
+    intercept[java.io.IOException] {
+      FileSystem.move(dir / "file.txt", dir / "folder", overwrite = true)
+    }
+    FileSystem.isDirectory(dir / "folder") shouldBe true
+    FileSystem.readString(dir / "file.txt") shouldBe "keep"
   }
 
   test("a folder with a link to a file of the target moves onto it") {
