@@ -13,7 +13,14 @@
  */
 package wvlet.uni.io
 
+import wvlet.uni.cloud.parquet.Parquet
+import wvlet.uni.cloud.parquet.ParquetDatasetWriteOptions
+import wvlet.uni.cloud.parquet.ParquetException
+import wvlet.uni.cloud.parquet.ParquetWriteMode
 import wvlet.uni.test.UniTest
+import wvlet.uni.weaver.Weaver
+
+case class DatedRow(id: Long, day: String) derives Weaver
 
 class WindowsJunctionDeleteTest extends UniTest:
   FileSystemInit.init()
@@ -104,6 +111,43 @@ class WindowsJunctionDeleteTest extends UniTest:
     intercept[IOOperationException] {
       FileSystem.copy(tree, tree.parent.get / "copied")
     }.getMessage shouldContain "to-tree"
+  }
+
+  test("a dataset reads the files behind a junction, and an overwrite doesn't replace them") {
+    requireWindows()
+    val base    = FileSystem.createTempDirectory("junction-dataset-test")
+    val root    = base / "root"
+    val outside = base / "outside"
+    val rows    = Seq(DatedRow(1L, "a"), DatedRow(2L, "b"))
+    val byDay   = ParquetDatasetWriteOptions.default.withPartitionBy("day")
+    Parquet.writeDataset(root.path, rows, byDay)
+    // cmd splits a path at =, so the junctions are above the partition folders
+    FileSystem.createDirectory(outside)
+    FileSystem.move(root / "day=b", outside / "day=b")
+    createJunction(root / "linked", outside)
+    createJunction(root / "to-root", root)
+
+    def read(): Seq[DatedRow] =
+      val ds = Parquet.dataset(root.path)
+      try ds.readAs[DatedRow]().toSeq.sortBy(_.id)
+      finally ds.close()
+    read() shouldBe rows
+    for (mode, row) <- Seq(
+        ParquetWriteMode.Overwrite           -> rows.head,
+        ParquetWriteMode.OverwritePartitions -> rows.last
+      )
+    do
+      intercept[ParquetException] {
+        Parquet.writeDataset(root.path, Seq(row), byDay.withMode(mode))
+      }.getMessage shouldContain "a link leads to its folder"
+      read() shouldBe rows
+      FileSystem.exists(root / "_SUCCESS") shouldBe true
+    Parquet.writeDataset(
+      root.path,
+      Seq(DatedRow(3L, "a")),
+      byDay.withMode(ParquetWriteMode.OverwritePartitions)
+    )
+    read() shouldBe Seq(rows.last, DatedRow(3L, "a"))
   }
 
 end WindowsJunctionDeleteTest

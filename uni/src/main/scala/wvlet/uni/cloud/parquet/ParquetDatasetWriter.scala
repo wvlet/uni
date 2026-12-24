@@ -360,6 +360,29 @@ private[cloud] final class DatasetWriterCore private (
     else
       Seq.empty
 
+  /** The partitions that OverwritePartitions can't replace, each with a file behind a link */
+  private val linkedPartitions: Map[Seq[(String, String)], ParquetDataset.Listed] =
+    if options.mode == ParquetWriteMode.OverwritePartitions then
+      existing.filter(_.behindLink).map(l => writtenPartitionsOf(l) -> l).toMap
+    else
+      Map.empty
+
+  // Puts `_SUCCESS` back when a row of a linked partition ends the write
+  private val restoreMarker: Option[RootAction] =
+    if linkedPartitions.isEmpty then
+      None
+    else
+      startActions
+        .headOption
+        .map(_ =>
+          val path = rootFile(DatasetMetadata.SuccessMarker).get.path
+          RootAction.Put(
+            path,
+            FileSystem.readBytes(IOPath.parse(path)),
+            s"Failed to restore ${path}"
+          )
+        )
+
   if !async then
     startActions.foreach(runSync)
 
@@ -979,7 +1002,9 @@ private[cloud] final class DatasetWriterCore private (
     val partitions = VectorMap.from(
       keys.indices.map(i => valueKeys(i) -> typedValue(values(i), iceberg.isDefined))
     )
-    touched += keys.indices.map(i => valueKeys(i) -> partitionText(i))
+    val partition = keys.indices.map(i => valueKeys(i) -> partitionText(i))
+    linkedPartitions.get(partition).foreach(l => throw replacesLinked(l))
+    touched += partition
     // Iceberg data files go under data/; the open-file map still keys by the partition folder
     val dir =
       if iceberg.isDefined then
@@ -1518,6 +1543,7 @@ private[cloud] final class DatasetWriterCore private (
           committed.map((w, _) => RootAction.Delete(w.path, s"Failed to delete ${w.path}"))
       else
         committed.foreach((_, c) => attempt(c.delete()))
+        restoreMarker.foreach(a => attempt(runSync(a)))
         attempt(target.closeStore())
       committed.clear()
   }
@@ -1730,9 +1756,19 @@ private[cloud] final class DatasetWriterCore private (
             )
           }
       case ParquetWriteMode.Overwrite =>
+        visible.find(_.behindLink).foreach(l => throw replacesLinked(l))
     visible
 
   end checkExisting
+
+  /**
+    * Deleting a file behind a link would change another folder, and keeping it would leave the old
+    * rows in the dataset
+    */
+  private def replacesLinked(l: ParquetDataset.Listed): ParquetException = ParquetException(
+    s"Can't overwrite ${l
+        .path}: a link leads to its folder. Remove the link, or overwrite the folder it points to"
+  )
 
   private def isTopLevel: Boolean =
     target match

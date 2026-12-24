@@ -846,6 +846,11 @@ trait FileSystemBase:
     */
   def readSymlink(link: IOPath): IOPath
 
+  /**
+    * The absolute path of an existing file or directory without links, or Windows junctions, in it
+    */
+  private[uni] def realPath(path: IOPath): IOPath
+
   /** String-path overload of [[readSymlink]]. */
   def readSymlink(link: String): IOPath = readSymlink(IOPath.parse(link))
 
@@ -1056,6 +1061,7 @@ object FileSystem extends FileSystemBase:
 
   override def createSymlink(link: IOPath, target: IOPath): Unit = impl.createSymlink(link, target)
   override def readSymlink(link: IOPath): IOPath                 = impl.readSymlink(link)
+  override private[uni] def realPath(path: IOPath): IOPath       = impl.realPath(path)
 
   override def permissions(path: IOPath): PermSet                       = impl.permissions(path)
   override def setPermissions(path: IOPath, permissions: PermSet): Unit = impl.setPermissions(

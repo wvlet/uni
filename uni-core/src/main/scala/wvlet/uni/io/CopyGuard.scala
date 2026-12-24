@@ -18,6 +18,8 @@ package wvlet.uni.io
   * links in them.
   */
 private[io] class CopyGuard(source: IOPath, target: IOPath, realSource: String, realTarget: String):
+  import CopyGuard.isWithin
+
   /** Fails when the copy would enter the folder it writes to, which grows as it copies */
   def checkTarget(realFolder: String): Unit =
     // A source below the target is fine: it can be copied into its parent
@@ -37,7 +39,11 @@ private[io] class CopyGuard(source: IOPath, target: IOPath, realSource: String, 
     if entered.contains(realFolder) then
       throw linkCycle(folder)
 
-  private def isWithin(path: String, folder: String): Boolean =
+end CopyGuard
+
+private[uni] object CopyGuard:
+  /** Whether a real path is a folder or below it */
+  def isWithin(path: String, folder: String): Boolean =
     path.startsWith(folder) &&
       (path.length == folder.length || isSeparator(folder.last) || isSeparator(path(folder.length)))
 

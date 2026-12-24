@@ -634,6 +634,11 @@ private[io] object FileSystemJvm extends FileSystemBase:
       fromNioPath(Files.readSymbolicLink(toNioPath(link)))
     }
 
+  override private[uni] def realPath(path: IOPath): IOPath =
+    FileErrors.guard(path, opensFile = false) {
+      fromNioPath(toNioPath(path).toRealPath())
+    }
+
   override def permissions(path: IOPath): PermSet =
     FileErrors.guard(path, opensFile = false) {
       posixPermsToPermSet(Files.getPosixFilePermissions(toNioPath(path)))

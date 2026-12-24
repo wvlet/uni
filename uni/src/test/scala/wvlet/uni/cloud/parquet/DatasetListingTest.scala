@@ -15,7 +15,6 @@ import wvlet.uni.http.Response
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.io.IOPath
-import wvlet.uni.log.Platform
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
@@ -221,24 +220,52 @@ class DatasetListingTest extends UniTest:
         .reduce[Rx[Any]]((a, b) => a.flatMap(_ => b))
     }
 
-  test("read the files of linked folders where a dataset did so before") {
+  private def withLinks(body: IOPath => Unit): Unit =
     if IOPath.isWindows || FileSystem.isBrowser then
       skip("Needs symbolic links")
     val base = FileSystem.createTempDirectory("uni-dataset-links")
-    try
+    try body(base)
+    finally FileSystem.deleteRecursively(base)
+
+  private def files(root: IOPath): Seq[(String, Boolean)] =
+    ParquetDataset.listLocal(root).map(l => l.segments.mkString("/") -> l.behindLink).sorted
+
+  test("read the files of linked folders") {
+    withLinks { base =>
       FileSystem.writeString(base / "root" / "dt=1" / "a.parquet", "a")
       FileSystem.writeString(base / "outside" / "b.parquet", "b")
       FileSystem.writeString(base / "outside" / "sub" / "c.parquet", "c")
+      FileSystem.writeString(base / "deep" / "d.parquet", "d")
       FileSystem.createSymlink(base / "root" / "dt=2", base / "outside")
-      val linked =
-        if Platform.isScalaJVM then
-          Seq.empty
-        else
-          Seq("dt=2/b.parquet", "dt=2/sub/c.parquet")
-      ParquetDataset.listLocal(base / "root").map(_.segments.mkString("/")).sorted shouldBe
-        "dt=1/a.parquet" +: linked
-    finally
-      FileSystem.deleteRecursively(base)
+      FileSystem.createSymlink(base / "outside" / "deep", base / "deep")
+      FileSystem.createSymlink(base / "root" / "dt=3", base / "gone")
+      FileSystem.createSymlink(base / "root" / "dt=1" / "file.parquet", base / "deep" / "d.parquet")
+      val expected = Seq(
+        "dt=1/a.parquet"      -> false,
+        "dt=1/file.parquet"   -> false,
+        "dt=2/b.parquet"      -> true,
+        "dt=2/deep/d.parquet" -> true,
+        "dt=2/sub/c.parquet"  -> true
+      )
+      files(base / "root") shouldBe expected
+      // The root itself may be a link
+      FileSystem.createSymlink(base / "linked-root", base / "root")
+      files(base / "linked-root") shouldBe expected
+    }
+  }
+
+  test("read each file once when links form a cycle") {
+    withLinks { base =>
+      val root = base / "root"
+      FileSystem.writeString(root / "x" / "a.parquet", "a")
+      FileSystem.writeString(base / "other" / "b.parquet", "b")
+      FileSystem.createSymlink(root / "x" / "self", root / "x")
+      FileSystem.createSymlink(root / "x" / "to-root", root)
+      FileSystem.createSymlink(root / "x" / "above", base)
+      FileSystem.createSymlink(root / "x" / "to-other", base / "other")
+      FileSystem.createSymlink(base / "other" / "back", root)
+      files(root) shouldBe Seq("x/a.parquet" -> false, "x/to-other/b.parquet" -> true)
+    }
   }
 
 end DatasetListingTest

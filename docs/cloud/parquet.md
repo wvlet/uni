@@ -360,7 +360,8 @@ finally ds.close()
   instead when the files it opens differ in a column's name, type, or nullability.
 - **Which files.** The reader reads every file below the root, except names that start with `_` or
   `.`, such as `_SUCCESS` and `_temporary/`. `withFileExtension(".parquet")` keeps only Parquet
-  files in mixed folders.
+  files in mixed folders. In a local dataset, the reader follows links to folders and Windows
+  junctions, but skips a link to a folder that contains the link.
 - **Glob patterns and file lists.** The root can be a glob pattern, as in DuckDB and Spark:
   `Parquet.dataset("s3://my-bucket/visits/dt=2026-11-{19,20}/country=JP")`.
   `Parquet.dataset(Seq(path1, path2))` reads exactly those files.
@@ -403,7 +404,9 @@ with `write`, `writeAll`, `close`, and `abort`. `newDatasetRecordWriter` takes m
   `ErrorIfExists`, the default, fails. `Append` adds files. `Overwrite` replaces the dataset.
   `OverwritePartitions` replaces only the partitions that the write touches. It compares INT32,
   INT64, and TIME partitions by value, so writing hour 1 also replaces files under `hour=01`. The
-  writer deletes old files only after it writes every new file.
+  writer deletes old files only after it writes every new file. A local write that would replace
+  files behind a link to a folder, or behind a Windows junction, fails and keeps the old files. The
+  dataset path itself may be a link.
 - **Failures.** When the write fails, or you call `abort()`, the writer deletes every file of the
   write.
 - **Root files.** The writer adds `_common_metadata`, which holds the schema and partition types,
