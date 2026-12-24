@@ -25,8 +25,10 @@ import scala.collection.mutable.ArrayBuffer
   *
   * @param lines
   *   the editor's lines, updated in place
+  * @param text
+  *   the whole text and its selection, also while blocks are closed
   * @param rows
-  *   the overlay elements of the lines near the view
+  *   the overlay elements of the shown lines near the view
   * @param replace
   *   the editor's undoable replace: `(start, end, text, caret)`
   * @param reveal
@@ -40,7 +42,10 @@ private[ui] class CodeFind(
     overlay: dom.HTMLElement,
     decorations: dom.HTMLElement,
     lines: collection.IndexedSeq[String],
+    text: CodeText,
+    folds: CodeFolds,
     rows: CodeRows,
+    geometry: CodeGeometry,
     replace: (Int, Int, String, Int) => Unit,
     reveal: () => Unit,
     relayout: () => Unit,
@@ -158,8 +163,9 @@ private[ui] class CodeFind(
     * `withReplace`, also show the replace row, unless the editor is read-only.
     */
   def open(withReplace: Boolean): Unit =
-    val sel = input.value.substring(input.selectionStart, input.selectionEnd)
-    anchor = input.selectionStart
+    val (start, end) = text.selection
+    val sel          = text.value.substring(start, end)
+    anchor = start
     if sel.nonEmpty && !sel.contains('\n') then
       query.value =
         if options.regex then
@@ -169,7 +175,7 @@ private[ui] class CodeFind(
     indexLines()
     select(
       if sel.contains('\n') then
-        Some(scopeAt(input.selectionStart, input.selectionEnd))
+        Some(scopeAt(start, end))
       else
         None
     )
@@ -244,7 +250,7 @@ private[ui] class CodeFind(
   def textChanged(c: CodeLines.Change): Unit =
     if openState then
       indexLines()
-      val caret = positionAt(input.selectionStart)
+      val caret = positionAt(text.selection._1)
       scope = scope.flatMap(_.moved(c, lines, caret))
       select(selected.flatMap(_.moved(c, lines, caret)))
       scopeButton.setAttribute("aria-pressed", scope.nonEmpty.toString)
@@ -256,9 +262,8 @@ private[ui] class CodeFind(
   /** The selection of the focused text changed: find in selection can take it */
   def selectionChanged(): Unit =
     if openState then
-      val start   = input.selectionStart
-      val end     = input.selectionEnd
-      val isMatch = matches.lift(current).exists(m => offsetOf(m) == start && endOf(m) == end)
+      val (start, end) = text.selection
+      val isMatch      = matches.lift(current).exists(m => offsetOf(m) == start && endOf(m) == end)
       if !isMatch then
         select(
           if start < end then
@@ -377,7 +382,7 @@ private[ui] class CodeFind(
       if select then
         anchor
       else
-        input.selectionStart
+        text.selection._1
     pick(from, select)
 
   private def indexLines(): Unit =
@@ -411,7 +416,7 @@ private[ui] class CodeFind(
 
   private def selectCurrent(): Unit =
     val s = offsetOf(matches(current))
-    input.setSelectionRange(s, endOf(matches(current)))
+    text.select(s, endOf(matches(current)))
     reveal()
     revealColumn(matches(current))
     unhide(matches(current))
@@ -552,16 +557,20 @@ private[ui] class CodeFind(
     if matches.nonEmpty then
       val top     = input.scrollTop - input.clientHeight
       val bottom  = input.scrollTop + 2 * input.clientHeight
-      val first   = math.max(rows.firstLine, rows.lineAt(top))
-      val last    = math.min(rows.endLine - 1, rows.lineAt(bottom))
+      val first   = folds.docLine(math.max(rows.firstLine, rows.lineAt(top)))
+      val last    = folds.docLine(math.min(rows.endLine - 1, rows.lineAt(bottom)))
       var k       = firstMatchFrom(first)
       var visible = true
       while visible && k < matches.size && boxes.size < maxBoxes do
-        if matches(k).line > last then
+        val line = matches(k).line
+        if line > last then
           visible = false
-        else
+        else if folds.isShown(line) then
           rects(matches(k)).foreach(r => boxes += ((r, k == current)))
-        k += 1
+          k += 1
+        else
+          // Past the matches in the rest of a closed block
+          k = firstMatchFrom(folds.docLine(folds.shownLine(line) + 1))
     val base = overlay.getBoundingClientRect()
     while matchEls.size < boxes.size do
       val m = el("div", "uni-code-find-match")
@@ -608,13 +617,13 @@ private[ui] class CodeFind(
             boxes.map(_.bottom).max - top
           )
       case Some(s) =>
-        val top = rows.top(s.start.line)
+        val top = geometry.top(s.start.line)
         // The whole lines, at any horizontal scroll
         placeScope(
           s"${input.scrollLeft}px",
           top,
           "100%",
-          rows.top(s.end.line) + rows.height(s.end.line) - top
+          geometry.top(s.end.line) + geometry.height(s.end.line) - top
         )
       case None =>
         scopeEl.removeAttribute("data-state")
@@ -638,7 +647,7 @@ private[ui] class CodeFind(
     lo
 
   /** The screen boxes of columns `[from, until)` of a line, one per wrapped row */
-  private def rects(m: FindMatch): Seq[dom.DOMRect] = rows
+  private def rects(m: FindMatch): Seq[dom.DOMRect] = geometry
     .lineEl(m.line)
     .toSeq
     .flatMap(rects(_, m.start, m.end))

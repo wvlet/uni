@@ -979,6 +979,50 @@ object ControlStories:
   end codeEditorLanguages
   // #endregion
 
+  // #region code-editor/folding
+  inline def codeEditorFolding: RxElement =
+    val source = Rx.variable("""type Order = { id: number; total: number };
+        |
+        |const queries = {
+        |  daily: {
+        |    // A bracket in a comment starts no block: {
+        |    sql: `select date, sum(total)
+        |          from orders
+        |          group by date`,
+        |    retries: 3,
+        |  },
+        |  largest: {
+        |    sql: "select * from orders order by total desc limit 10",
+        |  },
+        |};
+        |
+        |export function summary(orders: Order[]): Map<string, number> {
+        |  const totals = new Map<string, number>();
+        |  for (const order of orders) {
+        |    const size = order.total > 1000 ? "large" : "small";
+        |    totals.set(size, (totals.get(size) ?? 0) + order.total);
+        |  }
+        |  return totals;
+        |}""".stripMargin)
+    val editor = CodeEditor(source)
+      .withLanguage(wvlet.uni.text.syntax.Language.typescript)
+      .withLabel("TypeScript source")
+      .withLineNumbers()
+      .withReadOnly(true)
+      .withFolding()
+
+    div(
+      cls -> "demo-stack",
+      div(
+        cls -> "demo-row",
+        Button("Fold all").onClick(() => editor.foldAll()),
+        Button("Unfold all").onClick(() => editor.unfoldAll())
+      ),
+      div(style := "height: 360px;", editor)
+    )
+  end codeEditorFolding
+  // #endregion
+
   // #region code-editor/auto-height
   inline def codeEditorAutoHeight: RxElement =
     val json = Rx.variable("{\"name\": \"uni\", \"tags\": [\"scala\", \"ui\"]}")
@@ -1385,6 +1429,11 @@ object ControlStories:
           "Pick a language: Markdown colors its fenced code with the fence's language."
         )(codeEditorLanguages),
         Story(
+          "code-editor/folding",
+          "Folding",
+          "Click an arrow in the gutter to close a block, and the ⋯ badge to open it. ⌥⌘[ on macOS, or Ctrl-Shift-[ elsewhere, closes the block at the cursor."
+        )(codeEditorFolding),
+        Story(
           "code-editor/auto-height",
           "Auto height",
           "Press Enter a few times: the editor grows with its text, up to 200 pixels."
@@ -1392,7 +1441,7 @@ object ControlStories:
       ),
       ApiDoc.of[CodeEditor],
       a11yNote =
-        "The text is a plain <textarea>, so screen readers and IME input work as in any field. Tab indents; press Esc and then Tab to move focus out. F8 and Shift-F8 move to the next and previous marker, the cursor line's marker message is the field's description, and Alt-Enter activates a clickable marker. The completion list keeps focus in the text: aria-activedescendant names the active item, and Up, Down, Enter, Tab, and Esc work while it is open."
+        "The text is a plain <textarea>, so screen readers and IME input work as in any field. Tab indents; press Esc and then Tab to move focus out. F8 and Shift-F8 move to the next and previous marker, the cursor line's marker message is the field's description, and Alt-Enter activates a clickable marker. In a read-only editor with folding, ⌥⌘[ and ⌥⌘] (Ctrl-Shift-[ and Ctrl-Shift-] elsewhere) close and open the block at the cursor, and the description tells how many lines are hidden. The completion list keeps focus in the text: aria-activedescendant names the active item, and Up, Down, Enter, Tab, and Esc work while it is open."
     ),
     ComponentPage(
       "tabs",

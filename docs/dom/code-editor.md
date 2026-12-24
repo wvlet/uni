@@ -41,12 +41,13 @@ The live SQL editor below has markers and a key binding. The **Code** tab shows 
 | `.withAutoHeight(min, max)` | Sizes the editor to its text, for notebook cells. Without it, the editor fills its container |
 | `.withWordWrap()` | Wraps long lines instead of scrolling sideways |
 | `.withReadOnly(rx)` | Text can be selected and copied, but not edited. Key bindings still run |
+| `.withFolding()` | Lets people close blocks of a read-only editor. See [Folding](#folding) |
 | `.noSuggestWhileTyping()` | The completion list opens only on a trigger character or the completion keys, not while typing a word |
 | `.withIndentUnit(s)`, `.withLabel(s)`, `.withPlaceholder(s)`, `.onFocus(f)`, `.onChange(handler)` | As in `Textarea` |
 
 On a mounted editor, `cursor` returns the 1-origin `TextPosition(line, column)`, and
 `selectedText` returns the selection. `focus()` focuses the editor, and `revealLine(n)` scrolls to
-line `n`.
+line `n`. `foldAll()` and `unfoldAll()` close and open the [blocks](#folding) of a read-only editor.
 
 ## Editing helpers
 
@@ -92,6 +93,41 @@ has no replace row.
 The bar is `.uni-code-find`, matches are `.uni-code-find-match`, and the searched part is
 `.uni-code-find-scope`. To change the match colors, set `--uni-code-find-match` and
 `--uni-code-find-match-current`.
+
+## Folding
+
+With `.withFolding()`, a read-only editor shows an arrow in the gutter for each block of code:
+
+```scala
+CodeEditor(query)
+  .withLanguage(Language.sql)
+  .withLineNumbers()
+  .withReadOnly(true)
+  .withFolding()
+```
+
+<UiGallery story="code-editor/folding" embed height="480px" />
+
+- Click an arrow to close its block. The first line stays, with a **⋯** badge at its end. Click the
+  arrow or the badge to open the block again.
+- On macOS, ⌥⌘[ closes the block at the cursor, and ⌥⌘] opens it. Elsewhere, press Ctrl-Shift-[ and
+  Ctrl-Shift-]. Press the closing key again to close the block around it.
+- To close or open all blocks, add Shift on macOS, or Alt elsewhere. An app can call `foldAll()` and
+  `unfoldAll()`.
+
+A block is the lines between two brackets, or the lines indented deeper than the line before them.
+Brackets in strings and comments don't count.
+
+Closing a block changes only the view. `text`, line numbers, `cursor`, and `selectedText` stay those
+of the whole text, and a copy across a closed block includes its hidden lines. Find counts hidden
+matches too. A step to a hidden match, F8 to a hidden marker, and `revealLine(n)` open the blocks
+around it.
+
+All blocks open when the editor becomes editable. When the app changes `text` above, below, or
+inside a closed block, the block stays closed. A change that includes its first line opens it.
+
+The arrow is in `.uni-code-fold-slot`, with `data-fold` set to `open` or `closed`. The badge is
+`.uni-code-fold-badge`.
 
 ## Completion and hover
 

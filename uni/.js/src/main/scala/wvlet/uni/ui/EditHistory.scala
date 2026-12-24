@@ -249,6 +249,9 @@ private[ui] class EditHistory(
         offerRedo()
         offered = true
 
+  /** The editor set the text area's text, which drops the browser's own steps */
+  def menuLost(): Unit = menuPending = undoSteps.nonEmpty || redoSteps.nonEmpty
+
   /** One step for the browser that changes nothing: replace a character with itself */
   private def editNothing(): Unit =
     val i = input.value.indexWhere(c => c >= ' ' && c <= '~')

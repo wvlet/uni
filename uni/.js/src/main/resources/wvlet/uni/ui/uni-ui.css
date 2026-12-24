@@ -2875,6 +2875,48 @@
   .uni-code-line-number::before {
     content: counter(uni-code-line);
   }
+  /* The arrow of a block that can close, next to the text. Only read-only editors fold. */
+  .uni-code-fold-slot {
+    display: none;
+    place-items: center;
+    width: 16px;
+    height: calc(var(--uni-code-line-height) * 1em);
+    margin: 0 -6px 0 2px;
+  }
+  .uni-code-editor[data-folding='true'] .uni-code-fold-slot {
+    display: inline-grid;
+  }
+  .uni-code-fold-slot[data-fold] {
+    cursor: pointer;
+  }
+  .uni-code-fold-slot[data-fold]:hover {
+    color: var(--uni-fg);
+  }
+  .uni-code-fold-slot[data-fold]::before {
+    content: '';
+    width: 5px;
+    height: 5px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
+  .uni-code-fold-slot[data-fold='closed']::before {
+    transform: rotate(-45deg);
+  }
+  /* After the last character of a closed block's first line, without moving any text */
+  .uni-code-fold-badge {
+    position: absolute;
+    display: inline-block;
+    margin-left: 0.75ch;
+    padding: 0 0.5ch;
+    border-radius: 4px;
+    background: var(--uni-hover);
+    color: var(--uni-muted);
+  }
+  .uni-code-fold-badge::before {
+    content: '⋯';
+  }
   .uni-code-marker-slot {
     display: inline-flex;
     align-items: center;

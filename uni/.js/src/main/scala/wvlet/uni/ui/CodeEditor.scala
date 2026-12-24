@@ -69,6 +69,8 @@ case class TextPosition(line: Int, column: Int)
   * Completion and hover come from the language's [[wvlet.uni.text.syntax.LanguageSupport]]: the
   * completion list opens on its trigger characters, Ctrl-Space, or Alt-Esc, and a hover card shows
   * Markdown docs for the text under the pointer.
+  *
+  * [[withFolding]] lets people close blocks of a read-only editor.
   */
 class CodeEditor(
     text: RxVar[String],
@@ -85,7 +87,8 @@ class CodeEditor(
     markerClickHandler: Option[Int => Unit] = None,
     focusHandler: Option[() => Unit] = None,
     changeHandler: ChangeHandler = ChangeGate.noHandler,
-    suggestWhileTyping: Boolean = true
+    suggestWhileTyping: Boolean = true,
+    folding: Boolean = false
 ) extends RxElement:
   private def copy(
       language: Rx[Language] = language,
@@ -101,7 +104,8 @@ class CodeEditor(
       markerClickHandler: Option[Int => Unit] = markerClickHandler,
       focusHandler: Option[() => Unit] = focusHandler,
       changeHandler: ChangeHandler = changeHandler,
-      suggestWhileTyping: Boolean = suggestWhileTyping
+      suggestWhileTyping: Boolean = suggestWhileTyping,
+      folding: Boolean = folding
   ): CodeEditor = CodeEditor(
     text,
     language,
@@ -117,7 +121,8 @@ class CodeEditor(
     markerClickHandler,
     focusHandler,
     changeHandler,
-    suggestWhileTyping
+    suggestWhileTyping,
+    folding
   )
 
   def withLanguage(l: Rx[Language]): CodeEditor = copy(language = l)
@@ -148,6 +153,15 @@ class CodeEditor(
 
   def withReadOnly(r: Rx[Boolean]): CodeEditor = copy(readOnlyState = r)
   def withReadOnly(r: Boolean): CodeEditor     = withReadOnly(Rx.const(r))
+
+  /**
+    * While the editor is read-only, show an arrow in the gutter for each block of code: the lines
+    * between two brackets, or the lines indented deeper than a line. The arrow, or ⌥⌘[ and ⌥⌘]
+    * (Ctrl-Shift-[ and Ctrl-Shift-] outside macOS), closes and opens the block. `text` and
+    * positions in it stay the same, and copying takes the hidden lines too.
+    */
+  def withFolding(): CodeEditor = copy(folding = true)
+  def noFolding(): CodeEditor   = copy(folding = false)
 
   def withMarkers(m: Rx[Seq[LineMarker]]): CodeEditor = copy(markers = m)
 
@@ -190,7 +204,8 @@ class CodeEditor(
   private var completionEl: dom.HTMLElement    = null
   private var docCard: dom.HTMLElement         = null
   private val doc                              = CodeLines()
-  private val rows                             = CodeRows(doc, wordWrap, () => newGutterRow())
+  private val folds                            = CodeFolds(doc)
+  private val rows                             = CodeRows(folds, wordWrap, () => newGutterRow())
   private val colorTimer                       = WindowTimer()
   private var currentLanguage: Language        = Language.plainText
   private var markerLines: ArrayBuffer[Int]    = ArrayBuffer.empty
@@ -198,12 +213,16 @@ class CodeEditor(
   private var showMarkerColumn                 = false
   private var escaped                          = false
   private var lastSynced: String               = null
+  // Follows `readOnlyState`, a step ahead of the text area
+  private var isReadOnly = false
+  // The first line of the closed block whose badge the mouse button went down on
+  private var pressedBadge = Option.empty[Int]
   // The text the current markers were set for; markers set for the new text need no shift
   private var markersText: String = null
   private val describedId         = nextDescribedId()
   private val completionId        = s"${describedId}-completion"
-  private val geometry            = CodeGeometry(doc, rows, () => overlay, () => input.value)
-  private val completion          = CodeCompletion(
+  private val geometry   = CodeGeometry(doc, folds, rows, () => overlay, () => fullText.value)
+  private val completion = CodeCompletion(
     completionId,
     () => input,
     () => completionEl,
@@ -215,7 +234,14 @@ class CodeEditor(
     () => suggestWhileTyping
   )
 
-  private val hover         = CodeHover(() => input, () => docCard, () => currentLanguage, geometry)
+  private val hover = CodeHover(
+    () => input,
+    () => docCard,
+    () => currentLanguage,
+    () => fullText.value,
+    geometry
+  )
+
   private var subscriptions = List.empty[Cancelable]
   private val cleanups      = ArrayBuffer.empty[() => Unit]
   private lazy val keys     = KeyMatcher(keyBindings, macPlatform)
@@ -231,6 +257,26 @@ class CodeEditor(
   private var scrollPosition = ScrollPosition(0, 0, 0)
   // Restored again at each relayout until the user acts: a new window may load its styles late
   private var pendingScroll: Option[ScrollPosition] = None
+
+  /**
+    * The whole text. While blocks are closed, the text area has only the shown lines, and is the
+    * only place where offsets differ.
+    */
+  private object fullText extends CodeText:
+    override def value: String =
+      if folds.nonEmpty then
+        lastSynced
+      else
+        input.value
+
+    override def selection: (Int, Int) = folds.docSelection(
+      input.selectionStart,
+      input.selectionEnd
+    )
+
+    override def select(start: Int, end: Int): Unit =
+      revealBlocks(doc.lines.size.min(geometry.positionOf(start).line) - 1)
+      input.setSelectionRange(folds.shownOffset(start), folds.shownOffset(end))
 
   override def beforeRender: Unit = field.mount()
 
@@ -256,6 +302,16 @@ class CodeEditor(
     input = null
     find = null
     history = null
+
+  // Blocks open before the text area takes edits, so an edit always has the whole text
+  private def followedReadOnly: Rx[Boolean] =
+    if folding then
+      readOnlyState.map { r =>
+        setReadOnly(r)
+        r
+      }
+    else
+      readOnlyState
 
   override def render: RxElement = div(
     cls          -> "uni-code-editor",
@@ -289,7 +345,7 @@ class CodeEditor(
         ),
         HtmlTags.attr("aria-describedby") -> describedId,
         field.modifiers,
-        fieldModifiers(placeholderText, label, Rx.const(false), Rx.const(false), readOnlyState)
+        fieldModifiers(placeholderText, label, Rx.const(false), Rx.const(false), followedReadOnly)
       )
     ),
     // The marker message of the cursor line, read by screen readers with the text field
@@ -326,27 +382,39 @@ class CodeEditor(
     if input == null then
       TextPosition(1, 1)
     else
-      geometry.positionOf(input.selectionStart)
+      geometry.positionOf(fullText.selection._1)
 
-  /** The selected text, or an empty string */
+  /** The selected text, with the hidden lines of closed blocks in it, or an empty string */
   def selectedText: String =
     if input == null then
       ""
     else
-      input.value.substring(input.selectionStart, input.selectionEnd)
+      val (start, end) = fullText.selection
+      fullText.value.substring(start, end)
 
   def focus(): Unit =
     if input != null then
       input.focus()
 
-  /** Scroll to a 1-origin line, select it, and focus the editor */
+  /** Scroll to a 1-origin line, select it, and focus the editor. Opens the blocks that hide it. */
   def revealLine(line: Int): Unit =
     if input != null && doc.lines.nonEmpty then
       val i     = math.max(0, math.min(line - 1, doc.lines.size - 1))
       val start = geometry.offsetOfLine(i)
       input.focus()
-      input.setSelectionRange(start, start + doc.lines(i).length)
+      fullText.select(start, start + doc.lines(i).length)
       centerLine(i)
+
+  /** Close every block of a read-only editor with [[withFolding]] */
+  def foldAll(): Unit =
+    if foldingActive then
+      findAllBlocks()
+      changeFolds(cursorLineIndex)(folds.closeAll())
+
+  /** Open every closed block */
+  def unfoldAll(): Unit =
+    if foldingActive then
+      changeFolds(cursorLineIndex)(folds.openAll())
 
   // ---- Setup ----
 
@@ -365,6 +433,7 @@ class CodeEditor(
       lastView.map(_.history)
     )
     doc.clear()
+    folds.clear()
     lastSynced = null
     scrollPosition = ScrollPosition(0, 0, 0)
     pendingScroll = None
@@ -383,6 +452,7 @@ class CodeEditor(
     markerLines = ArrayBuffer.empty
     currentMarkers = Seq.empty
     showGutter()
+    showFolding()
     subscriptions = List(
       language.run { l =>
         currentLanguage = l
@@ -403,6 +473,16 @@ class CodeEditor(
       ),
       markers.run(setMarkers)
     )
+    // The text area is read-only while blocks are closed. If a script sends an input event anyway,
+    // stop it before GatedText takes the shown lines for the text.
+    val onStrayInput: js.Function1[dom.Event, Unit] =
+      e =>
+        if folds.nonEmpty && (e.target eq input) then
+          e.stopImmediatePropagation()
+          showText()
+    root.addEventListener("input", onStrayInput, true)
+    val editor = root
+    cleanups += (() => editor.removeEventListener("input", onStrayInput, true))
     // Runs after GatedText's listener, which may have put a refused edit back
     listen(input, "input") { e =>
       sync(input.value)
@@ -434,11 +514,25 @@ class CodeEditor(
         if find != null then
           find.selectionChanged()
     }
+    // Copying across a closed block takes its lines too
+    listen(input, "copy") { e =>
+      if folds.nonEmpty && selectedText.nonEmpty then
+        e.preventDefault()
+        e.asInstanceOf[dom.ClipboardEvent].clipboardData.setData("text/plain", selectedText)
+    }
+    listen(input, "dragstart") { e =>
+      if folds.nonEmpty && selectedText.nonEmpty then
+        e.asInstanceOf[dom.DragEvent].dataTransfer.setData("text/plain", selectedText)
+    }
     listen(input, "keyup") { _ =>
       describeCursorLine()
       completion.followCaret()
     }
-    listen(input, "click") { _ =>
+    listen(input, "click") { e =>
+      // Not after a drag that only ends on the badge
+      badgeAt(e)
+        .filter(pressedBadge.contains(_))
+        .foreach(line => changeFolds(line)(folds.open(line)))
       describeCursorLine()
       completion.followCaret()
     }
@@ -447,9 +541,17 @@ class CodeEditor(
       completion.close()
       decorate()
     }
-    listen(input, "mousemove")(e => hover.onPointerMove(e.asInstanceOf[dom.MouseEvent]))
+    listen(input, "mousemove") { e =>
+      hover.onPointerMove(e.asInstanceOf[dom.MouseEvent])
+      input.style.cursor =
+        if badgeAt(e).nonEmpty then
+          "pointer"
+        else
+          ""
+    }
     listen(input, "mouseleave")(_ => hover.scheduleHide())
-    listen(input, "mousedown") { _ =>
+    listen(input, "mousedown") { e =>
+      pressedBadge = badgeAt(e)
       hover.hide()
       completion.pointerDown()
     }
@@ -493,17 +595,20 @@ class CodeEditor(
 
   // The text area may have left the page already, where it has no scroll position
   private def saveView(): SavedView = SavedView(
-    input.value,
+    fullText.value,
     history.saved,
-    (input.selectionStart, input.selectionEnd),
+    fullText.selection,
     pendingScroll.getOrElse(scrollPosition),
-    Option(find).map(_.saved)
+    Option(find).map(_.saved),
+    folds.closedBlocks
   )
 
   private def restoreView(v: SavedView): Unit =
-    val sameText = v.text == input.value
+    val sameText = v.text == fullText.value
     if sameText then
-      input.setSelectionRange(v.selection._1, v.selection._2)
+      if foldingActive then
+        changeFolds(0)(folds.restore(v.closedBlocks))
+      input.setSelectionRange(folds.shownOffset(v.selection._1), folds.shownOffset(v.selection._2))
       pendingScroll = Some(v.scroll)
       restoreScroll()
     v.find
@@ -514,7 +619,7 @@ class CodeEditor(
 
   /** Put the line that was at the top back there: rows may wrap differently in the new place */
   private def restoreScroll(): Unit = pendingScroll.foreach { p =>
-    input.scrollTop = rows.top(p.line) + math.min(p.offset, rows.height(p.line) - 1)
+    input.scrollTop = geometry.top(p.line) + math.min(p.offset, geometry.height(p.line) - 1)
     input.scrollLeft = p.left
     syncScroll()
   }
@@ -536,15 +641,19 @@ class CodeEditor(
           .style
           .setProperty("--uni-code-digits", math.max(2, doc.lines.size.toString.length).toString)
         val colored = doc.tokenizeChanged(c.added)
-        rows.change(c)
+        val shown   = folds.textChanged(c)
+        if foldingActive then
+          // The app's text went into the text area as a whole
+          showText()
+        rows.change(shown)
         // `change` drew the new lines
-        rows.repaint(colored.start until math.min(colored.end, c.at))
-        rows.repaint(math.max(colored.start, c.at + c.added) until colored.end)
+        repaint(colored.start until math.min(colored.end, c.at))
+        repaint(math.max(colored.start, c.at + c.added) until colored.end)
         // The first text of a mounted editor is where the app's marker lines point already
         if markerLines.nonEmpty && oldLen > 0 && markersText != t then
           shiftMarkers(c.at, c.removed, c.added)
         layout()
-        placeMarkers()
+        markGutter()
         decorate()
         if find != null then
           find.textChanged(c)
@@ -555,7 +664,7 @@ class CodeEditor(
 
   private def retokenizeAll(): Unit =
     if overlay != null && doc.lines.nonEmpty then
-      rows.repaint(doc.tokenizeChanged(doc.lines.size))
+      repaint(doc.tokenizeChanged(doc.lines.size))
       layout()
       decorate()
       colorRest()
@@ -566,31 +675,40 @@ class CodeEditor(
     if doc.pending then
       colorTimer.start(input, 0) {
         if root != null then
-          rows.repaint(doc.tokenizeSlice())
+          repaint(doc.tokenizeSlice())
           if !doc.pending then
             decorate()
           colorRest()
       }
+    else
+      findBlocks()
+
+  /** Draw lines of the text again that have elements */
+  private def repaint(lines: Range): Unit = rows.repaint(folds.shownLines(lines))
 
   // ---- Layout ----
 
   private def syncScroll(): Unit =
     if input != null then
       val line = rows.lineAt(input.scrollTop)
-      scrollPosition = ScrollPosition(line, input.scrollTop - rows.top(line), input.scrollLeft)
+      scrollPosition = ScrollPosition(
+        folds.docLine(line),
+        input.scrollTop - rows.top(line),
+        input.scrollLeft
+      )
       overlay.style.transform = s"translate(${-input.scrollLeft}px, ${-input.scrollTop}px)"
       decorations.style.transform = overlay.style.transform
       // The line highlight spans the visible width at any horizontal scroll
       currentLineEl.style.left = s"${input.scrollLeft}px"
       gutterInner.style.transform = s"translateY(${-input.scrollTop}px)"
       if rows.render() then
-        placeMarkers()
+        markGutter()
         decorate()
 
   /** Scroll line `i` to the middle of the view */
   private def centerLine(i: Int): Unit =
     pendingScroll = None
-    input.scrollTop = math.max(0.0, rows.top(i) - (input.clientHeight - rows.height(i)) / 2)
+    input.scrollTop = math.max(0.0, geometry.top(i) - (input.clientHeight - geometry.height(i)) / 2)
     syncScroll()
 
   // Reads the layout once per edit; reading only after the writes keeps it to one reflow
@@ -612,7 +730,7 @@ class CodeEditor(
 
   // ---- Gutter and markers ----
 
-  private def gutterVisible: Boolean = lineNumbers || showMarkerColumn
+  private def gutterVisible: Boolean = lineNumbers || showMarkerColumn || foldingActive
 
   private def newGutterRow(): dom.HTMLElement =
     val doc = dom.document
@@ -625,6 +743,10 @@ class CodeEditor(
       // Numbered by a CSS counter, so inserting a line renumbers nothing here
       num.className = "uni-code-line-number"
       row.appendChild(num)
+    if folding then
+      val slot = doc.createElement("span").asInstanceOf[dom.HTMLElement]
+      slot.className = "uni-code-fold-slot"
+      row.appendChild(slot)
     row
 
   private def newMarkerSlot(): dom.HTMLElement =
@@ -650,7 +772,7 @@ class CodeEditor(
         rows.gutterRows.foreach(row => row.insertBefore(newMarkerSlot(), row.firstChild))
       if root != null then
         showGutter()
-        placeMarkers()
+        markGutter()
         layout()
 
   private def shiftMarkers(p: Int, removed: Int, added: Int): Unit =
@@ -660,6 +782,12 @@ class CodeEditor(
         markerLines(i) = l + added - removed
       else if l >= p then
         markerLines(i) = p + math.max(0, math.min(l - p, added - 1))
+
+  /** Put what belongs to single lines on the gutter rows near the view */
+  private def markGutter(): Unit =
+    placeMarkers()
+    if folding then
+      placeFolds()
 
   /** Put the markers on the gutter rows near the view */
   private def placeMarkers(): Unit =
@@ -673,8 +801,9 @@ class CodeEditor(
       markerLines
         .zipWithIndex
         .foreach { (line, index) =>
-          rows
-            .gutterRow(line)
+          Option
+            .when(folds.isShown(line))(folds.shownLine(line))
+            .flatMap(rows.gutterRow)
             .filter(_ => placed.add(line))
             .foreach { row =>
               val m  = currentMarkers(index)
@@ -692,6 +821,8 @@ class CodeEditor(
             }
         }
 
+  end placeMarkers
+
   private def markerIndexAt(e: dom.Event): Option[Int] =
     e.target match
       case AnyRealm.Element(el) if el.classList.contains("uni-code-marker") =>
@@ -699,10 +830,18 @@ class CodeEditor(
       case _ =>
         None
 
-  private def onGutterClick(e: dom.Event): Unit = markerIndexAt(e).foreach { i =>
-    if currentMarkers(i).clickable then
-      markerClickHandler.foreach(_(i))
-  }
+  private def onGutterClick(e: dom.Event): Unit =
+    markerIndexAt(e).foreach { i =>
+      if currentMarkers(i).clickable then
+        markerClickHandler.foreach(_(i))
+    }
+    e.target match
+      case AnyRealm.Element(el) if el.hasAttribute("data-fold") =>
+        val i = rows.gutterRows.indexWhere(_ eq el.parentNode)
+        if i >= 0 then
+          toggleFold(folds.docLine(rows.firstLine + i))
+      case _ =>
+        ()
 
   private def onGutterHover(e: dom.Event): Unit = markerIndexAt(e).foreach { i =>
     val msg = currentMarkers(i).message
@@ -721,6 +860,173 @@ class CodeEditor(
   private def hideHover(): Unit =
     if hoverCard != null then
       hoverCard.removeAttribute("data-state")
+
+  // ---- Folding ----
+
+  private def foldingActive: Boolean = folding && isReadOnly && root != null
+
+  private def showFolding(): Unit =
+    if foldingActive then
+      root.setAttribute("data-folding", "true")
+    else
+      root.removeAttribute("data-folding")
+
+  private def setReadOnly(r: Boolean): Unit =
+    val changed = r != isReadOnly
+    if changed && root != null then
+      if !r then
+        if folds.nonEmpty then
+          unfoldAll()
+          history.menuLost()
+        folds.clear()
+      isReadOnly = r
+      showFolding()
+      showGutter()
+      if r then
+        findBlocks()
+      markGutter()
+    isReadOnly = r
+
+  /** Put the shown lines into the text area */
+  private def showText(): Unit =
+    val t =
+      if folds.nonEmpty then
+        folds.text
+      else
+        lastSynced
+    if input.value != t then
+      input.value = t
+
+  /** Find the blocks once every line has its tokens */
+  private def findBlocks(): Unit =
+    if foldingActive && !doc.pending && doc.lines.nonEmpty then
+      changeFolds(scrollPosition.line)(folds.findBlocks(currentLanguage))
+      markGutter()
+
+  /** Find the blocks now, for a command that can't wait for the slices of a long text */
+  private def findAllBlocks(): Unit =
+    if doc.pending then
+      colorTimer.cancel()
+      repaint(doc.tokenizeThrough(doc.lines.size - 1))
+      findBlocks()
+
+  /**
+    * Close or open blocks, and show the lines that are left with the same text selected. `line`
+    * stays where it is on the screen.
+    */
+  private def changeFolds(line: Int)(change: => Option[CodeFolds.ShownChange]): Unit =
+    val before     = geometry.top(line) - input.scrollTop
+    val left       = input.scrollLeft
+    val (from, to) = fullText.selection
+    val direction  = input.asInstanceOf[js.Dynamic].selectionDirection.asInstanceOf[String]
+    change.foreach { c =>
+      hover.hide()
+      input.value = folds.text
+      input
+        .asInstanceOf[js.Dynamic]
+        .setSelectionRange(folds.shownOffset(from), folds.shownOffset(to), direction)
+      rows.change(c)
+      // The badges of lines that stay
+      rows.repaint(rows.firstLine until rows.endLine)
+      layout()
+      input.scrollTop = geometry.top(line) - before
+      input.scrollLeft = left
+      syncScroll()
+      markGutter()
+      decorate()
+      describeCursorLine()
+      if find != null then
+        find.redraw()
+    }
+
+  private def toggleFold(line: Int): Unit =
+    changeFolds(line)(
+      if folds.isClosed(line) then
+        folds.open(line)
+      else
+        folds.close(line)
+    )
+
+  /** Open the blocks that hide `line` */
+  private def revealBlocks(line: Int): Unit =
+    if !folds.isShown(line) then
+      changeFolds(line)(folds.reveal(line))
+
+  /**
+    * Alt-Mod-[ and Alt-Mod-] on macOS, and Ctrl-Shift-[ and Ctrl-Shift-] elsewhere, close and open
+    * the block at the cursor. With Shift, or Alt elsewhere, they close and open all blocks.
+    */
+  private def foldKey(e: dom.KeyboardEvent): Boolean =
+    val closes = e.code == "BracketLeft"
+    val held   =
+      if macPlatform then
+        e.metaKey && e.altKey && !e.ctrlKey
+      else
+        e.ctrlKey && e.shiftKey && !e.metaKey
+    val all =
+      if macPlatform then
+        e.shiftKey
+      else
+        e.altKey
+    if !foldingActive || !held || !(closes || e.code == "BracketRight") then
+      false
+    else
+      if all then
+        if closes then
+          foldAll()
+        else
+          unfoldAll()
+      else
+        findAllBlocks()
+        val line = cursorLineIndex
+        if closes then
+          folds.nextToClose(line).foreach(l => changeFolds(l)(folds.close(l)))
+        else
+          changeFolds(line)(folds.open(line))
+      revealCaret()
+      true
+
+  /** Show the arrows of the blocks near the view, and the line numbers after closed ones */
+  private def placeFolds(): Unit =
+    for i <- rows.firstLine until rows.endLine do
+      rows
+        .gutterRow(i)
+        .foreach { row =>
+          val line  = folds.docLine(i)
+          val slot  = row.lastElementChild
+          val state =
+            if folds.blockAt(line).isEmpty then
+              null
+            else if folds.isClosed(line) then
+              "closed"
+            else
+              "open"
+          if slot.getAttribute("data-fold") != state then
+            if state == null then
+              slot.removeAttribute("data-fold")
+            else
+              slot.setAttribute("data-fold", state)
+          if i > 0 && folds.docLine(i - 1) != line - 1 then
+            row.style.setProperty("counter-set", s"uni-code-line ${line + 1}")
+          else
+            row.style.removeProperty("counter-set")
+        }
+
+  /** The line of the closed block whose badge is under the pointer */
+  private def badgeAt(e: dom.Event): Option[Int] =
+    if !folds.nonEmpty then
+      None
+    else
+      val p = e.asInstanceOf[dom.MouseEvent]
+      val i = geometry.shownLineAt(p.clientY)
+      rows
+        .lineEl(i)
+        .flatMap(el => Option(el.querySelector(".uni-code-fold-badge")))
+        .map(_.getBoundingClientRect())
+        .filter(r =>
+          p.clientX >= r.left && p.clientX < r.right && p.clientY >= r.top && p.clientY < r.bottom
+        )
+        .map(_ => folds.docLine(i))
 
   // ---- Keys and editing helpers ----
 
@@ -752,7 +1058,7 @@ class CodeEditor(
         val wasEscaped = escaped
         escaped = e.key == "Escape"
         hideHover()
-        if findKey(e) || markerKey(e) ||
+        if findKey(e) || foldKey(e) || markerKey(e) ||
           (!readOnly && (history.key(e, macPlatform) || edit(e, wasEscaped)))
         then
           e.preventDefault()
@@ -770,7 +1076,10 @@ class CodeEditor(
       overlay,
       decorations,
       doc.lines,
+      fullText,
+      folds,
       rows,
+      geometry,
       (start, end, s, caret) => replace(start, end, s, caret),
       revealCaret,
       relayout,
@@ -810,7 +1119,7 @@ class CodeEditor(
           sorted.find(_._1 > line).orElse(sorted.headOption)
       target.foreach { (l, index) =>
         val start = geometry.offsetOfLine(l)
-        input.setSelectionRange(start, start)
+        fullText.select(start, start)
         revealCaret()
         syncScroll()
         describeCursorLine()
@@ -840,21 +1149,28 @@ class CodeEditor(
       None
 
   private def cursorLineIndex: Int =
-    var off = input.selectionStart
+    var off = fullText.selection._1
     var i   = 0
     while i < doc.lines.size - 1 && off > doc.lines(i).length do
       off -= doc.lines(i).length + 1
       i += 1
     i
 
-  // Puts the cursor line's marker message where the text field's aria-describedby points
+  // Puts the cursor line's marker message, and how many lines are hidden after it, where the text
+  // field's aria-describedby points
   private def describeCursorLine(): Unit =
     if root != null then
       val msg =
-        if markerLines.isEmpty then
+        if markerLines.isEmpty && !folds.nonEmpty then
           ""
         else
-          markerOnLine(cursorLineIndex).map(currentMarkers(_).message).getOrElse("")
+          val line   = cursorLineIndex
+          val marker = markerOnLine(line).map(currentMarkers(_).message).filter(_.nonEmpty)
+          val hidden = Option
+            .when(folds.isClosed(line))(folds.blockAt(line))
+            .flatten
+            .map(b => s"Folded, ${b.end - b.line} lines hidden")
+          (marker ++ hidden).mkString(". ")
       val sr = root.querySelector(".uni-code-sr")
       if sr != null && sr.textContent != msg then
         sr.textContent = msg
@@ -964,7 +1280,7 @@ class CodeEditor(
 
   /** The tokens of a line, colored now if its slice hasn't come yet */
   private def tokensOf(line: Int): IndexedSeq[Token] =
-    rows.repaint(doc.tokenizeThrough(line))
+    repaint(doc.tokenizeThrough(line))
     doc.tokens.lift(line).getOrElse(IndexedSeq.empty)
 
   /** True when the character before `offset` belongs to a token of `kind` */
@@ -1028,7 +1344,7 @@ class CodeEditor(
     val (from, to) = lineRange(start, end)
     val firstLine  = geometry.positionOf(from).line - 1
     val endLine    = geometry.positionOf(to).line
-    rows.repaint(doc.tokenizeThrough(endLine - 1))
+    repaint(doc.tokenizeThrough(endLine - 1))
     def embeddedAt(line: Int): Option[Language] = currentLanguage
       .tokenizer
       .embeddedLanguage(doc.startState(line))
@@ -1098,8 +1414,9 @@ class CodeEditor(
   /** Scroll the caret's line into view when it is outside, as after F8 */
   private def revealCaret(): Unit =
     val line = cursorLineIndex
-    val top  = rows.top(line)
-    if top < input.scrollTop || top + rows.height(line) > input.scrollTop + input.clientHeight then
+    val top  = geometry.top(line)
+    if top < input.scrollTop || top + geometry.height(line) > input.scrollTop + input.clientHeight
+    then
       centerLine(line)
 
   // ---- Cursor line and bracket highlights ----
@@ -1107,8 +1424,8 @@ class CodeEditor(
   /** Show the cursor line and matching brackets of a focused editor with a collapsed caret */
   private def decorate(): Unit =
     if input != null && doc.lines.nonEmpty then
-      val caret  = input.selectionStart
-      val active = focused && caret == input.selectionEnd
+      val active = focused && input.selectionStart == input.selectionEnd
+      val caret  = folds.docOffset(input.selectionStart)
       // The caret's line and column, from the line lengths without copying the text
       var line = 0
       var col  = caret
@@ -1123,7 +1440,7 @@ class CodeEditor(
       // Read every box before writing styles, for one layout pass
       val lineBox =
         if active then
-          Some((rows.top(line), rows.height(line)))
+          Some((geometry.top(line), geometry.height(line)))
         else
           None
       val base       = overlay.getBoundingClientRect()
@@ -1184,8 +1501,17 @@ private case class SavedView(
     history: EditHistory.Saved,
     selection: (Int, Int),
     scroll: ScrollPosition,
-    find: Option[CodeFind.Saved]
+    find: Option[CodeFind.Saved],
+    closedBlocks: Seq[CodeBlock]
 )
+
+/** The text of a [[CodeEditor]] and its selection, in offsets of the whole text */
+private[ui] trait CodeText:
+  def value: String
+  def selection: (Int, Int)
+
+  /** Select `[start, end)`, and open the closed blocks that hide its start */
+  def select(start: Int, end: Int): Unit
 
 /** The line at the top of the view, the pixels of it above the view, and the sideways scroll */
 private case class ScrollPosition(line: Int, offset: Double, left: Double)
