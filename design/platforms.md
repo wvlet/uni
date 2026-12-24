@@ -26,6 +26,10 @@ This page owns the traps of shared code that compiles everywhere but fails on on
 - On Windows, Scala Native 0.5.13 corrupts the heap (0xc0000374) or hangs when two threads print stack traces at once: it called the single-threaded `dbghelp` without a lock. 0.5.14 no longer uses `dbghelp`. Don't go back to an earlier version for a Windows build.
 - LLVM 20 to 23 can turn valid IR into a function that uses another function's instruction, in GVN's load PRE ([llvm-project#211169](https://github.com/llvm/llvm-project/pull/211169), not in 23.1.8). The IR of Scala Native 0.5.14 triggers it in the full-LTO link of `examples/rpc-native` on Linux, so its build passes `-enable-load-pre=false` to the linker. GNU ld then only says "Segmentation fault"; link with `-fuse-ld=lld` to get LLVM's verifier message. Pull requests link without LTO, so dispatch the full CI after a Scala Native or LLVM update.
 
+## Links in folder trees
+
+- Recursive listings and watches report links and Windows junctions, but don't enter them, on every platform. `File.isDirectory` and `Files.isDirectory` follow links, and `Files.walkFileTree` enters junctions, so check the type of the entry itself. The path given by the caller may be a link, and is followed.
+
 ## CI jobs
 
 - PRs run the Windows Native job only when `.native` sources, C files, or `test.yml` change (the `native` filter in `.github/workflows/test.yml`). For shared code that shells out, handles paths, or does anything Windows-specific, dispatch it on the branch: `gh workflow run test.yml --ref <branch>`.

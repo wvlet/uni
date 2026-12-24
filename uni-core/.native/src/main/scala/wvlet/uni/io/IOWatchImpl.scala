@@ -87,7 +87,7 @@ private[io] object IOWatchNative extends IOWatchBase:
       if children != null then
         children.foreach { child =>
           result += (child.getAbsolutePath -> child.lastModified())
-          if recursive && child.isDirectory then
+          if recursive && FileSystemNative.isDirectoryNoFollow(child) then
             scan(child)
         }
 

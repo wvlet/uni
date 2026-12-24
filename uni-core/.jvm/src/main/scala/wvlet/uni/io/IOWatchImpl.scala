@@ -15,6 +15,8 @@ package wvlet.uni.io
 
 import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.FileVisitOption
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
@@ -41,12 +43,18 @@ private[io] object IOWatchJvm extends IOWatchBase:
       val key = dir.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE)
       keyToPath.put(key, dir)
 
+    // Not into links and Windows junctions, as recursive listings. The walk follows links only
+    // because the watched path itself may be one
     def registerTree(root: Path): Unit = Files.walkFileTree(
       root,
+      java.util.EnumSet.of(FileVisitOption.FOLLOW_LINKS),
+      Int.MaxValue,
       new SimpleFileVisitor[Path]:
         override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
           if !running.get() then
             FileVisitResult.TERMINATE
+          else if dir != root && isLink(dir) then
+            FileVisitResult.SKIP_SUBTREE
           else
             registerDirectory(dir)
             FileVisitResult.CONTINUE
@@ -90,7 +98,7 @@ private[io] object IOWatchJvm extends IOWatchBase:
                   // If recursive and a new directory was created, register its entire subtree
                   if options.recursive && kind == ENTRY_CREATE then
                     try
-                      if Files.isDirectory(fullPath) then
+                      if Files.isDirectory(fullPath) && !isLink(fullPath) then
                         registerTree(fullPath)
                     catch
                       case _: java.io.IOException =>
@@ -125,5 +133,10 @@ private[io] object IOWatchJvm extends IOWatchBase:
         thread.join(1000)
 
   end watch
+
+  /** Whether the path is a symbolic link or a Windows junction */
+  private def isLink(path: Path): Boolean =
+    val attrs = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+    attrs.isSymbolicLink || attrs.isOther
 
 end IOWatchJvm

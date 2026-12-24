@@ -326,6 +326,25 @@ Writes such as `writeString` follow the link instead.
 `move` onto a folder that isn't empty copies the files and then deletes the source.
 It fails with an `IOOperationException` before it deletes the source if a folder of the target leads back into the source.
 
+### Watching a folder
+
+```scala
+import wvlet.uni.io.{IO, IOWatcher, WatchOptions}
+import wvlet.uni.log.LogSupport
+
+object SourceWatch extends LogSupport:
+  // Call close() on the result to stop watching
+  def start(): IOWatcher =
+    IO.watch("src", WatchOptions().withRecursive(true)) { event =>
+      info(s"${event.eventType}: ${event.path}")
+    }
+```
+
+A recursive watch follows the same rule for links as a recursive listing.
+It reports the links and Windows junctions it finds, but not changes in the folders they point to. To see those changes, watch the linked folder as well.
+If the watched path itself is a link to a folder, that folder is watched, and the events have paths under the link.
+Watching isn't available in browsers, and recursive watches on Node.js need macOS or Windows.
+
 ### Temporary files
 
 ```scala

@@ -72,6 +72,8 @@ jobs:
               - 'uni/.jvm-native/src/test/scala/wvlet/uni/io/WindowsLinkTest.scala'
               - 'uni/.jvm-native/src/test/scala/wvlet/uni/io/WindowsJunctionDeleteTest.scala'
               - 'uni-core/.jvm/src/main/scala/wvlet/uni/io/FileSystemImpl.scala'
+              - 'uni-core/.jvm/src/main/scala/wvlet/uni/io/IOWatchImpl.scala'
+              - 'uni/.jvm-native/src/test/scala/wvlet/uni/io/IOWatchLinkTest.scala'
             # The Lean spec and the Scala cases generated from it (see spec/lean/README.md)
             lean:
               - '.github/workflows/test.yml'
@@ -479,9 +481,9 @@ jobs:
         run: JVM_OPTS=-Xmx4g ./sbt "projectNative/test"
         shell: bash
       # The JVM reads links and file attributes on Windows with its own code
-      - name: Link and StaticFiles tests on the JVM
+      - name: Link, watch, and StaticFiles tests on the JVM
         if: ${{ !cancelled() }}
-        run: JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest *WindowsLinkTest *WindowsJunctionDeleteTest"
+        run: JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest *io.Windows* *IOWatchLinkTest"
         shell: bash
       - name: Publish Test Report
         uses: mikepenz/action-junit-report@v6
