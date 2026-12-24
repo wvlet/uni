@@ -2887,6 +2887,7 @@
     display: inline-grid;
   }
   .uni-code-fold-slot[data-fold] {
+    color: var(--uni-muted);
     cursor: pointer;
   }
   .uni-code-fold-slot[data-fold]:hover {

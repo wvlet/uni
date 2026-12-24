@@ -113,17 +113,10 @@ private[ui] object CodeBlocks:
     for i <- lines.indices do
       val spaces = indentOf(lines(i))
       if spaces >= 0 then
-        val state = startState(i)
-        // Goes on with the string or comment at the end of the line before, or with the one that
-        // line is inside. The states alone also differ after a YAML value or a `<script>` tag.
+        val state     = startState(i)
         val inLiteral =
           last >= 0 && state.stack.size > codeState.stack.size &&
-            tokens(i)
-              .headOption
-              .exists(t =>
-                t.start == 0 && isLiteral(t) &&
-                  (last > codeLine || tokens(last).lastOption.exists(_.kind == t.kind))
-              )
+            (last > codeLine || startsInLiteral(tokens(last), tokens(i)))
         val indent =
           if inLiteral then
             // Its spaces are text: all lines of a string or comment are inside the first one
@@ -144,6 +137,25 @@ private[ui] object CodeBlocks:
     open.foreach(from => ends(from) = math.max(ends(from), last))
 
   end findIndents
+
+  /**
+    * Whether `line` starts inside a string or comment that `before` opened, when it starts in a
+    * deeper state. The states alone also differ after a YAML value or a `<script>` tag. An
+    * interpolation may end `before` or start `line`.
+    */
+  private def startsInLiteral(before: IndexedSeq[Token], line: IndexedSeq[Token]): Boolean = line
+    .headOption
+    .filter(_.start == 0)
+    .exists { t =>
+      def ends(kind: TokenKind) = before.lastOption.exists(_.kind == kind)
+      t.kind match
+        case TokenKind.Comment =>
+          ends(TokenKind.Comment)
+        case TokenKind.String =>
+          before.exists(_.kind == TokenKind.String)
+        case _ =>
+          ends(TokenKind.String)
+    }
 
   /** The columns before the text of a line, or -1 for a blank line */
   private def indentOf(line: String): Int =

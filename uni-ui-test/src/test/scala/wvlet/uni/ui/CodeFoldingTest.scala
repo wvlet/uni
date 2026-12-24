@@ -343,6 +343,7 @@ class CodeFoldingTest extends DomTestSupport:
       fireEvent.click(arrow(m, 2))
       fireEvent.click(arrow(m, 1))
       elements(m, ".uni-code-marker") shouldBe Seq.empty
+      ta.setSelectionRange(0, 0)
       fireEvent.keyDown(ta, "f", "KeyF", ctrlKey = !mac, metaKey = mac)
       val query = m.get(".uni-code-find-input").asInstanceOf[dom.html.Input]
       fireEvent.input(query, "a")
@@ -440,6 +441,89 @@ class CodeFoldingTest extends DomTestSupport:
       input(m).value shouldBe "a"
       text := ""
       input(m).value shouldBe ""
+    }
+  }
+
+  test("a block that a change empties loses its badge") {
+    val text = Rx.variable("a {\n b\n}")
+    val m    = boxed(editorOf(text))
+    settle().map { _ =>
+      fireEvent.click(arrow(m, 1))
+      text := "a {\n}"
+      elements(m, ".uni-code-fold-badge") shouldBe Seq.empty
+      shown(m) shouldBe text.get
+    }
+  }
+
+  test("offsets are right for a text with CRLF line ends") {
+    val text   = Rx.variable("")
+    val editor = editorOf(text)
+    val m      = boxed(editor)
+    settle().map { _ =>
+      text := "a {\r\n b\r\n}\r\nfoo"
+      fireEvent.click(arrow(m, 1))
+      val ta = input(m)
+      ta.value shouldBe "a {\n}\nfoo"
+      ta.setSelectionRange(6, 9)
+      editor.selectedText shouldBe "foo"
+      editor.cursor shouldBe TextPosition(4, 1)
+      text.get shouldBe "a {\r\n b\r\n}\r\nfoo"
+    }
+  }
+
+  test("closing and opening all blocks keeps the first line in view when the cursor isn't") {
+    val text   = Rx.variable((1 to 300).map(i => s"f${i} {\n  a\n  b\n}").mkString("\n"))
+    val editor = editorOf(text)
+    val m      = boxed(editor)
+    settle().map { _ =>
+      val ta = input(m)
+      ta.setSelectionRange(0, 0)
+      def firstInView: Int =
+        val top = ta.getBoundingClientRect().top
+        val i = elements(m, ".uni-code-line").indexWhere(_.getBoundingClientRect().bottom > top + 1)
+        numbers(m)(i)
+      ta.scrollTop = ta.scrollHeight / 2
+      ta.dispatchEvent(dom.Event("scroll"))
+      val block = (firstInView - 1) / 4
+      editor.foldAll()
+      (firstInView - 1) / 4 shouldBe block
+      editor.unfoldAll()
+      (firstInView - 1) / 4 shouldBe block
+    }
+  }
+
+  test("typing a find query opens no block, and Enter opens the one of the current match") {
+    val text   = Rx.variable(code)
+    val editor = editorOf(text)
+    val m      = boxed(editor)
+    settle().map { _ =>
+      editor.foldAll()
+      val closed = numbers(m)
+      input(m).focus()
+      fireEvent.keyDown(input(m), "f", "KeyF", ctrlKey = !mac, metaKey = mac)
+      val query = m.get(".uni-code-find-input").asInstanceOf[dom.html.Input]
+      def count = m.get(".uni-code-find-count").textContent
+      fireEvent.input(query, "two")
+      count shouldBe "1 of 1"
+      numbers(m) shouldBe closed
+      fireEvent.keyDown(query, "Enter")
+      count shouldBe "1 of 1"
+      numbers(m) shouldBe Seq(1, 2, 3, 4, 5, 6, 7, 8, 10)
+      editor.selectedText shouldBe "two"
+    }
+  }
+
+  test("a click on an arrow lets the keys go on with its block") {
+    val text   = Rx.variable(code)
+    val editor = editorOf(text)
+    val m      = boxed(editor)
+    settle().map { _ =>
+      fireEvent.click(arrow(m, 2))
+      (dom.document.activeElement eq input(m)) shouldBe true
+      editor.cursor shouldBe TextPosition(2, 11)
+      m.get(".uni-code-sr").textContent shouldBe "Folded, 2 lines hidden"
+      foldKey(m, "BracketRight")
+      shown(m) shouldBe code
     }
   }
 

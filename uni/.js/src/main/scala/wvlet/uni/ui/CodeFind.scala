@@ -398,7 +398,7 @@ private[ui] class CodeFind(
     if current < 0 && matches.nonEmpty then
       current = 0
     if select && current >= 0 then
-      selectCurrent()
+      selectCurrent(open = false)
     else
       draw()
     showCount()
@@ -406,17 +406,28 @@ private[ui] class CodeFind(
   private def step(forward: Boolean): Unit =
     if matches.nonEmpty then
       current =
-        if forward then
+        if current >= 0 && !folds.isShown(matches(current).line) then
+          // Found while typing, but still in a closed block: show it first
+          current
+        else if forward then
           (current + 1) % matches.size
         else
           (current - 1 + matches.size) % matches.size
       anchor = offsetOf(matches(current))
-      selectCurrent()
+      selectCurrent(open = true)
       showCount()
 
-  private def selectCurrent(): Unit =
+  /**
+    * Select the current match. In a closed block, `open` opens the block. Typing a query doesn't:
+    * its first letters match all over, so the caret goes to the block's first line instead.
+    */
+  private def selectCurrent(open: Boolean): Unit =
     val s = offsetOf(matches(current))
-    text.select(s, endOf(matches(current)))
+    val e = endOf(matches(current))
+    if open then
+      text.select(s, e)
+    else
+      input.setSelectionRange(folds.shownOffset(s), folds.shownOffset(e))
     reveal()
     revealColumn(matches(current))
     unhide(matches(current))

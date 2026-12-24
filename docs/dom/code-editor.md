@@ -110,6 +110,7 @@ CodeEditor(query)
 
 - Click an arrow to close its block. The first line stays, with a **⋯** badge at its end. Click the
   arrow or the badge to open the block again.
+- A click on an arrow also moves the cursor to that line, unless text is selected.
 - On macOS, ⌥⌘[ closes the block at the cursor, and ⌥⌘] opens it. Elsewhere, press Ctrl-Shift-[ and
   Ctrl-Shift-]. Press the closing key again to close the block around it.
 - To close or open all blocks, add Shift on macOS, or Alt elsewhere. An app can call `foldAll()` and
@@ -120,8 +121,8 @@ Brackets in strings and comments don't count.
 
 Closing a block changes only the view. `text`, line numbers, `cursor`, and `selectedText` stay those
 of the whole text, and a copy across a closed block includes its hidden lines. Find counts hidden
-matches too. A step to a hidden match, F8 to a hidden marker, and `revealLine(n)` open the blocks
-around it.
+matches too. Typing a query leaves blocks closed. Enter on a hidden match, F8 to a hidden marker, and
+`revealLine(n)` open the blocks around it.
 
 All blocks open when the editor becomes editable. When the app changes `text` above, below, or
 inside a closed block, the block stays closed. A change that includes its first line opens it.

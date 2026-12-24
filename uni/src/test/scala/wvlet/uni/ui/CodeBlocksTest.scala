@@ -94,8 +94,16 @@ class CodeBlocksTest extends UniTest:
       s"def f =\n  val s = ${q}\nselect {\n    from t\n${q}\n  s\n# c"
     ) shouldBe Seq(1 -> 6, 2 -> 5)
     blocks(Language.java, "/**\n * a {\n */\nclass A {\n  int b;\n}") shouldBe Seq(1 -> 3, 4 -> 5)
+    // With interpolations at the edges of its lines
+    val f = s"def q(t):\n    s = f${q}\nselect *\n{where}\norder by x\n${q}\n    return s\nq(1)"
+    blocks(Language.python, f) shouldBe Seq(1 -> 7, 2 -> 6)
+    blocks(Language.python, f.replace("select *\n", "")) shouldBe Seq(1 -> 6, 2 -> 5)
+    blocks(Language.scala, s"def f =\n  val s = s${q}a $${x}\nb\n$${y}\n${q}\n  s\nf") shouldBe
+      Seq(1 -> 6, 2 -> 5)
     // Lines that only start with a string or a comment are code
     blocks(Language.yaml, "a:\n  b: \"x\"\n\"c\":\n  d: 1\n# e\nf: 1") shouldBe Seq(1 -> 2, 3 -> 4)
+    blocks(Language.yaml, "a: \"x\"\nb:\n  c: 1\nd: # e\n  f:\n    g: 1") shouldBe
+      Seq(2 -> 3, 4 -> 6, 5 -> 6)
     blocks(Language.python, "a = 1\n# b\n# c\n\"d\"\n'e'") shouldBe Seq.empty
     blocks(Language.html, "<script>\n  a()\n</script>\n<!-- b -->\n<p>c</p>") shouldBe Seq(1 -> 2)
     blocks(Language.markdown, "```bash\na=1\n# b\nc=2\n```") shouldBe Seq.empty

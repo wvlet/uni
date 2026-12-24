@@ -409,12 +409,12 @@ class CodeEditor(
   def foldAll(): Unit =
     if foldingActive then
       findAllBlocks()
-      changeFolds(cursorLineIndex)(folds.closeAll())
+      changeFolds(lineToKeep)(folds.closeAll())
 
   /** Open every closed block */
   def unfoldAll(): Unit =
     if foldingActive then
-      changeFolds(cursorLineIndex)(folds.openAll())
+      changeFolds(lineToKeep)(folds.openAll())
 
   // ---- Setup ----
 
@@ -627,7 +627,13 @@ class CodeEditor(
   // ---- Text to overlay ----
 
   /** Redraw the lines that differ from `t` */
-  private def sync(t: String): Unit =
+  private def sync(newText: String): Unit =
+    // The line ends that the text area has, whose offsets count
+    val t =
+      if newText.indexOf('\r') >= 0 then
+        newText.replace("\r\n", "\n").replace('\r', '\n')
+      else
+        newText
     // Typing reaches here twice: through `text` and through the input event
     if overlay == null || t == lastSynced then
       return
@@ -640,8 +646,9 @@ class CodeEditor(
         gutter
           .style
           .setProperty("--uni-code-digits", math.max(2, doc.lines.size.toString.length).toString)
-        val colored = doc.tokenizeChanged(c.added)
-        val shown   = folds.textChanged(c)
+        val colored   = doc.tokenizeChanged(c.added)
+        val hadClosed = folds.nonEmpty
+        val shown     = folds.textChanged(c)
         if foldingActive then
           // The app's text went into the text area as a whole
           showText()
@@ -649,8 +656,11 @@ class CodeEditor(
         // `change` drew the new lines
         repaint(colored.start until math.min(colored.end, c.at))
         repaint(math.max(colored.start, c.at + c.added) until colored.end)
+        if hadClosed then
+          // Blocks that opened leave no badge
+          rows.repaint(rows.firstLine until rows.endLine)
         // The first text of a mounted editor is where the app's marker lines point already
-        if markerLines.nonEmpty && oldLen > 0 && markersText != t then
+        if markerLines.nonEmpty && oldLen > 0 && markersText != newText then
           shiftMarkers(c.at, c.removed, c.added)
         layout()
         markGutter()
@@ -839,7 +849,14 @@ class CodeEditor(
       case AnyRealm.Element(el) if el.hasAttribute("data-fold") =>
         val i = rows.gutterRows.indexWhere(_ eq el.parentNode)
         if i >= 0 then
-          toggleFold(folds.docLine(rows.firstLine + i))
+          val line = folds.docLine(rows.firstLine + i)
+          toggleFold(line)
+          // The fold keys go on with this block
+          if input.selectionStart == input.selectionEnd then
+            val end = folds.shownOffset(geometry.offsetOfLine(line) + doc.lines(line).length)
+            input.setSelectionRange(end, end)
+          input.asInstanceOf[js.Dynamic].focus(js.Dynamic.literal(preventScroll = true))
+          describeCursorLine()
       case _ =>
         ()
 
@@ -877,7 +894,6 @@ class CodeEditor(
       if !r then
         if folds.nonEmpty then
           unfoldAll()
-          history.menuLost()
         folds.clear()
       isReadOnly = r
       showFolding()
@@ -922,6 +938,7 @@ class CodeEditor(
     change.foreach { c =>
       hover.hide()
       input.value = folds.text
+      history.menuLost()
       input
         .asInstanceOf[js.Dynamic]
         .setSelectionRange(folds.shownOffset(from), folds.shownOffset(to), direction)
@@ -938,6 +955,15 @@ class CodeEditor(
       if find != null then
         find.redraw()
     }
+
+  /** The cursor line, or the first line in view when the cursor isn't in view */
+  private def lineToKeep: Int =
+    val line = cursorLineIndex
+    val top  = geometry.top(line) - input.scrollTop
+    if top >= 0 && top < input.clientHeight then
+      line
+    else
+      scrollPosition.line
 
   private def toggleFold(line: Int): Unit =
     changeFolds(line)(

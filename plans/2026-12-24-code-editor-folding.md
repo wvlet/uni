@@ -27,7 +27,7 @@ Decisions:
 - While a block is closed, the textarea holds the text without the hidden lines. The full text stays the source for everything else: positions, markers, hover, bracket matching, and find work in offsets of the full text and are mapped at the textarea.
 - With nothing closed, the textarea holds the full text and there is no mapping, so an editor that doesn't fold does no extra work.
 - Copying a selection across a closed block copies the hidden lines too.
-- Find counts hidden matches. Stepping to one, `revealLine`, and F8 open the blocks around the target.
+- Find counts hidden matches. Typing a query opens nothing, since its first letters match all over. Stepping to a hidden match, `revealLine`, and F8 open the blocks around the target.
 - A block is what a bracket pair encloses, or the lines indented deeper than a line. One arrow per line, for the longer of the two. The line of the closing bracket stays visible. A multi-line string never ends the block around it.
 - When the editor becomes editable, every block opens before the first key can arrive, and the arrows disappear.
 - When the app changes the text above, below, or inside a closed block, the block stays closed and moves with its first line. A change that spans its first line, such as another file, opens it.
