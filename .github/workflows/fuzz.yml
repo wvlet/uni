@@ -49,16 +49,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
-      # setup-java's sbt cache is saved by whichever CI job finishes first, so it can lack what this
-      # job resolves, and downloading that from Maven Central failed with HTTP 429
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/coursier
-          key: fuzz-deps-${{ runner.os }}-${{ hashFiles('build.sbt', 'project/*.sbt', 'project/build.properties') }}
-          restore-keys: |
-            fuzz-deps-${{ runner.os }}-
+      - uses: ./.github/actions/sbt-deps
       # The Lean model of the HTTP reader as a fuzz oracle: HttpReaderFuzzTest compares the reader's
       # outcomes with the model's on every input (see spec/lean/README.md). Pull request test jobs
       # skip that check, since they run without Lean.

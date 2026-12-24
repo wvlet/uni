@@ -1,0 +1,63 @@
+name: sbt dependencies
+
+# Fills the dependency cache that the CI jobs restore (.github/actions/sbt-deps), when a commit on
+# main changes the build. The daily run, before CI's, refills a cache that GitHub evicted. A pull
+# request gets a cache of its own only when it changes how the cache is filled.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/sbt-deps.yml'
+      - '.github/actions/sbt-deps/**'
+      - '.github/scripts/fill-sbt-deps.sh'
+      - 'build.sbt'
+      - 'project/**'
+      - '.scalafmt.conf'
+      - 'sbt-plugins/build.sbt'
+      - 'sbt-plugins/project/**'
+      - 'examples/electron-app/build.sbt'
+      - 'examples/electron-app/project/**'
+  pull_request:
+    paths:
+      - '.github/workflows/sbt-deps.yml'
+      - '.github/actions/sbt-deps/**'
+      - '.github/scripts/fill-sbt-deps.sh'
+  schedule:
+    - cron: '43 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbt-deps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fill:
+    name: Fill the sbt dependency cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/sbt-deps
+        id: deps
+        with:
+          lookup-only: 'true'
+      - uses: actions/setup-java@v6
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+      - uses: ./.github/actions/sbt-launcher
+        if: steps.deps.outputs.cache-hit != 'true'
+      # From an empty cache, so dependencies that the build dropped don't pile up
+      - name: Download the dependencies
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: .github/scripts/fill-sbt-deps.sh
+      - uses: actions/cache/save@v6
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/coursier
+          key: ${{ steps.deps.outputs.key }}

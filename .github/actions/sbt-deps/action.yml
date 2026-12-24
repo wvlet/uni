@@ -1,0 +1,31 @@
+name: Restore the dependencies of the sbt builds
+description: >-
+  Restore the Coursier cache that the "sbt dependencies" workflow fills on main with what every CI
+  job resolves. Jobs only read it, so an incomplete cache is never saved, and pull requests add
+  nothing to the repository's cache limit. A pull request that edits the build starts from the
+  latest cache on main and downloads only what it changed.
+inputs:
+  lookup-only:
+    description: Only check whether the cache of this exact build exists
+    default: 'false'
+outputs:
+  cache-hit:
+    description: true when the cache of this exact build exists
+    value: ${{ steps.restore.outputs.cache-hit }}
+  key:
+    description: The key of this build's cache
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v6
+      id: restore
+      with:
+        path: ~/.cache/coursier
+        key: sbt-deps-${{ runner.os }}-${{ hashFiles('build.sbt', 'project/*.sbt', 'project/build.properties', '.scalafmt.conf', 'sbt-plugins/build.sbt', 'sbt-plugins/project/*.sbt', 'examples/electron-app/build.sbt', 'examples/electron-app/project/*.sbt', 'examples/electron-app/project/build.properties', '.github/scripts/fill-sbt-deps.sh') }}
+        restore-keys: |
+          sbt-deps-${{ runner.os }}-
+        lookup-only: ${{ inputs.lookup-only }}
+    # report-sbt-downloads.sh lists the files that came after this one
+    - run: touch "${RUNNER_TEMP}/sbt-deps-restored"
+      shell: bash

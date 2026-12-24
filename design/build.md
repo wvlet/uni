@@ -11,8 +11,14 @@ This page owns how Uni's modules are laid out, the settings a new module needs, 
 ## sbt plugins
 
 - `sbt-uni` loads Uni in process from a release pinned to the Scala of sbt 2.0.x's metabuild (3.8), separate from the Uni and Scala versions of the user's project. A user who adds `uni` to `project/plugins.sbt` replaces that pinned Uni with one the metabuild can't load, so the plugin guide tells users to declare `uni` only in `build.sbt`.
-- CI jobs that build `sbt-plugins/` restore their own Coursier cache (`.github/actions/sbt-plugin-deps`, keyed per job). setup-java's sbt cache has one key for every job, saved by whichever finishes first, so it lacks the plugins' dependencies, and those jobs hit HTTP 429 from Maven Central. A new job that runs `sbt` in `sbt-plugins/` adds the action after `sbt-launcher`.
+- CI jobs that build `sbt-plugins/` restore their own Coursier cache (`.github/actions/sbt-plugin-deps`, keyed per job) instead of the shared one. A new job that runs `sbt` in `sbt-plugins/` adds the action after `sbt-launcher`.
 - `minimizeScaladoc` patches `scripts/ux.js` in the jar with the side-menu link fix of [scala/scala3#27403](https://github.com/scala/scala3/pull/27403) (Scaladoc up to 3.10 breaks the links when docs aren't served from the host root, as on javadoc.io), and warns once a Scaladoc version no longer needs the patch.
+
+## CI dependency cache
+
+- Linux jobs that run the root build restore one shared Coursier cache (`.github/actions/sbt-deps`, after `sbt-launcher`) and never save it. The "sbt dependencies" workflow fills it on `main`, with the commands in `.github/scripts/fill-sbt-deps.sh`. Don't use setup-java's `cache: sbt` there: every job shares its key, and the first to finish saves a cache without the other jobs' dependencies, which then come from Maven Central on every run and fail with HTTP 429.
+- sbt doesn't log its downloads. The CI step "List the dependencies missing from the cache" does; for an unchanged build it must say 0. If it lists files, add the command that resolves them to `fill-sbt-deps.sh`.
+- GitHub keeps 10 GB of caches per repository and evicts the least recently used, so check `gh api repos/wvlet/uni/actions/cache/usage` before adding a cache, and don't save large ones from pull requests.
 
 ## Compiler traps
 
