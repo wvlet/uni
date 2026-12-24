@@ -14,7 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
-import wvlet.uni.dom.{AnyRealm, DomNode, DomRef, Portal, RxElement}
+import wvlet.uni.dom.{AnyRealm, DomNode, DomRef, Portal, RxElement, Windows}
 import wvlet.uni.rx.Cancelable
 import wvlet.uni.ui.base.*
 
@@ -188,6 +188,9 @@ private[ui] class OverlaySurface(
           else
             Cancelable.empty
         cleanup = Cancelable.merge(Seq(layer, background, placement))
+        // Opened by a shortcut in a detached window, a dialog of the page may be behind that window
+        if modal && !inPlace && (AnyRealm.documentOf(el) eq dom.document) then
+          Windows.raisePage()
         initialFocus(el).foreach(_.focus())
       case _ =>
 

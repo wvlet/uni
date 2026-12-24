@@ -174,6 +174,68 @@ class DetachedWindowTest extends DetachedWindowSupport:
     }
   }
 
+  // The names `w` opens windows by, which is how a detached window brings the page to the front
+  private def recordOpens(w: dom.Window): () => Seq[String] =
+    var names  = Seq.empty[String]
+    val win    = w.asInstanceOf[js.Dynamic]
+    val native = win.open
+    win.open =
+      (
+          (url: String, name: String) =>
+            names :+= name
+            native.call(win, url, name)
+      ): js.Function2[String, String, js.Any]
+    () => names
+
+  test("a palette of the page opened from a detached window raises the page") {
+    val open  = Rx.variable(false)
+    val bound = Keyboard.bind("ctrl+k", () => open := true)
+    detached(input(cls -> "dw-field")) { w =>
+      mount(CommandPalette(open, Rx.const(Seq(Command("a", "Alpha")))))
+      val opens = recordOpens(w)
+      dom.window.name = "app"
+      val field = find(w, ".dw-field")
+      field.focus()
+      keyDown(w, field, "k", ctrlKey = true)
+      open.get shouldBe true
+      settle().map { _ =>
+        // It found the page itself, and left its name as it was
+        opens() shouldBe Seq("uni-page")
+        dom.window.name shouldBe "app"
+        dom.window.closed shouldBe false
+        dom.document.activeElement.getAttribute("role") shouldBe "combobox"
+        dom.window.name = ""
+        open := false
+        bound.cancel
+      }
+    }
+  }
+
+  test("a dialog in a detached window leaves the page where it is") {
+    val open  = Rx.variable(false)
+    val popup = Rx.variable(false)
+    detached(
+      div(
+        Dialog(open, content = button(cls -> "dw-in", "OK")).withTitle("Here"),
+        Popover(popup, trigger = Button("More"), content = div("Details"))
+      )
+    ) { w =>
+      val opens = recordOpens(w)
+      open := true
+      settle()
+        .flatMap { _ =>
+          (w.document.activeElement eq find(w, ".dw-in")) shouldBe true
+          open  := false
+          popup := true
+          settle()
+        }
+        .map { _ =>
+          opens() shouldBe Nil
+          popup := false
+        }
+    }
+  }
+
   test("an agent reaches a dialog open in a detached window") {
     val open  = Rx.variable(true)
     val agent = UiAgent.install()

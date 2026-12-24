@@ -78,6 +78,29 @@ private[uni] object Windows:
       w.attached.toList.foreach((doc, _) => w.remove(doc))
     }
 
+  /**
+    * Brings the page's window to the front when an added window has the focus. Browsers allow this
+    * only shortly after the user pressed a key or clicked there.
+    */
+  def raisePage(): Unit = documents
+    .find(_.hasFocus())
+    .flatMap(d => Option(d.defaultView))
+    .foreach { focused =>
+      val page = dom.window
+      val name = page.name
+      // Browsers ignore `focus()` from the page itself, but raise a window that another one opens by
+      // its name
+      page.name = pageName
+      try
+        val opened = focused.open("", pageName)
+        if opened != null && (opened ne page) then
+          opened.close()
+      finally
+        page.name = name
+    }
+
+  private val pageName = "uni-page"
+
   /** The document of the window focus is in: the page's, or a detached window's. */
   def focusedDocument: dom.HTMLDocument =
     if documents.isEmpty then
