@@ -191,7 +191,7 @@ class CodeEditor(
   private var docCard: dom.HTMLElement         = null
   private val doc                              = CodeLines()
   private val rows                             = CodeRows(doc, wordWrap, () => newGutterRow())
-  private var colorTimer                       = 0
+  private val colorTimer                       = WindowTimer()
   private var currentLanguage: Language        = Language.plainText
   private var markerLines: ArrayBuffer[Int]    = ArrayBuffer.empty
   private var currentMarkers: Seq[LineMarker]  = Seq.empty
@@ -234,7 +234,7 @@ class CodeEditor(
     subscriptions = Nil
     cleanups.foreach(_())
     cleanups.clear()
-    dom.window.clearTimeout(colorTimer)
+    colorTimer.cancel()
     completion.close()
     hover.hide()
     Seq(hoverCard, completionEl, docCard).foreach(el =>
@@ -341,6 +341,9 @@ class CodeEditor(
 
   // ---- Setup ----
 
+  // In the window the editor is in, which may be a detached Dock window
+  private def focused: Boolean = input != null && (AnyRealm.activeElementOf(input) eq input)
+
   private def listen(target: dom.EventTarget, event: String)(f: dom.Event => Unit): Unit =
     val g: js.Function1[dom.Event, Unit] = f
     target.addEventListener(event, g)
@@ -393,11 +396,12 @@ class CodeEditor(
     listen(input, "scroll")(_ => onScroll())
     // The list and the card are fixed to the viewport, so a page or ancestor scroll moves them too
     val onPageMove: js.Function1[dom.Event, Unit] = _ => onScroll()
-    dom.window.addEventListener("scroll", onPageMove, true)
-    dom.window.addEventListener("resize", onPageMove)
+    val win                                       = AnyRealm.windowOf(input)
+    win.addEventListener("scroll", onPageMove, true)
+    win.addEventListener("resize", onPageMove)
     cleanups += { () =>
-      dom.window.removeEventListener("scroll", onPageMove, true)
-      dom.window.removeEventListener("resize", onPageMove)
+      win.removeEventListener("scroll", onPageMove, true)
+      win.removeEventListener("resize", onPageMove)
     }
     listen(input, "keydown")(e => onKeyDown(e.asInstanceOf[dom.KeyboardEvent]))
     listen(input, "focus") { _ =>
@@ -405,8 +409,8 @@ class CodeEditor(
       decorate()
     }
     // Every caret move: keys, clicks, and the app's setSelectionRange
-    listen(dom.document, "selectionchange") { _ =>
-      if input != null && dom.document.activeElement == input then
+    listen(AnyRealm.documentOf(input), "selectionchange") { _ =>
+      if focused then
         decorate()
         if find != null then
           find.selectionChanged()
@@ -445,12 +449,12 @@ class CodeEditor(
     def onResize(): Unit =
       if root != null then
         relayout()
-    val ro = dom.ResizeObserver((_, _) =>
-      if autoHeight.isEmpty then
-        onResize()
-      dom
-        .window
-        .requestAnimationFrame { _ =>
+    val ro = AnyRealm.resizeObserver(
+      input,
+      (_, _) =>
+        if autoHeight.isEmpty then
+          onResize()
+        win.requestAnimationFrame { _ =>
           if autoHeight.nonEmpty then
             onResize()
           if find != null then
@@ -507,19 +511,15 @@ class CodeEditor(
 
   /** Color the lines after the first slice between other events */
   private def colorRest(): Unit =
-    dom.window.clearTimeout(colorTimer)
+    colorTimer.cancel()
     if doc.pending then
-      colorTimer = dom
-        .window
-        .setTimeout(
-          () =>
-            if root != null then
-              rows.repaint(doc.tokenizeSlice())
-              if !doc.pending then
-                decorate()
-              colorRest(),
-          0
-        )
+      colorTimer.start(input, 0) {
+        if root != null then
+          rows.repaint(doc.tokenizeSlice())
+          if !doc.pending then
+            decorate()
+          colorRest()
+      }
 
   // ---- Layout ----
 
@@ -639,7 +639,7 @@ class CodeEditor(
 
   private def markerIndexAt(e: dom.Event): Option[Int] =
     e.target match
-      case el: dom.Element if el.classList.contains("uni-code-marker") =>
+      case AnyRealm.Element(el) if el.classList.contains("uni-code-marker") =>
         el.getAttribute("data-index").toIntOption.filter(_ < currentMarkers.size)
       case _ =>
         None
@@ -1050,7 +1050,7 @@ class CodeEditor(
   private def decorate(): Unit =
     if input != null && doc.lines.nonEmpty then
       val caret  = input.selectionStart
-      val active = dom.document.activeElement == input && caret == input.selectionEnd
+      val active = focused && caret == input.selectionEnd
       // The caret's line and column, from the line lengths without copying the text
       var line = 0
       var col  = caret

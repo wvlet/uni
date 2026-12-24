@@ -17,6 +17,7 @@ import wvlet.uni.test.UniTest
 import wvlet.uni.rx.{Cancelable, Rx}
 import wvlet.uni.dom.all.*
 import wvlet.uni.dom.all.given
+import wvlet.uni.dom.testing.*
 import org.scalajs.dom
 import scala.language.implicitConversions
 
@@ -195,6 +196,22 @@ class RxElementTest extends UniTest:
     val rendered       = opt.renderTo("rx-elem-mount-opt")
     target.textContent shouldBe "present"
     rendered.cancelable.cancel
+  }
+
+  test("an element unmounted right after it rendered gets no onMount") {
+    class Probe(attrs: DomNode*) extends RxElement:
+      var events                            = Seq.empty[String]
+      override def render: RxElement        = div(attrs*)
+      override def onMount(node: Any): Unit = events :+= "mount"
+      override def beforeUnmount: Unit      = events :+= "unmount"
+
+    val plain  = Probe()
+    val withId = Probe(id -> "early-unmount")
+    Seq(plain, withId).foreach(p => mount(p).unmount())
+    settle().map { _ =>
+      plain.events shouldBe Seq("unmount")
+      withId.events shouldBe Seq("unmount")
+    }
   }
 
 end RxElementTest

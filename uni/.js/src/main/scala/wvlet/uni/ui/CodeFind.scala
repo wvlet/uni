@@ -14,6 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
+import wvlet.uni.dom.AnyRealm
 import wvlet.uni.dom.Keyboard
 
 import scala.collection.mutable.ArrayBuffer
@@ -123,7 +124,7 @@ private[ui] class CodeFind(
     // ...and undo in a field doesn't reach the text's edits
     on(input, "beforeinput") { e =>
       val ie = e.asInstanceOf[dom.InputEvent]
-      if ie.inputType.startsWith("history") && isField(dom.document.activeElement) then
+      if ie.inputType.startsWith("history") && isField(AnyRealm.activeElementOf(input)) then
         e.preventDefault()
     }
     // On the bar, so Esc and Mod-F work from its buttons too
@@ -411,7 +412,7 @@ private[ui] class CodeFind(
     * command edits the focused field, and a selection set from a button doesn't stay
     */
   private def edit(start: Int, end: Int, s: String, caret: Int)(after: => Unit): Unit =
-    val back = dom.document.activeElement
+    val back = AnyRealm.activeElementOf(input)
     // Focusing the text may make the fields new, so remember which one had focus
     val backField =
       if back eq query then
@@ -430,7 +431,7 @@ private[ui] class CodeFind(
         replacement.focus()
       case _ =>
         back match
-          case b: dom.HTMLElement if b ne input =>
+          case AnyRealm.HTMLElement(b) if b ne input =>
             b.focus()
           case _ =>
             ()
@@ -603,8 +604,9 @@ private[ui] class CodeFind(
     .flatMap(rects(_, m.start, m.end))
 
   private def rects(lineEl: dom.HTMLElement, from: Int, until: Int): Seq[dom.DOMRect] =
-    val walker      = dom.document.createTreeWalker(lineEl, dom.NodeFilter.SHOW_TEXT, null, false)
-    val range       = dom.document.createRange()
+    val page        = AnyRealm.documentOf(lineEl)
+    val walker      = page.createTreeWalker(lineEl, dom.NodeFilter.SHOW_TEXT, null, false)
+    val range       = page.createRange()
     var pos         = 0
     var started     = false
     var ended       = false

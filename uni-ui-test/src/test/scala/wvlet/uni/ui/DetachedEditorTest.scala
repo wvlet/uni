@@ -1,0 +1,377 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package wvlet.uni.ui
+
+import org.scalajs.dom
+import wvlet.uni.dom.all.*
+import wvlet.uni.dom.all.given
+import wvlet.uni.dom.testing.*
+import wvlet.uni.rx.Rx
+import wvlet.uni.text.syntax.{CompletionItem, CompletionKind, HoverInfo, Language, LanguageSupport}
+
+import scala.collection.mutable.ArrayBuffer
+import scala.language.implicitConversions
+import scala.scalajs.js
+
+/** CodeEditor and DataTable cells in a detached window, and back in the page. */
+class DetachedEditorTest extends DetachedWindowSupport:
+
+  private val mac = dom.window.navigator.platform.toUpperCase.contains("MAC")
+
+  private def editorOf(w: dom.Window): dom.html.TextArea = find(w, ".uni-code-input").asInstanceOf[
+    dom.html.TextArea
+  ]
+
+  // Untrusted key events insert nothing, so insert printable keys the way the browser would
+  private def typeText(w: dom.Window, s: String): Unit = s.foreach { c =>
+    if keyDown(w, w.document.activeElement, c.toString) then
+      w.document.execCommand("insertText", false, c.toString): Unit
+  }
+
+  private def mod(w: dom.Window, key: String, shift: Boolean = false): Boolean = keyDown(
+    w,
+    w.document.activeElement,
+    key,
+    ctrlKey = !mac,
+    metaKey = mac,
+    shiftKey = shift
+  )
+
+  // The Edit and context menus send beforeinput; false when the editor's history took it
+  private def menu(w: dom.Window, command: String): Boolean = editorOf(w).dispatchEvent(
+    event(
+      w,
+      "InputEvent",
+      "beforeinput",
+      js.Dynamic.literal(inputType = command, bubbles = true, cancelable = true)
+    )
+  )
+
+  private def shown(w: dom.Window, selector: String): Boolean = exists(
+    w,
+    s"${selector}[data-state=visible]"
+  )
+
+  // The same steps in the detached window, and in the page after the panel came back
+  private def both(editor: RxElement)(steps: dom.Window => Rx[Unit]): Rx[Unit] =
+    detachedAndBack(editor)(w => settle().flatMap(_ => steps(w))) {
+      steps(dom.window)
+    }
+
+  test("typing, helper edits, undo, and redo work in a detached window") {
+    val text = Rx.variable("")
+    both(CodeEditor(text).withLanguage(Language.sql)) { w =>
+      val ta = editorOf(w)
+      text := ""
+      settle().map { _ =>
+        ta.focus()
+        typeText(w, "a (b")
+        text.get shouldBe "a (b)"
+        mod(w, "z") shouldBe false
+        text.get shouldBe "a ()"
+        mod(w, "z") shouldBe false
+        text.get shouldBe "a "
+        w.document.queryCommandEnabled("redo") shouldBe true
+        mod(w, "z", shift = true) shouldBe false
+        text.get shouldBe "a ()"
+        menu(w, "historyUndo") shouldBe false
+        text.get shouldBe "a "
+        menu(w, "historyRedo") shouldBe false
+        text.get shouldBe "a ()"
+        // Through the browser's editing command, which keeps its Undo menu item enabled
+        var inputType = ""
+        ta.addEventListener(
+          "input",
+          (e: dom.Event) => inputType = s"${e.asInstanceOf[js.Dynamic].inputType}"
+        )
+        keyDown(w, ta, "Tab")
+        inputType shouldBe "insertText"
+      }
+    }
+  }
+
+  test("the caret line and brackets follow the selection in a detached window") {
+    val text = Rx.variable("f(a)\nb")
+    both(CodeEditor(text).withLanguage(Language.sql)) { w =>
+      val ta = editorOf(w)
+      ta.focus()
+      ta.setSelectionRange(1, 1)
+      eventually("the brackets")(shown(w, ".uni-code-bracket-match"))
+        .flatMap { _ =>
+          shown(w, ".uni-code-current-line") shouldBe true
+          val top = find(w, ".uni-code-current-line").offsetTop
+          ta.setSelectionRange(6, 6)
+          eventually("the second line")(find(w, ".uni-code-current-line").offsetTop > top)
+        }
+        .flatMap { _ =>
+          shown(w, ".uni-code-bracket-match") shouldBe false
+          ta.setSelectionRange(0, 2)
+          eventually("the selection")(!shown(w, ".uni-code-current-line"))
+        }
+    }
+  }
+
+  private object Support extends LanguageSupport:
+    override def complete(text: String, offset: Int) = Rx.const(
+      Seq(
+        CompletionItem("customers", CompletionKind.Struct),
+        CompletionItem("cast", CompletionKind.Keyword)
+      )
+    )
+
+    override def hover(text: String, offset: Int) = Rx.const(
+      Some(HoverInfo("**docs**").withRange(0, 6))
+    )
+
+  test("completion opens in a detached window, stays in its view, and follows its scroll") {
+    val text = Rx.variable("")
+    both(
+      div(
+        styleAttr -> "height: 1500px",
+        div(cls -> "dw-space"),
+        CodeEditor(text).withLanguage(Language.sql.withSupport(Support)).withAutoHeight(60, 60)
+      )
+    ) { w =>
+      val ta     = editorOf(w)
+      val list   = ".uni-code-completion"
+      def isOpen = find(w, list).getAttribute("data-state") == "open"
+      text := ""
+      ta.focus()
+      typeText(w, "c")
+      eventually("the list")(isOpen).flatMap { _ =>
+        exists(w, s"body > ${list}") shouldBe true
+        val before = find(w, list).getBoundingClientRect().top
+        // As when something above the editor grows, then the page scrolls
+        find(w, ".dw-space").setAttribute("style", "height: 20px")
+        w.dispatchEvent(event(w, "Event", "scroll", js.Dynamic.literal()))
+        (find(w, list).getBoundingClientRect().top - before) shouldBe 20.0
+        find(w, ".dw-space").setAttribute("style", "height: 40px")
+        w.dispatchEvent(event(w, "Event", "resize", js.Dynamic.literal()))
+        (find(w, list).getBoundingClientRect().top - before) shouldBe 40.0
+        find(w, ".dw-space").removeAttribute("style")
+        find(w, ".uni-code-completion-label").click()
+        text.get shouldBe "customers"
+        isOpen shouldBe false
+        settle()
+      }
+    }
+  }
+
+  test("completion and hover cards fit the detached window, not the page") {
+    val text = Rx.variable("select 1")
+    detached(
+      div(
+        // The window's bottom edge, which is well inside the page
+        styleAttr -> "position: fixed; bottom: 0; left: 0; width: 300px; height: 60px",
+        CodeEditor(text).withLanguage(Language.sql.withSupport(Support))
+      )
+    ) { w =>
+      settle().flatMap { _ =>
+        val ta = editorOf(w)
+        ta.focus()
+        ta.setSelectionRange(7, 7)
+        keyDown(w, ta, " ", ctrlKey = true)
+        val list = find(w, ".uni-code-completion")
+        list.getAttribute("data-state") shouldBe "open"
+        (list.getBoundingClientRect().bottom <= w.innerHeight) shouldBe true
+        keyDown(w, ta, "Escape")
+        val r = find(w, ".uni-code-keyword").getBoundingClientRect()
+        ta.dispatchEvent(
+          event(
+            w,
+            "MouseEvent",
+            "mousemove",
+            js.Dynamic.literal(clientX = r.left + 3, clientY = r.top + r.height / 2, bubbles = true)
+          )
+        )
+        def card = find(w, ".uni-code-hover-card")
+        eventually("the hover card")(card.getAttribute("data-state") == "open").map { _ =>
+          card.textContent shouldContain "docs"
+          (card.getBoundingClientRect().bottom <= w.innerHeight) shouldBe true
+          keyDown(w, ta, "Escape")
+          card.hasAttribute("data-state") shouldBe false
+        }
+      }
+    }
+  }
+
+  test("find and replace work in a detached window") {
+    val text = Rx.variable("")
+    both(CodeEditor(text).withLanguage(Language.sql)) { w =>
+      val ta = editorOf(w)
+      text := "one two one"
+      settle()
+        .flatMap { _ =>
+          ta.focus()
+          ta.setSelectionRange(0, 0)
+          mod(w, "f") shouldBe false
+          w.document.activeElement.getAttribute("aria-label") shouldBe "Find"
+          typeText(w, "one")
+          find(w, ".uni-code-find-count").textContent shouldBe "1 of 2"
+          w.document.querySelectorAll(".uni-code-find-match[data-state]").length shouldBe 2
+          // Undo in the field stays there
+          menu(w, "historyUndo") shouldBe false
+          text.get shouldBe "one two one"
+          keyDown(w, w.document.activeElement, "Enter")
+          find(w, ".uni-code-find-count").textContent shouldBe "2 of 2"
+          keyDown(w, ta, "f", altKey = true, ctrlKey = !mac, metaKey = mac)
+          w.document.activeElement.getAttribute("aria-label") shouldBe "Replace"
+          typeText(w, "x")
+          keyDown(w, w.document.activeElement, "Enter")
+          text.get shouldBe "one two x"
+          // The replace field keeps the focus
+          w.document.activeElement.getAttribute("aria-label") shouldBe "Replace"
+          ta.focus()
+          ta.setSelectionRange(0, 5)
+          eventually("the selection to search")(
+            !find(w, "[aria-label='Find in selection']").hasAttribute("disabled")
+          )
+        }
+        .map { _ =>
+          mod(w, "z") shouldBe false
+          text.get shouldBe "one two one"
+          keyDown(w, find(w, ".uni-code-find-input"), "Escape")
+          (w.document.activeElement eq ta) shouldBe true
+        }
+    }
+  }
+
+  test("a long text draws the lines near the view in a detached window") {
+    val text = Rx.variable((1 to 3000).map(i => s"select ${i}").mkString("\n"))
+    both(
+      div(
+        cls       -> "dw-box",
+        styleAttr -> "flex: none; height: 200px; width: 300px",
+        CodeEditor(text).withLanguage(Language.sql)
+      )
+    ) { w =>
+      val ta             = editorOf(w)
+      def lines          = w.document.querySelectorAll(".uni-code-line").length
+      def overlay        = find(w, ".uni-code-overlay")
+      def aligned        = math.abs(overlay.offsetHeight - ta.scrollHeight) <= 1
+      def drawn: Boolean = overlay.textContent.contains("select 3000")
+      eventually("the first lines")(lines > 0 && lines < 200 && aligned)
+        .flatMap { _ =>
+          drawn shouldBe false
+          ta.scrollTop = ta.scrollHeight
+          eventually("the last lines")(drawn)
+        }
+        .flatMap { _ =>
+          ta.scrollTop = 0
+          eventually("the first lines again")(!drawn)
+        }
+        .flatMap { _ =>
+          val before = lines
+          find(w, ".dw-box").style.height = "1500px"
+          eventually("more lines for the taller view")(lines > before)
+        }
+        .map { _ =>
+          find(w, ".dw-box").style.height = "200px"
+          ta.scrollTop = 0
+        }
+    }
+  }
+
+  test("auto height and word wrap follow the detached window's layout") {
+    val text = Rx.variable("word " * 30)
+    both(
+      div(
+        cls       -> "dw-box",
+        styleAttr -> "width: 300px",
+        CodeEditor(text).withWordWrap().withAutoHeight(20, 400)
+      )
+    ) { w =>
+      def height = find(w, ".uni-code-editor").offsetHeight
+      find(w, ".dw-box").style.width = "300px"
+      eventually("the height")(height > 40).flatMap { _ =>
+        val before = height
+        find(w, ".dw-box").style.width = "150px"
+        eventually("the wrapped height")(height > before)
+      }
+    }
+  }
+
+  test("a closed window keeps no listeners of the editor") {
+    // Counted from before the editor mounts, so patch the window as it opens
+    val page                            = dom.window.asInstanceOf[js.Dynamic]
+    val open                            = page.open
+    val added                           = ArrayBuffer.empty[(js.Any, String)]
+    var total                           = 0
+    def patch(target: js.Dynamic): Unit =
+      val add    = target.addEventListener
+      val remove = target.removeEventListener
+      target.addEventListener =
+        (
+            (e: String, f: js.Any, o: js.Any) =>
+              added += (f -> e)
+              total += 1
+              add.call(target, e, f, o)
+        ): js.Function3[String, js.Any, js.Any, Any]
+      target.removeEventListener =
+        (
+            (e: String, f: js.Any, o: js.Any) =>
+              added -= (f -> e)
+              remove.call(target, e, f, o)
+        ): js.Function3[String, js.Any, js.Any, Any]
+    page.open =
+      (
+          (url: String, name: String, features: String) =>
+            val w = open.call(page, url, name, features)
+            patch(w)
+            patch(w.document)
+            w
+      ): js.Function3[String, String, String, js.Dynamic]
+    detachedAndBack(CodeEditor(Rx.variable("a"))) { w =>
+      settle().map { _ =>
+        editorOf(w).focus()
+        added.map(_._2).toSet.contains("selectionchange") shouldBe true
+      }
+    } {
+      Rx.single(())
+    }.map { _ =>
+        (total > 0) shouldBe true
+        added.map(_._2).toList shouldBe Nil
+      }
+      .tapOn(_ => page.open = open)
+  }
+
+  test("Enter and F2 move into a DataTable cell widget in a detached window") {
+    val table = DataTable(
+      Rx.const(Seq(1, 2, 3)),
+      key = identity,
+      columns = Seq(
+        Column[Int]("n", "N", cell = n => span(n.toString)),
+        Column[Int]("act", "Actions", cell = n => button(s"Open ${n}"))
+      )
+    )
+    both(table) { w =>
+      val el     = find(w, ".uni-table")
+      def active = w.document.activeElement
+      el.focus()
+      keyDown(w, el, "Home")
+      keyDown(w, el, "ArrowRight")
+      keyDown(w, el, "F2")
+      active.textContent shouldBe "Open 1"
+      keyDown(w, active, "Escape")
+      (active eq el) shouldBe true
+      keyDown(w, el, "ArrowDown")
+      keyDown(w, el, "Enter")
+      active.textContent shouldBe "Open 2"
+      keyDown(w, active, "F2")
+      keyDown(w, el, "ArrowUp")
+      settle()
+    }
+  }
+
+end DetachedEditorTest

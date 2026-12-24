@@ -14,6 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
+import wvlet.uni.dom.AnyRealm
 
 import scala.collection.mutable.ArrayBuffer
 import scala.scalajs.js
@@ -32,6 +33,12 @@ private[ui] class EditHistory(
     listen: (dom.EventTarget, String) => (dom.Event => Unit) => Unit
 ):
   import EditHistory.*
+
+  // The window the editor is in, which may be a detached Dock window
+  private val page = AnyRealm.documentOf(input)
+  private val win  = AnyRealm.windowOf(input)
+
+  private def focused: Boolean = page.activeElement eq input
 
   private val undoSteps = ArrayBuffer.empty[Step]
   private val redoSteps = ArrayBuffer.empty[Step]
@@ -57,10 +64,10 @@ private[ui] class EditHistory(
     inputTypeOf(e) match
       // From the Edit or context menu; keys are handled at keydown. Chromium sends these to the text
       // area even while another field (as the find bar's) has focus: leave those to that field.
-      case "historyUndo" if dom.document.activeElement eq input =>
+      case "historyUndo" if focused =>
         e.preventDefault()
         undo()
-      case "historyRedo" if dom.document.activeElement eq input =>
+      case "historyRedo" if focused =>
         e.preventDefault()
         redo()
       case "historyUndo" | "historyRedo" =>
@@ -81,15 +88,13 @@ private[ui] class EditHistory(
     // Safari sends the composition's last input events after compositionend: end it after them
     composeCount += 1
     val count = composeCount
-    dom
-      .window
-      .setTimeout(
-        () =>
-          if count == composeCount then
-            composeBase = null
-            composeStep = None,
-        0
-      )
+    win.setTimeout(
+      () =>
+        if count == composeCount then
+          composeBase = null
+          composeStep = None,
+      0
+    )
     // The next typing starts a new step
     lastKind = ""
   }
@@ -117,18 +122,16 @@ private[ui] class EditHistory(
   def textChanged(value: String): Unit =
     if !userEdit && !helper && !applying then
       if pendingWrite == null then
-        dom
-          .window
-          .setTimeout(
-            () =>
-              val v = pendingWrite
-              pendingWrite = null
-              if v != null && v != last then
-                clear()
-                last = v
-            ,
-            0
-          )
+        win.setTimeout(
+          () =>
+            val v = pendingWrite
+            pendingWrite = null
+            if v != null && v != last then
+              clear()
+              last = v
+          ,
+          0
+        )
       pendingWrite = value
 
   /** Run a helper edit as one undo step that puts back `selection` on undo */
@@ -202,17 +205,16 @@ private[ui] class EditHistory(
     * browser undo it, unseen by the app. The menu item then sends `historyRedo` to this history.
     */
   private def offerRedo(): Unit =
-    if redoSteps.nonEmpty && dom.document.activeElement == input && input.value.length <= maxOffer
-    then
+    if redoSteps.nonEmpty && focused && input.value.length <= maxOffer then
       val value                               = input.value
       val selection                           = (input.selectionStart, input.selectionEnd)
       val hide: js.Function1[dom.Event, Unit] = _.stopImmediatePropagation()
       val events                              = Seq("beforeinput", "input")
-      events.foreach(dom.window.addEventListener(_, hide, true))
+      events.foreach(win.addEventListener(_, hide, true))
       try
-        if dom.document.execCommand("insertText", false, " ") then
-          dom.document.execCommand("undo")
-      finally events.foreach(dom.window.removeEventListener(_, hide, true))
+        if page.execCommand("insertText", false, " ") then
+          page.execCommand("undo")
+      finally events.foreach(win.removeEventListener(_, hide, true))
       if input.value != value then
         input.value = value
       input.setSelectionRange(selection._1, selection._2)
@@ -249,11 +251,11 @@ private[ui] class EditHistory(
   private def edit(start: Int, end: Int, text: String): Unit =
     input.setSelectionRange(start, end)
     val done =
-      dom.document.activeElement == input && (
+      focused && (
         if text.isEmpty then
-          start == end || dom.document.execCommand("delete")
+          start == end || page.execCommand("delete")
         else
-          dom.document.execCommand("insertText", false, text)
+          page.execCommand("insertText", false, text)
       )
     if !done then
       input.asInstanceOf[js.Dynamic].setRangeText(text, start, end)
