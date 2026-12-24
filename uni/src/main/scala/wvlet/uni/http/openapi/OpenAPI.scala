@@ -270,7 +270,7 @@ object OpenAPI:
         None
       else if s == Primitive.String then
         Some(media("text/plain", JSONObject(Seq("type" -> JSONString("string")))))
-      else if s.isArray && s.typeArgs.headOption.contains(Primitive.Byte) then
+      else if s.isArray && s.typeArgs.headOption.map(Surface.resolve).contains(Primitive.Byte) then
         Some(
           media(
             "application/octet-stream",

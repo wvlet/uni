@@ -370,8 +370,18 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
   private def extractSymbol(t: TypeRepr): Expr[Surface] =
     // t.dealias may not dealias the refernced type for path dependent types,
     // so extracting the dealiased type from the type definition in the owner
-    val symbolInOwner = t.typeSymbol.maybeOwner.declarations.find(_.name == t.typeSymbol.name)
+    val symbolInOwner = t
+      .typeSymbol
+      .maybeOwner
+      .declarations
+      // An object can have the same name
+      .find(s => s.isType && s.name == t.typeSymbol.name)
     symbolInOwner.map(_.typeRef.dealias) match
+      case Some(_: TypeLambda) if canExpand(t) =>
+        // `type Grid[A] = List[List[A]]`: Grid[Int] stands for List[List[Int]]
+        expandingAliases = t.typeSymbol :: expandingAliases
+        try surfaceOf(t.dealias)
+        finally expandingAliases = expandingAliases.tail
       case Some(tpe) =>
         surfaceOf(seenFromOuterOf(t, tpe))
       case _ =>
@@ -380,6 +390,24 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           surfaceOf(dealiased)
         else
           surfaceOf(t.simplified)
+
+  // The aliases with type arguments whose surfaces are being generated, innermost first
+  private var expandingAliases: List[Symbol] = Nil
+
+  private def canExpand(t: TypeRepr): Boolean =
+    hasPlainTypeArgs(t) && !reachesOpaqueType(t) && t.dealias.typeSymbol != t.typeSymbol &&
+      // A type can grow at each step: `type Wrap[A] = Nest[List[A]]` in a field of Nest[A]
+      expandingAliases.count(_ == t.typeSymbol) < 8
+
+  private def hasPlainTypeArgs(t: TypeRepr): Boolean =
+    t.typeArgs.nonEmpty &&
+      t.typeArgs
+        .forall {
+          case _: TypeBounds | _: TypeLambda =>
+            false
+          case _ =>
+            true
+        }
 
   private def isOpaqueType(t: TypeRepr): Boolean = t.typeSymbol.typeRef.isOpaqueAlias
 
