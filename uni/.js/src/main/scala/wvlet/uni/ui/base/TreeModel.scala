@@ -56,7 +56,6 @@ object TreeModel:
   ): IndexedSeq[TreeRow[A, K]] =
     val rows = IndexedSeq.newBuilder[TreeRow[A, K]]
     def visit(items: Seq[A], level: Int, parent: Option[K]): Unit =
-      // Once per level: a List counts its items on each call
       val siblings = items.size
       items
         .iterator
