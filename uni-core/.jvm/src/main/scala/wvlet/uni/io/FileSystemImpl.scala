@@ -544,15 +544,25 @@ private[io] object FileSystemJvm extends FileSystemBase:
       options: Seq[java.nio.file.CopyOption],
       deletesSource: Boolean
   ): Unit =
-    val replaces = options.contains(StandardCopyOption.REPLACE_EXISTING)
-    if !replaces || !Files.exists(target) || !Files.isSameFile(source, target) then
+    val replaces =
+      options.contains(StandardCopyOption.REPLACE_EXISTING) &&
+        Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+    val sameFile = replaces && Files.exists(target) && Files.isSameFile(source, target)
+    if !replaces then
       Files.copy(source, target, options*)
-    else if isSameEntry(source, target) then
+    else if sameFile && isSameEntry(source, target) then
       if deletesSource then
         throw IOOperationException(s"Can't move ${source} to ${target}: both are the same file")
     else if Files.isSymbolicLink(target) then
+      // Not every platform checks this before it deletes the link
+      if Files.isRegularFile(source) then
+        Files.newInputStream(source).close()
       // Files.copy deletes the target link first, and the source may lead through it
       Files.copy(source.toRealPath(), target, options*)
+    else if !sameFile then
+      Files.copy(source, target, options*)
+
+  end copyFile
 
   /**
     * Whether two paths of one file name the same folder entry, so that deleting one deletes both.

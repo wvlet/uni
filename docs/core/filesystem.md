@@ -318,6 +318,11 @@ It fails with an `IOOperationException` if a link leads back to a folder that co
 Files copied before the failure stay in the target.
 With `overwrite`, a file copied onto itself, also through a link, keeps its content.
 
+A file copied onto a symbolic link with `overwrite` replaces the link. The file that the link points to stays unchanged.
+Without `overwrite`, copying a file onto a link fails with a `FileAlreadyExistsException`, also when the link points to nothing. So does `move`.
+A folder copy doesn't replace a link to a folder in the target. It writes into the linked folder.
+Writes such as `writeString` follow the link instead.
+
 `move` onto a folder that isn't empty copies the files and then deletes the source.
 It fails with an `IOOperationException` before it deletes the source if a folder of the target leads back into the source.
 

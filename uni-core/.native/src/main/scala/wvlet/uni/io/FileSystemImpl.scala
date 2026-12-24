@@ -442,7 +442,7 @@ private[io] object FileSystemNative extends FileSystemBase:
 
   /** Deletes one file or empty folder, throwing why when it fails; a vanished path is no error. */
   private def deleteFile(file: File): Unit =
-    if !file.delete() && file.exists() then
+    if !file.delete() && existsNoFollow(file) then
       val path    = IOPath.parse(file.getPath)
       val message = s"Failed to delete: ${file.getPath}"
       if file.isDirectory && listFilesOrEmpty(file).nonEmpty then
@@ -467,12 +467,23 @@ private[io] object FileSystemNative extends FileSystemBase:
     deleteFile(file)
 
   private def isDirectoryNoFollow(file: File): Boolean =
+    fileTypeNoFollow(file) == FileType.Directory
+
+  private def isSymbolicLink(file: File): Boolean = fileTypeNoFollow(file) == FileType.SymbolicLink
+
+  /** Unlike File.exists, true for a link to nothing */
+  private def existsNoFollow(file: File): Boolean = fileTypeNoFollow(file) != FileType.NotFound
+
+  private def fileTypeNoFollow(file: File): FileType =
     if LinktimeInfo.isWindows then
-      windowsFileType(file) == FileType.Directory
+      windowsFileType(file)
     else
       Zone {
         val buf = stackalloc[statMod.stat]()
-        statMod.lstat(toCString(file.getPath), buf) == 0 && posixFileType(buf) == FileType.Directory
+        if statMod.lstat(toCString(file.getPath), buf) == 0 then
+          posixFileType(buf)
+        else
+          FileType.NotFound
       }
 
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit = copyFiles(
@@ -519,7 +530,7 @@ private[io] object FileSystemNative extends FileSystemBase:
           if file.isDirectory then
             copyFolder(file, targetChild, real :: entered)
           else
-            if !options.overwrite && targetChild.exists() then
+            if !options.overwrite && existsNoFollow(targetChild) then
               throw FileAlreadyExistsException(targetChild.getPath)
             // checkMoveTarget covers moves: a file met again here is outside of the source
             copyFile(file, targetChild, deletesSource = false)
@@ -527,7 +538,7 @@ private[io] object FileSystemNative extends FileSystemBase:
 
       copyFolder(sourceFile, targetFile, Nil)
     else
-      if !options.overwrite && targetFile.exists() then
+      if !options.overwrite && existsNoFollow(targetFile) then
         throw FileAlreadyExistsException(target.path)
       copyFile(sourceFile, targetFile, deletesSource)
     end if
@@ -535,37 +546,40 @@ private[io] object FileSystemNative extends FileSystemBase:
   end copyFiles
 
   private def copyFile(source: File, target: File, deletesSource: Boolean): Unit =
-    val fis = readStream(IOPath.parse(source.getPath))
+    val in = readStream(IOPath.parse(source.getPath))
     try
-      // Opening the target empties it, and it may be the source
-      if !isSameFile(source, target) then
-        writeAll(fis, target)
-      else if isSameEntry(source, target) then
+      val buffer = new Array[Byte](8192)
+      // Before the target changes: a folder opens like a file, and fails only here
+      val firstRead = in.read(buffer)
+
+      def writeAll(mode: WriteMode): Unit =
+        val out = openOutput(IOPath.parse(target.getPath), mode)
+        try
+          var read = firstRead
+          while read != -1 do
+            out.write(buffer, 0, read)
+            read = in.read(buffer)
+        finally
+          out.close()
+
+      val sameFile = isSameFile(source, target)
+      if sameFile && isSameEntry(source, target) then
         if deletesSource then
           throw IOOperationException(
             s"Can't move ${source.getPath} to ${target.getPath}: both are the same file"
           )
       else if isSymbolicLink(target) then
-        // As on the JVM. A move deletes the source next, so the link must not stay
+        // Opening the link would write to the file that it points to
         deleteFile(target)
-        writeAll(fis, target)
-    finally fis.close()
-
-  private def writeAll(in: InputStream, target: File): Unit =
-    val out = openOutput(IOPath.parse(target.getPath), WriteMode.Create)
-    try
-      val buffer = new Array[Byte](8192)
-      var read   = 0
-      while {
-        read = in.read(buffer)
-        read != -1
-      } do
-        out.write(buffer, 0, read)
+        writeAll(WriteMode.CreateNew)
+      // Opening a hard link of the source would empty both
+      else if !sameFile then
+        writeAll(WriteMode.Create)
     finally
-      out.close()
+      in.close()
+    end try
 
-  private def isSymbolicLink(file: File): Boolean =
-    info(IOPath.parse(file.getPath)).fileType == FileType.SymbolicLink
+  end copyFile
 
   /** Whether two paths lead to one file, through links, junctions, or hard links. */
   private def isSameFile(a: File, b: File): Boolean =
@@ -623,7 +637,7 @@ private[io] object FileSystemNative extends FileSystemBase:
 
     if !sourceFile.exists() then
       throw NoSuchFileException(s"Source not found: ${source}")
-    if !overwrite && targetFile.exists() then
+    if !overwrite && existsNoFollow(targetFile) then
       throw FileAlreadyExistsException(target.path)
 
     createParentDirectories(target)

@@ -563,6 +563,10 @@ trait FileSystemBase:
   /**
     * Copies a file or directory. The copy follows links: it holds the files that they point to, and
     * no links. A file copied onto itself, also through a link, keeps its content.
+    *
+    * With `overwrite`, a file copied onto a symbolic link replaces the link, and the file that the
+    * link points to stays unchanged.
+    *
     * @throws IOOperationException
     *   if a link leads back to a directory that contains it, or the copy would include files of the
     *   target
