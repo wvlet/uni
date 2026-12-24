@@ -11,8 +11,7 @@ import wvlet.uni.msgpack.spi.Value
 import wvlet.uni.msgpack.spi.Value.MapValue
 import wvlet.uni.msgpack.spi.Value.NilValue
 import wvlet.uni.msgpack.spi.Value.StringValue
-
-import scala.collection.immutable.ListMap
+import wvlet.uni.msgpack.spi.ValueMap
 
 /**
   * An opened MPC1 file. Opening reads the header and the column-name block; each column block is
@@ -225,7 +224,7 @@ class MPC1File private (
         def next(): MapValue =
           if !hasNext then
             throw java.util.NoSuchElementException("no more rows")
-          val b = ListMap.newBuilder[Value, Value]
+          val b = ValueMap.newBuilder(readers.length)
           var i = 0
           while i < readers.length do
             val v = readers(i).next()

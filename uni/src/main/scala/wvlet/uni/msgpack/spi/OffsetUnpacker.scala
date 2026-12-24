@@ -23,7 +23,6 @@ import wvlet.uni.msgpack.spi.MessageException.*
 import wvlet.uni.msgpack.spi.MessageFormat.*
 import wvlet.uni.msgpack.spi.Value.*
 
-import scala.collection.immutable.ListMap
 import scala.collection.mutable
 
 /**
@@ -151,7 +150,7 @@ object OffsetUnpacker:
         if depth >= MaxNestingDepth then
           throw tooDeep()
         val mapLength = unpackMapHeader(cursor)
-        val map       = ListMap.newBuilder[Value, Value]
+        val map       = ValueMap.newBuilder(mapLength)
         var i         = 0
         while i < mapLength do
           val key   = unpackValue(cursor, depth + 1)

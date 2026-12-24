@@ -345,11 +345,15 @@ private class RequestBody(
             MessagePack.newUnpacker(request.content.toContentBytes).unpackValue match
               case m: MapValue =>
                 Some(
-                  m.entries
-                    .collect { case (StringValue(k), v) =>
-                      val bytes = MessagePack.newPacker().packValue(v).toByteArray
-                      k -> ((w: Weaver[Any]) => w.unweave(bytes, weaverConfig))
-                    }
+                  CollisionSafeMap.from(
+                    m.entries
+                      .iterator
+                      .collect { case (StringValue(k), v) =>
+                        val bytes = MessagePack.newPacker().packValue(v).toByteArray
+                        k -> ((w: Weaver[Any]) => w.unweave(bytes, weaverConfig))
+                      }
+                      .toSeq
+                  )
                 )
               case _ =>
                 None

@@ -1,5 +1,7 @@
 package wvlet.uni.util
 
+import wvlet.uni.msgpack.spi.Value.StringValue
+
 import scala.collection.immutable.TreeMap
 import scala.collection.immutable.VectorMap
 
@@ -48,6 +50,9 @@ private[uni] object CollisionSafeMap:
         case (s: String, _) =>
           hashes(strings) = s.hashCode
           strings += 1
+        case (s: StringValue, _) =>
+          hashes(strings) = s.v.hashCode
+          strings += 1
         case _ =>
       }
       java.util.Arrays.sort(hashes, 0, strings)
@@ -67,6 +72,12 @@ private[uni] object CollisionSafeMap:
         case (_: String, _) =>
           1
         case (_, _: String) =>
+          -1
+        case (x: StringValue, y: StringValue) =>
+          x.v.compareTo(y.v)
+        case (_: StringValue, _) =>
+          1
+        case (_, _: StringValue) =>
           -1
         case _ if a == b =>
           0
