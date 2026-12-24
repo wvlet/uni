@@ -21,13 +21,12 @@ import java.net.URL
   * The browser-side glue: a JS shim that buffers console output, errors, and com-messages into
   * `window` arrays, plus the HTML launcher page that loads the shim and the linked Scala.js inputs.
   *
-  * The Java side never uses CDP for live messaging; it polls these buffers via `page.evaluate`. See
-  * [[PlaywrightEngine]].
+  * The Java side polls these buffers through [[PageBridge]]. See [[PlaywrightEngine]].
   */
 private[playwright] object JsBridge:
 
   /**
-    * Name of the control object the Java side polls (must match the calls in [[PlaywrightEngine]]).
+    * Name of the control object the Java side polls (must match the calls in [[PageBridge]]).
     */
   val controlInterface: String = "globalThis.__uniPlaywrightControl"
 
@@ -126,7 +125,7 @@ private[playwright] object JsBridge:
        |      if (inMessages !== null) { inMessages.push(msg); } else if (onMessage) { onMessage(msg); }
        |    },
        |    // Batched form of send(), so the JVM can deliver a whole poll cycle's messages in one
-       |    // page.evaluate round-trip instead of one per message.
+       |    // round-trip instead of one per message.
        |    sendBatch: function(msgs) {
        |      for (var i = 0; i < msgs.length; i++) { this.send(msgs[i]); }
        |    },

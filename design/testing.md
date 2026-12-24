@@ -39,6 +39,7 @@ Each suite runs only when its environment variables are set; CI's JVM job starts
 - `RxElement.onMount` runs from a MutationObserver after insertion. Wait before interacting with anything that `onMount` sets.
 - Wait for the event the code depends on, such as `waitFrame()` for frame operators, never a fixed delay: CI runners can take over 100 ms to draw a frame.
 - The `Playwright` element commands of uni-test wait 5 s by default, shorter than Playwright's 30 s, because a waiting command pauses the test run's console output.
+- The JSEnv polls Chromium with a plain CDP `Runtime.evaluate` (`PageBridge`), not `page.evaluate`: `window.open` blocks the page while Playwright attaches, and Chromium can then collect the promise that `page.evaluate` waits for, after the call ran.
 - Tests load no app CSS such as `gallery.css`, so geometry that depends on it differs from the real page.
 - Headless Chromium uses overlay scrollbars, so a scrollbar strip that users see is invisible there. Assert computed styles (`scrollbar-width`) instead of headless geometry, and check scroll layouts with real scrollbars (launch with `ignoreDefaultArgs: ['--hide-scrollbars']`).
 - To check ui-gallery docs embeds, run `./sbt exampleUiGallery/galleryDocs` before `pnpm docs:build` (otherwise the build fails on a dead `/gallery/index` link), and restart `pnpm docs:preview` after a rebuild (the old server answers 404 for new asset hashes).
@@ -53,7 +54,7 @@ Rerun the failed job (`gh run rerun <id> --failed`) only when the log matches an
 
 - HTTP 429 from repo1.maven.org while sbt or a plugin downloads; `Unresolved dependencies` for Uni's own sbt plugins at startup.
 - `sbt server did not start within 300 seconds` in a scripted test job; `hashFiles(...) failed` in the setup-sbt cache step.
-- `RunTerminatedException` in a Scala.js job after the tests passed, when Playwright's browser died or the page navigated.
+- `RunTerminatedException` in a Scala.js job when Playwright's browser died, or when it reports "Execution context was destroyed" while a test opens windows. The second needs a uni-jsenv-playwright newer than 2026.12.0 in `project/plugin.sbt`: older ones lose a poll's messages when Chromium collects the promise that `page.evaluate` waits for. With a newer one it is a real navigation.
 - Drag-autoscroll tests (`CollectionTest`, `BehaviorTest`) on slow runners; a fresh push is a more reliable retry than a rerun. `UUIDv7Test`'s 50 ms window.
 
 Investigate instead of rerunning:

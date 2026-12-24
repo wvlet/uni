@@ -49,12 +49,6 @@ private[playwright] final class PlaywrightEngine(
   private val fastPollWindowMs   = 1000L
   private val readyTimeoutMs     = 30000L
 
-  // Constant JS expressions evaluated each poll cycle (the control interface name is a constant).
-  private val readyExpr     = s"() => !!${JsBridge.controlInterface}"
-  private val fetchExpr     = s"() => ${JsBridge.controlInterface}.fetch()"
-  private val sendBatchExpr = s"args => ${JsBridge.controlInterface}.sendBatch(args)"
-  private val resolveExpr   = s"rs => ${JsBridge.controlInterface}.resolveBatch(rs)"
-
   private val sendQueue   = ConcurrentLinkedQueue[String]()
   private val wantToClose = AtomicBoolean(false)
   private val promise     = Promise[Unit]()
@@ -87,12 +81,13 @@ private[playwright] final class PlaywrightEngine(
       val htmlUrl = materializer.write(".html", JsBridge.htmlPage(shimUrl, input))
       session.page.navigate(htmlUrl.toString)
       val commands = PageCommands(config, session.page)
+      val bridge   = PageBridge(session.page)
 
-      if awaitReady(session) then
+      if awaitReady(bridge) then
         var lastCommandAt = Long.MinValue
         while !wantToClose.get() do
           val now = System.currentTimeMillis()
-          if pump(session, streams, commands) then
+          if pump(bridge, streams, commands) then
             lastCommandAt = now
           val fast = lastCommandAt != Long.MinValue && now - lastCommandAt < fastPollWindowMs
           Thread.sleep(
@@ -102,7 +97,7 @@ private[playwright] final class PlaywrightEngine(
               pollIntervalMs
           )
         // Final drain so output/messages produced right before close are not lost.
-        pump(session, streams, commands)
+        pump(bridge, streams, commands)
 
       promise.trySuccess(())
     catch
@@ -121,10 +116,10 @@ private[playwright] final class PlaywrightEngine(
   end runLoop
 
   /** Wait until the page's control interface is installed. Returns false if close() came first. */
-  private def awaitReady(session: BrowserSession): Boolean =
+  private def awaitReady(bridge: PageBridge): Boolean =
     val deadline = System.currentTimeMillis() + readyTimeoutMs
     while !wantToClose.get() do
-      if isReady(session) then
+      if bridge.isReady then
         return true
       if System.currentTimeMillis() > deadline then
         throw RuntimeException(
@@ -133,18 +128,11 @@ private[playwright] final class PlaywrightEngine(
       Thread.sleep(pollIntervalMs)
     false
 
-  private def isReady(session: BrowserSession): Boolean =
-    session.page.evaluate(readyExpr) match
-      case b: java.lang.Boolean =>
-        b.booleanValue()
-      case _ =>
-        false
-
   /**
     * One poll cycle: push outbound messages, drain console/errors/inbound messages, and run page
     * commands. Returns true if any page command ran.
     */
-  private def pump(session: BrowserSession, streams: RunStreams, commands: PageCommands): Boolean =
+  private def pump(bridge: PageBridge, streams: RunStreams, commands: PageCommands): Boolean =
     // JVM -> JS: drain the queue and deliver in a single round-trip.
     val outbound = java.util.ArrayList[String]()
     var msg      = sendQueue.poll()
@@ -152,15 +140,10 @@ private[playwright] final class PlaywrightEngine(
       outbound.add(msg)
       msg = sendQueue.poll()
     if !outbound.isEmpty then
-      session.page.evaluate(sendBatchExpr, outbound)
+      bridge.sendBatch(outbound)
 
     // JS -> JVM
-    val resp =
-      session.page.evaluate(fetchExpr) match
-        case m: java.util.Map[?, ?] =>
-          m.asInstanceOf[java.util.Map[String, Object]]
-        case _ =>
-          java.util.Collections.emptyMap[String, Object]()
+    val resp = bridge.fetch()
 
     strings(resp, "consoleLog").foreach(streams.out.println)
     strings(resp, "consoleError").foreach(streams.err.println)
@@ -182,7 +165,7 @@ private[playwright] final class PlaywrightEngine(
               java.util.Collections.emptyMap[String, Object]()
         results.add(commands.runToResult(c.get("id"), String.valueOf(c.get("cmd")), args))
       }
-      session.page.evaluate(resolveExpr, results)
+      bridge.resolveBatch(results)
     cmds.nonEmpty
   end pump
 
