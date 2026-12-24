@@ -13,6 +13,7 @@
  */
 package wvlet.uni.surface
 
+import java.util.concurrent.ConcurrentHashMap
 import scala.language.existentials
 
 /**
@@ -393,6 +394,8 @@ case class LazySurface(override val rawType: Class[?], fullName: String) extends
   // Resolved the final type from the full surface name
   protected def ref: Surface = Surface.getCached(fullName)
 
+  private[uni] def target: Option[Surface] = Surface.surfaceCache.get(fullName)
+
   def name: String =
     val s =
       if typeArgs.isEmpty then
@@ -410,6 +413,28 @@ case class LazySurface(override val rawType: Class[?], fullName: String) extends
   override def objectFactory: Option[ObjectFactory] = ref.objectFactory
   override def annotations: Seq[Annotation]         = ref.annotations
   override def subtypes: Seq[Surface]               = ref.subtypes
+
+/**
+  * The recursive surfaces that one call of `Surface.of` or `Surface.methodsOf` creates for types
+  * nested in an instance. Another instance has types of the same names, so these surfaces can't go
+  * to [[Surface.surfaceCache]]
+  */
+class InstanceSurfaces extends Serializable:
+  private val surfaces = ConcurrentHashMap[Int, Surface]()
+
+  def get(id: Int): Option[Surface] = Option(surfaces.get(id))
+
+  def getOrElseUpdate(id: Int, surface: => Surface): Surface = get(id).getOrElse {
+    val s = surface
+    surfaces.put(id, s)
+    s
+  }
+
+/** A recursive reference to a type nested in an instance */
+class InstanceLazySurface(rawType: Class[?], fullName: String, id: Int, surfaces: InstanceSurfaces)
+    extends LazySurface(rawType, fullName):
+  override protected def ref: Surface               = surfaces.get(id).get
+  override private[uni] def target: Option[Surface] = surfaces.get(id)
 
 case class ClassMethodSurface(
     mod: Int,

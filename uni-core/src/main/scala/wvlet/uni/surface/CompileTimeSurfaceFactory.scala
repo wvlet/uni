@@ -13,27 +13,32 @@ private[surface] object CompileTimeSurfaceFactory:
     import quotes.*
     import quotes.reflect.*
 
-    CompileTimeSurfaceFactory(using quotes).surfaceOf(tpe)
+    val f = CompileTimeSurfaceFactory(using quotes)
+    f.withInstanceSurfaces(f.surfaceOf(tpe))
 
   def methodsOf[A](using tpe: Type[A], quotes: Quotes): Expr[Seq[MethodSurface]] =
     import quotes.reflect.*
     val f      = new CompileTimeSurfaceFactory(using quotes)
-    val result = f.methodsOf(tpe)
+    val result = f.withInstanceSurfaces(f.methodsOf(tpe))
     // Use full type name including type arguments for correct caching of generic types
     val fullTypeName = f.fullTypeNameOf(tpe)
-    // Wrap with cache lookup to avoid creating new MethodSurface instances on every call
-    '{
-      Surface
-        .methodSurfaceCache
-        .getOrElseUpdate(
-          ${
-            Expr(fullTypeName)
-          },
-          ${
-            result
-          }
-        )
-    }
+    if f.hasInstanceTypes then
+      // Another instance has types of the same names
+      result
+    else
+      // Wrap with cache lookup to avoid creating new MethodSurface instances on every call
+      '{
+        Surface
+          .methodSurfaceCache
+          .getOrElseUpdate(
+            ${
+              Expr(fullTypeName)
+            },
+            ${
+              result
+            }
+          )
+      }
 
 end CompileTimeSurfaceFactory
 
@@ -79,8 +84,80 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
   private val memo                 = scala.collection.mutable.Map[TypeRepr, Expr[Surface]]()
   private val lazySurface          = scala.collection.mutable.Set[TypeRepr]()
 
+  // Each type nested in an instance has an id in the InstanceSurfaces of this expansion
+  private val instanceTypes    = scala.collection.mutable.LinkedHashMap[TypeRepr, Int]()
+  private val instanceSurfaces = Symbol.newVal(
+    Symbol.spliceOwner,
+    "instanceSurfaces",
+    TypeRepr.of[InstanceSurfaces],
+    Flags.EmptyFlags,
+    Symbol.noSymbol
+  )
+
+  private var usesInstanceSurfaces = false
+
+  private def instanceSurfacesRef: Expr[InstanceSurfaces] =
+    usesInstanceSurfaces = true
+    Ref(instanceSurfaces).asExprOf[InstanceSurfaces]
+
+  def hasInstanceTypes: Boolean = instanceTypes.nonEmpty
+
+  /** Defines the InstanceSurfaces that the generated code refers to */
+  def withInstanceSurfaces[A: Type](expr: Expr[A]): Expr[A] =
+    if usesInstanceSurfaces then
+      val init =
+        '{
+          InstanceSurfaces()
+        }.asTerm.changeOwner(instanceSurfaces)
+      Block(List(ValDef(instanceSurfaces, Some(init))), expr.asTerm).asExprOf[A]
+    else
+      expr
+
+  /** Whether the type, or one of its type arguments, is nested in an instance */
+  private def dependsOnInstance(t: TypeRepr): Boolean =
+    t match
+      case AppliedType(tycon, args) =>
+        dependsOnInstance(tycon) || args.exists(dependsOnInstance)
+      case AnnotatedType(underlying, _) =>
+        dependsOnInstance(underlying)
+      case Refinement(parent, _, _) =>
+        dependsOnInstance(parent)
+      case t: AndOrType =>
+        dependsOnInstance(t.left) || dependsOnInstance(t.right)
+      case _: TypeBounds | _: TypeLambda | _: ParamRef =>
+        false
+      case _ =>
+        val s = t.typeSymbol
+        !s.isTypeParam && isNestedInInstance(s) || {
+          val target = t.dealias
+          target != t && dependsOnInstance(target)
+        }
+
   private def surfaceOf(t: TypeRepr, useVarRef: Boolean = true): Expr[Surface] =
+    if !instanceTypes.contains(t) && dependsOnInstance(t) then
+      instanceTypes += t -> instanceTypes.size
+
     def buildLazySurface: Expr[Surface] =
+      instanceTypes.get(t) match
+        case Some(id) =>
+          '{
+            InstanceLazySurface(
+              ${
+                clsOf(t)
+              },
+              ${
+                Expr(fullTypeNameOf(t))
+              },
+              ${
+                Expr(id)
+              },
+              $instanceSurfacesRef
+            )
+          }
+        case None =>
+          buildCachedLazySurface
+
+    def buildCachedLazySurface: Expr[Surface] =
       '{
         LazySurface(
           ${
@@ -111,6 +188,15 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
         if !lazySurface.contains(t) then
           // Generate the surface code without using the cache
           expr
+        else if instanceTypes.contains(t) then
+          '{
+            $instanceSurfacesRef.getOrElseUpdate(
+              ${
+                Expr(instanceTypes(t))
+              },
+              $expr
+            )
+          }
         else
           // Need to cache the recursive Surface to be referenced in a LazySurface
           val cacheKey =
@@ -719,12 +805,20 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
   private def seenFromOuterOf(t: TypeRepr, declared: TypeRepr): TypeRepr =
     outerTypeOf(t) match
       case Some(outer: TermRef) if isNestedInInstance(t.typeSymbol) =>
+        // From the innermost object or instance to the outermost
+        val path =
+          List.unfold[TypeRepr, TypeRepr](outer) {
+            case ref @ TermRef(prefix, _) =>
+              Some(ref -> prefix)
+            case _ =>
+              None
+          }
         def rebind(tpe: TypeRepr): TypeRepr =
           tpe match
             case AppliedType(tycon, args) =>
               rebind(tycon).appliedTo(args.map(rebind))
-            case TypeRef(ThisType(cls), _) if outer.baseClasses.contains(cls.typeSymbol) =>
-              outer.select(tpe.typeSymbol)
+            case TypeRef(ThisType(cls), _) =>
+              path.find(_.baseClasses.contains(cls.typeSymbol)).fold(tpe)(_.select(tpe.typeSymbol))
             case _ =>
               tpe
         rebind(declared)
@@ -811,7 +905,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           )
         case _ =>
           false
-    isScalaEnum(t) && isPublic(enumSymbol) && t.args.forall(isSimple) &&
+    isScalaEnum(t) && isReachable(t, enumSymbol) && t.args.forall(isSimple) &&
     enumSymbol.children.nonEmpty &&
     // Enums can also grow through other types, which only the depth shows
     expandingEnums.count(_ == enumSymbol) < 8 &&
@@ -819,7 +913,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       .children
       .forall { c =>
         c.isTerm || (
-          isPublic(c) && enumCaseTypeOf(t, c).isDefined &&
+          isReachable(t, c) && enumCaseTypeOf(t, c).isDefined &&
             !c.caseFields.exists(f => growsWithoutEnd(c.typeRef.memberType(f)))
         )
       }
@@ -1062,6 +1156,21 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
         owner.isNoSymbol || owner.flags.is(Flags.Package) ||
         (owner.flags.is(Flags.Module) && isPublic(owner))
       }
+
+  /**
+    * Whether the generated code can refer to an enum `t`, or to one of its cases. An enum nested in
+    * an instance needs a path to it
+    */
+  private def isReachable(t: TypeRepr, s: Symbol): Boolean =
+    isPublic(s) || (
+      isNestedInInstance(t.typeSymbol) && !isOutOfReach(t) &&
+        // Inside the instance: the enum, the companion that holds the case, and the case
+        ownersOf(s)
+          .takeWhile(o => o.flags.is(Flags.Module) || o == s)
+          .forall(o =>
+            !o.flags.is(Flags.Private) && !o.flags.is(Flags.Protected) && o.privateWithin.isEmpty
+          )
+    )
 
   private def hasOptionReturnType(d: DefDef, retElementType: TypeRepr): Boolean =
     if d.returnTpt.tpe <:< TypeRepr.of[Option[?]] then

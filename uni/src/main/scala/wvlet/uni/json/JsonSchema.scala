@@ -110,7 +110,7 @@ private[uni] object JsonSchema:
         // A recursive reference, e.g. to an enum from inside one of its cases. Resolve it so an
         // enum is recognized; recursive surfaces are always cached by the time they are read.
         case l: LazySurface =>
-          Surface.getCached(l.fullName).dealias
+          l.target.fold(l)(_.dealias)
         case other =>
           other
     s match
