@@ -13,30 +13,7 @@ private[surface] object CompileTimeSurfaceFactory:
     import quotes.*
     import quotes.reflect.*
 
-    val f           = new CompileTimeSurfaceFactory(using quotes)
-    val surfaceExpr = f.surfaceOf(tpe)
-    val t           = TypeRepr.of[A]
-    val flags       = t.typeSymbol.flags
-    if !flags.is(Flags.JavaStatic) && flags.is(Flags.NoInits) then
-      t.typeSymbol.maybeOwner match
-        // For inner-class definitions
-        case s: Symbol
-            if !s.isNoSymbol && s.isClassDef && !s.isPackageDef && !s.flags.is(Flags.Module) &&
-              !s.flags.is(Flags.Trait) =>
-          // println(s"${t}\n${flags.show}\nowner:${s}\n${s.flags.show}")
-          '{
-            ${
-              surfaceExpr
-            }.withOuter(
-              ${
-                This(s).asExpr
-              }.asInstanceOf[AnyRef]
-            )
-          }
-        case _ =>
-          surfaceExpr
-    else
-      surfaceExpr
+    CompileTimeSurfaceFactory(using quotes).surfaceOf(tpe)
 
   def methodsOf[A](using tpe: Type[A], quotes: Quotes): Expr[Seq[MethodSurface]] =
     import quotes.reflect.*
@@ -621,7 +598,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     val ts    = targetType.typeSymbol
     val flags = ts.flags
     if flags.is(Flags.Abstract) || flags.is(Flags.Module) || hasAbstractMethods(targetType) ||
-      isPathDependentType(targetType)
+      isPathDependentType(targetType) || isOutOfReach(targetType)
     then
       None
     else
@@ -679,6 +656,64 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           false
     )
 
+  /** Whether a class instance holds the class, directly or through objects */
+  private def isNestedInInstance(s: Symbol): Boolean =
+    val owner = s.maybeOwner
+    !owner.isNoSymbol && owner.isClassDef && !owner.flags.is(Flags.Package) &&
+    (!owner.flags.is(Flags.Module) || isNestedInInstance(owner))
+
+  /** The path to the instance that holds the class, such as `outer` for `outer.Inner[Int]` */
+  private def outerOf(t: TypeRepr): Option[Term] =
+    t match
+      case AppliedType(tycon, _) =>
+        outerOf(tycon)
+      case TypeRef(prefix, _) =>
+        pathOf(prefix)
+      case _ =>
+        None
+
+  private def pathOf(t: TypeRepr): Option[Term] =
+    t match
+      case ThisType(tpe) if ownersOf(Symbol.spliceOwner).contains(tpe.typeSymbol) =>
+        Some(This(tpe.typeSymbol))
+      case ThisType(tpe) if tpe.typeSymbol.flags.is(Flags.Module) =>
+        // An object seen from inside itself, as an alias of a type in it is
+        val module = tpe.typeSymbol
+        ownersOf(Symbol.spliceOwner)
+          .find(_ == module.owner)
+          .map(This(_).select(module.companionModule))
+      case ref @ TermRef(prefix, _) =>
+        if !isNestedInInstance(ref.termSymbol) then
+          Some(Ref(ref.termSymbol))
+        else
+          pathOf(prefix).map(_.select(ref.termSymbol))
+      case _ =>
+        None
+
+  private def ownersOf(s: Symbol): Iterator[Symbol] = Iterator
+    .iterate(s)(_.maybeOwner)
+    .takeWhile(!_.isNoSymbol)
+
+  /** Whether the class needs an instance that the generated code can't refer to: `Outer#Inner` */
+  private def isOutOfReach(t: TypeRepr): Boolean =
+    isNestedInInstance(t.typeSymbol) && outerOf(t).isEmpty
+
+  private def companionOf(t: TypeRepr): Option[Term] =
+    val companion = t.typeSymbol.companionModule
+    if isNestedInInstance(t.typeSymbol) then
+      outerOf(t).map(_.select(companion))
+    else
+      Some(Ref(companion))
+
+  private def requiredCompanionOf(t: TypeRepr): Term = companionOf(t).getOrElse {
+    val name  = t.typeSymbol.name
+    val outer = t.typeSymbol.owner.name
+    report.errorAndAbort(
+      s"No Surface for ${t.show}: ${name} is nested in ${outer}, so it needs an instance of it. " +
+        s"Use a type such as outer.${name}, where outer is a val."
+    )
+  }
+
   private def isScalaEnum(t: TypeRepr): Boolean =
     t <:< TypeRepr.of[scala.reflect.Enum] && !(t =:= TypeRepr.of[Nothing])
 
@@ -688,8 +723,14 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     */
   private def enumCaseTypeOf(enumType: TypeRepr, enumCase: Symbol): Option[TypeRepr] =
     val params = enumCase.typeMembers.filter(_.isTypeParam)
+    // For an enum nested in an instance, `enumCase.typeRef` would lose the instance
+    val caseType =
+      if isNestedInInstance(enumType.typeSymbol) then
+        requiredCompanionOf(enumType).tpe.select(enumCase)
+      else
+        enumCase.typeRef
     if params.isEmpty then
-      Some(enumCase.typeRef)
+      Some(caseType)
     else
       val bound = typeArgsOf(enumCase.typeRef.baseType(enumType.typeSymbol)).zip(
         typeArgsOf(enumType)
@@ -705,7 +746,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           case _ =>
             None
       }
-      Option.when(args.size == params.size)(enumCase.typeRef.appliedTo(args))
+      Option.when(args.size == params.size)(caseType.appliedTo(args))
 
   /**
     * Whether the generated code can list the cases of a generic enum. Otherwise the enum keeps a
@@ -773,6 +814,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       * String) => Try(EnumType.valueOf(s)).toOption }}
       */
     val enumType   = t.typeSymbol.companionModule
+    val companion  = requiredCompanionOf(t)
     lazy val newFn = Lambda(
       owner = Symbol.spliceOwner,
       tpe =
@@ -784,10 +826,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
         (sym: Symbol, paramRefs: List[Tree]) =>
           val strVarRef  = paramRefs(1).asExprOf[String].asTerm
           val expr: Term = Select
-            .unique(
-              Apply(Select.unique(Ref(t.typeSymbol.companionModule), "valueOf"), List(strVarRef)),
-              "asInstanceOf"
-            )
+            .unique(Apply(Select.unique(companion, "valueOf"), List(strVarRef)), "asInstanceOf")
             .appliedToType(TypeRepr.of[Any])
           val expr2 =
             (
@@ -822,7 +861,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
                   Expr(c.name)
                 },
                 ${
-                  Ref(c).asExprOf[Any]
+                  companion.select(c).asExprOf[Any]
                 }
               )
             }
@@ -854,7 +893,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
                 EnumCase.Singleton(
                   $name,
                   ${
-                    Ref(c).asExprOf[Any]
+                    companion.select(c).asExprOf[Any]
                   }
                 )
               }
@@ -935,7 +974,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       // Build EnumSurface.apply code
       // EnumSurface(classOf[t], { (cl: Class[?], s: String) => (companion object).unapply(s).asInstanceOf[Option[Any]] }
       val unapplyMethod = getStringUnapply(t).get
-      val m             = Ref(t.typeSymbol.companionModule).select(unapplyMethod)
+      val m             = requiredCompanionOf(t).select(unapplyMethod)
       val newFn         = Lambda(
         owner = Symbol.spliceOwner,
         tpe =
@@ -1004,6 +1043,9 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       typeArgs.headOption match
         case Some(t) if t =:= retElementType =>
           true
+        // Seen from outside the instance, `outer.Inner` differs from the declared `this.Inner`
+        case Some(t: TypeRef) =>
+          isNestedInInstance(t.typeSymbol) && t.typeSymbol == retElementType.typeSymbol
         case _ =>
           false
     else
@@ -1420,9 +1462,8 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
         // Related example:
         // https://github.com/lampepfl/dotty-macro-examples/blob/aed51833db652f67741089721765ad5a349f7383/defaultParamsInference/src/macro.scala
         val defaultValue: Expr[Option[() => Any]] =
-          field.defaultValueGetter match
-            case Some(m) =>
-              val companion = Ref(t.typeSymbol.companionModule)
+          field.defaultValueGetter.flatMap(m => companionOf(t).map(m -> _)) match
+            case Some((m, companion)) =>
               // Populate method type parameters with Any type
               val dummyTypeList: List[TypeRepr] =
                 m.paramSymss
