@@ -466,7 +466,7 @@ private[io] object FileSystemNative extends FileSystemBase:
       listFilesOrEmpty(file).foreach(deleteRecursivelyInternal)
     deleteFile(file)
 
-  private def isDirectoryNoFollow(file: File): Boolean =
+  private[io] def isDirectoryNoFollow(file: File): Boolean =
     fileTypeNoFollow(file) == FileType.Directory
 
   private def isSymbolicLink(file: File): Boolean = fileTypeNoFollow(file) == FileType.SymbolicLink
