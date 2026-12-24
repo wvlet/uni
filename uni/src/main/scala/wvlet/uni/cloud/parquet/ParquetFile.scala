@@ -300,7 +300,15 @@ class ParquetFile private[parquet] (
       index: Int,
       sel: Selection,
       deleted: Array[Long] = Array.emptyLongArray
-  ): RowChoice = RowChoice(deleted, sel.positions, firstRow(index))
+  ): RowChoice =
+    checkIndex(index)
+    RowChoice(deleted, sel.positions, firstRow(index))
+
+  private def checkIndex(index: Int): Unit =
+    if index < 0 || index >= numRowGroups then
+      throw IndexOutOfBoundsException(
+        s"Row group ${index} is out of range (0 until ${numRowGroups})"
+      )
 
   /** Whether positions leave so few rows of a row group that most of its pages can be skipped */
   private def readsFewRows(index: Int, choice: RowChoice): Boolean =
@@ -308,7 +316,8 @@ class ParquetFile private[parquet] (
       val rows = rowGroups(index).numRows
       rows > 0 && rows <= ValueBuffer.MaxArrayLength && {
         val selected = choice.select(0, rows.toInt)
-        selected != null && !FilteredBatches.isDense(selected, selected.length, rows.toInt)
+        selected != null &&
+        FilteredBatches.rowsInGaps(selected, selected.length, rows.toInt) > rows / 2
       }
     }
 
@@ -430,10 +439,7 @@ class ParquetFile private[parquet] (
       options: ParquetReadOptions,
       fewRows: Boolean = false
   ): Plan =
-    if index < 0 || index >= numRowGroups then
-      throw IndexOutOfBoundsException(
-        s"Row group ${index} is out of range (0 until ${numRowGroups})"
-      )
+    checkIndex(index)
     val rg     = rowGroups(index)
     val fields = selectedFields(options)
     if rg.columns.size != schema.columns.size then
@@ -468,7 +474,7 @@ class ParquetFile private[parquet] (
             s"column ${p.pathString} has an invalid range (offset ${start}, ${len} bytes)"
           )
         val window =
-          if byPage && p.maxRepetitionLevel == 0 && len > 16L * pageWindowSize then
+          if byPage && len > 16L * pageWindowSize && readsPages(p, meta) then
             Some(pageWindowSize)
           else
             Option.when(len > chunkWindowSize)(chunkWindowSize)
@@ -477,6 +483,11 @@ class ParquetFile private[parquet] (
     Plan(rg, fields, chunks, mergeRanges(chunks.filterNot(_.windowed), options.maxMergeGap))
 
   end planRowGroup
+
+  /** Whether [[selectFirst]] reads a column selectively, not whole because it might be too large */
+  private def readsPages(p: ParquetField.Primitive, meta: ColumnChunkMeta): Boolean =
+    p.maxRepetitionLevel == 0 && meta.totalUncompressedSize <= batchSoftLimit / 2 &&
+      !meta.encodings.contains(Encoding.DELTA_BYTE_ARRAY)
 
   private def mergeRanges(chunks: IndexedSeq[ChunkPlan], maxGap: Int): IndexedSeq[FetchRange] =
     val sorted                    = chunks.sortBy(_.start)

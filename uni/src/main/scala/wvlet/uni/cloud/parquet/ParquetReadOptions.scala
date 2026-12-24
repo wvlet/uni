@@ -57,8 +57,8 @@ import scala.collection.immutable.ArraySeq
   *   positions and however often one is repeated; no positions give no rows. A position that isn't
   *   a row of the file fails with an IllegalArgumentException when the read starts. With a
   *   [[filter]], a row must also match it. Row groups and pages without a wanted row are not
-  *   decoded, except in list and map columns. For one [[ParquetFile]]: a [[ParquetDataset]] refuses
-  *   it.
+  *   decoded, except in list and map columns, and string columns that may decode to more than 1 GiB
+  *   or are encoded as DELTA_BYTE_ARRAY. For one [[ParquetFile]]: a [[ParquetDataset]] refuses it.
   */
 case class ParquetReadOptions(
     columns: Option[Seq[String]] = None,

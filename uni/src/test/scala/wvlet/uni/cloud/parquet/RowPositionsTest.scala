@@ -135,6 +135,17 @@ class RowPositionsTest extends UniTest:
       }
   }
 
+  test("reject a row group index outside the file") {
+    withFile(files.head) { f =>
+      for
+        index <- Seq(-1, f.numRowGroups, f.numRowGroups + 1)
+        opts  <- Seq(all, all.withRowPositions(Seq(0L)))
+      do
+        intercept[IndexOutOfBoundsException](f.readRowGroup(index, opts)).getMessage shouldContain
+          s"Row group ${index} is out of range"
+    }
+  }
+
   test("read selected columns, struct fields, and no lists") {
     withFile(files.head) { f =>
       val ps = positionSets(numRows, 7)(5)

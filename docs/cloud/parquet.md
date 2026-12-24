@@ -322,7 +322,8 @@ file.readRows(hits) // at most two rows, in the file's order
 - **With a filter**, a row must be at one of the positions and also match the filter.
 - **Cost.** Row groups and pages without a wanted row are not decoded. From local files, most of
   their bytes are not read either. Over HTTP and from object stores, the selected columns of a row
-  group are fetched whole. List and map columns are decoded for the whole row group.
+  group are fetched whole. List and map columns are decoded for the whole row group, and so
+  are string columns that may decode to more than 1 GiB or are encoded as DELTA_BYTE_ARRAY.
 - **One file only.** Datasets refuse positions, since they can have many files.
 
 ## Reading a dataset of files

@@ -273,21 +273,24 @@ private[parquet] object FilteredBatches:
     else if n.toLong * 100 < rows.toLong * DensePercent then
       false
     else
-      // Rows in long gaps
-      var skippable = 0
-      var next      = 0
-      var i         = 0
-      while i <= n do
-        val r =
-          if i < n then
-            selected(i)
-          else
-            rows
-        if r - next >= PageGap then
-          skippable += r - next
-        next = r + 1
-        i += 1
-      skippable <= rows / 16
+      rowsInGaps(selected, n, rows) <= rows / 16
+
+  /** How many of the rows are in gaps between selected rows long enough to hold whole pages */
+  private[parquet] def rowsInGaps(selected: Array[Int], n: Int, rows: Int): Int =
+    var skippable = 0
+    var next      = 0
+    var i         = 0
+    while i <= n do
+      val r =
+        if i < n then
+          selected(i)
+        else
+          rows
+      if r - next >= PageGap then
+        skippable += r - next
+      next = r + 1
+      i += 1
+    skippable
 
   def leaves(f: ParquetField): Seq[ParquetField.Primitive] =
     f match
