@@ -21,7 +21,8 @@ case class IcebergTransformSample(
     n: Int,
     name: Option[String],
     at: Option[java.time.Instant],
-    day: java.time.LocalDate
+    day: java.time.LocalDate,
+    `event-date`: java.time.LocalDate
 ) derives wvlet.uni.weaver.Weaver
 
 object WriteSampleFiles:
@@ -50,7 +51,8 @@ object WriteSampleFiles:
         java
           .time
           .LocalDate
-          .ofEpochDay(Math.floorDiv(at.getEpochSecond, 86400L) + (i % 5) * 200 - 400)
+          .ofEpochDay(Math.floorDiv(at.getEpochSecond, 86400L) + (i % 5) * 200 - 400),
+        java.time.LocalDate.of(2026, 1 + i                          % 3, 1)
       )
     }
     for (column, t) <- Seq(
@@ -64,7 +66,9 @@ object WriteSampleFiles:
         "id"   -> Truncate(50),
         "n"    -> Truncate(100),
         "name" -> Truncate(2),
-        "id"   -> Bucket(4)
+        "id"   -> Bucket(4),
+        // Avro doesn't allow this name, so manifests hold it sanitized
+        "event-date" -> Month
       )
     do
       val table = root(s"iceberg-${column}-${t.name.takeWhile(_ != '[')}")
@@ -81,6 +85,7 @@ object WriteSampleFiles:
           day = r.day.plusDays(1000)
         )
       )
+    end for
 
     // Files of an unpartitioned spec, moved by a compaction to a spec added as other engines do
     for (columnId, column, t) <- Seq((4, "at", Day), (3, "name", Truncate(2)), (1, "id", Bucket(4)))

@@ -80,7 +80,13 @@ t = cat.create_table("db.leading", schema=Schema(NestedField(1, "dt", DateType()
                      partition_spec=PartitionSpec(PartitionField(1, 1000, IdentityTransform(), "dt")))
 t.append(pa.table({"dt": pa.array([datetime.date(2026, 11, 21)], pa.date32()), "id": pa.array([1], pa.int64())}))
 
-for name in ["events", "evolved", "renamed", "respec", "v1", "empty", "leading"]:
+# sanitized: partition columns whose names Avro doesn't allow, so manifests rename them
+t = cat.create_table("db.sanitized", schema=Schema(NestedField(1, "id", LongType(), required=False), NestedField(2, "event-date", DateType(), required=False), NestedField(3, "1st", StringType(), required=False)),
+                     partition_spec=PartitionSpec(PartitionField(2, 1000, IdentityTransform(), "event-date"), PartitionField(3, 1001, IdentityTransform(), "1st")))
+for ids, day in [([1, 2], 20), ([3], 21)]:
+    t.append(pa.table({"id": pa.array(ids, pa.int64()), "event-date": pa.array([datetime.date(2026, 11, day)] * len(ids), pa.date32()), "1st": ["a"] * len(ids)}))
+
+for name in ["events", "evolved", "renamed", "respec", "v1", "empty", "leading", "sanitized"]:
     shutil.copytree(os.path.join(wh, "db", name), os.path.join(out, name))
 
 # orc: a copy of a v1-style one-file table whose current snapshot is edited by hand, marking the

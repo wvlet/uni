@@ -17,10 +17,10 @@ import scala.collection.mutable
 /**
   * A minimal reader of Avro object container files, for Iceberg manifests and manifest lists. It
   * decodes every record with the writer's schema from the file header into a generic tree: a record
-  * is a `Map[String, Any]` of its fields, an array an `IndexedSeq[Any]`, a map a
-  * `Map[String, Any]`, an enum its symbol, bytes and fixed an `Array[Byte]`, and primitives their
-  * Scala value (`null` for null). Logical types are not applied. Codecs: null, deflate, snappy, and
-  * zstandard.
+  * is a `Map[String, Any]` of its fields (by their Iceberg names), an array an `IndexedSeq[Any]`, a
+  * map a `Map[String, Any]`, an enum its symbol, bytes and fixed an `Array[Byte]`, and primitives
+  * their Scala value (`null` for null). Logical types are not applied. Codecs: null, deflate,
+  * snappy, and zstandard.
   */
 private[cloud] object Avro:
 
@@ -189,6 +189,81 @@ private[cloud] object Avro:
 
   // ---- Schema ----
 
+  /** Holds a field's name when Avro doesn't allow it, as iceberg-java and pyiceberg write it */
+  private val IcebergFieldName = "iceberg-field-name"
+
+  private def fieldName(field: JSONObject): Option[String] = field
+    .get(IcebergFieldName)
+    .orElse(field.get("name"))
+    .collect { case JSONString(s) =>
+      s
+    }
+
+  /**
+    * A field name that Avro allows, made as iceberg-java makes it: `event-date` is `event_x2Ddate`
+    */
+  private[iceberg] def sanitize(name: String): String =
+    val b = StringBuilder()
+    name
+      .indices
+      .foreach { i =>
+        val c = name.charAt(i)
+        if c == '_' || Character.isLetter(c) || (i > 0 && Character.isDigit(c)) then
+          b.append(c)
+        else if Character.isDigit(c) then
+          b.append('_').append(c)
+        else
+          b.append("_x").append(Integer.toHexString(c.toInt).toUpperCase)
+      }
+    b.toString
+
+  /** A schema whose field names Avro allows, keeping each original name for the readers */
+  private def sanitizeFields(schema: JSONValue): JSONValue =
+    schema match
+      case JSONArray(types) =>
+        JSONArray(types.map(sanitizeFields))
+      case o: JSONObject =>
+        JSONObject(
+          o.v
+            .map {
+              case ("fields", JSONArray(fields)) =>
+                "fields" ->
+                  JSONArray(
+                    fields.map {
+                      case f: JSONObject =>
+                        sanitizeField(f)
+                      case other =>
+                        other
+                    }
+                  )
+              case (k @ ("type" | "items" | "values"), t) =>
+                k -> sanitizeFields(t)
+              case kv =>
+                kv
+            }
+        )
+      case other =>
+        other
+
+  private def sanitizeField(field: JSONObject): JSONObject =
+    val f = sanitizeFields(field).asInstanceOf[JSONObject]
+    f.get("name") match
+      case Some(JSONString(name)) if sanitize(name) != name =>
+        val renamed = f
+          .v
+          .map {
+            case ("name", _) =>
+              "name" -> JSONString(sanitize(name))
+            case kv =>
+              kv
+          }
+        if f.get(IcebergFieldName).isDefined then
+          JSONObject(renamed)
+        else
+          JSONObject(renamed :+ (IcebergFieldName -> JSONString(name)))
+      case _ =>
+        f
+
   private def parseSchema(
       json: JSONValue,
       namespace: String,
@@ -268,12 +343,7 @@ private[cloud] object Avro:
                 case Some(JSONArray(fs)) =>
                   fs.map {
                     case f: JSONObject =>
-                      val n = f
-                        .get("name")
-                        .collect { case JSONString(s) =>
-                          s
-                        }
-                        .getOrElse(fail("a field has no name"))
+                      val n = fieldName(f).getOrElse(fail("a field has no name"))
                       n ->
                         parseSchema(
                           f.get("type").getOrElse(fail(s"field ${n} has no type")),
@@ -499,20 +569,16 @@ private[cloud] object Avro:
     * Writes an Avro object container file with the `null` codec, which every Avro reader supports.
     * Records use the same generic tree [[read]] returns: a record is a `Map[String, Any]` (a
     * missing field is null), an array any `Seq`, a map a `Map[String, Any]`, bytes and fixed an
-    * `Array[Byte]`. A union takes the first branch that fits the value. `schemaJson` is stored as
-    * written, so attributes such as Iceberg's `field-id` reach the readers.
+    * `Array[Byte]`. A union takes the first branch that fits the value. `schemaJson` is stored with
+    * its attributes, so those such as Iceberg's `field-id` reach the readers, and with field names
+    * that Avro allows. Records use the original names.
     */
   def write(schemaJson: String, metadata: Seq[(String, String)], records: Seq[Any]): Array[Byte] =
-    val schema = parseSchema(
-      JSON.parseAny(schemaJson),
-      "",
-      mutable.HashMap.empty,
-      "the Avro schema",
-      0
-    )
-    val out = ByteBuf(1024)
+    val schemaTree = sanitizeFields(JSON.parseAny(schemaJson))
+    val schema     = parseSchema(schemaTree, "", mutable.HashMap.empty, "the Avro schema", 0)
+    val out        = ByteBuf(1024)
     out.write(Magic)
-    val meta = Seq("avro.schema" -> schemaJson, "avro.codec" -> "null") ++ metadata
+    val meta = Seq("avro.schema" -> schemaTree.toJSON, "avro.codec" -> "null") ++ metadata
     val head = Encoder(out)
     head.long(meta.size.toLong)
     meta.foreach { (k, v) =>

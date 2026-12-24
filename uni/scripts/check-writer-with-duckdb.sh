@@ -121,7 +121,9 @@ check "delta checkpoint" "$("${DUCKDB}" -csv -noheader -c "
 # filter on the source column must count the same rows as it does on a copy of the whole table.
 for table in "${DIR}"/iceberg-*; do
   name="$(basename "${table}")"
-  column="\"$(echo "${name}" | cut -d- -f2)\""
+  column="${name#iceberg-}"
+  column="${column%-repartitioned}"
+  column="\"${column%-*}\""
   scan="iceberg_scan('${table}/metadata/v$(cat "${table}/metadata/version-hint.text").metadata.json')"
   same=""
   for filter in "${column} = getvariable('x')" "${column} < getvariable('x')" "${column} IS NULL"; do
