@@ -1563,19 +1563,29 @@ private[cloud] final class DatasetWriterCore private (
 
   /**
     * The partition folders of a listed file as this writer names them: another tool may write the
-    * TIME 09:00:00 as `09:00`
+    * INT32 1 as `01`, or the TIME 09:00:00 as `09:00`. A folder that isn't a value of the partition
+    * type keeps its text, so no written partition matches it.
     */
   private def writtenPartitionsOf(l: ParquetDataset.Listed): Seq[(String, String)] = partitionsOf(l)
     .zipWithIndex
     .map { case ((key, text), i) =>
-      if kinds(i).isTime && text != ParquetDataset.DefaultPartition then
-        try
-          key -> folderValue(PrimitiveWeaver.parseLocalTime(text), keepEmpty = false)
-        catch
-          case _: java.time.DateTimeException =>
-            key -> text
-      else
-        key -> text
+      val value: Option[Any] =
+        kinds(i) match
+          case _ if text == ParquetDataset.DefaultPartition =>
+            None
+          case Kind.I32 =>
+            text.toIntOption
+          case Kind.I64 =>
+            text.toLongOption
+          case k if k.isTime =>
+            try
+              Some(PrimitiveWeaver.parseLocalTime(text))
+            catch
+              case _: java.time.DateTimeException =>
+                None
+          case _ =>
+            None
+      key -> value.map(folderValue(_, keepEmpty = false)).getOrElse(text)
     }
 
   // ---- Root files ----
