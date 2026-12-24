@@ -97,6 +97,23 @@ class CollectionModelTest extends UniTest:
     flat(Set("main", "README.md")).map(_.key) shouldBe Seq("src", "README.md")
   }
 
+  test("flattening a tree counts the siblings of a level once") {
+    // On a List, each count walks all the items
+    class Counted(xs: Seq[Int]) extends scala.collection.immutable.AbstractSeq[Int]:
+      var counts               = 0
+      override def length: Int =
+        counts += 1
+        xs.length
+      override def apply(i: Int): Int      = xs(i)
+      override def iterator: Iterator[Int] = xs.iterator
+
+    val roots = Counted(1 to 100)
+    val rows  = TreeModel.flatten(roots, _ => Nil, identity, Set.empty[Int])
+    rows.map(_.siblings).distinct shouldBe Seq(100)
+    rows.map(_.position) shouldBe (1 to 100)
+    roots.counts shouldBe 1
+  }
+
   test("Right and Left open, enter, close, and leave tree rows") {
     val closed = flat(Set.empty)
     TreeModel.onKey("ArrowRight", closed, 0, 1) shouldBe Some(TreeAction.Expand("src"))

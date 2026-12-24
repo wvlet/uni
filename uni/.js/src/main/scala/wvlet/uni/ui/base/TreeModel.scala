@@ -53,18 +53,21 @@ object TreeModel:
       children: A => Seq[A],
       key: A => K,
       expanded: Set[K]
-  ): Seq[TreeRow[A, K]] =
-    val rows                                                      = Seq.newBuilder[TreeRow[A, K]]
-    def visit(items: Seq[A], level: Int, parent: Option[K]): Unit = items
-      .zipWithIndex
-      .foreach { (a, i) =>
-        val k    = key(a)
-        val kids = children(a)
-        val open = kids.nonEmpty && expanded.contains(k)
-        rows += TreeRow(a, k, level, i + 1, items.size, parent, kids.nonEmpty, open)
-        if open then
-          visit(kids, level + 1, Some(k))
-      }
+  ): IndexedSeq[TreeRow[A, K]] =
+    val rows = IndexedSeq.newBuilder[TreeRow[A, K]]
+    def visit(items: Seq[A], level: Int, parent: Option[K]): Unit =
+      val siblings = items.size
+      items
+        .iterator
+        .zipWithIndex
+        .foreach { (a, i) =>
+          val k    = key(a)
+          val kids = children(a)
+          val open = kids.nonEmpty && expanded.contains(k)
+          rows += TreeRow(a, k, level, i + 1, siblings, parent, kids.nonEmpty, open)
+          if open then
+            visit(kids, level + 1, Some(k))
+        }
     visit(roots, 1, None)
     rows.result()
 
