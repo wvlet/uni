@@ -154,6 +154,23 @@ class DatasetFilterTest extends UniTest:
         plain.close()
   }
 
+  test("return the same rows when a filter keeps all or most of them") {
+    for
+      deletes <- Seq(false, true)
+      f <- Seq(col("k") >= 0, col("k") < 50, col("k") >= 0 && col("id") >= 0L && col("s").isNotNull)
+    do
+      val pushed = open(pushDown = true, deletes)
+      val plain  = open(pushDown = false, deletes)
+      try
+        val opts = ParquetReadOptions.default.withFilter(f)
+        val rows = pushed.readRows(opts).toSeq
+        rows.isEmpty shouldBe false
+        rows shouldBe plain.readRows(opts).toSeq
+      finally
+        pushed.close()
+        plain.close()
+  }
+
   test("drop deleted rows before counting the rows a filter keeps") {
     val ds = open(pushDown = true, deletes = true)
     try

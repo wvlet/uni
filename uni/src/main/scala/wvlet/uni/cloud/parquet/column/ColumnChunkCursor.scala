@@ -49,6 +49,9 @@ private[parquet] final class ColumnData(
   * scratch arrays), plus what Assembly allocates per entry to build the batch's vectors. Every
   * array sized by a page's value count is checked against it first, so a few bytes of RLE that
   * declare billions of values fail instead of exhausting memory.
+  *
+  * `decodedDictionary` holds the values of the chunk's dictionary page, when another cursor has
+  * decoded it already.
   */
 private[parquet] final class ColumnChunkCursor(
     val field: ParquetField.Primitive,
@@ -59,7 +62,8 @@ private[parquet] final class ColumnChunkCursor(
     int32AsLong: Boolean = false,
     dictionaryCodesOnly: Boolean = false,
     verifyChecksums: Boolean = false,
-    maxDecodedBytes: Long = ParquetReadOptions.DefaultMaxDecodedBytes
+    maxDecodedBytes: Long = ParquetReadOptions.DefaultMaxDecodedBytes,
+    decodedDictionary: Option[ValueBuffer] = None
 ):
   private val total: Long = meta.numValues
   if total < 0 then
@@ -720,18 +724,20 @@ private[parquet] final class ColumnChunkCursor(
             .getOrElse(throw ParquetException.corrupt("dictionary page without its header"))
           if d.numValues < 0 then
             throw ParquetException.corrupt(s"dictionary has ${d.numValues} values")
-          val page = pageBytes(chunk, pageStart, size, header.uncompressedSize)
-          val dict = newValues(math.min(d.numValues, 1 << 16))
-          ValueDecoder.decodePlain(
-            field.physicalType,
-            field.typeLength,
-            page,
-            pageOffset,
-            pageOffset + header.uncompressedSize,
-            d.numValues,
-            dict
-          )
-          dictionary = Some(dict)
+          dictionary = decodedDictionary.orElse {
+            val page = pageBytes(chunk, pageStart, size, header.uncompressedSize)
+            val dict = newValues(math.min(d.numValues, 1 << 16))
+            ValueDecoder.decodePlain(
+              field.physicalType,
+              field.typeLength,
+              page,
+              pageOffset,
+              pageOffset + header.uncompressedSize,
+              d.numValues,
+              dict
+            )
+            Some(dict)
+          }
           dictionaryBytes += pos - headerStart
         case PageType.DATA_PAGE =>
           val h = header

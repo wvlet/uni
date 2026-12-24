@@ -451,6 +451,9 @@ private[parquet] final class SelectiveCursor(
 
   end load
 
+  /** The dictionary, if [[decodedBound]] or a page needed its values */
+  def decodedDictionary: Option[ValueBuffer] = dictionary
+
   private def dictionaryValues(): ValueBuffer =
     dictionary match
       case Some(d) =>

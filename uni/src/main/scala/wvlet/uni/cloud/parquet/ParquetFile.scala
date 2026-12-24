@@ -603,7 +603,7 @@ class ParquetFile private[parquet] (
               p.columnIndex
           }
           .toSet
-    def cursor(c: ChunkPlan) = ColumnChunkCursor(
+    def cursor(c: ChunkPlan, dictionary: Option[ValueBuffer]) = ColumnChunkCursor(
       c.field,
       c.meta,
       inputs(c.field.columnIndex),
@@ -612,7 +612,8 @@ class ParquetFile private[parquet] (
       int32AsLong = asLong.contains(c.field.columnIndex),
       dictionaryCodesOnly = codesOnly.contains(c.field.columnIndex),
       verifyChecksums = options.verifyChecksums,
-      maxDecodedBytes = options.maxDecodedBytes
+      maxDecodedBytes = options.maxDecodedBytes,
+      decodedDictionary = dictionary
     )
     val batchSize =
       if whole then
@@ -625,7 +626,7 @@ class ParquetFile private[parquet] (
       case _ =>
         val it = RowGroupBatches(
           plan.fields,
-          plan.chunks.map(cursor),
+          plan.chunks.map(cursor(_, None)),
           plan.rowGroup.numRows,
           batchSize,
           options.binaryAsString,
@@ -650,7 +651,7 @@ class ParquetFile private[parquet] (
       codesOnly: Set[Int],
       soft: Long,
       batchSize: Int,
-      cursor: ChunkPlan => ColumnChunkCursor,
+      cursor: (ChunkPlan, Option[ValueBuffer]) => ColumnChunkCursor,
       deletes: RowDeletes
   ): Iterator[ColumnBatch] =
     // A name read twice is decoded once
@@ -659,9 +660,13 @@ class ParquetFile private[parquet] (
     // A flat column is read selectively unless its decoded values might pass the soft limit, which
     // only ColumnChunkCursor cuts batches at
     val selective = scala.collection.mutable.Map.empty[Int, SelectiveCursor]
+    val chunks    = plan.chunks.map(c => c.field.columnIndex -> c).toMap
+    // Columns that a ColumnChunkCursor surely decodes in one batch. Its levels, null positions, and
+    // indexes take less than 32 bytes per row, and its scratch arrays no more than the values.
+    val inBulk                               = scala.collection.mutable.Set.empty[Int]
     def selectable(f: ParquetField): Boolean = leaves(f).forall { p =>
       p.maxRepetitionLevel == 0 && {
-        val c = plan.chunks.find(_.field.columnIndex == p.columnIndex).get
+        val c = chunks(p.columnIndex)
         val s = SelectiveCursor(
           c.field,
           c.meta,
@@ -672,7 +677,11 @@ class ParquetFile private[parquet] (
           maxDecodedBytes = options.maxDecodedBytes
         )
         selective(p.columnIndex) = s
-        s.decodedBound <= math.min(soft, batchSoftLimit)
+        val bound = s.decodedBound
+        val limit = math.min(soft, batchSoftLimit)
+        if bound <= math.min(limit, options.maxDecodedBytes / 2) - 32L * plan.rowGroup.numRows then
+          inBulk += p.columnIndex
+        bound <= limit
       }
     }
     val firstNames = fl.steps.head._1.toSet
@@ -699,10 +708,11 @@ class ParquetFile private[parquet] (
         .chunks
         .filter(c => eagerLeaves.contains(c.field.columnIndex))
         .distinctBy(_.field.columnIndex)
-        .map(cursor),
+        .map(cursor(_, None)),
       steps,
       payload,
       selective.toMap.filterNot((i, _) => eagerLeaves.contains(i)),
+      i => Option.when(inBulk.contains(i))(cursor(chunks(i), selective(i).decodedDictionary)),
       plan.rowGroup.numRows,
       batchSize,
       options.binaryAsString,
