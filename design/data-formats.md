@@ -19,6 +19,7 @@ This page owns the rules shared by Uni's readers and writers (Parquet, Iceberg, 
   - Thrift lists and maps count toward the struct depth limit.
   - A new decoder or encoding path adds its scratch bytes to `ValueDecoder.scratchBytesPerValue`, and a crafted test to `MalformedPageTest` ([`HostileInput`](../uni/src/test/scala/wvlet/uni/cloud/parquet/HostileInput.scala) builds such pages).
 - Iceberg reads match columns and struct fields by field ID in one place, `ParquetDataset.byFieldId`, which renames the footer's schema elements. `asTable` then gives each file's field the table's struct fields before files are merged, so a dropped field can't show, or fail the merge with an old type. A file whose IDs are all known never falls back to names: an unknown struct field ID is a dropped field.
+- Manifests hold a partition field whose name Avro doesn't allow, such as `event-date`, as `event_x2Ddate`, with the original in `iceberg-field-name`. Only `Avro.read` and `Avro.write` know this: records always use the original names. iceberg-java and pyiceberg also read unsanitized names, which Uni wrote before, but DuckDB refuses the file.
 - Iceberg and Delta reads, Iceberg appends, and Delta writes run in browsers through the `...Async` methods; the other `Iceberg.*` operations and `IcebergRestCatalog` are synchronous and run on the JVM, Native, and Node.js. Searching `uni/.js` for "iceberg" finds nothing, because browser support comes through shared async code.
 
 ### Delta reads
