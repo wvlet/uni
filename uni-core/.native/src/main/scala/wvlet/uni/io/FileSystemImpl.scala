@@ -729,6 +729,11 @@ private[io] object FileSystemNative extends FileSystemBase:
     File(path.path).getCanonicalPath
   )
 
+  override private[uni] def isSameFile(a: IOPath, b: IOPath): Boolean = isSameFile(
+    toJavaFile(a),
+    toJavaFile(b)
+  )
+
   override def readSymlink(link: IOPath): IOPath =
     if LinktimeInfo.isWindows then
       throw UnsupportedOperationException("readSymlink is not supported on Scala Native + Windows")

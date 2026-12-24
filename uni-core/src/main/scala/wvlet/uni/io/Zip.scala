@@ -58,9 +58,19 @@ trait ZipApi:
     * @param target
     *   The target zip file path
     * @param sources
-    *   The source files and directories to include
+    *   The source files and directories to include. The target and links to it are skipped inside a
+    *   directory
+    * @throws IOOperationException
+    *   if one of the sources is the target, also through a link. The file is kept
     */
   def create(target: IOPath, sources: Seq[IOPath]): Unit
+
+  /** Opening the target empties it, so call this first */
+  private[io] def checkSources(target: IOPath, sources: Seq[IOPath]): Unit = sources
+    .find(FileSystem.isSameFile(_, target))
+    .foreach { source =>
+      throw IOOperationException(s"Can't create ${target} from ${source}: both are the same file")
+    }
 
   /** String-path overload of [[create]]. */
   def create(target: String, sources: Seq[String]): Unit = create(

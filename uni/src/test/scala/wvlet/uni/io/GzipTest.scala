@@ -105,4 +105,54 @@ class GzipTest extends UniTest:
     FileSystem.readString(recoveredPath) shouldBe content
   }
 
+  // Longer than one buffer
+  private val fileContent = "0123456789" * 2000
+
+  private def checkRefused(source: IOPath, target: IOPath): Unit =
+    val before = FileSystem.readBytes(source).toSeq
+    intercept[IOOperationException] {
+      Gzip.compressFile(source, target)
+    }
+    intercept[IOOperationException] {
+      Gzip.decompressFile(source, target)
+    }
+    FileSystem.readBytes(source).toSeq shouldBe before
+
+  test("refuse to write a file onto itself") {
+    val dir  = FileSystem.createTempDirectory("gzip-self-test")
+    val text = dir / "a.txt"
+    val gz   = dir / "b.gz"
+    FileSystem.writeString(text, fileContent)
+    Gzip.compressFile(text, gz)
+    Seq(text, gz).foreach { file =>
+      checkRefused(file, file)
+      checkRefused(file, dir / ".." / dir.fileName / file.fileName)
+    }
+  }
+
+  test("refuse to write a file onto itself through a link") {
+    if IOPath.isWindows then
+      skip("Symlinks need a permission on Windows")
+    val dir = FileSystem.createTempDirectory("gzip-self-link-test")
+    val gz  = dir / "real" / "a.gz"
+    FileSystem.createDirectory(dir / "real")
+    FileSystem.writeBytes(gz, Gzip.compress(fileContent.getBytes("UTF-8")))
+    FileSystem.createSymlink(dir / "link.gz", gz)
+    FileSystem.createSymlink(dir / "linked", dir / "real")
+    IO.call("ln", gz.path, (dir / "hard.gz").path)
+    Seq(dir / "link.gz", dir / "linked" / "a.gz", dir / "hard.gz").foreach { other =>
+      checkRefused(other, gz)
+      checkRefused(gz, other)
+    }
+  }
+
+  test("keep the target when the source is missing") {
+    val dir = FileSystem.createTempDirectory("gzip-missing-test")
+    FileSystem.writeString(dir / "a.txt", "keep")
+    intercept[java.io.IOException] {
+      Gzip.compressFile(dir / "missing", dir / "a.txt")
+    }
+    FileSystem.readString(dir / "a.txt") shouldBe "keep"
+  }
+
 end GzipTest

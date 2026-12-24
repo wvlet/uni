@@ -32,6 +32,7 @@ trait ZipCompat extends ZipApi:
   private val BufferSize = 8192
 
   override def create(target: IOPath, sources: Seq[IOPath]): Unit =
+    checkSources(target, sources)
     val targetPath = Path.of(target.path).toAbsolutePath.normalize()
     val parent     = targetPath.getParent
     if parent != null then
@@ -42,9 +43,9 @@ trait ZipCompat extends ZipApi:
     try sources.foreach { source =>
         val sourcePath = Path.of(source.path)
         if Files.isDirectory(sourcePath) then
-          addDirectory(zos, sourcePath, sourcePath.getFileName.toString, targetPath)
+          addDirectory(zos, sourcePath, sourcePath.getFileName.toString, target)
         else
-          addFile(zos, sourcePath, sourcePath.getFileName.toString, targetPath)
+          addFile(zos, sourcePath, sourcePath.getFileName.toString, target)
       }
     finally zos.close()
 
@@ -108,13 +109,8 @@ trait ZipCompat extends ZipApi:
     finally
       zipFile.close()
 
-  private def addFile(
-      zos: ZipOutputStream,
-      file: Path,
-      entryName: String,
-      excludePath: Path
-  ): Unit =
-    if file.toAbsolutePath.normalize() == excludePath then
+  private def addFile(zos: ZipOutputStream, file: Path, entryName: String, target: IOPath): Unit =
+    if FileSystem.isSameFile(IOPath.parse(file.toString), target) then
       return
     val entry = JZipEntry(entryName)
     entry.setTime(Files.getLastModifiedTime(file).toMillis)
@@ -132,12 +128,7 @@ trait ZipCompat extends ZipApi:
     finally
       zos.closeEntry()
 
-  private def addDirectory(
-      zos: ZipOutputStream,
-      dir: Path,
-      prefix: String,
-      excludePath: Path
-  ): Unit =
+  private def addDirectory(zos: ZipOutputStream, dir: Path, prefix: String, target: IOPath): Unit =
     val dirEntry = JZipEntry(s"${prefix}/")
     dirEntry.setTime(Files.getLastModifiedTime(dir).toMillis)
     zos.putNextEntry(dirEntry)
@@ -147,9 +138,9 @@ trait ZipCompat extends ZipApi:
     try stream.forEach { child =>
         val childName = s"${prefix}/${child.getFileName}"
         if Files.isDirectory(child) then
-          addDirectory(zos, child, childName, excludePath)
+          addDirectory(zos, child, childName, target)
         else
-          addFile(zos, child, childName, excludePath)
+          addFile(zos, child, childName, target)
       }
     finally stream.close()
 

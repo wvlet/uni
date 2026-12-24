@@ -50,6 +50,7 @@ Gzip.decompressFile("large.txt.gz", "large.txt")
 ```
 
 `Gzip.decompress` has no size limit. Corrupt data fails with an `IOException`.
+`compressFile` and `decompressFile` can't write a file onto itself: they fail with an `IOOperationException` and keep the file.
 
 ## Codecs by format
 

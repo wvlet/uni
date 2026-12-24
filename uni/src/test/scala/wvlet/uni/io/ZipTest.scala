@@ -158,4 +158,35 @@ class ZipTest extends UniTest:
     FileSystem.readString(extractDir / "large.txt") shouldBe ("A" * 10000)
   }
 
+  test("refuse a source that is the target") {
+    val dir  = FileSystem.createTempDirectory("zip-self-test")
+    val file = dir / "a.zip"
+    FileSystem.writeString(dir / "b.txt", "b")
+    FileSystem.writeString(file, "keep")
+    intercept[IOOperationException] {
+      Zip.create(file, Seq(dir / "b.txt", file))
+    }
+    if !IOPath.isWindows then
+      FileSystem.createSymlink(dir / "link", file)
+      intercept[IOOperationException] {
+        Zip.create(file, Seq(dir / "link"))
+      }
+      intercept[IOOperationException] {
+        Zip.create(dir / "link", Seq(file))
+      }
+    FileSystem.readString(file) shouldBe "keep"
+  }
+
+  test("skip the target and links to it in a source folder") {
+    val dir = FileSystem.createTempDirectory("zip-inside-test")
+    val src = dir / "src"
+    FileSystem.writeString(src / "a.txt", "a")
+    val archive = src / "out.zip"
+    Zip.create(archive, Seq(src))
+    if !IOPath.isWindows then
+      FileSystem.createSymlink(src / "latest.zip", archive)
+    Zip.create(archive, Seq(src))
+    Zip.list(archive).map(_.name).toSet shouldBe Set("src/", "src/a.txt")
+  }
+
 end ZipTest
