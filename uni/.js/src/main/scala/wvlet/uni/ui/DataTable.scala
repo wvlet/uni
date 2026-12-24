@@ -158,7 +158,8 @@ class DataTable[A, K] private (
     previewRows: Option[Int],
     autoHeightRows: Option[Int],
     rowHeights: Option[A => Int],
-    gridStyle: Boolean
+    gridStyle: Boolean,
+    measureRows: Boolean
 ) extends RxElement:
 
   private def copy(
@@ -178,7 +179,8 @@ class DataTable[A, K] private (
       previewRows: Option[Int] = previewRows,
       autoHeightRows: Option[Int] = autoHeightRows,
       rowHeights: Option[A => Int] = rowHeights,
-      gridStyle: Boolean = gridStyle
+      gridStyle: Boolean = gridStyle,
+      measureRows: Boolean = measureRows
   ): DataTable[A, K] =
     new DataTable(
       rows,
@@ -200,7 +202,8 @@ class DataTable[A, K] private (
       previewRows,
       autoHeightRows,
       rowHeights,
-      gridStyle
+      gridStyle,
+      measureRows
     )
 
   /** The accessible name of the table. */
@@ -369,6 +372,22 @@ class DataTable[A, K] private (
     */
   def withRowHeights(f: A => Int): DataTable[A, K] = copy(rowHeights = Some(f))
   def noRowHeights(): DataTable[A, K]              = copy(rowHeights = None)
+
+  /**
+    * Makes each row as tall as its content, so that long text wraps, and at least [[withRowHeight]]
+    * pixels. Only rows near the view are measured. The others count with [[withRowHeight]], or with
+    * [[withRowHeights]] when it is set, until the user scrolls to them, so the scrollbar can shift
+    * a little; the rows in view stay in place. A row follows later changes of its height, such as
+    * an edit or a new width.
+    *
+    * {{{
+    *   .withMeasuredRowHeights()
+    * }}}
+    */
+  def withMeasuredRowHeights(): DataTable[A, K] = copy(measureRows = true)
+
+  /** Gives rows the height that [[withRowHeight]] or [[withRowHeights]] sets (the default). */
+  def noMeasuredRowHeights(): DataTable[A, K] = copy(measureRows = false)
 
   // The active column; the row comes from the list's active row, or the header while `onHeader`
   private val activeColumn = Rx.variable(0)
@@ -1216,6 +1235,7 @@ class DataTable[A, K] private (
       footerCellId = footerCellId,
       autoHeightRows = autoHeightRows,
       rowHeightOf = rowHeights,
+      measureRows = measureRows,
       alsoWrites = Seq(sort)
     )
     list = Some(core)
@@ -1248,7 +1268,8 @@ object DataTable:
       previewRows = None,
       autoHeightRows = None,
       rowHeights = None,
-      gridStyle = false
+      gridStyle = false,
+      measureRows = false
     )
 
   /**

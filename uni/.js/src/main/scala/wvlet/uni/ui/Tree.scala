@@ -60,7 +60,8 @@ class Tree[A, K] private (
     changeHandler: ChangeHandler,
     rowLabel: Option[A => String],
     agentConfirm: Option[A => Option[String]],
-    rowHeights: Option[A => Int]
+    rowHeights: Option[A => Int],
+    measureRows: Boolean
 ) extends RxElement:
 
   private def copy(
@@ -74,7 +75,8 @@ class Tree[A, K] private (
       changeHandler: ChangeHandler = changeHandler,
       rowLabel: Option[A => String] = rowLabel,
       agentConfirm: Option[A => Option[String]] = agentConfirm,
-      rowHeights: Option[A => Int] = rowHeights
+      rowHeights: Option[A => Int] = rowHeights,
+      measureRows: Boolean = measureRows
   ): Tree[A, K] =
     new Tree(
       roots,
@@ -91,7 +93,8 @@ class Tree[A, K] private (
       changeHandler,
       rowLabel,
       agentConfirm,
-      rowHeights
+      rowHeights,
+      measureRows
     )
 
   /** The accessible name of the tree. */
@@ -139,6 +142,22 @@ class Tree[A, K] private (
     */
   def withRowHeights(f: A => Int): Tree[A, K] = copy(rowHeights = Some(f))
   def noRowHeights(): Tree[A, K]              = copy(rowHeights = None)
+
+  /**
+    * Makes each row as tall as its content, so that long text wraps, and at least [[withRowHeight]]
+    * pixels. Only rows near the view are measured. The others count with [[withRowHeight]], or with
+    * [[withRowHeights]] when it is set, until the user scrolls to them, so the scrollbar can shift
+    * a little; the rows in view stay in place. A row follows later changes of its height, such as
+    * an edit or a new width.
+    *
+    * {{{
+    *   .withMeasuredRowHeights()
+    * }}}
+    */
+  def withMeasuredRowHeights(): Tree[A, K] = copy(measureRows = true)
+
+  /** Gives rows the height that [[withRowHeight]] or [[withRowHeights]] sets (the default). */
+  def noMeasuredRowHeights(): Tree[A, K] = copy(measureRows = false)
 
   /** Typing a letter moves to the next row whose label starts with it. */
   def withTypeahead(label: A => String): Tree[A, K] = copy(typeahead = Some(label))
@@ -295,6 +314,7 @@ class Tree[A, K] private (
     itemLabel = rowLabel.map(f => (r: TreeRow[A, K]) => f(r.item)),
     agentConfirm = agentConfirm.map(f => (r: TreeRow[A, K]) => f(r.item)),
     rowHeightOf = rowHeights.map(f => (r: TreeRow[A, K]) => f(r.item)),
+    measureRows = measureRows,
     alsoWrites = Seq(expanded)
   )
 
@@ -323,5 +343,6 @@ object Tree:
       changeHandler = ChangeGate.noHandler,
       rowLabel = None,
       agentConfirm = None,
-      rowHeights = None
+      rowHeights = None,
+      measureRows = false
     )

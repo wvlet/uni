@@ -2096,6 +2096,21 @@
     border-radius: var(--uni-radius-sm);
   }
 
+  /* withMeasuredRowHeights: as tall as the content, which wraps. The list keeps the rows in view in
+     place itself, so the browser must not correct the scroll position as well. */
+  .uni-list--measured {
+    overflow-anchor: none;
+  }
+
+  /* Child selectors: a row may hold a list of its own, with fixed heights */
+  .uni-list--measured > .uni-list__spacer > .uni-list__row {
+    height: auto;
+    min-height: var(--uni-row-height);
+    padding-block: 4px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
   /* Tree: the indent comes from --uni-tree-level on each row */
   .uni-tree .uni-list__row {
     gap: 4px;
@@ -2192,6 +2207,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .uni-list--measured > .uni-list__spacer > .uni-list__row > .uni-table__cell {
+    padding-block: 4px;
+    white-space: normal;
+  }
+
+  .uni-list--measured.uni-table > .uni-list__spacer > .uni-list__row {
+    padding-block: 0;
   }
 
   /* The active cell carries the focus ring in place of its row */
