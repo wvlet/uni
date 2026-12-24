@@ -291,12 +291,12 @@ private[parquet] final class SelectiveCursor(
     pos += size
 
   /**
-    * An upper bound of the bytes the chunk's values take once decoded, like the one
+    * An upper bound of the bytes that `rows` of the chunk's rows take once decoded, like the one
     * [[ColumnChunkCursor]] checks page by page against its limits. Binary values from a dictionary
     * are bounded by its longest entry, so this decodes the dictionary page, which comes first.
     * DELTA_BYTE_ARRAY values share prefixes, so theirs is unbounded.
     */
-  def decodedBound: Long =
+  def decodedBound(rows: Long): Long =
     val width = ValueDecoder.fixedWidth(field.physicalType, field.typeLength)
     field.physicalType match
       case PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY | PhysicalType.INT96 =>
@@ -327,14 +327,14 @@ private[parquet] final class SelectiveCursor(
             else
               dictionaryValues() match
                 case d: BinaryBuffer =>
-                  plain + total * d.maxLength
+                  plain + rows * d.maxLength
                 case _ =>
                   plain
           else
             plain
       case _ =>
         // Fixed-size values, or bits for booleans
-        total * math.max(width, 1)
+        rows * math.max(width, 1)
     end match
 
   end decodedBound
@@ -423,18 +423,20 @@ private[parquet] final class SelectiveCursor(
         val h      = header.dataPageV2.get
         val repLen = h.repetitionLevelsByteLength
         val defLen = h.definitionLevelsByteLength
-        if repLen != 0 || defLen < 0 || defLen.toLong > size then
+        if repLen < 0 || defLen < 0 || repLen.toLong + defLen > size then
           throw ParquetException.corrupt("data page v2 level lengths are out of range")
+        // Some writers store repetition levels for a flat column too: they are all 0
+        val defStart = pageStart + repLen
         if maxDef > 0 then
           nonNull = RleBitPackedDecoder(
             chunk,
-            pageStart,
-            pageStart + defLen,
+            defStart,
+            defStart + defLen,
             BitPacking.bitWidthOf(maxDef)
           ).readLevels(levels, 0, k, maxDef)
-        val valuesStart = pageStart + defLen
-        val valuesLen   = size - defLen
-        val rawLen      = header.uncompressedSize - defLen
+        val valuesStart = defStart + defLen
+        val valuesLen   = size - repLen - defLen
+        val rawLen      = header.uncompressedSize - repLen - defLen
         if rawLen == 0 then
           values = pageValuesOf(h.encoding, Array.emptyByteArray, 0, 0, nonNull)
         else if h.isCompressed && meta.codec != CompressionCodec.UNCOMPRESSED then
@@ -548,7 +550,7 @@ private[parquet] final class SelectiveCursor(
   private def readHeader(): PageHeader =
     // Headers hold statistics, which can be long, but not this long
     val limit              = math.min(input.length - pos, 64L * 1024 * 1024).toInt
-    var n                  = math.min(limit, 64 * 1024)
+    var n                  = math.min(limit, input.headerBytes)
     var header: PageHeader = null
     while header == null do
       val buf = input.bytes(pos, n)

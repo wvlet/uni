@@ -751,6 +751,10 @@ class ParquetDataset private[parquet] (
     val evalIsOutput: Boolean = eval == output
 
   private def selectByPartition(options: ParquetReadOptions): IndexedSeq[Selected] =
+    if options.rowPositions.isDefined then
+      throw IllegalArgumentException(
+        "withRowPositions names rows of one file, and a dataset can have many. Use Parquet.open"
+      )
     if options.rowGroupFilter.isEmpty && options.filter.isEmpty then
       files.map(Selected(_, None, None))
     else
@@ -792,6 +796,9 @@ class ParquetDataset private[parquet] (
           )
         yield Selected(file, r, row)
       }
+    end if
+
+  end selectByPartition
 
   /**
     * Skips files by the statistics a table format records for them: each file is checked as one row

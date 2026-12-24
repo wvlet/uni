@@ -683,7 +683,7 @@ private[parquet] final class ColumnChunkCursor(
   private def readHeader(): PageHeader =
     // Headers hold statistics, which can be long, but not this long
     val limit              = math.min(input.length - pos, 64L * 1024 * 1024).toInt
-    var n                  = math.min(limit, 64 * 1024)
+    var n                  = math.min(limit, input.headerBytes)
     var header: PageHeader = null
     while header == null do
       val buf = input.bytes(pos, n)

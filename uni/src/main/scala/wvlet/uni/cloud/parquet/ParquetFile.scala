@@ -9,7 +9,7 @@ import wvlet.uni.cloud.parquet.column.ColumnChunkCursor
 import wvlet.uni.cloud.parquet.column.FetchBuffers
 import wvlet.uni.cloud.parquet.column.FilterStep
 import wvlet.uni.cloud.parquet.column.FilteredBatches
-import wvlet.uni.cloud.parquet.column.RowDeletes
+import wvlet.uni.cloud.parquet.column.RowChoice
 import wvlet.uni.cloud.parquet.column.RowGroupBatches
 import wvlet.uni.cloud.parquet.column.SelectiveCursor
 import wvlet.uni.cloud.parquet.column.ValueBuffer
@@ -65,20 +65,33 @@ class ParquetFile private[parquet] (
       index: Int,
       options: ParquetReadOptions = ParquetReadOptions.default
   ): ColumnBatch =
-    val fl   = filtering(options)
-    val opts = withFilterColumns(options)
-    val plan = planRowGroup(index, opts)
-    wholeRowGroup(index, fetchedBatches(plan, opts, whole = true, fl))
+    val sel    = selection(options)
+    val opts   = withFilterColumns(options)
+    val choice = rowChoice(index, sel)
+    val plan   = planRowGroup(index, opts, readsFewRows(index, choice))
+    wholeRowGroup(index, fetchedBatches(plan, opts, whole = true, sel, choice))
 
-  /** Indices of the row groups to read: all of them, minus those the row group filter skips */
+  /**
+    * Indices of the row groups to read: all of them, minus those the row group filter skips and
+    * those without a wanted row position
+    */
   def selectRowGroups(options: ParquetReadOptions = ParquetReadOptions.default): IndexedSeq[Int] =
-    options.pruneFilter match
-      case None =>
-        0 until numRowGroups
-      case Some(f) =>
-        (0 until numRowGroups).filter(i =>
-          ParquetFilter.mayMatch(f, schema, rowGroups(i), options.binaryAsString)
-        )
+    val groups =
+      options.pruneFilter match
+        case None =>
+          0 until numRowGroups
+        case Some(f) =>
+          (0 until numRowGroups).filter(i =>
+            ParquetFilter.mayMatch(f, schema, rowGroups(i), options.binaryAsString)
+          )
+    if options.rowPositions.isEmpty then
+      groups
+    else
+      val wanted = selection(options).positions.get
+      groups.filter(i =>
+        RowChoice.firstAtLeast(wanted, rowStarts(i)) <
+          RowChoice.firstAtLeast(wanted, rowStarts(i + 1))
+      )
 
   /**
     * Reads the selected row groups in order, one batch per row group. A row group is split into
@@ -120,12 +133,14 @@ class ParquetFile private[parquet] (
       options: ParquetReadOptions = ParquetReadOptions.default
   ): Rx[ColumnBatch] = Rx
     .single {
-      val fl = filtering(options)
-      (fl, withFilterColumns(options))
+      val sel = selection(options)
+      (sel, withFilterColumns(options))
     }
-    .flatMap { (fl, opts) =>
+    .flatMap { (sel, opts) =>
       val plan = planRowGroup(index, opts)
-      fetchAsync(plan).map(in => wholeRowGroup(index, batches(plan, in, opts, whole = true, fl)))
+      fetchAsync(plan).map(in =>
+        wholeRowGroup(index, batches(plan, in, opts, whole = true, sel, rowChoice(index, sel)))
+      )
     }
 
   /** The position in the file of a row group's first row */
@@ -142,13 +157,11 @@ class ParquetFile private[parquet] (
       options: ParquetReadOptions,
       deleted: Array[Long] = Array.emptyLongArray
   ): Iterator[ColumnBatch] =
-    val fl   = filtering(options)
-    val opts = withFilterColumns(options)
-    val plan = planRowGroup(index, opts)
-    filtered(
-      fetchedBatches(plan, opts, whole = false, fl, RowDeletes(deleted, firstRow(index))),
-      fl
-    )
+    val sel    = selection(options)
+    val opts   = withFilterColumns(options)
+    val choice = rowChoice(index, sel, deleted)
+    val plan   = planRowGroup(index, opts, readsFewRows(index, choice))
+    nonEmpty(fetchedBatches(plan, opts, whole = false, sel, choice), sel)
 
   /** The batches of one row group, as [[rowGroupBatches]] gives them */
   private[parquet] def rowGroupBatchesAsync(
@@ -157,16 +170,13 @@ class ParquetFile private[parquet] (
       deleted: Array[Long] = Array.emptyLongArray
   ): Rx[Iterator[ColumnBatch]] = Rx
     .single {
-      val fl = filtering(options)
-      (fl, withFilterColumns(options))
+      val sel = selection(options)
+      (sel, withFilterColumns(options))
     }
-    .flatMap { (fl, opts) =>
+    .flatMap { (sel, opts) =>
       val plan = planRowGroup(index, opts)
       fetchAsync(plan).map(in =>
-        filtered(
-          batches(plan, in, opts, whole = false, fl, RowDeletes(deleted, firstRow(index))),
-          fl
-        )
+        nonEmpty(batches(plan, in, opts, whole = false, sel, rowChoice(index, sel, deleted)), sel)
       )
     }
 
@@ -219,7 +229,11 @@ class ParquetFile private[parquet] (
         .map(_.flatMap(_.flatMap(b => ParquetFile.rows(b, weaver, options))))
     )
 
-  // ---- Row filtering ----
+  // ---- Row selection ----
+
+  /** The rows of a read: its filter, and the positions it wants (sorted and distinct) */
+  private case class Selection(filter: Option[Filtering], positions: Option[Array[Long]]):
+    def isAll: Boolean = filter.isEmpty && positions.isEmpty
 
   /**
     * A row filter and the columns to return, or None for all of them. Columns the filter needs but
@@ -244,19 +258,68 @@ class ParquetFile private[parquet] (
         case None =>
           kept
 
-  // The last options a filter was compiled for: a read passes the same ones for each row group
+  // The last options a selection was made for: a read passes the same ones for each row group
   @volatile
-  private var compiled: (ParquetReadOptions, Option[Filtering]) = (null, None)
+  private var compiled: (ParquetReadOptions, Selection) = (null, Selection(None, None))
 
-  /** The row filter of a read, which fails here when the filter can't be evaluated exactly */
-  private def filtering(options: ParquetReadOptions): Option[Filtering] =
-    val (last, fl) = compiled
+  /**
+    * The rows of a read. Fails when the filter can't be evaluated exactly, or a position isn't a
+    * row of the file.
+    */
+  private def selection(options: ParquetReadOptions): Selection =
+    val (last, sel) = compiled
     if last eq options then
-      fl
+      sel
     else
-      val f = compileFilter(options)
-      compiled = (options, f)
-      f
+      val s = Selection(compileFilter(options), options.rowPositions.map(sortedPositions))
+      compiled = (options, s)
+      s
+
+  private def sortedPositions(positions: IndexedSeq[Long]): Array[Long] =
+    val sorted = positions.toArray
+    java.util.Arrays.sort(sorted)
+    val rows = rowStarts(numRowGroups)
+    if sorted.nonEmpty && (sorted.head < 0 || sorted.last >= rows) then
+      val bad =
+        if sorted.head < 0 then
+          sorted.head
+        else
+          sorted.last
+      throw IllegalArgumentException(
+        s"Row position ${bad} is not in ${source.name}, which has ${rows} rows"
+      )
+    var n = 0
+    sorted.foreach { p =>
+      if n == 0 || sorted(n - 1) != p then
+        sorted(n) = p
+        n += 1
+    }
+    java.util.Arrays.copyOf(sorted, n)
+
+  private def rowChoice(
+      index: Int,
+      sel: Selection,
+      deleted: Array[Long] = Array.emptyLongArray
+  ): RowChoice =
+    checkIndex(index)
+    RowChoice(deleted, sel.positions, firstRow(index))
+
+  private def checkIndex(index: Int): Unit =
+    if index < 0 || index >= numRowGroups then
+      throw IndexOutOfBoundsException(
+        s"Row group ${index} is out of range (0 until ${numRowGroups})"
+      )
+
+  /** Whether positions leave so few rows of a row group that most of its pages can be skipped */
+  private def readsFewRows(index: Int, choice: RowChoice): Boolean =
+    choice.wanted.isDefined && {
+      val rows = rowGroups(index).numRows
+      rows > 0 && rows <= ValueBuffer.MaxArrayLength && {
+        val selected = choice.select(0, rows.toInt)
+        selected != null &&
+        FilteredBatches.rowsInGaps(selected, selected.length, rows.toInt) > rows / 2
+      }
+    }
 
   private def compileFilter(options: ParquetReadOptions): Option[Filtering] = options
     .filter
@@ -319,32 +382,36 @@ class ParquetFile private[parquet] (
       case None =>
         options
 
-  /** Drops the batches a filter left without rows */
-  private def filtered(it: Iterator[ColumnBatch], fl: Option[Filtering]): Iterator[ColumnBatch] =
-    if fl.isEmpty then
+  /** Drops the batches a selection left without rows */
+  private def nonEmpty(it: Iterator[ColumnBatch], sel: Selection): Iterator[ColumnBatch] =
+    if sel.isAll then
       it
     else
       it.filter(_.numRows > 0)
 
-  /** Checks the filter when the stream starts, even when no row group is selected */
+  /** Checks the selection when the stream starts, even when no row group is selected */
   private def checked[A](options: ParquetReadOptions)(body: => Rx[A]): Rx[A] =
-    if options.filter.isEmpty then
+    if options.filter.isEmpty && options.rowPositions.isEmpty then
       body
     else
-      Rx.single(filtering(options)).flatMap(_ => body)
+      Rx.single(selection(options)).flatMap(_ => body)
 
   // ---- Planning and decoding ----
 
   private[parquet] case class FetchRange(offset: Long, length: Int)
 
-  /** A column chunk to read; a windowed chunk is read in windows instead of one fetched range */
+  /**
+    * A column chunk to read. With a window size, it is read in windows of at least that size
+    * instead of one fetched range.
+    */
   private[parquet] case class ChunkPlan(
       field: ParquetField.Primitive,
       meta: ColumnChunkMeta,
       start: Long,
       length: Long,
-      windowed: Boolean
-  )
+      windowSize: Option[Int]
+  ):
+    def windowed: Boolean = windowSize.isDefined
 
   private[parquet] case class Plan(
       rowGroup: RowGroupMeta,
@@ -362,11 +429,17 @@ class ParquetFile private[parquet] (
 
   private def leaves(f: ParquetField): Seq[ParquetField.Primitive] = FilteredBatches.leaves(f)
 
-  private[parquet] def planRowGroup(index: Int, options: ParquetReadOptions): Plan =
-    if index < 0 || index >= numRowGroups then
-      throw IndexOutOfBoundsException(
-        s"Row group ${index} is out of range (0 until ${numRowGroups})"
-      )
+  /**
+    * @param fewRows
+    *   read page by page the chunks that a [[SelectiveCursor]] skips most pages of, when the source
+    *   reads small ranges well
+    */
+  private[parquet] def planRowGroup(
+      index: Int,
+      options: ParquetReadOptions,
+      fewRows: Boolean = false
+  ): Plan =
+    checkIndex(index)
     val rg     = rowGroups(index)
     val fields = selectedFields(options)
     if rg.columns.size != schema.columns.size then
@@ -375,6 +448,14 @@ class ParquetFile private[parquet] (
             .columns
             .size}"
       )
+    val byPage =
+      fewRows && {
+        source match
+          case s: ByteSource =>
+            s.readsSmallRanges
+          case _ =>
+            false
+      }
     val chunks = fields
       .flatMap(leaves)
       .map { p =>
@@ -392,11 +473,21 @@ class ParquetFile private[parquet] (
           throw ParquetException.corrupt(
             s"column ${p.pathString} has an invalid range (offset ${start}, ${len} bytes)"
           )
-        ChunkPlan(p, meta, start, len, windowed = len > chunkWindowSize)
+        val window =
+          if byPage && len > 16L * pageWindowSize && readsPages(p, meta) then
+            Some(pageWindowSize)
+          else
+            Option.when(len > chunkWindowSize)(chunkWindowSize)
+        ChunkPlan(p, meta, start, len, window)
       }
     Plan(rg, fields, chunks, mergeRanges(chunks.filterNot(_.windowed), options.maxMergeGap))
 
   end planRowGroup
+
+  /** Whether [[selectFirst]] reads a column selectively, not whole because it might be too large */
+  private def readsPages(p: ParquetField.Primitive, meta: ColumnChunkMeta): Boolean =
+    p.maxRepetitionLevel == 0 && meta.totalUncompressedSize <= batchSoftLimit / 2 &&
+      !meta.encodings.contains(Encoding.DELTA_BYTE_ARRAY)
 
   private def mergeRanges(chunks: IndexedSeq[ChunkPlan], maxGap: Int): IndexedSeq[FetchRange] =
     val sorted                    = chunks.sortBy(_.start)
@@ -429,6 +520,9 @@ class ParquetFile private[parquet] (
   /** Chunks larger than this are read in windows of this size, not in one range */
   private[parquet] var chunkWindowSize: Int = 256 * 1024 * 1024
 
+  /** The least to read at once of a chunk that is read page by page: enough for a page header */
+  private[parquet] var pageWindowSize: Int = 4 * 1024
+
   /**
     * Whether filtered reads decode filter columns first and the others only for matching rows.
     * False decodes every column for every row, then filters: kept for tests and benchmarks.
@@ -456,11 +550,11 @@ class ParquetFile private[parquet] (
       plan: Plan,
       opts: ParquetReadOptions,
       whole: Boolean,
-      fl: Option[Filtering],
-      deletes: RowDeletes = RowDeletes.none
+      sel: Selection,
+      choice: RowChoice
   ): Iterator[ColumnBatch] =
     val borrowed = IndexedSeq.newBuilder[Array[Byte]]
-    val it       = batches(plan, fetch(plan, borrowed), opts, whole, fl, deletes)
+    val it       = batches(plan, fetch(plan, borrowed), opts, whole, sel, choice)
     val bufs     = borrowed.result()
     if bufs.isEmpty then
       it
@@ -500,10 +594,11 @@ class ParquetFile private[parquet] (
       .chunks
       .map { c =>
         val in =
-          if c.windowed then
-            ChunkInput.Windowed(src.read, c.start, c.length, chunkWindowSize)
-          else
-            chunkInput(c, data)
+          c.windowSize match
+            case Some(size) =>
+              ChunkInput.Windowed(src.read, c.start, c.length, size)
+            case None =>
+              chunkInput(c, data)
         c.field.columnIndex -> in
       }
       .toMap
@@ -558,16 +653,16 @@ class ParquetFile private[parquet] (
   end fetchAsync
 
   /**
-    * The batches of a row group, each filtered by `fl` when it is given. A filtered batch may have
-    * no rows.
+    * The batches of a row group, each with the rows that `sel` and `choice` keep. Such a batch may
+    * have no rows.
     */
   private def batches(
       plan: Plan,
       inputs: Map[Int, ChunkInput],
       options: ParquetReadOptions,
       whole: Boolean,
-      fl: Option[Filtering],
-      deletes: RowDeletes = RowDeletes.none
+      sel: Selection,
+      choice: RowChoice
   ): Iterator[ColumnBatch] =
     // A whole row group may use all the space an array has
     // Half the budget, so the next page still fits when a batch is cut
@@ -593,7 +688,7 @@ class ParquetFile private[parquet] (
       if options.dictionaryCodesOnly.isEmpty then
         Set.empty
       else
-        val filterNames = fl.toSeq.flatMap(f => f.extra ++ f.steps.flatMap(_._1)).toSet
+        val filterNames = sel.filter.toSeq.flatMap(f => f.extra ++ f.steps.flatMap(_._1)).toSet
         plan
           .fields
           .collect {
@@ -620,40 +715,43 @@ class ParquetFile private[parquet] (
         ValueBuffer.MaxArrayLength
       else
         options.batchSize.getOrElse(ValueBuffer.MaxArrayLength)
-    fl match
-      case Some(f) if lateMaterialization =>
-        filterFirst(plan, inputs, options, f, asLong, codesOnly, soft, batchSize, cursor, deletes)
-      case _ =>
-        val it = RowGroupBatches(
-          plan.fields,
-          plan.chunks.map(cursor(_, None)),
-          plan.rowGroup.numRows,
-          batchSize,
-          options.binaryAsString,
-          options.int32DecimalAsLong
-        )
-        val live = ParquetDataset.withoutDeleted(it, deletes.positions, deletes.firstRow)
-        fl.fold(live)(f => live.map(f(_)))
+    if sel.positions.isDefined || (sel.filter.isDefined && lateMaterialization) then
+      selectFirst(plan, inputs, options, sel, asLong, codesOnly, soft, batchSize, cursor, choice)
+    else
+      val it = RowGroupBatches(
+        plan.fields,
+        plan.chunks.map(cursor(_, None)),
+        plan.rowGroup.numRows,
+        batchSize,
+        options.binaryAsString,
+        options.int32DecimalAsLong
+      )
+      val live = ParquetDataset.withoutDeleted(it, choice.deleted, choice.firstRow)
+      sel.filter.fold(live)(f => live.map(f(_)))
 
   end batches
 
   /**
-    * Filter-first batches: the first step's columns, and those a [[SelectiveCursor]] can't read
-    * (lists, maps, and chunks too large to be sure a batch of them fits), are decoded for every
-    * row; the other columns only for the rows still selected
+    * Batches of selected rows: the first filter step's columns, and those a [[SelectiveCursor]]
+    * can't read (lists, maps, and chunks too large to be sure a batch of them fits), are decoded
+    * for every row; the other columns only for the rows still selected. Row positions select rows
+    * before any column is decoded, so then the first step's columns are no exception.
     */
-  private def filterFirst(
+  private def selectFirst(
       plan: Plan,
       inputs: Map[Int, ChunkInput],
       options: ParquetReadOptions,
-      fl: Filtering,
+      sel: Selection,
       asLong: Set[Int],
       codesOnly: Set[Int],
       soft: Long,
       batchSize: Int,
       cursor: (ChunkPlan, Option[ValueBuffer]) => ColumnChunkCursor,
-      deletes: RowDeletes
+      choice: RowChoice
   ): Iterator[ColumnBatch] =
+    val filterSteps = sel.filter.fold(IndexedSeq.empty)(_.steps)
+    // The most rows a column is decoded for
+    val maxRows = choice.countWanted(plan.rowGroup.numRows)
     // A name read twice is decoded once
     val fields = plan.fields.distinctBy(_.name)
     val byName = fields.map(f => f.name -> f).toMap
@@ -677,30 +775,33 @@ class ParquetFile private[parquet] (
           maxDecodedBytes = options.maxDecodedBytes
         )
         selective(p.columnIndex) = s
-        val bound = s.decodedBound
         val limit = math.min(soft, batchSoftLimit)
-        if bound <= math.min(limit, options.maxDecodedBytes / 2) - 32L * plan.rowGroup.numRows then
+        if s.decodedBound(plan.rowGroup.numRows) <=
+            math.min(limit, options.maxDecodedBytes / 2) - 32L * plan.rowGroup.numRows
+        then
           inBulk += p.columnIndex
-        bound <= limit
+        s.decodedBound(maxRows) <= limit
       }
     }
-    val firstNames = fl.steps.head._1.toSet
+    val firstNames =
+      if choice.wanted.isDefined then
+        Set.empty[String]
+      else
+        filterSteps.head._1.toSet
     val eager      = fields.filter(f => firstNames.contains(f.name) || !selectable(f))
     val eagerNames = eager.map(_.name).toSet
-    val steps      = fl
-      .steps
-      .map { (names, rf) =>
-        FilterStep(names.map(byName).filterNot(f => eagerNames.contains(f.name)).toIndexedSeq, rf)
-      }
-    val stepNames = fl.steps.flatMap(_._1).toSet
+    val steps      = filterSteps.map { (names, rf) =>
+      FilterStep(names.map(byName).filterNot(f => eagerNames.contains(f.name)).toIndexedSeq, rf)
+    }
+    val stepNames = filterSteps.flatMap(_._1).toSet
     val payload   = fields.filterNot(f => eagerNames.contains(f.name) || stepNames.contains(f.name))
     val eagerLeaves = eager.flatMap(leaves).map(_.columnIndex).toSet
     val output      =
-      fl.output match
-        case Some(selected) =>
-          selected
+      sel.filter match
+        case Some(f) =>
+          f.output.getOrElse(fields)
         case None =>
-          fields
+          plan.fields
     FilteredBatches(
       output,
       eager,
@@ -717,10 +818,10 @@ class ParquetFile private[parquet] (
       batchSize,
       options.binaryAsString,
       options.int32DecimalAsLong,
-      deletes
+      choice
     )
 
-  end filterFirst
+  end selectFirst
 
   private def wholeRowGroup(index: Int, it: Iterator[ColumnBatch]): ColumnBatch =
     val numRows = rowGroups(index).numRows

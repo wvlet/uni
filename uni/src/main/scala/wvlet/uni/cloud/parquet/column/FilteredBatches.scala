@@ -15,16 +15,56 @@ private[parquet] final class FilterStep(
 )
 
 /**
-  * The rows a table deleted from a file, by position in the file (sorted), for reading the row
-  * group whose first row is at `firstRow`
+  * The rows to read of the row group whose first row is at `firstRow`, by position in the file:
+  * those in `wanted` (None for all), without those a table deleted. Both are sorted.
   */
-private[parquet] final class RowDeletes(val positions: Array[Long], val firstRow: Long)
+private[parquet] final class RowChoice(
+    val deleted: Array[Long],
+    val wanted: Option[Array[Long]],
+    val firstRow: Long
+):
+  /** How many of the row group's `n` rows are wanted, deleted ones included */
+  def countWanted(n: Long): Long =
+    wanted match
+      case None =>
+        n
+      case Some(w) =>
+        (RowChoice.firstAtLeast(w, firstRow + n) - RowChoice.firstAtLeast(w, firstRow)).toLong
 
-private[parquet] object RowDeletes:
-  val none: RowDeletes = RowDeletes(Array.emptyLongArray, 0L)
+  /** The rows to read of the `n` rows from row `from` of the row group, or null for all of them */
+  def select(from: Long, n: Int): Array[Int] =
+    val start = firstRow + from
+    wanted match
+      case None =>
+        ParquetDataset.liveRows(deleted, start, n)
+      case Some(w) =>
+        val lo   = RowChoice.firstAtLeast(w, start)
+        val hi   = RowChoice.firstAtLeast(w, start + n)
+        val rows = Array.tabulate(hi - lo)(i => (w(lo + i) - start).toInt)
+        val live =
+          if deleted.isEmpty then
+            rows
+          else
+            rows.filter(r => java.util.Arrays.binarySearch(deleted, start + r) < 0)
+        if live.length == n then
+          null
+        else
+          live
+
+end RowChoice
+
+private[parquet] object RowChoice:
+  /** The index of the first of the sorted, distinct positions that is at least `position` */
+  def firstAtLeast(positions: Array[Long], position: Long): Int =
+    val i = java.util.Arrays.binarySearch(positions, position)
+    if i >= 0 then
+      i
+    else
+      -i - 1
 
 /**
-  * The batches of one row group under a row filter, decoded filter-first (late materialization).
+  * The batches of one row group under a row filter or for chosen rows, decoded filter-first (late
+  * materialization).
   *
   * Each batch decodes the `eager` fields for every row with [[ColumnChunkCursor]]s, as
   * [[RowGroupBatches]] does: the first step's fields, and those a [[SelectiveCursor]] can't read.
@@ -34,9 +74,9 @@ private[parquet] object RowDeletes:
   * the output. The `payload` fields are decoded last, for the rows that pass every step; when none
   * does, later fields read no values. When one batch holds the whole row group and its selected
   * rows are dense, a column has little to skip: `bulk` then gives the cursor that decodes every row
-  * of it as an unfiltered read does, if the column fits in one batch. Deleted rows are dropped
-  * before the first step. Batches come with the `output` fields only, in their order, and may have
-  * no rows.
+  * of it as an unfiltered read does, if the column fits in one batch. Rows that `choice` leaves out
+  * are dropped before the first step. Batches come with the `output` fields only, in their order,
+  * and may have no rows.
   */
 private[parquet] final class FilteredBatches(
     output: IndexedSeq[ParquetField],
@@ -50,13 +90,16 @@ private[parquet] final class FilteredBatches(
     batchSize: Int,
     binaryAsString: Boolean,
     int32DecimalAsLong: Boolean,
-    deletes: RowDeletes = RowDeletes.none
+    choice: RowChoice
 ) extends Iterator[ColumnBatch]:
   if numRows < 0 then
     throw ParquetException.corrupt(s"row group has ${numRows} rows")
 
-  if eager.isEmpty then
-    throw IllegalArgumentException("a filtered read decodes at least the first step's columns")
+  // Without columns, no data bounds the rows, as in RowGroupBatches
+  if eager.isEmpty && selective.isEmpty && numRows > ValueBuffer.MaxArrayLength then
+    throw ParquetException.unsupported(
+      s"reading a row group of ${numRows} rows without columns. Select a column to read it"
+    )
 
   private var remaining = numRows
   // A row group without rows still gives one (empty) batch
@@ -71,13 +114,17 @@ private[parquet] final class FilteredBatches(
       throw java.util.NoSuchElementException("no more batches in this row group")
     first = false
     val target = math.min(remaining, batchSize.toLong).toInt
-    val rows   = eager.map(_.fill(target, toEnd = target == remaining)).min
+    val rows   =
+      if eager.isEmpty then
+        target
+      else
+        eager.map(_.fill(target, toEnd = target == remaining)).min
     if rows == 0 && target > 0 then
       throw ParquetException.corrupt(
         s"a column ends ${remaining} rows before the row group's ${numRows} rows"
       )
     val columns = eager.map(c => c.field.columnIndex -> c.take(rows)).toMap
-    val start   = deletes.firstRow + (numRows - remaining)
+    val start   = numRows - remaining
     remaining -= rows
     // Each decoded column, with the level it was decoded at. A level's index map gives, for each
     // row still selected, the index of the row in the level's columns: null while they are equal,
@@ -94,7 +141,7 @@ private[parquet] final class FilteredBatches(
     // The rows still selected, as row numbers of the batch (null for all of them), and their count
     var selected: Array[Int] = null
     var n                    = rows
-    val live                 = ParquetDataset.liveRows(deletes.positions, start, rows)
+    val live                 = choice.select(start, rows)
     if live != null then
       selected = live
       index(0) = live
@@ -226,21 +273,24 @@ private[parquet] object FilteredBatches:
     else if n.toLong * 100 < rows.toLong * DensePercent then
       false
     else
-      // Rows in long gaps
-      var skippable = 0
-      var next      = 0
-      var i         = 0
-      while i <= n do
-        val r =
-          if i < n then
-            selected(i)
-          else
-            rows
-        if r - next >= PageGap then
-          skippable += r - next
-        next = r + 1
-        i += 1
-      skippable <= rows / 16
+      rowsInGaps(selected, n, rows) <= rows / 16
+
+  /** How many of the rows are in gaps between selected rows long enough to hold whole pages */
+  private[parquet] def rowsInGaps(selected: Array[Int], n: Int, rows: Int): Int =
+    var skippable = 0
+    var next      = 0
+    var i         = 0
+    while i <= n do
+      val r =
+        if i < n then
+          selected(i)
+        else
+          rows
+      if r - next >= PageGap then
+        skippable += r - next
+      next = r + 1
+      i += 1
+    skippable
 
   def leaves(f: ParquetField): Seq[ParquetField.Primitive] =
     f match

@@ -55,6 +55,8 @@ private[parquet] final class FileChannelSource(path: IOPath) extends ByteSource:
 
   override private[parquet] def readsInto: Boolean = true
 
+  override private[parquet] def readsSmallRanges: Boolean = true
+
   override private[parquet] def readInto(offset: Long, length: Int, buf: Array[Byte]): Unit =
     checkRange(offset, length)
     val dst = ByteBuffer.wrap(buf, 0, length)

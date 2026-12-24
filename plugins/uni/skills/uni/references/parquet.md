@@ -192,6 +192,9 @@ val since2026 = ParquetReadOptions.default
   `readBatches`, `readRowGroup`, and the async variants, for files and datasets. It also skips
   row groups by statistics and dataset files by partition values. Columns only the filter needs
   are read, then dropped.
+- `withRowPositions(positions)` returns only the rows at these positions in one file (from 0), in
+  file order, each once, decoding only the pages that hold them. A position past the end throws
+  `IllegalArgumentException`, and a dataset refuses the option.
 - SQL nulls: a comparison with null is unknown, and only rows where the filter is true are kept.
   Match nulls with `col("x").isNull` / `isNotNull`; `=== null` throws. `!f` negates: null
   stays unknown, so `!(col("x") === 1)` also drops null rows. NaN matches no comparison, and so

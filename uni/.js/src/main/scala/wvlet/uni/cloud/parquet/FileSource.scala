@@ -22,6 +22,8 @@ private[parquet] final class NodeFileSource(path: IOPath) extends ByteSource:
   def name: String = path.posixPath
   val size: Long   = fs.fstatSync(fd).size.asInstanceOf[Double].toLong
 
+  override private[parquet] def readsSmallRanges: Boolean = true
+
   def read(offset: Long, length: Int): Array[Byte] =
     if offset < 0 || length < 0 || length > size - offset then
       throw ParquetException.corrupt(s"range [${offset}, ${offset + length}) is outside ${name}")

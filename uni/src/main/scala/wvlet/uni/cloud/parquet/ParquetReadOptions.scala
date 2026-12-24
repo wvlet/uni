@@ -1,5 +1,7 @@
 package wvlet.uni.cloud.parquet
 
+import scala.collection.immutable.ArraySeq
+
 /**
   * Options for reading a Parquet file.
   *
@@ -49,6 +51,14 @@ package wvlet.uni.cloud.parquet
   *   [[ParquetException]] before anything is allocated. Valid encodings such as RLE can expand a
   *   few bytes into billions of values, so this keeps a crafted file from exhausting memory. The
   *   default, 2 GiB, is above what a batch of a real file holds, since batches end near 1 GiB.
+  * @param rowPositions
+  *   return only the rows at these positions in the file, counted from 0 over all row groups, or
+  *   None for all rows. Rows come in the file's order, each once, whatever the order of the
+  *   positions and however often one is repeated; no positions give no rows. A position that isn't
+  *   a row of the file fails with an IllegalArgumentException when the read starts. With a
+  *   [[filter]], a row must also match it. Row groups and pages without a wanted row are not
+  *   decoded, except in list and map columns, and string columns that may decode to more than 1 GiB
+  *   or are encoded as DELTA_BYTE_ARRAY. For one [[ParquetFile]]: a [[ParquetDataset]] refuses it.
   */
 case class ParquetReadOptions(
     columns: Option[Seq[String]] = None,
@@ -60,7 +70,8 @@ case class ParquetReadOptions(
     int32DecimalAsLong: Boolean = false,
     dictionaryCodesOnly: Set[String] = Set.empty,
     verifyChecksums: Boolean = false,
-    maxDecodedBytes: Long = ParquetReadOptions.DefaultMaxDecodedBytes
+    maxDecodedBytes: Long = ParquetReadOptions.DefaultMaxDecodedBytes,
+    rowPositions: Option[IndexedSeq[Long]] = None
 ):
   def withColumns(names: String*): ParquetReadOptions          = copy(columns = Some(names))
   def noColumns(): ParquetReadOptions                          = copy(columns = None)
@@ -99,6 +110,13 @@ case class ParquetReadOptions(
     copy(batchSize = Some(rows))
 
   def noBatchSize(): ParquetReadOptions = copy(batchSize = None)
+
+  /** Return only the rows at these positions in the file (see the class doc) */
+  def withRowPositions(positions: IterableOnce[Long]): ParquetReadOptions = copy(rowPositions =
+    Some(ArraySeq.from(positions))
+  )
+
+  def noRowPositions(): ParquetReadOptions = copy(rowPositions = None)
 
   /** Both filters, for skipping files and row groups */
   private[parquet] def pruneFilter: Option[ParquetFilter] = ParquetFilter.both(

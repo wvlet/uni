@@ -80,6 +80,8 @@ private[parquet] final class OpfsByteSource(file: OpfsFile) extends ByteSource:
   def name: String = s"opfs:${file.path}"
   val size: Long   = file.size
 
+  override private[parquet] def readsSmallRanges: Boolean = true
+
   def read(offset: Long, length: Int): Array[Byte] =
     if offset < 0 || length < 0 || length > size - offset then
       throw ParquetException.corrupt(s"range [${offset}, ${offset + length}) is outside ${name}")
