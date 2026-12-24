@@ -101,4 +101,56 @@ class WindowsLinkTest extends UniTest:
     FileSystem.listInfo(dir).map(_.size) shouldBe Seq(0L, 0L)
   }
 
+  test("a copy or a move replaces a symbolic link at the target") {
+    requireWindows()
+    val overwrite = CopyOptions(overwrite = true)
+    val dir       = newDir("replaced-links")
+    val source    = dir / "source"
+    val target    = dir / "target"
+    val other     = dir / "other.txt"
+    FileSystem.writeString(source / "a.txt", "A")
+    FileSystem.writeString(source / "b.txt", "B")
+    FileSystem.writeString(other, "other")
+    FileSystem.createDirectory(target)
+    if mklink(Nil, dir / "link.txt", other).exitCode != 0 then
+      skip("Creating a symbolic link on Windows needs a permission")
+    mklink(Nil, dir / "dangling.txt", dir / "missing.txt").exitCode shouldBe 0
+    mklink(Nil, target / "a.txt", source / "b.txt").exitCode shouldBe 0
+
+    Seq("link.txt", "dangling.txt").foreach { name =>
+      val link = dir / name
+      intercept[FileAlreadyExistsException](FileSystem.copy(source / "a.txt", link))
+      intercept[FileAlreadyExistsException](FileSystem.move(source / "a.txt", link))
+      FileSystem.copy(source / "a.txt", link, overwrite)
+      listedTypes(dir).toMap.get(name) shouldBe Some(FileType.File)
+      FileSystem.readString(link) shouldBe "A"
+    }
+    FileSystem.readString(other) shouldBe "other"
+    FileSystem.exists(dir / "missing.txt") shouldBe false
+
+    FileSystem.move(source, target, overwrite = true)
+    FileSystem.exists(source) shouldBe false
+    FileSystem.readString(target / "a.txt") shouldBe "A"
+    FileSystem.readString(target / "b.txt") shouldBe "B"
+  }
+
+  test("a copy that can't read its source keeps a symbolic link at the target") {
+    requireWindows()
+    val dir    = newDir("unreadable-source")
+    val source = dir / "source.txt"
+    val other  = dir / "other.txt"
+    val link   = dir / "link.txt"
+    FileSystem.writeString(source, "secret")
+    FileSystem.writeString(other, "other")
+    if mklink(Nil, link, other).exitCode != 0 then
+      skip("Creating a symbolic link on Windows needs a permission")
+    // Everyone may still read the attributes, but not the data
+    IO.call("icacls", source.path.replace('/', '\\'), "/deny", "*S-1-1-0:(RD)")
+    intercept[java.io.IOException](FileSystem.readString(source))
+
+    intercept[java.io.IOException](FileSystem.copy(source, link, CopyOptions(overwrite = true)))
+    FileSystem.info(link).fileType shouldBe FileType.SymbolicLink
+    FileSystem.readString(link) shouldBe "other"
+  }
+
 end WindowsLinkTest

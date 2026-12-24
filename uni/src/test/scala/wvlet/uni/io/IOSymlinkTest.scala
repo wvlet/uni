@@ -322,4 +322,133 @@ class IOSymlinkTest extends UniTest:
       FileSystem.readString(root / name) shouldBe content
   }
 
+  /** `link` is now a file of its own, and `pointedTo` was not written to */
+  private def checkReplaced(link: IOPath, pointedTo: IOPath): Unit =
+    FileSystem.info(link).fileType shouldBe FileType.File
+    FileSystem.readString(link) shouldBe content
+    FileSystem.readString(pointedTo) shouldBe "other"
+
+  test("a copy replaces a link at the target, not the file it points to") {
+    requireSymlinkSupport()
+    val dir    = testDir / "copy-onto-link"
+    val source = dir / "source.txt"
+    val other  = dir / "other.txt"
+    val link   = dir / "link.txt"
+    val chain  = dir / "chain.txt"
+    FileSystem.writeString(source, content)
+    FileSystem.writeString(other, "other")
+    FileSystem.createSymlink(link, other)
+    FileSystem.createSymlink(chain, link)
+
+    FileSystem.copy(source, chain, overwrite)
+    checkReplaced(chain, other)
+    FileSystem.readSymlink(link) shouldBe other
+    FileSystem.copy(source, link, overwrite)
+    checkReplaced(link, other)
+  }
+
+  test("a copy replaces a link to nothing, and doesn't create the missing file") {
+    requireSymlinkSupport()
+    val dir    = testDir / "copy-onto-dangling"
+    val source = dir / "source.txt"
+    val link   = dir / "link.txt"
+    FileSystem.writeString(source, content)
+    FileSystem.createSymlink(link, dir / "missing.txt")
+
+    FileSystem.copy(source, link, overwrite)
+    FileSystem.info(link).fileType shouldBe FileType.File
+    FileSystem.readString(link) shouldBe content
+    FileSystem.exists(dir / "missing.txt") shouldBe false
+  }
+
+  test("a copy replaces a link to a folder") {
+    requireSymlinkSupport()
+    val dir  = testDir / "copy-onto-folder-link"
+    val file = dir / "folder" / "a.txt"
+    val link = dir / "link"
+    FileSystem.writeString(file, content)
+    FileSystem.createSymlink(link, dir / "folder")
+
+    // The source leads through the link that the copy replaces
+    FileSystem.copy(link / "a.txt", link, overwrite)
+    FileSystem.info(link).fileType shouldBe FileType.File
+    FileSystem.readString(link) shouldBe content
+    FileSystem.readString(file) shouldBe content
+  }
+
+  test("a recursive copy replaces the links to files in the target") {
+    requireSymlinkSupport()
+    val dir    = testDir / "copy-folder-onto-links"
+    val source = dir / "source"
+    val target = dir / "target"
+    val other  = dir / "other.txt"
+    FileSystem.writeString(source / "a.txt", content)
+    FileSystem.writeString(source / "sub" / "b.txt", content)
+    FileSystem.writeString(other, "other")
+    FileSystem.createDirectory(target / "sub")
+    FileSystem.createSymlink(target / "a.txt", other)
+    FileSystem.createSymlink(target / "sub" / "b.txt", dir / "missing.txt")
+
+    FileSystem.copy(source, target, overwrite)
+    checkReplaced(target / "a.txt", other)
+    FileSystem.readString(target / "sub" / "b.txt") shouldBe content
+    FileSystem.exists(dir / "missing.txt") shouldBe false
+  }
+
+  test("a link copied onto itself stays a link") {
+    requireSymlinkSupport()
+    val dir  = testDir / "copy-link-self"
+    val file = dir / "a.txt"
+    val link = dir / "link.txt"
+    FileSystem.writeString(file, content)
+    FileSystem.createSymlink(link, file)
+    FileSystem.copy(link, link, overwrite)
+    FileSystem.readSymlink(link) shouldBe file
+    FileSystem.readString(link) shouldBe content
+  }
+
+  test("without overwrite, a copy or a move keeps a link at the target") {
+    requireSymlinkSupport()
+    val dir    = testDir / "no-overwrite"
+    val source = dir / "source"
+    val other  = dir / "other.txt"
+    FileSystem.writeString(source / "a.txt", content)
+    FileSystem.writeString(other, "other")
+
+    Seq(other, dir / "missing.txt").foreach { pointedTo =>
+      val target = dir / s"target-${pointedTo.fileName}"
+      val link   = target / "a.txt"
+      FileSystem.createDirectory(target)
+      FileSystem.createSymlink(link, pointedTo)
+      intercept[FileAlreadyExistsException](FileSystem.copy(source / "a.txt", link))
+      intercept[FileAlreadyExistsException](FileSystem.copy(source, target))
+      intercept[FileAlreadyExistsException](FileSystem.move(source / "a.txt", link))
+      FileSystem.readSymlink(link) shouldBe pointedTo
+    }
+    FileSystem.readString(source / "a.txt") shouldBe content
+    FileSystem.readString(other) shouldBe "other"
+    FileSystem.exists(dir / "missing.txt") shouldBe false
+  }
+
+  test("a copy that can't read its source keeps the target") {
+    requireSymlinkSupport()
+    val dir    = testDir / "unreadable-source"
+    val secret = dir / "secret.txt"
+    val other  = dir / "other.txt"
+    val link   = dir / "link.txt"
+    FileSystem.writeString(secret, content)
+    FileSystem.writeString(other, "other")
+    FileSystem.createSymlink(link, other)
+
+    intercept[NoSuchFileException](FileSystem.copy(dir / "missing.txt", link, overwrite))
+    FileSystem.setPermissions(secret, PermSet(0))
+    // root reads the file anyway
+    if scala.util.Try(FileSystem.readString(secret)).isFailure then
+      Seq(link, other).foreach { target =>
+        intercept[IOOperationException](FileSystem.copy(secret, target, overwrite))
+      }
+    FileSystem.readSymlink(link) shouldBe other
+    FileSystem.readString(other) shouldBe "other"
+  }
+
 end IOSymlinkTest

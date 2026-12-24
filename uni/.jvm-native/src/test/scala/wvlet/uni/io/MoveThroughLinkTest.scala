@@ -37,6 +37,22 @@ class MoveThroughLinkTest extends UniTest:
     FileSystem.readString(target / "a.txt") shouldBe "keep"
   }
 
+  test("a folder moved onto one that links to another file of the source keeps both files") {
+    requireSymlinkSupport()
+    val dir    = FileSystem.createTempDirectory("move-link-test")
+    val source = dir / "source"
+    val target = dir / "target"
+    FileSystem.writeString(source / "a.txt", "A")
+    FileSystem.writeString(source / "b.txt", "B")
+    FileSystem.createDirectory(target)
+    FileSystem.createSymlink(target / "a.txt", source / "b.txt")
+
+    FileSystem.move(source, target, overwrite = true)
+    FileSystem.exists(source) shouldBe false
+    FileSystem.readString(target / "a.txt") shouldBe "A"
+    FileSystem.readString(target / "b.txt") shouldBe "B"
+  }
+
   test("a folder with a link to a file of the target moves onto it") {
     requireSymlinkSupport()
     val dir    = FileSystem.createTempDirectory("move-link-test")

@@ -542,11 +542,6 @@ private[io] object FileSystemJS extends FileSystemBase:
     if isNodeEnv then
       NodeErrors.wrap {
         ensureParentDirectory(target)
-        val mode =
-          if options.overwrite then
-            0
-          else
-            1 // COPYFILE_EXCL = 1
         if isDirectory(source) && options.recursive then
           createDirectory(target)
           val guard = CopyGuard(source, target, realPath(source).path, realPath(target).path)
@@ -560,21 +555,47 @@ private[io] object FileSystemJS extends FileSystemBase:
               if isDirectory(entry) then
                 copyFolder(entry, targetEntry, real :: entered)
               else
-                NodeFSModule.copyFileSync(entry.path, targetEntry.path, mode)
+                copyNodeFile(entry, targetEntry, options.overwrite)
             }
 
           copyFolder(source, target, Nil)
         else
-          NodeFSModule.copyFileSync(source.path, target.path, mode)
+          copyNodeFile(source, target, options.overwrite)
       }
     else if isBrowserEnv then
       BrowserFileSystem.copy(source, target, options)
     else
       requireNode("copy")
 
+  private def copyNodeFile(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
+    val failIfExists = 1 // COPYFILE_EXCL
+    if !overwrite then
+      NodeFSModule.copyFileSync(source.path, target.path, failIfExists)
+    else if info(target).fileType == FileType.SymbolicLink && !isSameEntry(source, target) then
+      // copyFileSync would write to the file that the link points to. The source may lead through
+      // the link, too
+      val realSource = realPath(source)
+      checkReadable(realSource)
+      NodeFSModule.unlinkSync(target.path)
+      NodeFSModule.copyFileSync(realSource.path, target.path, failIfExists)
+    else
+      NodeFSModule.copyFileSync(source.path, target.path, 0)
+
+  /** Reads one byte, since a folder opens like a file */
+  private def checkReadable(path: IOPath): Unit =
+    val fd = NodeFSModule.openSync(path.path, "r")
+    try NodeFSModule.readSync(fd, Uint8Array(1), 0, 1, null)
+    finally NodeFSModule.closeSync(fd)
+
+  /** Whether two paths name one folder entry. A link and its target are separate entries. */
+  private def isSameEntry(a: IOPath, b: IOPath): Boolean =
+    val id = nodeFileId(b, followLinks = false)
+    id.isDefined && id == nodeFileId(a, followLinks = false)
+
   override def move(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
     if isNodeEnv then
-      if !overwrite && exists(target) then
+      // Unlike exists, info finds a link to nothing
+      if !overwrite && info(target).fileType != FileType.NotFound then
         throw FileAlreadyExistsException(target.path)
       NodeErrors.wrap {
         ensureParentDirectory(target)
@@ -909,12 +930,16 @@ private[io] object FileSystemJS extends FileSystemBase:
     else
       a == b && exists(a)
 
-  private def nodeFileId(path: IOPath): Option[String] =
+  private def nodeFileId(path: IOPath, followLinks: Boolean = true): Option[String] =
     try
       // File numbers on Windows don't fit in a Double
-      val stats = NodeErrors.wrap(
-        NodeFSModule.statSync(path.path, js.Dynamic.literal(bigint = true))
-      )
+      val bigint = js.Dynamic.literal(bigint = true)
+      val stats  = NodeErrors.wrap {
+        if followLinks then
+          NodeFSModule.statSync(path.path, bigint)
+        else
+          NodeFSModule.lstatSync(path.path, bigint)
+      }
       Some(s"${stats.dev}:${stats.ino}")
     catch
       case _: NoSuchFileException =>
