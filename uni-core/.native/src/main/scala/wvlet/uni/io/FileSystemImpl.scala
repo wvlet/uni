@@ -304,12 +304,16 @@ private[io] object FileSystemNative extends FileSystemBase:
         else
           1
 
-      def listRecursive(currentDir: File, currentDepth: Int): Seq[IOPath] =
+      def listRecursive(currentDir: IOPath, currentDepth: Int): Seq[IOPath] =
         if currentDepth > maxDepth then
           Seq.empty
         else
-          val files  = listFilesOrEmpty(currentDir)
-          var result = files.toSeq.map(f => IOPath.parse(f.getPath))
+          // File.listFiles turns a file of `D:`, the current folder on drive D, into `D:\file`.
+          // IOPath.resolve would read a file name such as `a:b` as a path on a drive
+          val children = listFilesOrEmpty(toJavaFile(currentDir))
+            .toSeq
+            .map(f => IOPath(currentDir.segments :+ f.getName, currentDir.isAbsolute))
+          var result = children
 
           // Filter hidden files
           if !options.includeHidden then
@@ -317,12 +321,12 @@ private[io] object FileSystemNative extends FileSystemBase:
 
           // Recurse into subdirectories
           if options.recursive && currentDepth < maxDepth then
-            val subdirs = files.filter(isDirectoryNoFollow)
+            val subdirs = children.filter(p => isDirectoryNoFollow(toJavaFile(p)))
             result = result ++ subdirs.flatMap(subdir => listRecursive(subdir, currentDepth + 1))
 
           result
 
-      var result = listRecursive(dir, 1)
+      var result = listRecursive(path, 1)
 
       // Filter by extension (exclude directories when filtering by extension)
       if options.extensions.nonEmpty then
