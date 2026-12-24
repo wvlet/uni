@@ -54,6 +54,10 @@ class LongLineTest extends UniTest:
   test("strings with doubled quotes") {
     check(Language.yaml, String)(s"'${long("it''s ")}'")
     check(Language.sql, Identifier)(s"\"${long("a\"\"b")}\"")
+    // Without a closing quote, the name ends at the last doubled one
+    val open = s"\"${long("a\"\"b")}"
+    tokens(open, Language.sql).head shouldBe (open.length - 2 -> Identifier)
+    tokens(s"'${long("it''s ")}", Language.yaml).map(_._2).toSet shouldBe Set(String)
   }
 
   test("object keys") {
@@ -90,7 +94,8 @@ class LongLineTest extends UniTest:
       .kind shouldBe Type
   }
 
-  test("Markdown spans and a nested CSS selector") {
+  test("Markdown spans, thematic breaks, and a nested CSS selector") {
+    check(Language.markdown, Punctuation)(long("-"), long("* "), long("_"))
     check(Language.markdown, String)(s"``${long("a`b")}``")
     check(Language.markdown, Keyword)(s"**${long("a*b")}**", s"__${long("a_b")}__")
     check(Language.markdown, Text)(s"a${long("_b")}")

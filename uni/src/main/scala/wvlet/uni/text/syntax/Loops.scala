@@ -37,18 +37,24 @@ private[syntax] object Loops:
   /** The quantifier for one or more */
   val some: String = s"+${possessive}"
 
+  /** The quantifier for `n` or more */
+  def atLeast(n: Int): String = s"{${n},}${possessive}"
+
   /** A string with backslash escapes, up to its closing `quote`, which the pattern leaves out */
   def quoted(quote: Char): String = s"${quote}(?:[^${quote}\\\\]|\\\\.)${any}"
 
   /** A closed string that escapes `quote` by doubling it */
   def doubled(quote: Char): String = s"${quote}(?:[^${quote}]|${quote}${quote})${any}${quote}"
 
-  /**
-    * [[doubled]], or without a closing quote, the text up to the last doubled one. Finding that one
-    * gives repetitions back, so this second part still recurses for each doubled quote.
-    */
+  /** [[doubled]], or without a closing quote, the text up to the last doubled one */
   def doubledOrOpen(quote: Char): String =
-    val q = quote
-    s"${doubled(q)}|${q}[^${q}]*(?:${q}${q}[^${q}]*)*${q}"
+    val q    = quote
+    val open =
+      if Platform.isScalaJVM then
+        // Without a closing quote, the last two quotes are the last doubled one
+        s"${q}[\\s\\S]*${q}(?=${q})"
+      else
+        s"${q}[^${q}]*(?:${q}${q}[^${q}]*)*${q}"
+    s"${doubled(q)}|${open}"
 
 end Loops

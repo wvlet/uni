@@ -48,7 +48,11 @@ private[syntax] object MarkdownSyntax:
     fence("`", "[^`]*", "fence") ++ fence("~", ".*", "tildefence") ++
       Seq(
         SyntaxRule("[ ]{0,3}#{1,6}(?:\\s.*)?$", Keyword),
-        SyntaxRule("[ ]{0,3}(?:(?:-[ ]*){3,}|(?:\\*[ ]*){3,}|(?:_[ ]*){3,})$", Punctuation),
+        SyntaxRule(
+          s"[ ]{0,3}(?:(?:-[ ]*)${Loops.atLeast(3)}|(?:\\*[ ]*)${Loops.atLeast(3)}|(?:_[ ]*)${Loops
+              .atLeast(3)})$$",
+          Punctuation
+        ),
         SyntaxRule("[ ]{0,3}=+\\s*$", Keyword),
         SyntaxRule("[ ]{0,3}>.*", Comment),
         SyntaxRule("[ ]{0,3}<!--", Comment).switchTo("htmlcomment"),
