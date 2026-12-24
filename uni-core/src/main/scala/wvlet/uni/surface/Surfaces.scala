@@ -114,18 +114,36 @@ object Primitive:
 end Primitive
 
 case class Alias(override val name: String, override val fullName: String, ref: Surface)
-    extends GenericSurface(
-      ref.rawType,
-      ref.typeArgs,
-      ref.params,
-      ref.objectFactory,
-      ref.annotations
-    ):
+    extends Surface:
+  // Read `ref` only when asked: in a recursive type it is not resolvable until the whole surface is
+  // built
+  override def rawType: Class[?]                    = ref.rawType
+  override def typeArgs: Seq[Surface]               = ref.typeArgs
+  override def params: Seq[Parameter]               = ref.params
+  override def objectFactory: Option[ObjectFactory] = ref.objectFactory
+  override def annotations: Seq[Annotation]         = ref.annotations
+
   override def toString: String     = s"${name}:=${ref.name}"
   override def isAlias: Boolean     = true
   override def isPrimitive: Boolean = ref.isPrimitive
   override def isOption: Boolean    = ref.isOption
   override def dealias: Surface     = ref.dealias
+
+  /** Whether this names an opaque type, or an alias of one, rather than another name of `ref` */
+  def isOpaque: Boolean = false
+
+  override def equals(obj: Any): Boolean =
+    obj match
+      case s: Surface =>
+        fullName == s.fullName
+      case _ =>
+        false
+
+  override def hashCode(): Int = fullName.hashCode
+
+/** An opaque type. `dealias` still gives the type behind it */
+class OpaqueAlias(name: String, fullName: String, ref: Surface) extends Alias(name, fullName, ref):
+  override def isOpaque: Boolean = true
 
 case class HigherKindedTypeSurface(
     override val name: String,

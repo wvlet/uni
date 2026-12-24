@@ -292,46 +292,44 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
         else
           surfaceOf(t.simplified)
 
+  private def isOpaqueType(t: TypeRepr): Boolean = t.typeSymbol.typeRef.isOpaqueAlias
+
+  /** Whether the names that lead from an alias to its target include an opaque type */
+  @scala.annotation.tailrec
+  private def reachesOpaqueType(t: TypeRepr): Boolean =
+    t match
+      case AppliedType(tycon, _) =>
+        reachesOpaqueType(tycon)
+      case AnnotatedType(underlying, _) =>
+        reachesOpaqueType(underlying)
+      case Refinement(parent, _, _) =>
+        reachesOpaqueType(parent)
+      case r: TermRef =>
+        reachesOpaqueType(r.widen)
+      case r: TypeRef if isOpaqueType(r) =>
+        true
+      case r: TypeRef if r.typeSymbol.isAliasType =>
+        reachesOpaqueType(r.translucentSuperType)
+      case l: TypeLambda =>
+        reachesOpaqueType(l.resType)
+      case _ =>
+        false
+
   private def aliasFactory: Factory = {
-    case t if t.typeSymbol.typeRef.isOpaqueAlias =>
-      // Treat opaque types in Scala 3 as alias types
-      val alias    = t.typeSymbol
+    case t
+        if isOpaqueType(t) ||
+          (t.typeSymbol.isType && t.typeSymbol.isAliasType && !belongsToScalaDefault(t)) =>
       val inner    = extractSymbol(t)
-      val name     = Expr(alias.name)
+      val name     = Expr(t.typeSymbol.name)
       val fullName = Expr(fullTypeNameOf(t))
-      val expr     =
+      if reachesOpaqueType(t) then
         '{
-          Alias(
-            ${
-              name
-            },
-            ${
-              fullName
-            },
-            ${
-              inner
-            }
-          )
+          OpaqueAlias($name, $fullName, $inner)
         }
-      expr
-    case t if t.typeSymbol.isType && t.typeSymbol.isAliasType && !belongsToScalaDefault(t) =>
-      val inner    = extractSymbol(t)
-      val s        = t.typeSymbol
-      val name     = Expr(s.name)
-      val fullName = Expr(fullTypeNameOf(t.asType))
-      '{
-        Alias(
-          ${
-            name
-          },
-          ${
-            fullName
-          },
-          ${
-            inner
-          }
-        )
-      }
+      else
+        '{
+          Alias($name, $fullName, $inner)
+        }
   }
 
   private def higherKindedTypeFactory: Factory = {

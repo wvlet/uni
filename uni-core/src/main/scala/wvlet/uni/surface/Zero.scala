@@ -39,7 +39,7 @@ object Zero extends LogSupport:
   }
 
   private def isGenericWithTypeArgs: SurfaceFilter = {
-    case g: GenericSurface if g.typeArgs.length > 0 =>
+    case g: (GenericSurface | Alias) if g.typeArgs.length > 0 =>
       g
   }
 
