@@ -118,7 +118,7 @@ private[uni] class OAuth2ClientCredentials(
         s"The OAuth2 token request for client ${clientId} failed: HTTP ${resp.statusCode}${code}",
         Some(resp.statusCode)
       )
-    if resp.content.length > AuthHttp.MaxBodyBytes then
+    if AuthHttp.isTooLarge(resp) then
       throw CloudException(
         CloudErrorCode.InvalidResponse,
         s"The OAuth2 token response is larger than ${AuthHttp.MaxBodyBytes} bytes"
