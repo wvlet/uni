@@ -15,9 +15,7 @@ package wvlet.uni.auth
 
 import wvlet.uni.http.ContentType
 import wvlet.uni.http.HttpContent
-import wvlet.uni.http.HttpException
 import wvlet.uni.http.HttpHeader
-import wvlet.uni.http.HttpMaxRetryException
 import wvlet.uni.http.HttpResponse
 import wvlet.uni.http.Request
 import wvlet.uni.json.JSON
@@ -513,26 +511,26 @@ private[auth] object OAuth:
       OAuthException(OAuthException.InvalidResponse, "The provider answered an invalid error code")
 
   /** POSTs a form to an OAuth endpoint and returns the JSON body of a successful answer */
-  def post(uri: String, params: Seq[(String, String)]): Rx[String] =
+  def post(
+      uri: String,
+      params: Seq[(String, String)],
+      timeoutMillis: Long = AuthHttp.client.readTimeoutMillis
+  ): Rx[String] =
     val form = params
       .map((k, v) => s"${URLEncoder.encode(k)}=${URLEncoder.encode(v)}")
       .mkString("&")
     AuthHttp
-      .asyncClient
       .send(
         Request
           .post(uri)
           .withContent(HttpContent.text(form, ContentType.ApplicationFormUrlEncoded))
-          .addHeader(HttpHeader.Accept, "application/json")
+          .addHeader(HttpHeader.Accept, "application/json"),
+        timeoutMillis
       )
       .map(resp => body(resp))
       .recover {
         case e: OAuthException =>
           throw e
-        case e: HttpMaxRetryException if e.response != null && e.response.statusCode > 0 =>
-          throw errorOf(e.response)
-        case e: HttpException if e.response.isDefined =>
-          throw errorOf(e.response.get)
         case e: Exception =>
           throw OAuthException(
             OAuthException.RequestFailed,
@@ -543,19 +541,19 @@ private[auth] object OAuth:
   end post
 
   private def body(resp: HttpResponse): String =
-    if resp.content.length > AuthHttp.MaxBodyBytes then
+    if !resp.isSuccessful then
+      throw errorOf(resp)
+    if AuthHttp.isTooLarge(resp) then
       throw OAuthException(
         OAuthException.InvalidResponse,
         s"The provider's answer is larger than ${AuthHttp.MaxBodyBytes} bytes"
       )
-    if !resp.isSuccessful then
-      throw errorOf(resp)
     resp.contentAsString.getOrElse("")
 
   /** RFC 6749 5.2: an error answer is a JSON object with an `error` code */
   private def errorOf(resp: HttpResponse): OAuthException =
     val error =
-      if resp.content.length > AuthHttp.MaxBodyBytes then
+      if AuthHttp.isTooLarge(resp) then
         None
       else
         try

@@ -89,9 +89,9 @@ class CurlChannel extends HttpChannel:
           def streamsBody: Boolean = head.isSuccessful || !failOnError
           def deliverHead(): Unit  =
             head = readHead(curl, headerBuffer)
-            onResponse(head)
             if !failOnError && config.follows(head.status) then
               throw HttpException.fromResponse(head)
+            onResponse(head)
           def drainBody(): Unit =
             if head != null && streamsBody && bodyBuffer._2 > 0L then
               emit(takeBufferData(bodyBuffer))
@@ -352,7 +352,13 @@ class CurlAsyncChannel extends HttpAsyncChannel:
   )
 
   override def sendStreaming(request: HttpRequest, config: HttpClientConfig): Rx[Array[Byte]] =
-    streamResponse(request, config, _ => (), failOnError = false)
+    streamAnyStatus(request, config, _ => ())
+
+  override private[uni] def streamAnyStatus(
+      request: HttpRequest,
+      config: HttpClientConfig,
+      onResponse: HttpResponse => Unit
+  ): Rx[Array[Byte]] = streamResponse(request, config, onResponse, failOnError = false)
 
   override def sendStreaming(
       request: HttpRequest,

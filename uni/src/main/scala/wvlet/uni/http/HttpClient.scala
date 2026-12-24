@@ -118,6 +118,15 @@ trait HttpAsyncClient extends AutoCloseable:
     HttpAsyncChannel.streamBuffered(send(request), onResponse)
 
   /**
+    * Like `sendStreaming` with `onResponse`, but streams the body of a non-2xx response too, so the
+    * caller can limit how much of it is read
+    */
+  private[uni] def streamAnyStatus(
+      request: HttpRequest,
+      onResponse: HttpResponse => Unit
+  ): Rx[Array[Byte]] = send(request).flatMap(HttpAsyncChannel.streamBody(_, onResponse))
+
+  /**
     * Send an HTTP request and stream the response as Server-Sent Events.
     *
     * This method:
