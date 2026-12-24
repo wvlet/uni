@@ -84,5 +84,5 @@ Test / jsEnv := Def.uncached(new PlaywrightJSEnv("chromium", headless = true))
 
 - sbt 2.x (the Scala.js sbt plugin on sbt 2.x is `sbt-scalajs_sbt2_3`)
 - On Linux CI, install the browser's OS libraries, e.g.
-  `pnpm dlx playwright@1.49.0 install --with-deps chromium` (pin to the runtime's Playwright
+  `pnpm dlx playwright@1.66.1 install --with-deps chromium` (pin to the runtime's Playwright
   version).

@@ -39,8 +39,9 @@ Each suite runs only when its environment variables are set; CI's JVM job starts
 - `RxElement.onMount` runs from a MutationObserver after insertion. Wait before interacting with anything that `onMount` sets.
 - Wait for the event the code depends on, such as `waitFrame()` for frame operators, never a fixed delay: CI runners can take over 100 ms to draw a frame.
 - The `Playwright` element commands of uni-test wait 5 s by default, shorter than Playwright's 30 s, because a waiting command pauses the test run's console output.
-- The JSEnv polls Chromium with a plain CDP `Runtime.evaluate` (`PageBridge`), not `page.evaluate`: `window.open` blocks the page while Playwright attaches, and Chromium can then collect the promise that `page.evaluate` waits for, after the call ran.
+- The JSEnv polls Chromium with a plain CDP `Runtime.evaluate` (`PageBridge`, in releases after 2026.12.12), not `page.evaluate`: `window.open` blocks the page while Playwright attaches, and Chromium can then collect the promise that `page.evaluate` waits for, after the call ran.
 - `Playwright.click` leaves the real mouse where it clicked, and suites share one page, so an element of a later suite that appears there gets `pointerenter`. On a slow runner this paused a toast's timer for good. Set `pointer-events: none` on the element when hover would change the result.
+- Installing a Playwright version deletes the cached browsers of versions that no live installation refers to, which can break another checkout's tests. Set `PLAYWRIGHT_SKIP_BROWSER_GC=1` for the install and for the sbt server.
 - Tests load no app CSS such as `gallery.css`, so geometry that depends on it differs from the real page.
 - Headless Chromium uses overlay scrollbars, so a scrollbar strip that users see is invisible there. Assert computed styles (`scrollbar-width`) instead of headless geometry, and check scroll layouts with real scrollbars (launch with `ignoreDefaultArgs: ['--hide-scrollbars']`).
 - To check ui-gallery docs embeds, run `./sbt exampleUiGallery/galleryDocs` before `pnpm docs:build` (otherwise the build fails on a dead `/gallery/index` link), and restart `pnpm docs:preview` after a rebuild (the old server answers 404 for new asset hashes).
@@ -55,11 +56,12 @@ Rerun the failed job (`gh run rerun <id> --failed`) only when the log matches an
 
 - HTTP 429 from repo1.maven.org while sbt or a plugin downloads; `Unresolved dependencies` for Uni's own sbt plugins at startup.
 - `sbt server did not start within 300 seconds` in a scripted test job; `hashFiles(...) failed` in the setup-sbt cache step.
-- `RunTerminatedException` in a Scala.js job when Playwright's browser died, or when it reports "Execution context was destroyed" while a test opens windows. The second loses a poll's messages when Chromium collects the promise that `page.evaluate` waits for, and is fixed in uni-jsenv-playwright releases after 2026.12.12; with one of those in `project/plugin.sbt`, it is a real navigation.
+- `RunTerminatedException` in a Scala.js job when Playwright's browser died.
 - Drag-autoscroll tests (`CollectionTest`, `BehaviorTest`) on slow runners; a fresh push is a more reliable retry than a rerun. `UUIDv7Test`'s 50 ms window.
 
 Investigate instead of rerunning:
 
 - A scripted test whose log contains `Cause of test exception`: the first `[error]` lines are sbt launcher warnings.
 - `SocketServerStabilityTest` thread counts and `OpfsTest` writes: their flakiness was fixed, so a failure is a real leak or race.
+- `RunTerminatedException` with "Execution context was destroyed" in a Scala.js job: the page really navigated.
 - `gh pr checks --required` lists nothing on this repository; watch all checks and the PR's `mergeStateStatus`.

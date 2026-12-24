@@ -570,12 +570,9 @@ class UiAgentTest extends DomTestSupport:
     }
   }
 
-  // Runs only in a browser with WebMCP: Chromium 150+ with --enable-features=WebMCP, which uni-ui's
-  // test launch passes. The build's Playwright Chromium (131) predates WebMCP, so CI skips it until
-  // Playwright is upgraded. uni-ui-test/src/test/webmcp/run-with-chrome.sh runs it against Chrome.
+  // Needs Chromium 150+ with --enable-features=WebMCP, which uni-ui's test launch passes
   test("installWebMcp round-trips through the browser's own document.modelContext") {
-    if !js.Object.hasProperty(dom.document, "modelContext") then
-      skip("This browser has no WebMCP (document.modelContext)")
+    js.Object.hasProperty(dom.document, "modelContext") shouldBe true
     val mc     = dom.document.asInstanceOf[js.Dynamic].modelContext
     val region = Rx.variable("tokyo")
     mount(

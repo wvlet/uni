@@ -1078,7 +1078,8 @@ class CollectionTest extends DomTestSupport:
         headers(1).querySelector(".uni-table__subtitle").id
       // An end-aligned header puts both lines at the end
       val heading = headers(1).querySelector(".uni-table__heading")
-      dom.window.getComputedStyle(heading).getPropertyValue("align-items") shouldBe "flex-end"
+      // Chromium reports the CSS value flex-end as flow-end
+      dom.window.getComputedStyle(heading).getPropertyValue("align-items") shouldBe "flow-end"
       // A header without a subtitle stays as before, and the header row grows to fit two lines
       headers(2).getAttribute("aria-label") shouldBe null
       headers(2).querySelector(".uni-table__heading") shouldBe null
@@ -1174,7 +1175,7 @@ class CollectionTest extends DomTestSupport:
       dom.window.getComputedStyle(heading).getPropertyValue("align-items") shouldBe "center"
       // Cells keep their own alignment
       val cell = m.getByText("4.0").closest("[role=gridcell]")
-      dom.window.getComputedStyle(cell).getPropertyValue("justify-content") shouldBe "flex-end"
+      dom.window.getComputedStyle(cell).getPropertyValue("justify-content") shouldBe "flow-end"
     }
   }
 
