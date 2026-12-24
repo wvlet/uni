@@ -115,7 +115,7 @@ private[parquet] object Variant:
                         .field
                         .pathString} has a value that isn't an object"
                   )
-            CollisionSafeMap.ordered(fields.result().sortBy(_._1))
+            VariantObject(CollisionSafeMap.ordered(fields.result().sortBy(_._1)))
           case l: ListColumn =>
             requireNoValue(value)
             checkDepth(depth)
@@ -296,7 +296,7 @@ private[parquet] object Variant:
         val name = meta.name(uint(b, ids + k * idSize, idSize))
         fields += name -> value(child(values, offsets + k * offsetSize, offsetSize), depth + 1)
         k += 1
-      CollisionSafeMap.ordered(fields.result())
+      VariantObject(CollisionSafeMap.ordered(fields.result()))
 
     private def array(p: Int, vh: Int, depth: Int): Any =
       checkDepth(depth)

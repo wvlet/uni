@@ -151,6 +151,21 @@ class VariantTest extends UniTest:
       (v.hashCode == Variant.decode(column, 0).hashCode) shouldBe true
   }
 
+  test("an object behaves as an ordered map") {
+    val names = (0 until 5).map(i => s"k${9 - i}")
+    decodeFirst(nullFields(names)) shouldMatch { case m: Map[?, ?] =>
+      val o       = m.asInstanceOf[Map[String, Any]]
+      val entries = names.map(_ -> null)
+      (o == entries.toMap) shouldBe true
+      (entries.toMap == o) shouldBe true
+      o.hashCode shouldBe entries.toMap.hashCode
+      o.updated("a", 1).toSeq shouldBe entries :+ ("a" -> 1)
+      o.removed("k8").toSeq shouldBe entries.filter(_._1 != "k8")
+      o.map((k, v) => k -> 1).toSeq shouldBe names.map(_ -> 1)
+      o.toString shouldBe names.map(n => s"${n} -> null").mkString("Map(", ", ", ")")
+    }
+  }
+
   test("reject values nested past the depth limit") {
     for n <- Seq(Variant.MaxDepth + 1, 10000, 100000) do
       rejects(nested(n)) shouldContain "500 levels"
