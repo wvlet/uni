@@ -20,6 +20,7 @@ import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import org.scalajs.dom
 import scala.language.implicitConversions
+import scala.scalajs.js
 
 class RxElementTest extends UniTest:
 
@@ -211,6 +212,102 @@ class RxElementTest extends UniTest:
     settle().map { _ =>
       plain.events shouldBe Seq("unmount")
       withId.events shouldBe Seq("unmount")
+    }
+  }
+
+  // Counts its mounts and unmounts, and renders `content`
+  private class Lifecycle(content: => RxElement) extends RxElement:
+    var events                            = Seq.empty[String]
+    override def render: RxElement        = content
+    override def onMount(node: Any): Unit = events :+= "mount"
+    override def beforeUnmount: Unit      = events :+= "unmount"
+
+  // Components around one element, the innermost first
+  private def nested(levels: Int, attrs: DomNode*): Seq[Lifecycle] = (1 until levels).scanLeft(
+    Lifecycle(div(attrs*))
+  )((inner, _) => Lifecycle(inner))
+
+  test("nested components each get one onMount and one beforeUnmount") {
+    val cases = Seq(nested(2), nested(3), nested(2, id -> "nested-2"), nested(4, id -> "nested-4"))
+    val mounted = cases.map(c => mount(c.last))
+    settle().map { _ =>
+      cases.flatten.foreach(_.events shouldBe Seq("mount"))
+      mounted.foreach(_.unmount())
+      cases.flatten.foreach(_.events shouldBe Seq("mount", "unmount"))
+    }
+  }
+
+  test("nested components unmounted right after they rendered get no onMount") {
+    val cases = Seq(nested(3), nested(3, id -> "nested-early"))
+    cases.foreach(c => mount(c.last).unmount())
+    settle().map { _ =>
+      cases.flatten.foreach(_.events shouldBe Seq("unmount"))
+    }
+  }
+
+  test("nested components mounted again get onMount again") {
+    val levels = nested(3, id -> "nested-again")
+    val shown  = Rx.variable(true)
+    mount(
+      div(
+        shown.map {
+          case true =>
+            levels.last
+          case false =>
+            DomNode.empty
+        }
+      )
+    )
+    settle()
+      .flatMap { _ =>
+        shown := false
+        shown := true
+        settle()
+      }
+      .map { _ =>
+        levels.foreach(_.events shouldBe Seq("mount", "unmount", "mount"))
+      }
+  }
+
+  test("moving a component runs neither hook again") {
+    val byKey = Seq("a", "b", "c").map(k => k -> nested(2, id -> s"nested-move-${k}")).toMap
+    val keys  = Rx.variable(Seq("a", "b", "c"))
+    val m     = mount(div(each(keys)(identity)(k => byKey(k).last)))
+    // Before the first mount is reported, and after
+    keys := Seq("c", "a", "b")
+    settle()
+      .flatMap { _ =>
+        keys := Seq("b", "c", "a")
+        settle()
+      }
+      .map { _ =>
+        m.query.queryAll("[id^=nested-move]").map(_.id.last.toString) shouldBe Seq("b", "c", "a")
+        byKey.values.flatten.foreach(_.events shouldBe Seq("mount"))
+      }
+  }
+
+  test("nested components attached after they rendered get one onMount") {
+    val kept   = nested(3, id -> "nested-late")
+    val closed = nested(3, id -> "nested-late-closed")
+    // Rendered outside the document, so the renderer looks their ids up again from a timer
+    val container    = dom.document.createElement("div")
+    val keep         = DomRenderer.renderTo(container, kept.last)
+    val close        = DomRenderer.renderTo(container, closed.last)
+    var beforeAttach = Seq.empty[String]
+    // Runs after the renderer's observers and before their timers
+    js.Promise
+      .resolve[Unit](())
+      .`then`[Unit] { _ =>
+        beforeAttach = (kept ++ closed).flatMap(_.events)
+        dom.document.body.appendChild(container)
+        close.cancel
+      }
+    settle().map { _ =>
+      keep.cancel
+      dom.document.body.removeChild(container)
+      beforeAttach shouldBe Nil
+      kept.foreach(_.events shouldBe Seq("mount", "unmount"))
+      closed.foreach(_.events shouldBe Seq("unmount"))
     }
   }
 

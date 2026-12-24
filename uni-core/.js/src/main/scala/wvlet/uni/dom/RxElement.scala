@@ -52,7 +52,7 @@ abstract class RxElement(val modifiers: List[Seq[DomNode]] = Nil) extends DomNod
   def beforeRender: Unit = {}
 
   /**
-    * Called after the element is mounted to the DOM.
+    * Called once per mount, after the element is mounted to the DOM.
     *
     * @param node
     *   The underlying DOM node

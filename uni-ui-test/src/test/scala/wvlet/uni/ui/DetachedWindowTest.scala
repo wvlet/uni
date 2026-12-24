@@ -40,6 +40,30 @@ class DetachedWindowTest extends DetachedWindowSupport:
     }
   }
 
+  test("nested components mount once in a detached window and once back in the page") {
+    var events = Seq.empty[String]
+    class Level(name: String, content: => RxElement) extends RxElement:
+      override def render: RxElement        = content
+      override def onMount(node: Any): Unit = events :+= s"${name} mount"
+      override def beforeUnmount: Unit      = events :+= s"${name} unmount"
+
+    def count(event: String): Int = events.count(_ == event)
+
+    // Rendered in the page first, but unmounted by the detach before its mount was reported
+    detachedAndBack(Level("outer", Level("inner", div(id -> "dw-nested", "x")))) { _ =>
+      settle().map { _ =>
+        Seq("inner", "outer").foreach { level =>
+          (level, count(s"${level} mount"), count(s"${level} unmount")) shouldBe (level, 1, 1)
+        }
+      }
+    } {
+      Seq("inner", "outer").foreach { level =>
+        (level, count(s"${level} mount"), count(s"${level} unmount")) shouldBe (level, 2, 2)
+      }
+      Rx.single(())
+    }
+  }
+
   test("input history recalls entries in a detached window") {
     val draft   = Rx.variable("")
     val history = InputHistory(initial = Seq("first", "second"))

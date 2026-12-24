@@ -704,9 +704,6 @@ private[ui] class ListCore[A, K](
   override def onMount(node: Any): Unit =
     node match
       case AnyRealm.HTMLElement(el) =>
-        // The renderer can report one mount twice
-        resize.foreach(_.disconnect())
-        observed = Set.empty
         root = Some(el)
         heightPending = false
         spacer = Option(el.querySelector(":scope > .uni-list__spacer"))

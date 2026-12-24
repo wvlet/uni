@@ -978,37 +978,33 @@ object DomRenderer extends LogSupport:
     // The observer reports after this render, when the element may be unmounted again
     var unmounted = false
     if rx.onMount ne RxElement.NoOp then
+      // One call per render, however many records name the element: a component around this one
+      // re-inserts it below, and a keyed list can move it before the report
       val observer: MutationObserver = MutationObserver { (mut, obs) =>
-        mut.foreach { m =>
-          m.addedNodes
-            .find(n => (n eq elem) && !unmounted)
-            .foreach { n =>
-              elem match
-                case AnyRealm.Element(e) if Option(e.id).exists(_.nonEmpty) =>
-                  val elementId = e.id
-                  // The element's own document: it may be mounted in another window, such as a
-                  // panel detached from a Dock
-                  def found: Boolean = Option(e.ownerDocument).exists(d =>
-                    Option(d.getElementById(elementId)).isDefined
-                  )
-                  Option.when(found)(e) match
-                    case Some(_) =>
-                      rx.onMount(elem)
-                    case None =>
-                      dom
-                        .window
-                        .setTimeout(
-                          () =>
-                            if found && !unmounted then
-                              rx.onMount(elem),
-                          0
-                        )
-                case _ =>
-                  // No ID or not an element, call onMount directly
-                  rx.onMount(elem)
-            }
-        }
         obs.disconnect()
+        if !unmounted && mut.exists(_.addedNodes.exists(_ eq elem)) then
+          elem match
+            case AnyRealm.Element(e) if Option(e.id).exists(_.nonEmpty) =>
+              val elementId = e.id
+              // The element's own document: it may be mounted in another window, such as a panel
+              // detached from a Dock
+              def found: Boolean = Option(e.ownerDocument).exists(d =>
+                Option(d.getElementById(elementId)).isDefined
+              )
+              if found then
+                rx.onMount(elem)
+              else
+                dom
+                  .window
+                  .setTimeout(
+                    () =>
+                      if found && !unmounted then
+                        rx.onMount(elem),
+                    0
+                  )
+            case _ =>
+              // No ID or not an element, call onMount directly
+              rx.onMount(elem)
       }
       observer.observe(
         node,
