@@ -58,7 +58,8 @@ trait HttpChannel extends AutoCloseable:
 
   /**
     * Like `send`, but stops reading once the body exceeds `config.maxResponseBytes`. A longer body
-    * is cut to one byte more than that, or fails the request on Node.js.
+    * is cut to one byte more than that, or fails the request on Node.js. On the JVM and Scala
+    * Native, `config.readTimeoutMillis` limits the whole call, body included.
     */
   private[uni] def sendCapped(request: HttpRequest, config: HttpClientConfig): HttpResponse = send(
     request,
