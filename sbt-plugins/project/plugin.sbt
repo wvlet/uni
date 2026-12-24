@@ -4,7 +4,7 @@ addSbtPlugin("org.scalameta"  % "sbt-scalafmt" % "2.6.2")
 
 libraryDependencies += "org.scala-sbt" %% "scripted-plugin" % sbtVersion.value
 
-// Compile sbt-uni-javadoc (minimizePluginJavadoc) from source, as it is not published yet. After its
-// first release, replace this with addSbtPlugin("org.wvlet.uni" % "sbt-uni-javadoc" % ...).
+// Compile sbt-uni-javadoc (minimizePluginJavadoc) from source instead of using its release: this build
+// makes the plugin, so a change to it takes effect here right away.
 Compile / unmanagedSourceDirectories +=
   baseDirectory.value.getParentFile / "sbt-uni-javadoc" / "src" / "main" / "scala"
