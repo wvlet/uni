@@ -37,6 +37,7 @@ import scalanative.windows.{CWString, WChar}
 import scalanative.windows.FileApi.*
 import scalanative.windows.FileApiExt.*
 import scalanative.windows.FileApiOps.*
+import scalanative.windows.HandleApi.CloseHandle
 import scalanative.windows.HandleApiExt.INVALID_HANDLE_VALUE
 
 /**
@@ -474,7 +475,19 @@ private[io] object FileSystemNative extends FileSystemBase:
         statMod.lstat(toCString(file.getPath), buf) == 0 && posixFileType(buf) == FileType.Directory
       }
 
-  override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
+  override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit = copyFiles(
+    source,
+    target,
+    options,
+    deletesSource = false
+  )
+
+  private def copyFiles(
+      source: IOPath,
+      target: IOPath,
+      options: CopyOptions,
+      deletesSource: Boolean
+  ): Unit =
     val sourceFile = toJavaFile(source)
     val targetFile = toJavaFile(target)
 
@@ -503,33 +516,98 @@ private[io] object FileSystemNative extends FileSystemBase:
           else
             if !options.overwrite && targetChild.exists() then
               throw FileAlreadyExistsException(targetChild.getPath)
-            copyFile(file, targetChild)
+            copyFile(file, targetChild, deletesSource)
         }
 
       copyFolder(sourceFile, targetFile, Nil)
     else
       if !options.overwrite && targetFile.exists() then
         throw FileAlreadyExistsException(target.path)
-      copyFile(sourceFile, targetFile)
+      copyFile(sourceFile, targetFile, deletesSource)
 
-  end copy
+  end copyFiles
 
-  private def copyFile(source: File, target: File): Unit =
+  private def copyFile(source: File, target: File, deletesSource: Boolean): Unit =
     val fis = readStream(IOPath.parse(source.getPath))
     try
-      val fos = openOutput(IOPath.parse(target.getPath), WriteMode.Create)
-      try
-        val buffer = new Array[Byte](8192)
-        var read   = 0
-        while {
-          read = fis.read(buffer)
-          read != -1
-        } do
-          fos.write(buffer, 0, read)
-      finally
-        fos.close()
+      // Opening the target empties it, and it may be the source
+      if !isSameFile(source, target) then
+        writeAll(fis, target)
+      else if isSameEntry(source, target) then
+        if deletesSource then
+          throw IOOperationException(
+            s"Can't move ${source.getPath} to ${target.getPath}: both are the same file"
+          )
+      else if isSymbolicLink(target) then
+        // As on the JVM. A move deletes the source next, so the link must not stay
+        deleteFile(target)
+        writeAll(fis, target)
+    finally fis.close()
+
+  private def writeAll(in: InputStream, target: File): Unit =
+    val out = openOutput(IOPath.parse(target.getPath), WriteMode.Create)
+    try
+      val buffer = new Array[Byte](8192)
+      var read   = 0
+      while {
+        read = in.read(buffer)
+        read != -1
+      } do
+        out.write(buffer, 0, read)
     finally
-      fis.close()
+      out.close()
+
+  private def isSymbolicLink(file: File): Boolean =
+    info(IOPath.parse(file.getPath)).fileType == FileType.SymbolicLink
+
+  /** Whether two paths lead to one file, through links, junctions, or hard links. */
+  private def isSameFile(a: File, b: File): Boolean =
+    val id = fileId(b)
+    id.isDefined && id == fileId(a)
+
+  /**
+    * Whether two paths of one file name the same folder entry, so that deleting one deletes both.
+    * Hard links, and a link and its target, are separate entries.
+    */
+  private def isSameEntry(a: File, b: File): Boolean =
+    def folder(file: File): String = File(file.getAbsoluteFile.getParent).getCanonicalPath
+    a.getName.equalsIgnoreCase(b.getName) && folder(a) == folder(b)
+
+  /** The volume and the number of the file that a path leads to. */
+  private def fileId(file: File): Option[(Long, Long)] =
+    if LinktimeInfo.isWindows then
+      windowsFileId(file)
+    else
+      Zone {
+        val buf = stackalloc[statMod.stat]()
+        if statMod.stat(toCString(file.getPath), buf) == 0 then
+          Some((buf.st_dev.toLong, buf.st_ino.toLong))
+        else
+          None
+      }
+
+  private def windowsFileId(file: File): Option[(Long, Long)] = Zone {
+    val handle = CreateFileW(
+      windowsApiPath(file),
+      desiredAccess = 0.toUInt,
+      shareMode = FILE_SHARE_ALL,
+      securityAttributes = null,
+      creationDisposition = OPEN_EXISTING,
+      flagsAndAttributes = FILE_FLAG_BACKUP_SEMANTICS,
+      templateFile = null
+    )
+    if handle == INVALID_HANDLE_VALUE then
+      None
+    else
+      try
+        val data = stackalloc[ByHandleFileInformation]()
+        if GetFileInformationByHandle(handle, data) then
+          Some((data.volumeSerialNumber.toLong, data.fileIndex.toLong))
+        else
+          None
+      finally
+        CloseHandle(handle)
+  }
 
   override def move(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
     val sourceFile = toJavaFile(source)
@@ -545,7 +623,12 @@ private[io] object FileSystemNative extends FileSystemBase:
     // Try rename first (atomic on same filesystem)
     if !sourceFile.renameTo(targetFile) then
       // Fallback to copy + delete
-      copy(source, target, CopyOptions(overwrite = overwrite, recursive = true))
+      copyFiles(
+        source,
+        target,
+        CopyOptions(overwrite = overwrite, recursive = true),
+        deletesSource = true
+      )
       deleteRecursively(source)
 
   override def writeStream(path: IOPath, options: WriteOptions): OutputStream =

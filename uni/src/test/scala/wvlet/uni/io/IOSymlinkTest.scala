@@ -248,4 +248,78 @@ class IOSymlinkTest extends UniTest:
     }
   }
 
+  private val overwrite = CopyOptions(overwrite = true)
+
+  // Longer than one copy buffer
+  private val content = "0123456789" * 2000
+
+  test("a file copied onto itself keeps its content") {
+    val file = testDir / "copy-self" / "a.txt"
+    FileSystem.writeString(file, content)
+    FileSystem.copy(file, file, overwrite)
+    FileSystem.copy(file, testDir / "copy-self" / ".." / "copy-self" / "a.txt", overwrite)
+    FileSystem.readString(file) shouldBe content
+  }
+
+  test("a file copied onto itself through a link keeps its content") {
+    requireSymlinkSupport()
+    val dir  = testDir / "copy-self-link"
+    val file = dir / "real" / "a.txt"
+    FileSystem.writeString(file, content)
+
+    def check(source: IOPath, target: IOPath): Unit =
+      FileSystem.copy(source, target, overwrite)
+      Seq(file, source, target).foreach(p => FileSystem.readString(p) shouldBe content)
+
+    val link = dir / "link.txt"
+    FileSystem.createSymlink(link, file)
+    check(link, file)
+    FileSystem.info(link).fileType shouldBe FileType.SymbolicLink
+    check(file, link)
+
+    val chain  = dir / "chain.txt"
+    val middle = dir / "middle.txt"
+    FileSystem.createSymlink(middle, file)
+    FileSystem.createSymlink(chain, middle)
+    check(chain, file)
+    check(file, chain)
+
+    val linkedDir = dir / "linked"
+    FileSystem.createSymlink(linkedDir, dir / "real")
+    check(linkedDir / "a.txt", file)
+    check(file, linkedDir / "a.txt")
+  }
+
+  test("a file copied onto its hard link keeps its content") {
+    requireSymlinkSupport()
+    val dir  = testDir / "copy-hard-link"
+    val file = dir / "a.txt"
+    val hard = dir / "b.txt"
+    FileSystem.writeString(file, content)
+    IO.call("ln", file.path, hard.path)
+    FileSystem.copy(file, hard, overwrite)
+    FileSystem.readString(file) shouldBe content
+    FileSystem.readString(hard) shouldBe content
+  }
+
+  test("a recursive copy that meets the same file through a link keeps its content") {
+    requireSymlinkSupport()
+    val dir    = testDir / "copy-folder-self-link"
+    val source = dir / "source"
+    val target = dir / "target"
+    FileSystem.writeString(source / "to-source.txt", content)
+    FileSystem.writeString(source / "sub" / "a.txt", content)
+    FileSystem.writeString(target / "to-target.txt", content)
+    FileSystem.createSymlink(source / "to-target.txt", target / "to-target.txt")
+    FileSystem.createSymlink(target / "to-source.txt", source / "to-source.txt")
+    FileSystem.createSymlink(target / "sub", source / "sub")
+
+    FileSystem.copy(source, target, overwrite)
+    for
+      root <- Seq(source, target)
+      name <- Seq("to-source.txt", "to-target.txt", "sub/a.txt")
+    do
+      FileSystem.readString(root / name) shouldBe content
+  }
+
 end IOSymlinkTest
