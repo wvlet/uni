@@ -588,6 +588,8 @@ trait FileSystemBase:
     * `overwrite = false` check is not atomic against concurrent writers. Use [[moveIfAbsent]] or
     * [[atomicReplace]] when other processes may touch the target.
     *
+    * @throws IOOperationException
+    *   if it falls back to a copy and the target leads back into the source. The source is kept
     * @throws UnsupportedOperationException
     *   in browser environments
     */

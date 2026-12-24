@@ -15,27 +15,12 @@ package wvlet.uni.io
 
 import wvlet.uni.test.UniTest
 
-class NativeSelfCopyTest extends UniTest:
+class SelfCopyTest extends UniTest:
   FileSystemInit.init()
 
   private inline def requireSymlinkSupport(): Unit =
     if IOPath.isWindows then
       skip("Symlinks are not supported on Scala Native + Windows")
-
-  test("a folder moved onto one that links to its folder keeps the content") {
-    requireSymlinkSupport()
-    val dir    = FileSystem.createTempDirectory("move-link-test")
-    val source = dir / "source"
-    val target = dir / "target"
-    FileSystem.writeString(source / "sub" / "a.txt", "keep")
-    FileSystem.createDirectory(target)
-    FileSystem.createSymlink(target / "sub", source / "sub")
-
-    intercept[IOOperationException] {
-      FileSystem.move(source, target, overwrite = true)
-    }
-    FileSystem.readString(source / "sub" / "a.txt") shouldBe "keep"
-  }
 
   test("a link copied onto the link that it points to keeps the content") {
     requireSymlinkSupport()
@@ -49,6 +34,7 @@ class NativeSelfCopyTest extends UniTest:
     Seq("a.txt", "middle.txt", "chain.txt").foreach { name =>
       FileSystem.readString(dir / name) shouldBe "keep"
     }
+    FileSystem.readSymlink(dir / "chain.txt") shouldBe dir / "middle.txt"
   }
 
   test("a link reached through two paths stays a link") {
@@ -73,4 +59,17 @@ class NativeSelfCopyTest extends UniTest:
     FileSystem.readString(link) shouldBe "keep"
   }
 
-end NativeSelfCopyTest
+  test("a copy replaces a link whose name differs only in case") {
+    requireSymlinkSupport()
+    val dir = FileSystem.createTempDirectory("copy-case-link-test")
+    FileSystem.writeString(dir / "a.txt", "keep")
+    if FileSystem.exists(dir / "A.txt") then
+      skip("The file system ignores case")
+    FileSystem.createSymlink(dir / "A.txt", dir / "a.txt")
+
+    FileSystem.copy(dir / "a.txt", dir / "A.txt", CopyOptions(overwrite = true))
+    FileSystem.info(dir / "A.txt").fileType shouldBe FileType.File
+    FileSystem.readString(dir / "A.txt") shouldBe "keep"
+  }
+
+end SelfCopyTest

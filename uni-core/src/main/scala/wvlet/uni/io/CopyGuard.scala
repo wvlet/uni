@@ -29,6 +29,16 @@ private[io] class CopyGuard(source: IOPath, target: IOPath, realSource: String, 
         s"Can't copy ${source} to ${target}: the copy would include files of the target"
       )
 
+  /**
+    * Fails when a move, which deletes the source after the copy, would write into the source. The
+    * target gets there through a link, or because the source is a folder of the target.
+    */
+  def checkMoveTarget(folder: String, realFolder: String): Unit =
+    if isWithin(realFolder, realSource) then
+      throw IOOperationException(
+        s"Can't move ${source} to ${target}: ${folder} leads to a folder of the source"
+      )
+
   def linkCycle(folder: String): IOOperationException = IOOperationException(
     s"Can't copy ${folder}: it links to a folder that contains it"
   )
