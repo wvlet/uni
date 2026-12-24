@@ -99,6 +99,39 @@ class VisualTest extends UniTest:
     )
   }
 
+  // The WCAG contrast ratio of two computed colors, `rgb(r, g, b)`
+  private def contrast(a: String, b: String): Double =
+    def luminance(color: String): Double =
+      val channels =
+        "[0-9]+"
+          .r
+          .findAllIn(color)
+          .map { n =>
+            val c = n.toDouble / 255
+            if c <= 0.04045 then
+              c / 12.92
+            else
+              math.pow((c + 0.055) / 1.055, 2.4)
+          }
+          .toSeq
+      0.2126 * channels(0) + 0.7152 * channels(1) + 0.0722 * channels(2)
+    val (x, y) = (luminance(a), luminance(b))
+    (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05)
+
+  themes.foreach { theme =>
+    test(s"a danger button's text is readable (${theme.toString.toLowerCase})") {
+      ColorScheme.applyTo(dom.document.documentElement, theme)
+      val (node, c) = DomRenderer.createNode(Button("Delete").danger)
+      dom.document.body.appendChild(node)
+      val style = dom.window.getComputedStyle(node.asInstanceOf[dom.Element])
+      val ratio = contrast(style.color, style.backgroundColor)
+      c.cancel
+      dom.document.body.removeChild(node)
+      ColorScheme.applyTo(dom.document.documentElement, ColorScheme.System)
+      (ratio >= 4.5) shouldBe true
+    }
+  }
+
   visual("text-field") {
     gallery(
       Input(Rx.variable("")).withPlaceholder("Placeholder"),

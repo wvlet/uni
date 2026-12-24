@@ -88,6 +88,7 @@ object ColorsPage:
           "danger",
           "Danger buttons, invalid fields, the edge of an error toast, and danger badges"
         ),
+        ColorToken("danger-fg", "Text on danger buttons"),
         ColorToken("danger-soft", "The halo of an invalid field and the fill of a danger badge"),
         ColorToken("success", "The edge of a success toast"),
         ColorToken("warning", "Warning markers in the CodeEditor gutter"),
