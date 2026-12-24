@@ -29,6 +29,7 @@
     --uni-accent-soft: rgb(46 118 133 / 0.12);
     --uni-glow: #08bdcb;
     --uni-danger: #c2410c;
+    --uni-danger-fg: #ffffff;
     --uni-danger-soft: rgb(194 65 12 / 0.12);
     --uni-focus: rgb(46 118 133 / 0.45);
     --uni-success: #15803d;
@@ -92,6 +93,7 @@
       --uni-accent-fg: #061114;
       --uni-accent-soft: rgb(37 167 193 / 0.15);
       --uni-danger: #f97316;
+      --uni-danger-fg: #061114;
       --uni-danger-soft: rgb(249 115 22 / 0.15);
       --uni-focus: rgb(78 197 221 / 0.5);
       --uni-success: #4ade80;
@@ -138,6 +140,7 @@
     --uni-accent-fg: #061114;
     --uni-accent-soft: rgb(37 167 193 / 0.15);
     --uni-danger: #f97316;
+    --uni-danger-fg: #061114;
     --uni-danger-soft: rgb(249 115 22 / 0.15);
     --uni-focus: rgb(78 197 221 / 0.5);
     --uni-success: #4ade80;
@@ -450,7 +453,7 @@
 
   .uni-button--danger {
     background: var(--uni-danger);
-    color: #ffffff;
+    color: var(--uni-danger-fg);
   }
 
   .uni-button--danger:hover:not(:disabled) {
