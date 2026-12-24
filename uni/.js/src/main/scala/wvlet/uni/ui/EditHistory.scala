@@ -62,12 +62,17 @@ private[ui] class EditHistory(
   private var composeCount = 0
   // A text change not yet matched by an input event
   private var pendingWrite: String = null
+  // Steps from before a remount, which the browser knows nothing of until `offerMenu`
+  private var menuPending = false
+  // The browser's last step in the text area is one of `offerMenu`
+  private var offered = false
 
   previous
     .filter(_.text == last)
     .foreach { p =>
       undoSteps ++= p.undoSteps
       redoSteps ++= p.redoSteps
+      menuPending = true
     }
 
   /** The steps, for the history of the text area that the editor gets when it is mounted again */
@@ -84,7 +89,9 @@ private[ui] class EditHistory(
         e.preventDefault()
         redo()
       case "historyUndo" | "historyRedo" =>
-        ()
+        // Undoing an offered step would move the focus here
+        if offered then
+          e.preventDefault()
       case _ =>
         userEdit = true
         selBefore = (input.selectionStart, input.selectionEnd)
@@ -114,6 +121,7 @@ private[ui] class EditHistory(
 
   listen(input, "input") { e =>
     pendingWrite = null
+    offered = false
     try
       if !helper && !applying then
         val kind = inputTypeOf(e)
@@ -219,18 +227,53 @@ private[ui] class EditHistory(
     */
   private def offerRedo(): Unit =
     if redoSteps.nonEmpty && focused && input.value.length <= maxOffer then
-      val value                               = input.value
-      val selection                           = (input.selectionStart, input.selectionEnd)
-      val hide: js.Function1[dom.Event, Unit] = _.stopImmediatePropagation()
-      val events                              = Seq("beforeinput", "input")
-      events.foreach(win.addEventListener(_, hide, true))
-      try
+      unseen {
         if page.execCommand("insertText", false, " ") then
           page.execCommand("undo")
-      finally events.foreach(win.removeEventListener(_, hide, true))
-      if input.value != value then
-        input.value = value
-      input.setSelectionRange(selection._1, selection._2)
+      }
+
+  /**
+    * Enable the browser's Undo and Redo menu items for the steps from before a remount, at the
+    * first focus after it. An item that is enabled already belongs to another field's steps, which
+    * an offered step would drop or cover.
+    */
+  def offerMenu(): Unit =
+    if menuPending && focused && !input.readOnly then
+      menuPending = false
+      val canUndo = page.queryCommandEnabled("undo")
+      val canRedo = page.queryCommandEnabled("redo")
+      if undoSteps.nonEmpty && !canUndo && !canRedo && input.value.length <= maxOffer then
+        unseen(editNothing())
+        offered = true
+      if redoSteps.nonEmpty && !canRedo then
+        offerRedo()
+        offered = true
+
+  /** One step for the browser that changes nothing: replace a character with itself */
+  private def editNothing(): Unit =
+    val i = input.value.indexWhere(c => c >= ' ' && c <= '~')
+    if i >= 0 then
+      input.setSelectionRange(i, i + 1)
+      page.execCommand("insertText", false, input.value.substring(i, i + 1))
+    else
+      input.setSelectionRange(0, 0)
+      if page.execCommand("insertText", false, " ") then
+        page.execCommand("delete")
+
+  /**
+    * Run editing commands that leave the text as it is, without the app or the editor seeing them
+    */
+  private def unseen(commands: => Unit): Unit =
+    val value                               = input.value
+    val selection                           = (input.selectionStart, input.selectionEnd)
+    val hide: js.Function1[dom.Event, Unit] = _.stopImmediatePropagation()
+    val events                              = Seq("beforeinput", "input")
+    events.foreach(win.addEventListener(_, hide, true))
+    try commands
+    finally events.foreach(win.removeEventListener(_, hide, true))
+    if input.value != value then
+      input.value = value
+    input.setSelectionRange(selection._1, selection._2)
 
   private def clear(): Unit =
     undoSteps.clear()
