@@ -189,6 +189,44 @@ val dotenv = Language("dotenv")
 - An editor comments lines out with `.withLineComment(prefix)`, or with
   `.withBlockComment(open, close)` when the language has no line comment.
 
+Give strings with escapes a state of their own, with one rule for plain text and one for escapes. It
+colors strings of any length on every platform:
+
+```scala
+val greeting = Language("greeting").withTokenizer(
+  RuleTokenizer(
+    SyntaxState(
+      "root",
+      Seq(
+        SyntaxRule("\"", TokenKind.String).push("string"),
+        SyntaxRule("[A-Za-z]+", TokenKind.Identifier)
+      )
+    ),
+    SyntaxState(
+      "string",
+      Seq(
+        SyntaxRule("\"", TokenKind.String).pop,
+        SyntaxRule("[^\"\\\\]+", TokenKind.String),
+        SyntaxRule("\\\\.", TokenKind.Constant)
+      ),
+      TokenKind.String
+    )
+  )
+)
+```
+
+A state continues on the next line, so an open string runs on until its closing quote. When strings
+can't span lines, end the state with the line:
+
+```scala
+val singleLineStrings: Tokenizer = (line, state) =>
+  val tokens = greeting.tokenizer.tokenizeLine(line, state)
+  if tokens.endState.top == "string" then
+    tokens.copy(endState = tokens.endState.pop)
+  else
+    tokens
+```
+
 `TokenKind` values map to the `--uni-code-*` color variables, so one theme fits every language.
 `data-code-theme` selects a preset palette. See [Code colors](./theming#code-colors). The same
 rules render static HTML, for docs pages or chat messages:

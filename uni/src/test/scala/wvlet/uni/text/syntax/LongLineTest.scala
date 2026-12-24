@@ -103,4 +103,42 @@ class LongLineTest extends UniTest:
     Language.css.tokenizer.tokenizeLine(nested, LineState.initial).endState.stack.size shouldBe 3
   }
 
+  // The example of RuleTokenizer's Scaladoc and docs/dom/code-editor.md
+  test("a custom language with a state for strings") {
+    val rules = RuleTokenizer(
+      SyntaxState("root", Seq(SyntaxRule("\"", String).push("string"))),
+      SyntaxState(
+        "string",
+        Seq(
+          SyntaxRule("\"", String).pop,
+          SyntaxRule("[^\"\\\\]+", String),
+          SyntaxRule("\\\\.", Constant)
+        ),
+        String
+      )
+    )
+    val lang = Language("custom").withTokenizer(rules)
+    parts.foreach { p =>
+      val body     = long(p)
+      val closed   = rules.tokenizeLine(s"\"${body}\"", LineState.initial)
+      val expected = body.sliding(2).count(_ == "\\n") + body.sliding(2).count(_ == "\\\"")
+      closed.endState shouldBe LineState.initial
+      closed.tokens.map(_.length).sum shouldBe body.length + 2
+      closed.tokens.filter(_.kind == Constant).map(_.length).sum shouldBe expected * 2
+      rules.tokenizeLine(s"\"${body}", LineState.initial).endState.top shouldBe "string"
+    }
+    check(lang, String)(s"\"${long("a")}\"")
+    // An escaped quote doesn't end the string
+    tokens("\"a\\\"b\"", lang) shouldBe IndexedSeq(2 -> String, 2 -> Constant, 2 -> String)
+    // Strings that end with their line
+    val singleLineStrings: Tokenizer =
+      (line, state) =>
+        val tokens = rules.tokenizeLine(line, state)
+        if tokens.endState.top == "string" then
+          tokens.copy(endState = tokens.endState.pop)
+        else
+          tokens
+    singleLineStrings.tokenizeAll("\"open\nx").last.map(_.kind) shouldBe IndexedSeq(Text)
+  }
+
 end LongLineTest

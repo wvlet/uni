@@ -128,6 +128,22 @@ case class SyntaxState(name: String, rules: Seq[SyntaxRule], default: TokenKind 
   * Patterns are Java regular expressions. To work on Scala.js and Scala Native too, avoid
   * look-around, back-references, and possessive quantifiers; use [[SyntaxRule.groups]] to color a
   * match's parts differently, and [[SyntaxRule.ahead]] to look ahead.
+  *
+  * Color a string with escapes in a state of its own. On the JVM, one pattern that repeats a group
+  * of varying length, such as `(?:[^"\\]|\\.)*`, recurses once per repetition and overflows the
+  * stack within a few thousand characters. A state has no such limit on any platform:
+  *
+  * {{{
+  *   SyntaxState(
+  *     "string",
+  *     Seq(
+  *       SyntaxRule("\"", TokenKind.String).pop,
+  *       SyntaxRule("[^\"\\\\]+", TokenKind.String),
+  *       SyntaxRule("\\\\.", TokenKind.Constant)
+  *     ),
+  *     TokenKind.String
+  *   )
+  * }}}
   */
 class RuleTokenizer(states: SyntaxState*) extends Tokenizer:
   private val byName: Map[String, SyntaxState] = states.map(s => s.name -> s).toMap
