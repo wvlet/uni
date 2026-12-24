@@ -51,7 +51,8 @@ class VirtualList[A, K] private (
     reorderable: Option[RxVar[Seq[A]]],
     rowLabel: Option[A => String],
     agentConfirm: Option[A => Option[String]],
-    rowHeights: Option[A => Int]
+    rowHeights: Option[A => Int],
+    measureRows: Boolean
 ) extends RxElement:
 
   private def copy(
@@ -65,7 +66,8 @@ class VirtualList[A, K] private (
       reorderable: Option[RxVar[Seq[A]]] = reorderable,
       rowLabel: Option[A => String] = rowLabel,
       agentConfirm: Option[A => Option[String]] = agentConfirm,
-      rowHeights: Option[A => Int] = rowHeights
+      rowHeights: Option[A => Int] = rowHeights,
+      measureRows: Boolean = measureRows
   ): VirtualList[A, K] =
     new VirtualList(
       items,
@@ -82,7 +84,8 @@ class VirtualList[A, K] private (
       reorderable,
       rowLabel,
       agentConfirm,
-      rowHeights
+      rowHeights,
+      measureRows
     )
 
   /** The accessible name of the list. */
@@ -136,6 +139,22 @@ class VirtualList[A, K] private (
   def withRowHeights(f: A => Int): VirtualList[A, K] = copy(rowHeights = Some(f))
   def noRowHeights(): VirtualList[A, K]              = copy(rowHeights = None)
 
+  /**
+    * Makes each row as tall as its content, so that long text wraps, and at least `rowHeight`
+    * pixels. Only rows near the view are measured. The others count with `rowHeight`, or with
+    * [[withRowHeights]] when it is set, until the user scrolls to them, so the scrollbar can shift
+    * a little; the rows in view stay in place. A row follows later changes of its height, such as
+    * an edit or a new width.
+    *
+    * {{{
+    *   .withMeasuredRowHeights()
+    * }}}
+    */
+  def withMeasuredRowHeights(): VirtualList[A, K] = copy(measureRows = true)
+
+  /** Gives rows the height that `rowHeight` or [[withRowHeights]] sets (the default). */
+  def noMeasuredRowHeights(): VirtualList[A, K] = copy(measureRows = false)
+
   /** How many rows to render beyond each edge of the view (8 by default). */
   def withOverscan(n: Int): VirtualList[A, K] = copy(overscan = math.max(0, n))
 
@@ -187,7 +206,8 @@ class VirtualList[A, K] private (
     reorderable = reorderable,
     itemLabel = rowLabel,
     agentConfirm = agentConfirm,
-    rowHeightOf = rowHeights
+    rowHeightOf = rowHeights,
+    measureRows = measureRows
   )
 
   end render
@@ -219,5 +239,6 @@ object VirtualList:
       reorderable = None,
       rowLabel = None,
       agentConfirm = None,
-      rowHeights = None
+      rowHeights = None,
+      measureRows = false
     )

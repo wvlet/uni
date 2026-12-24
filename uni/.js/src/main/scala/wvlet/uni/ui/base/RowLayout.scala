@@ -32,17 +32,27 @@ private[ui] object RowLayout:
       rowHeight
     )
 
-  /** Rows of different heights: running totals, searched by offset. */
-  class Variable(heights: Iterable[Int]) extends RowLayout:
+  /** Rows of different heights, found by offset. */
+  trait Searched extends RowLayout:
+    protected def count: Int
+
+    /** The last row that starts at or above `y`. */
+    def rowAt(y: Double): Int
+
+    override def inView(scrollTop: Double, viewportHeight: Double): (Int, Int) =
+      val first = rowAt(scrollTop)
+      (first, rowAt(scrollTop + viewportHeight) - first + 1)
+
+  /** Heights known up front: running totals. */
+  class Variable(heights: Iterable[Int]) extends Searched:
     private val tops: Array[Double] =
       heights.iterator.map(h => math.max(0, h).toDouble).scanLeft(0.0)(_ + _).toArray
 
-    private def count: Int = tops.length - 1
+    override protected def count: Int = tops.length - 1
 
     override def top(i: Int): Double = tops(i)
 
-    // The last row that starts at or above `y`
-    private def rowAt(y: Double): Int =
+    override def rowAt(y: Double): Int =
       var lo = 0
       var hi = math.max(0, count - 1)
       while lo < hi do
@@ -53,10 +63,56 @@ private[ui] object RowLayout:
           hi = mid - 1
       lo
 
-    override def inView(scrollTop: Double, viewportHeight: Double): (Int, Int) =
-      val first = rowAt(scrollTop)
-      (first, rowAt(scrollTop + viewportHeight) - first + 1)
-
   end Variable
+
+  /**
+    * Rows whose heights are corrected one at a time, as they are measured. A Fenwick tree makes a
+    * correction, an offset, and a search O(log n) each.
+    */
+  class Measured(estimates: Iterable[Double]) extends Searched:
+    private val heights: Array[Double] = estimates.iterator.map(math.max(0.0, _)).toArray
+    // sums(i) is the total of the `i & -i` rows that end at row i - 1
+    private val sums: Array[Double] =
+      val t = Array.ofDim[Double](heights.length + 1)
+      for i <- 1 to heights.length do
+        t(i) += heights(i - 1)
+        val parent = i + (i & -i)
+        if parent < t.length then
+          t(parent) += t(i)
+      t
+
+    override protected def count: Int = heights.length
+
+    def height(i: Int): Double = heights(i)
+
+    def setHeight(i: Int, h: Double): Unit =
+      val change = h - heights(i)
+      heights(i) = h
+      var n = i + 1
+      while n < sums.length do
+        sums(n) += change
+        n += n & -n
+
+    override def top(i: Int): Double =
+      var n     = i
+      var total = 0.0
+      while n > 0 do
+        total += sums(n)
+        n -= n & -n
+      total
+
+    override def rowAt(y: Double): Int =
+      var row  = 0
+      var rest = y
+      var step = Integer.highestOneBit(count)
+      while step > 0 do
+        val next = row + step
+        if next <= count && sums(next) <= rest then
+          row = next
+          rest -= sums(next)
+        step >>= 1
+      math.max(0, math.min(row, count - 1))
+
+  end Measured
 
 end RowLayout

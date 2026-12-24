@@ -483,6 +483,84 @@ object CollectionStories:
   end virtualListHeights
   // #endregion
 
+  // #region virtual-list/measured
+  case class Message(id: Int, author: String, text: String)
+
+  private val sentences = Seq(
+    "Done.",
+    "The build passes again, so I merged it.",
+    "Can you check the last two rows of the report? The totals look right, but the dates are a day off for everyone east of London.",
+    "I moved the cache in front of the parser. Large files open in about a second now, and small ones feel the same as before. The numbers are in the pull request."
+  )
+
+  inline def virtualListMeasured: RxElement =
+    val messages = Rx.const(
+      (1 to 10000).map { i =>
+        Message(i, Seq("Ada", "Grace", "Alan")(i % 3), sentences(i % 4))
+      }
+    )
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      VirtualList(
+        messages,
+        // The least height of a row, and the estimate until it is seen
+        rowHeight = 28,
+        key = _.id,
+        render = m => span(strong(s"${m.author} ${m.id}: "), m.text)
+      ).withLabel("Messages").withMeasuredRowHeights()(styleAttr += "height: 260px")
+    )
+  end virtualListMeasured
+  // #endregion
+
+  // #region tree/measured
+  case class Reply(id: Int, text: String, replies: Seq[Reply] = Seq.empty)
+
+  inline def treeMeasured: RxElement =
+    val threads = (1 to 200).map { i =>
+      Reply(
+        i * 10,
+        s"Thread ${i}. ${sentences(i % 4)}",
+        (1 to 3).map(n => Reply(i * 10 + n, sentences((i + n) % 4)))
+      )
+    }
+    val expanded = Rx.variable(Set(10))
+
+    div(
+      cls -> "demo-stack demo-narrow",
+      Tree(Rx.const(threads), children = _.replies, key = _.id, render = r => span(r.text))
+        .withLabel("Threads")
+        .withExpanded(expanded)
+        .withMeasuredRowHeights()(styleAttr += "height: 260px")
+    )
+  end treeMeasured
+  // #endregion
+
+  // #region data-table/measured
+  inline def dataTableMeasured: RxElement =
+    val messages = Rx.const(
+      (1 to 10000).map { i =>
+        Message(i, Seq("Ada", "Grace", "Alan")(i % 3), sentences(i % 4))
+      }
+    )
+
+    DataTable(
+      messages,
+      key = _.id,
+      columns = Seq(
+        Column[Message]("id", "No.", cell = m => span(m.id.toString))
+          .sortBy(_.id)
+          .withWidth("72px")
+          .alignEnd,
+        Column[Message]("author", "Author", cell = m => span(m.author))
+          .sortBy(_.author)
+          .withWidth("88px"),
+        Column[Message]("text", "Message", cell = m => span(m.text))
+      )
+    ).withLabel("Messages").withMeasuredRowHeights()(styleAttr += "height: 280px")
+  end dataTableMeasured
+  // #endregion
+
   // #region virtual-list/filter
   case class Fruit(id: Int, name: String)
 
@@ -596,7 +674,12 @@ object CollectionStories:
           "tree/multi-select",
           "Multi-select",
           "Shift-click a range, ⌘-click to add, Ctrl+A for all, Escape to clear."
-        )(treeMultiSelect)
+        )(treeMultiSelect),
+        Story(
+          "tree/measured",
+          "Measured rows",
+          "Long replies wrap, and each row takes the height it needs."
+        )(treeMeasured)
       ),
       ApiDoc.of[Tree[?, ?]],
       Seq(A11yCheck(AriaPattern.Tree, "[role=tree]"))
@@ -626,6 +709,11 @@ object CollectionStories:
           "Grid style",
           "Cell lines, a shaded header, and columns as wide as their content."
         )(dataTableGrid),
+        Story(
+          "data-table/measured",
+          "Measured rows",
+          "Long cells wrap, and each row is as tall as its tallest cell."
+        )(dataTableMeasured),
         Story(
           "data-table/widgets",
           "Buttons in cells",
@@ -660,6 +748,11 @@ object CollectionStories:
           "Rows of different heights",
           "Each row is as tall as its lines."
         )(virtualListHeights),
+        Story(
+          "virtual-list/measured",
+          "Measured rows",
+          "Text wraps, and each row takes the height it needs. Resize the window, or press End."
+        )(virtualListMeasured),
         Story(
           "virtual-list/filter",
           "Filter and multi-select",
