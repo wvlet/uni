@@ -132,6 +132,18 @@ class WindowsJunctionDeleteTest extends UniTest:
     checkKept(linked)
   }
 
+  test("a folder moved onto one with a junction to its folder keeps the content") {
+    requireWindows()
+    val (tree, target) = newTree()
+    val moved          = tree.parent.get / "moved"
+    FileSystem.createDirectory(moved)
+    createJunction(moved / "nested", target / "nested")
+    intercept[IOOperationException] {
+      FileSystem.move(target, moved, overwrite = true)
+    }
+    checkKept(target)
+  }
+
   test("a file copied onto its hard link keeps its content") {
     requireWindows()
     val (_, target) = newTree()

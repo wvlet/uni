@@ -443,9 +443,21 @@ private[io] object FileSystemJvm extends FileSystemBase:
   private def deleteEntry(p: Path): Unit =
     FileErrors.guard(fromNioPath(p), forWrite = true, opensFile = false)(Files.deleteIfExists(p))
 
-  override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
+  override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit = copyFiles(
+    source,
+    target,
+    options,
+    deletesSource = false
+  )
+
+  private def copyFiles(
+      source: IOPath,
+      target: IOPath,
+      options: CopyOptions,
+      deletesSource: Boolean
+  ): Unit =
     try
-      copyNio(source, target, options)
+      copyNio(source, target, options, deletesSource)
     catch
       case e: java.io.IOException =>
         throw copyError(e, source, target)
@@ -464,7 +476,12 @@ private[io] object FileSystemJvm extends FileSystemBase:
     val readsSource = toNioPath(failed).startsWith(toNioPath(source))
     FileErrors.toUni(e, failed, forWrite = !readsSource)
 
-  private def copyNio(source: IOPath, target: IOPath, options: CopyOptions): Unit =
+  private def copyNio(
+      source: IOPath,
+      target: IOPath,
+      options: CopyOptions,
+      deletesSource: Boolean
+  ): Unit =
     val sourcePath = toNioPath(source)
     val targetPath = toNioPath(target)
 
@@ -500,10 +517,12 @@ private[io] object FileSystemJvm extends FileSystemBase:
             val targetDir = targetPath.resolve(sourcePath.relativize(dir))
             if !Files.exists(targetDir) then
               Files.createDirectories(targetDir)
+            if deletesSource then
+              guard.checkMoveTarget(targetDir.toString, targetDir.toRealPath().toString)
             FileVisitResult.CONTINUE
           override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
             val targetFile = targetPath.resolve(sourcePath.relativize(file))
-            Files.copy(file, targetFile, copyOptions.toSeq*)
+            copyFile(file, targetFile, copyOptions.toSeq, deletesSource)
             FileVisitResult.CONTINUE
       )
     else
@@ -511,10 +530,34 @@ private[io] object FileSystemJvm extends FileSystemBase:
       val parent = targetPath.getParent
       if parent != null && !Files.exists(parent) then
         Files.createDirectories(parent)
-      Files.copy(sourcePath, targetPath, copyOptions.toSeq*)
+      copyFile(sourcePath, targetPath, copyOptions.toSeq, deletesSource)
     end if
 
   end copyNio
+
+  private def copyFile(
+      source: Path,
+      target: Path,
+      options: Seq[java.nio.file.CopyOption],
+      deletesSource: Boolean
+  ): Unit =
+    val replaces = options.contains(StandardCopyOption.REPLACE_EXISTING)
+    if !replaces || !Files.exists(target) || !Files.isSameFile(source, target) then
+      Files.copy(source, target, options*)
+    else if isSameEntry(source, target) then
+      if deletesSource then
+        throw IOOperationException(s"Can't move ${source} to ${target}: both are the same file")
+    else if Files.isSymbolicLink(target) then
+      // Files.copy deletes the target link first, and the source may lead through it
+      Files.copy(source.toRealPath(), target, options*)
+
+  /**
+    * Whether two paths of one file name the same folder entry, so that deleting one deletes both.
+    * Hard links, and a link and its target, are separate entries.
+    */
+  private def isSameEntry(a: Path, b: Path): Boolean =
+    def folder(p: Path): Path = p.toAbsolutePath.getParent.toRealPath()
+    a.getFileName.toString.equalsIgnoreCase(b.getFileName.toString) && folder(a) == folder(b)
 
   override def move(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
     val sourcePath = toNioPath(source)
@@ -536,7 +579,12 @@ private[io] object FileSystemJvm extends FileSystemBase:
         throw FileErrors.toUni(e, target, forWrite = true)
       case _: java.nio.file.FileSystemException =>
         // Fallback to copy-and-delete for cross-filesystem moves
-        copy(source, target, CopyOptions(overwrite = overwrite, recursive = true))
+        copyFiles(
+          source,
+          target,
+          CopyOptions(overwrite = overwrite, recursive = true),
+          deletesSource = true
+        )
         deleteRecursively(source)
 
   override def writeStream(path: IOPath, options: WriteOptions): OutputStream =

@@ -509,6 +509,8 @@ private[io] object FileSystemNative extends FileSystemBase:
         val real = from.getCanonicalPath
         guard.checkFolder(from.getPath, real, entered)
         createDirectory(IOPath.parse(to.getPath))
+        if deletesSource then
+          guard.checkMoveTarget(to.getPath, to.getCanonicalPath)
         listFilesOrEmpty(from).foreach { file =>
           val targetChild = File(to, file.getName)
           if file.isDirectory then
@@ -524,6 +526,7 @@ private[io] object FileSystemNative extends FileSystemBase:
       if !options.overwrite && targetFile.exists() then
         throw FileAlreadyExistsException(target.path)
       copyFile(sourceFile, targetFile, deletesSource)
+    end if
 
   end copyFiles
 

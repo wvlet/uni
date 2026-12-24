@@ -51,4 +51,47 @@ class MoveThroughLinkTest extends UniTest:
     FileSystem.readString(target / "a.txt") shouldBe "keep"
   }
 
+  test("a folder moved onto one that links to its folder keeps the content") {
+    requireSymlinkSupport()
+    val dir    = FileSystem.createTempDirectory("move-link-test")
+    val source = dir / "source"
+    val target = dir / "target"
+    FileSystem.writeString(source / "sub" / "a.txt", "keep")
+    FileSystem.createDirectory(target)
+    FileSystem.createSymlink(target / "sub", source / "sub")
+
+    intercept[IOOperationException] {
+      FileSystem.move(source, target, overwrite = true)
+    }
+    FileSystem.readString(source / "sub" / "a.txt") shouldBe "keep"
+  }
+
+  test("a folder moved onto one that links to another folder of the source keeps the content") {
+    requireSymlinkSupport()
+    val dir    = FileSystem.createTempDirectory("move-link-test")
+    val source = dir / "source"
+    val target = dir / "target"
+    FileSystem.writeString(source / "sub" / "a.txt", "keep")
+    FileSystem.writeString(source / "other" / "b.txt", "keep")
+    FileSystem.createDirectory(target)
+    FileSystem.createSymlink(target / "sub", source / "other")
+
+    intercept[IOOperationException] {
+      FileSystem.move(source, target, overwrite = true)
+    }
+    FileSystem.readString(source / "sub" / "a.txt") shouldBe "keep"
+    FileSystem.readString(source / "other" / "b.txt") shouldBe "keep"
+  }
+
+  test("a folder moved onto its parent keeps a subfolder of the same name") {
+    val parent = FileSystem.createTempDirectory("move-link-test") / "a"
+    val source = parent / "b"
+    FileSystem.writeString(source / "b" / "c.txt", "keep")
+
+    intercept[IOOperationException] {
+      FileSystem.move(source, parent, overwrite = true)
+    }
+    FileSystem.readString(source / "b" / "c.txt") shouldBe "keep"
+  }
+
 end MoveThroughLinkTest

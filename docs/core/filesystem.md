@@ -318,6 +318,9 @@ It fails with an `IOOperationException` if a link leads back to a folder that co
 Files copied before the failure stay in the target.
 With `overwrite`, a file copied onto itself, also through a link, keeps its content.
 
+`move` onto a folder that isn't empty copies the files and then deletes the source.
+It fails with an `IOOperationException` before it deletes the source if a folder of the target leads back into the source.
+
 ### Temporary files
 
 ```scala
