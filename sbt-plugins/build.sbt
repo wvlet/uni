@@ -202,7 +202,9 @@ lazy val sbtUniPlaywright = project
   .dependsOn(jsenv)
   .settings(commonSettings, scriptedSettings)
   .settings(
-    name        := "sbt-uni-playwright",
+    name := "sbt-uni-playwright",
+    // CI runs only the scripted tests of this plugin, so run the JSEnv's own tests with them
+    scripted    := scripted.dependsOn(jsenv / Test / testFull).evaluated,
     description :=
       "sbt 2.x plugin that runs Scala.js tests in a real headless browser (Chromium, Firefox, or WebKit) via Playwright, with full DOM and ES module support",
     // Depend on sbt-scalajs so the plugin can set the `Test / jsEnv` key for consumers.
