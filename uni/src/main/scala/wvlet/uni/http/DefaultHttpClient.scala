@@ -54,6 +54,13 @@ private[http] class DefaultHttpSyncClient(val config: HttpClientConfig, channel:
     else
       sendTraced(HttpClientTrace.none(prepared))
 
+  override private[uni] def sendCapped(request: HttpRequest): HttpResponse =
+    val capped =
+      new HttpChannel:
+        override def send(request: HttpRequest, config: HttpClientConfig): HttpResponse = channel
+          .sendCapped(request, config)
+    DefaultHttpSyncClient(config, capped).send(request)
+
   private def sendTraced(trace: HttpClientTrace): HttpResponse =
     val resolvedRequest = trace.request
     val response        = sendWithRedirectHandling(resolvedRequest, redirectCount = 0, trace)

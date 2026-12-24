@@ -100,7 +100,7 @@ private[uni] class OAuth2ClientCredentials(
         base.withBasicAuth(URLEncoder.encode(clientId), URLEncoder.encode(clientSecret))
       else
         base
-    val resp = CloudRest.exchange(client, req)
+    val resp = CloudRest.exchangeCapped(client, req)
     if !resp.isSuccessful then
       // The token endpoint's error code only: its description may echo the request
       val code = CloudRest
@@ -117,6 +117,11 @@ private[uni] class OAuth2ClientCredentials(
         ,
         s"The OAuth2 token request for client ${clientId} failed: HTTP ${resp.statusCode}${code}",
         Some(resp.statusCode)
+      )
+    if AuthHttp.isTooLarge(resp) then
+      throw CloudException(
+        CloudErrorCode.InvalidResponse,
+        s"The OAuth2 token response is larger than ${AuthHttp.MaxBodyBytes} bytes"
       )
     val body  = CloudRest.parseObject(resp).getOrElse(JSONObject(Seq.empty))
     val token = CloudRest

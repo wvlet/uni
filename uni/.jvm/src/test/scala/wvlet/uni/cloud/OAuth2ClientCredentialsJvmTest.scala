@@ -1,0 +1,3 @@
+package wvlet.uni.cloud
+
+class OAuth2ClientCredentialsJvmTest extends OAuth2ClientCredentialsSuite

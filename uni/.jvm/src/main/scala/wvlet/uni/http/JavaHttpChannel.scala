@@ -100,11 +100,15 @@ private[http] object JavaHttpChannelHelper:
     httpResponse
   )
 
-  def readResponseBody(head: Response, httpResponse: JHttpResponse): Response =
+  def readResponseBody(
+      head: Response,
+      httpResponse: JHttpResponse,
+      maxBytes: Int = Int.MaxValue
+  ): Response =
     val inputStream = openBody(head, httpResponse)
     try
       // The body takes its content type from the response headers
-      head.withContent(HttpContent.fromBytes(inputStream.readAllBytes(), head.headers))
+      head.withContent(HttpContent.fromBytes(inputStream.readNBytes(maxBytes), head.headers))
     finally inputStream.close()
 
   /**
@@ -254,6 +258,10 @@ class JavaHttpChannel extends HttpChannel:
       )
     else
       readResponseBody(head, httpResp)
+
+  override private[uni] def sendCapped(request: Request, config: HttpClientConfig): Response =
+    val httpResp = javaClient.send(buildRequest(request, config), BodyHandlers.ofInputStream())
+    readResponseBody(readResponseHead(httpResp), httpResp, config.maxResponseBytes + 1)
 
   override def close(): Unit = ()
 

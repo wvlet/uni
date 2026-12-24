@@ -15,6 +15,7 @@ package wvlet.uni.http
 
 import wvlet.uni.rx.{OnFailure, Rx, RxScheduler}
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -53,6 +54,25 @@ class CurlChannel extends HttpChannel:
       head.withContent(toContent(getBufferData(bodyBuffer), head))
     }
 
+  override private[uni] def sendCapped(
+      request: HttpRequest,
+      config: HttpClientConfig
+  ): HttpResponse =
+    val maxBytes           = config.maxResponseBytes
+    val body               = ByteArrayOutputStream()
+    var head: HttpResponse = null
+    stream(
+      request,
+      // The client follows a redirect itself
+      config.noFollowRedirects,
+      isCancelled = () => body.size > maxBytes,
+      onResponse = head = _,
+      failOnError = false,
+      emit = chunk => body.write(chunk, 0, chunk.length.min(maxBytes + 1 - body.size)),
+      timeoutMillis = config.readTimeoutMillis
+    )
+    head.withContent(toContent(body.toByteArray, head))
+
   /**
     * Run a request through the multi interface, passing body bytes to `emit` as they arrive.
     * `onResponse` gets the status and headers before the first chunk. When `failOnError` is set, a
@@ -69,7 +89,8 @@ class CurlChannel extends HttpChannel:
       isCancelled: () => Boolean,
       onResponse: HttpResponse => Unit,
       failOnError: Boolean,
-      emit: Array[Byte] => Unit
+      emit: Array[Byte] => Unit,
+      timeoutMillis: Long = 0L
   ): Unit =
     withTransfer(request, config) { (curl, bodyBuffer, headerBuffer) =>
       val multi = curl_multi_init()
@@ -78,7 +99,7 @@ class CurlChannel extends HttpChannel:
       try
         // CURLOPT_TIMEOUT_MS limits the whole transfer, which would end a long stream. A stream has
         // no total timeout, as on the JVM, where the read timeout covers only the response head.
-        curl_easy_setopt_long(curl, CURLOPT_TIMEOUT_MS, 0L)
+        curl_easy_setopt_long(curl, CURLOPT_TIMEOUT_MS, timeoutMillis)
         checkMultiError(curl_multi_add_handle(multi, curl), "adding the transfer")
         try
           val running              = stackalloc[CInt]()

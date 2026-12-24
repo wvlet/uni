@@ -26,9 +26,16 @@ import wvlet.uni.util.URLEncoder
 private[uni] object CloudRest:
 
   /** Returns HTTP error responses instead of throwing; connection failures still throw */
-  def exchange(client: HttpSyncClient, req: Request): Response =
+  def exchange(client: HttpSyncClient, req: Request): Response = responseOf(client.send(req))
+
+  /** As `exchange`, but stops reading a body that exceeds the client's `maxResponseBytes` */
+  def exchangeCapped(client: HttpSyncClient, req: Request): Response = responseOf(
+    client.sendCapped(req)
+  )
+
+  private def responseOf(send: => Response): Response =
     try
-      client.send(req)
+      send
     catch
       case e: HttpMaxRetryException if hasResponse(e.getCause) =>
         e.response
