@@ -579,9 +579,7 @@ object PrimitiveWeaver:
           case ValueType.MAP =>
             CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
               case Some(buffer) =>
-                context.setObject(
-                  scala.collection.immutable.ListMap.from(buffer.asInstanceOf[ListBuffer[(K, V)]])
-                )
+                context.setObject(CollisionSafeMap.listMap(buffer))
               case None => // Error already set in unpackMapToBuffer
           case ValueType.NIL =>
             safeUnpackNil(context, u)

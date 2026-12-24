@@ -4,7 +4,7 @@ import scala.collection.immutable.TreeSet
 
 /**
   * Builds sets from elements in untrusted input. As with CollisionSafeMap, the set is a tree when
-  * many different elements share a hash code.
+  * many different elements share a hash code, and building it can fail.
   */
 private[uni] object CollisionSafeSet:
   def from[A](elements: scala.collection.Seq[A]): Set[A] =
