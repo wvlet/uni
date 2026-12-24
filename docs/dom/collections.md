@@ -71,7 +71,7 @@ The live table below shows its source in the **Code** tab:
   `.withRowHeights`, when the app knows them.
 
 ```scala
-VirtualList(messages, rowHeight = 28, key = _.id, render = m => span(m.text))
+VirtualList(log.lines, rowHeight = 28, key = _.id, render = line => span(line.text))
   .withMeasuredRowHeights()(styleAttr += "height: 320px")
 ```
 
