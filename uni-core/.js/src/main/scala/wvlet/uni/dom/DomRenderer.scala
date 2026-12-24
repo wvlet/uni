@@ -467,7 +467,7 @@ object DomRenderer extends LogSupport:
                 // Rendered no node in place (e.g. only a Portal): nothing to modify or mount
                 Cancelable.merge(Cancelable(() => rx.beforeUnmount), c1)
               else
-                renderMounted(rx, localContext, node, elem, anchor, c1)
+                renderMounted(rx, localContext, elem, c1)
             case Failure(e) =>
               warn(s"Failed to render ${rx}: ${e.getMessage}", e)
               Cancelable(() => rx.beforeUnmount)
@@ -963,59 +963,95 @@ object DomRenderer extends LogSupport:
   end handleResizeBindingDebounced
 
   /**
-    * Apply an RxElement's modifiers to the last node it rendered (`elem`, already at `anchor`), and
+    * The mounts to report once the current task ends, in render order. One observer reports all of
+    * them: an observer for each component on a shared parent would get a record of every later
+    * sibling, which makes n siblings cost n² records.
+    */
+  private var pendingMounts: Option[js.Array[() => Unit]] = None
+
+  private def reportMountLater(report: () => Unit): Unit =
+    pendingMounts match
+      case Some(reports) =>
+        reports.push(report)
+      case None =>
+        val reports = js.Array(report)
+        pendingMounts = Some(reports)
+        runAfterMutations { () =>
+          // What a report renders goes into the next batch
+          pendingMounts = None
+          runReports(reports, 0)
+        }
+
+  /**
+    * Run the reports from index `from`. One that throws ends this callback, so that the browser
+    * reports its error, and the rest run in another one.
+    */
+  private def runReports(reports: js.Array[() => Unit], from: Int): Unit =
+    var next = from
+    try
+      while next < reports.length do
+        next += 1
+        reports(next - 1)()
+    finally
+      if next < reports.length then
+        runAfterMutations(() => runReports(reports, next))
+
+  /**
+    * Run `f` when the browser reports the DOM changes of the current task. It uses an observer, not
+    * `queueMicrotask`, to keep `onMount` in order with the app's own mutation observers. The
+    * observed node is never in a document, so `f` runs whichever window the changes are in.
+    */
+  private def runAfterMutations(f: () => Unit): Unit =
+    val signal                     = newTextNode("")
+    val observer: MutationObserver = MutationObserver { (_, obs) =>
+      obs.disconnect()
+      f()
+    }
+    observer.observe(
+      signal,
+      new MutationObserverInit:
+        characterData = true
+    )
+    signal.data = "changed"
+
+  /**
+    * Apply an RxElement's modifiers to the last node it rendered (`elem`, already in place), and
     * schedule its `onMount`.
     */
   private def renderMounted(
       rx: RxElement,
       localContext: RenderingContext,
-      node: dom.Node,
       elem: dom.Node,
-      anchor: Option[dom.Node],
       c1: Cancelable
   ): Cancelable =
     val c2 = rx.traverseModifiers(m => renderToInternal(localContext, elem, m))
-    // The observer reports after this render, when the element may be unmounted again
+    // The report comes after this render, when the element may be unmounted again
     var unmounted = false
-    if rx.onMount ne RxElement.NoOp then
-      // One call per render, however many records name the element: a component around this one
-      // re-inserts it below, and a keyed list can move it before the report
-      val observer: MutationObserver = MutationObserver { (mut, obs) =>
-        obs.disconnect()
-        if !unmounted && mut.exists(_.addedNodes.exists(_ eq elem)) then
-          elem match
-            case AnyRealm.Element(e) if Option(e.id).exists(_.nonEmpty) =>
-              val elementId = e.id
-              // The element's own document: it may be mounted in another window, such as a panel
-              // detached from a Dock
-              def found: Boolean = Option(e.ownerDocument).exists(d =>
-                Option(d.getElementById(elementId)).isDefined
-              )
-              if found then
-                rx.onMount(elem)
-              else
-                dom
-                  .window
-                  .setTimeout(
-                    () =>
-                      if found && !unmounted then
-                        rx.onMount(elem),
-                    0
-                  )
-            case _ =>
-              // No ID or not an element, call onMount directly
+    reportMountLater { () =>
+      if !unmounted then
+        elem match
+          case AnyRealm.Element(e) if Option(e.id).exists(_.nonEmpty) =>
+            val elementId = e.id
+            // The element's own document: it may be mounted in another window, such as a panel
+            // detached from a Dock
+            def found: Boolean = Option(e.ownerDocument).exists(d =>
+              Option(d.getElementById(elementId)).isDefined
+            )
+            if found then
               rx.onMount(elem)
-      }
-      observer.observe(
-        node,
-        new MutationObserverInit:
-          attributes = node.nodeType == dom.Node.ATTRIBUTE_NODE
-          childList = node.nodeType != dom.Node.ATTRIBUTE_NODE
-      )
-    end if
-    // elem is already in place, but re-inserting it is what reports it to the observer above as an
-    // added node, so onMount fires. Keep this call.
-    node.mountHere(elem, anchor)
+            else
+              dom
+                .window
+                .setTimeout(
+                  () =>
+                    if found && !unmounted then
+                      rx.onMount(elem),
+                  0
+                )
+          case _ =>
+            // No ID or not an element, call onMount directly
+            rx.onMount(elem)
+    }
     val unmount = Cancelable { () =>
       unmounted = true
       rx.beforeUnmount

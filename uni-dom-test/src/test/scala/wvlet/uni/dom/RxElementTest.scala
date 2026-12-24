@@ -311,4 +311,133 @@ class RxElementTest extends UniTest:
     }
   }
 
+  /** What the mutation observers of the page did; `open` ones are still observing. */
+  private case class ObserverCount(created: Int, records: Int, open: Int, errors: Int)
+
+  /**
+    * Counts the observers created during `body` and until the page settles. Errors of their
+    * callbacks are counted and not thrown, since the test runner stops at an uncaught error.
+    */
+  private def countObservers(body: => Unit): Rx[ObserverCount] =
+    val count = js
+      .Dynamic
+      .global
+      .eval("""(() => {
+        const Original = window.MutationObserver
+        const count = { created: 0, records: 0, open: 0, errors: 0 }
+        window.MutationObserver = class extends Original {
+          constructor(f) {
+            super((records, o) => {
+              count.records += records.length
+              try { f(records, o) } catch (e) { count.errors++ }
+            })
+            count.created++
+          }
+          observe(...args) { if (!this.on) count.open++; this.on = true; super.observe(...args) }
+          disconnect() { if (this.on) count.open--; this.on = false; super.disconnect() }
+        }
+        count.restore = () => { window.MutationObserver = Original }
+        return count
+      })()""")
+    try
+      body
+    catch
+      case e: Throwable =>
+        count.restore()
+        throw e
+    settle().map { _ =>
+      count.restore()
+      def int(name: String): Int = count.selectDynamic(name).asInstanceOf[Int]
+      ObserverCount(int("created"), int("records"), int("open"), int("errors"))
+    }
+
+  end countObservers
+
+  test("sibling components share one observer, however many they are") {
+    val n     = 200
+    val items = Rx.variable(Seq.empty[Int])
+    val added = (0 until n).map(_ => Lifecycle(span("x")))
+    mount(div(each(items)(identity)(i => added(i))))
+    val rendered = (0 until n).map(_ => Lifecycle(span("x")))
+    val wrapped  = (0 until n).map(_ => nested(2))
+    countObservers {
+      mount(div(rendered, wrapped.map(_.last)))
+      items := (0 until n)
+    }.flatMap { c =>
+        c shouldBe ObserverCount(created = 1, records = 1, open = 0, errors = 0)
+        (rendered ++ wrapped.flatten ++ added).foreach(_.events shouldBe Seq("mount"))
+        countObservers {
+          items := Seq(0)
+        }
+      }
+      .map { c =>
+        c shouldBe ObserverCount(created = 0, records = 0, open = 0, errors = 0)
+        added.head.events shouldBe Seq("mount")
+        added.tail.foreach(_.events shouldBe Seq("mount", "unmount"))
+      }
+  }
+
+  test("no observer stays open for an element that is never attached") {
+    val probes = Seq(nested(2), nested(2, id -> "never-attached")).map(_.last)
+    countObservers {
+      probes.foreach(p => DomRenderer.renderTo(dom.document.createElement("div"), p))
+      mount(Lifecycle(div())).unmount()
+    }.map { c =>
+      c.open shouldBe 0
+      // Without an id the renderer can't tell that the element is outside the document
+      probes.map(_.events) shouldBe Seq(Seq("mount"), Nil)
+    }
+  }
+
+  test("onMount runs in render order, inner before outer, before later promises") {
+    var order = Seq.empty[String]
+    class Named(name: String, content: => RxElement) extends RxElement:
+      override def render: RxElement        = content
+      override def onMount(node: Any): Unit = order :+= name
+
+    // The app's own observer was there first, so it sees the change first
+    val target   = freshTarget("rx-elem-order")
+    val observer = dom.MutationObserver((_, _) => order :+= "observer")
+    observer.observe(
+      target,
+      new dom.MutationObserverInit:
+        childList = true
+    )
+    Named("a-outer", Named("a-inner", div(Named("a-child", span("x"))))).renderTo("rx-elem-order")
+    js.Promise.resolve[Unit](()).`then`[Unit](_ => order :+= "promise")
+    Named("b", div("x")).renderTo("rx-elem-order")
+    settle().map { _ =>
+      observer.disconnect()
+      order shouldBe Seq("observer", "a-child", "a-inner", "a-outer", "b", "promise")
+    }
+  }
+
+  test("a component rendered by onMount gets its own onMount") {
+    val late = Lifecycle(span("late"))
+    class Host extends RxElement:
+      override def render: RxElement        = div()
+      override def onMount(node: Any): Unit = DomRenderer.renderTo(
+        node.asInstanceOf[dom.Node],
+        late
+      )
+
+    mount(Host())
+    settle().map(_ => late.events shouldBe Seq("mount"))
+  }
+
+  test("an onMount that throws doesn't stop the others") {
+    class Failing extends RxElement:
+      override def render: RxElement        = div()
+      override def onMount(node: Any): Unit = throw IllegalStateException("from onMount")
+
+    val before = Lifecycle(div())
+    val after  = Lifecycle(div())
+    countObservers {
+      mount(div(before, Failing(), Failing(), after))
+    }.map { c =>
+      (c.errors, c.open) shouldBe (2, 0)
+      Seq(before, after).foreach(_.events shouldBe Seq("mount"))
+    }
+  }
+
 end RxElementTest

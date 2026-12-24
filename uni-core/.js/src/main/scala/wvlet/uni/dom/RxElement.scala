@@ -107,11 +107,6 @@ end RxElement
 
 object RxElement:
   /**
-    * No-op function for lifecycle hooks.
-    */
-  private[dom] val NoOp: Any => Unit = (_: Any) => ()
-
-  /**
     * An empty RxElement that renders nothing.
     */
   val empty: RxElement =
