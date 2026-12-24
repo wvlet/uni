@@ -15,7 +15,7 @@
 
 - Lane: pre-approved by the user on 2026-12-23, so work proceeds.
 - **Listings:** a link or junction is listed and not entered. A listed path that is itself a link is still listed (PR 1472).
-- **Copies:** follow links on every platform, so the copy holds the files. A link back to a folder that contains it is an error, and so is a target inside the source. Both could otherwise run without end.
+- **Copies:** follow links on every platform, so the copy holds the files. A link back to a folder that contains it is an error, and so is entering the target or a folder in it. Both could otherwise run without end.
 - **Datasets:** read the same files as today on each platform. Changing that waits for the user.
 
 ## Alternatives and Why Not?

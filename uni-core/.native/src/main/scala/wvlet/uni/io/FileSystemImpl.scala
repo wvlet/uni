@@ -485,11 +485,16 @@ private[io] object FileSystemNative extends FileSystemBase:
 
     if sourceFile.isDirectory && options.recursive then
       createDirectory(target)
-      val realTarget = targetFile.getCanonicalPath
+      val guard = CopyGuard(
+        source,
+        target,
+        sourceFile.getCanonicalPath,
+        targetFile.getCanonicalPath
+      )
 
       def copyFolder(from: File, to: File, entered: List[String]): Unit =
         val real = from.getCanonicalPath
-        CopyErrors.checkEntering(from.getPath, real, entered, source.path, target.path, realTarget)
+        guard.checkFolder(from.getPath, real, entered)
         createDirectory(IOPath.parse(to.getPath))
         listFilesOrEmpty(from).foreach { file =>
           val targetChild = File(to, file.getName)

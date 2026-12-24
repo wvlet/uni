@@ -204,6 +204,41 @@ class IOSymlinkTest extends UniTest:
     checkKept(outside)
   }
 
+  test("a recursive copy fails when a link leads to a folder it writes") {
+    requireSymlinkSupport()
+    val source = testDir / "copy-into-target" / "source"
+    val target = testDir / "copy-into-target" / "target"
+    FileSystem.createDirectory(source / "x")
+    FileSystem.createDirectory(target / "x")
+    FileSystem.createSymlink(source / "x" / "y", target / "x")
+    intercept[IOOperationException] {
+      FileSystem.copy(source, target)
+    }
+    FileSystem.exists(target / "x" / "y" / "y") shouldBe false
+  }
+
+  test("a recursive copy fails when the target is in the source") {
+    val source = testDir / "copy-inside"
+    FileSystem.writeString(source / "a.txt", "a")
+    intercept[IOOperationException] {
+      FileSystem.copy(source, source / "backup")
+    }
+    intercept[IOOperationException] {
+      FileSystem.copy(source, source, CopyOptions(overwrite = true))
+    }
+    FileSystem.readString(source / "a.txt") shouldBe "a"
+  }
+
+  test("copy a folder into its parent, and one whose name starts with the target's") {
+    val parent = testDir / "copy-to-parent"
+    FileSystem.writeString(parent / "source" / "sub" / "a.txt", "a")
+    FileSystem.writeString(parent / "source-2" / "b.txt", "b")
+    FileSystem.copy(parent / "source", parent)
+    FileSystem.readString(parent / "sub" / "a.txt") shouldBe "a"
+    FileSystem.copy(parent / "source-2", parent / "source")
+    FileSystem.readString(parent / "source" / "b.txt") shouldBe "b"
+  }
+
   test("a recursive copy fails at a link to nothing") {
     requireSymlinkSupport()
     val (tree, outside) = newLinkedTree("copy-dangling")

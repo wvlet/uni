@@ -478,6 +478,12 @@ private[io] object FileSystemJvm extends FileSystemBase:
       // Without FOLLOW_LINKS, a link to a folder arrives as a file, and Files.copy makes an empty
       // folder of it
       Files.createDirectories(targetPath)
+      val guard = CopyGuard(
+        source,
+        target,
+        sourcePath.toRealPath().toString,
+        targetPath.toRealPath().toString
+      )
       Files.walkFileTree(
         sourcePath,
         java.util.EnumSet.of(java.nio.file.FileVisitOption.FOLLOW_LINKS),
@@ -486,12 +492,11 @@ private[io] object FileSystemJvm extends FileSystemBase:
           override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
             exc match
               case _: java.nio.file.FileSystemLoopException =>
-                throw CopyErrors.linkCycle(file.toString)
+                throw guard.linkCycle(file.toString)
               case _ =>
                 throw exc
           override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
-            if Files.isSameFile(dir, targetPath) then
-              throw CopyErrors.targetInside(source.path, target.path)
+            guard.checkTarget(dir.toRealPath().toString)
             val targetDir = targetPath.resolve(sourcePath.relativize(dir))
             if !Files.exists(targetDir) then
               Files.createDirectories(targetDir)

@@ -538,6 +538,12 @@ private[io] object FileSystemJS extends FileSystemBase:
     else
       requireNode("deleteRecursively")
 
+  // Unlike realpathSync, its native variant gives the letter case on the disk
+  private def realPath(path: IOPath): String = NodeFSModule
+    .realpathSync
+    .native(path.path)
+    .asInstanceOf[String]
+
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
     if isNodeEnv then
       NodeErrors.wrap {
@@ -549,11 +555,11 @@ private[io] object FileSystemJS extends FileSystemBase:
             1 // COPYFILE_EXCL = 1
         if isDirectory(source) && options.recursive then
           createDirectory(target)
-          val realTarget = NodeFSModule.realpathSync(target.path)
+          val guard = CopyGuard(source, target, realPath(source), realPath(target))
 
           def copyFolder(from: IOPath, to: IOPath, entered: List[String]): Unit =
-            val real = NodeFSModule.realpathSync(from.path)
-            CopyErrors.checkEntering(from.path, real, entered, source.path, target.path, realTarget)
+            val real = realPath(from)
+            guard.checkFolder(from.path, real, entered)
             createDirectory(to)
             list(from, ListOptions(includeHidden = true)).foreach { entry =>
               val targetEntry = to.resolve(entry.relativeTo(from))

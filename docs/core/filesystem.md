@@ -314,7 +314,7 @@ IO.move("old.txt", "new.txt", overwrite = true)
 ```
 
 `copy` follows links: a copied folder holds the files that links and Windows junctions point to, and no links.
-It fails with an `IOOperationException` if a link leads back to a folder that contains it, or if the target is inside the source.
+It fails with an `IOOperationException` if a link leads back to a folder that contains it, or if it would copy files of the target, such as when the target is inside the source.
 Files copied before the failure stay in the target.
 
 ### Temporary files
