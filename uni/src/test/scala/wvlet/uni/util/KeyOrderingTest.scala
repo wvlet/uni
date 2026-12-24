@@ -6,6 +6,8 @@ import wvlet.uni.msgpack.spi.Value.*
 import wvlet.uni.surface.Surface
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
+import wvlet.uni.weaver.WeaverConfig
+import wvlet.uni.weaver.WeaverContext
 import wvlet.uni.weaver.codec.AnyWeaver
 import wvlet.uni.weaver.codec.PrimitiveWeaver.javaSetWeaver
 
@@ -22,7 +24,7 @@ import scala.concurrent.duration.*
 import scala.util.Random
 
 object KeyOrderingTest:
-  case class Id(id: Long)
+  case class Id(id: Long) derives Weaver
 
   case class Name(name: String):
     override def equals(that: Any): Boolean =
@@ -303,7 +305,7 @@ class KeyOrderingTest extends UniTest:
       val m       = CollisionSafeMap.listMap(entries)
       m.toSeq shouldBe ListMap.from(entries).toSeq
       m.get(key(3)) shouldBe ListMap.from(entries).get(key(3))
-    for n <- Seq(0, 1, 32, 33, 1000) do
+    for n <- Seq(0, 1, 100, 101, 1000) do
       val entries = (0 until n).map(i => s"k${(i * 7) % 900}" -> i)
       CollisionSafeMap.listMap(entries).toSeq shouldBe ListMap.from(entries).toSeq
   }
@@ -409,6 +411,55 @@ class KeyOrderingTest extends UniTest:
       intercept[IllegalArgumentException](CollisionSafeSet.from(keys))
     // As many numbers of the same length are fine
     CollisionSafeSet.from(Seq.fill(10000)(long)).size shouldBe 1
+  }
+
+  test("one long key does not slow down the others") {
+    val same = (0 until 100).map(i => (number(i), Seq.empty[Int]))
+    // The long key stays near the root of the tree
+    val long  = (0L, Seq.range(0, 200000))
+    val short = (1 to 10000).flatMap(i => Seq((i.toLong, Seq.empty[Int]), (-i.toLong, Seq(1))))
+    val keys  = long +: (same ++ short)
+    val s     = CollisionSafeSet.from(keys)
+    s.isInstanceOf[TreeSet[?]] shouldBe true
+    s.size shouldBe keys.distinct.size
+    s.contains(long) shouldBe true
+  }
+
+  test("refuse a long BigDecimal inside a key with its own hash code") {
+    val long = BigDecimal("1." + "0" * 5000)
+    val same = (0 until 100).map(i => (BigDecimal(2), number(i)))
+    val keys = same ++ ((long, 0L) +: (1 to 10000).map(i => (BigDecimal(1), i.toLong)))
+    intercept[IllegalArgumentException](CollisionSafeSet.from(keys))
+  }
+
+  test("accept ordinary BigDecimals of different scales") {
+    val extremes = (BigDecimal(Double.MaxValue), BigDecimal(Double.MinPositiveValue))
+    CollisionSafeSet.from(Seq.fill(60000)(extremes)).size shouldBe 1
+    val zeros = (0 until 2000000).map(i => BigDecimal(java.math.BigDecimal.valueOf(0, i % 2 * 18)))
+    CollisionSafeSet.from(zeros).size shouldBe 1
+    val negative = Seq.fill(40000)(BigDecimal("1E+3")) ++ Seq.fill(40000)(BigDecimal("1000"))
+    CollisionSafeSet.from(negative).size shouldBe 1
+  }
+
+  test("a list map of keys that differ only in the upper bits") {
+    val keys = (0 until 30000).map(i => (i << 16) | i)
+    CollisionSafeMap.listMap(keys.map(k => k -> k)).size shouldBe keys.size
+    // The first of two equal keys stays
+    val mixed = (0 until 100).map(i => (i: Any) -> 0) ++
+      (0 until 100).map(i => (i.toLong: Any) -> 1)
+    val m = CollisionSafeMap.listMap(mixed)
+    m.keys.forall(_.isInstanceOf[Int]) shouldBe true
+    m.values.toSet shouldBe Set(1)
+  }
+
+  test("weavers report too many colliding keys as a decode error") {
+    val tooMany = (0 until 8300).map(i => Id(number(i)))
+    val ids     = summon[Weaver[Seq[Id]]].weave(tooMany)
+    for weaver <- Seq[Weaver[?]](summon[Weaver[Set[Id]]], Weaver.fromSurface(Surface.of[Set[Id]]))
+    do
+      val context = WeaverContext(WeaverConfig())
+      weaver.unpack(MessagePack.newUnpacker(ids), context)
+      context.getError.map(_.getMessage).getOrElse("") shouldContain "share a hash code"
   }
 
 end KeyOrderingTest

@@ -5,7 +5,6 @@ import scala.collection.immutable.ListMap
 import scala.collection.immutable.TreeMap
 import scala.collection.immutable.VectorMap
 import scala.collection.mutable.ArrayBuffer
-import scala.collection.mutable.LinkedHashMap
 
 /**
   * Builds maps from keys in untrusted input. Scala's immutable maps compare every pair of keys that
@@ -18,6 +17,9 @@ import scala.collection.mutable.LinkedHashMap
   * map fails with an IllegalArgumentException.
   */
 private[uni] object CollisionSafeMap:
+  /** Up to this size, comparing every pair of keys is as fast as a hash map */
+  private val MaxPairwise = 100
+
   /** The entries as a Map; the last value of a repeated key wins */
   def from[K, V](entries: scala.collection.Seq[(K, V)]): Map[K, V] =
     if needsTree(entries, KeyOrdering.scalaKeys) then
@@ -38,8 +40,7 @@ private[uni] object CollisionSafeMap:
     * two of them are one key
     */
   def listMap[K, V](entries: scala.collection.Seq[(K, V)]): ListMap[K, V] =
-    if entries.size <= KeyOrdering.MaxShared || !entries.forall((k, _) => KeyOrdering.isKnown(k))
-    then
+    if entries.size <= MaxPairwise || !entries.forall((k, _) => KeyOrdering.isKnown(k)) then
       ListMap.from(entries)
     else if needsTree(entries, KeyOrdering.scalaKeys) then
       val places   = java.util.TreeMap[K, Int](KeyOrdering.scalaKeys.asInstanceOf[Ordering[K]])
@@ -61,7 +62,8 @@ private[uni] object CollisionSafeMap:
           override def iterator: Iterator[(K, V)] = distinct.iterator
       )
     else
-      ListMap.from(LinkedHashMap.from(entries))
+      // Not a LinkedHashMap: many different hash codes can share one of its buckets
+      ListMap.from(VectorMap.from(entries))
 
   /** A mutable java.util.Map; only the JVM's HashMap handles some shared hash codes on its own */
   def mutableJavaMap[K, V](entries: scala.collection.Seq[(K, V)]): java.util.Map[K, V] =

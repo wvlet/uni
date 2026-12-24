@@ -10,7 +10,8 @@
 
 - `KeyOrdering` covers options, eithers, tuples, `LocalDate`, `LocalTime`, and `Duration`. Their equality is fixed, so a tree can hold them.
 - A case class can define its own `equals`, so it stays in a hash map. The input is refused when such keys need more than 32 million comparisons, which is about 8,000 different keys with one hash code.
-- Colliding `BigDecimal` keys are refused when their number times the difference in their digits passes the same limit.
+- `BigDecimal` numbers with one hash code, also inside other keys, are refused when their number times the difference in their digits passes the same limit. Differences up to 1,000 digits, which cover all doubles, are always fine.
+- Keys are compared part by part, so one very long key does not slow down the others.
 - `CollisionSafeMap.listMap` finds repeated keys with a hash map or tree, then builds the `ListMap` from distinct entries.
 
 ## Left out
