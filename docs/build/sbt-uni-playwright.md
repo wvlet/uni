@@ -117,7 +117,7 @@ On a Linux runner, install the browser's OS libraries too. Pin the npm CLI to th
 version that the runtime uses, so the cached build matches:
 
 ```
-pnpm dlx playwright@1.49.0 install --with-deps chromium
+pnpm dlx playwright@1.66.1 install --with-deps chromium
 ```
 :::
 
