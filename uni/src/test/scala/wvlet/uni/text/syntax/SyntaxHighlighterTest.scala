@@ -1268,6 +1268,14 @@ class SyntaxHighlighterTest extends UniTest:
       )
   }
 
+  test("a rule's pattern may start with a flag and hold alternatives") {
+    val lang = Language("flags").withTokenizer(
+      RuleTokenizer(SyntaxState("root", Seq(SyntaxRule("(?i)on|off", Constant))))
+    )
+    kinds("a ON Off", lang) shouldBe
+      IndexedSeq("a " -> Text, "ON" -> Constant, " " -> Text, "Off" -> Constant)
+  }
+
   test("toHtml wraps tokens in uni-code classes and escapes HTML") {
     SyntaxHighlighter.toHtml("select '<b>'\n-- &", Language.sql) shouldBe
       "<span class=\"uni-code-keyword\">select</span> <span class=\"uni-code-string\">'&lt;b&gt;'</span>\n" +

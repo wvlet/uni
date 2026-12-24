@@ -64,13 +64,13 @@ private[syntax] object PythonSyntax:
     SyntaxRule(s"${plainPrefix}'''", String).push("striple"),
     SyntaxRule(s"${fPrefix}\"", String).push("fdquote"),
     SyntaxRule(s"${fPrefix}'", String).push("fsquote"),
-    SyntaxRule(s"${plainPrefix}\"(?:[^\"\\\\]|\\\\.)*\"?", String),
-    SyntaxRule(s"${plainPrefix}'(?:[^'\\\\]|\\\\.)*'?", String),
+    SyntaxRule(s"${plainPrefix}${Loops.quoted('"')}\"?", String),
+    SyntaxRule(s"${plainPrefix}${Loops.quoted('\'')}'?", String),
     SyntaxRule(
       "(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:[0-9][0-9_]*(?:\\.[0-9_]*)?|\\.[0-9][0-9_]*)(?:[eE][-+]?[0-9_]+)?[jJ]?)",
       Number
     ),
-    SyntaxRule(s"@${ident}(?:\\.${ident})*", Tag),
+    SyntaxRule(s"@${ident}(?:\\.${ident})${Loops.any}", Tag),
     SyntaxRule.groups(s"(def)(\\s+)(${ident})", Keyword, Text, Function),
     SyntaxRule.groups(s"(class)(\\s+)(${ident})", Keyword, Text, Type),
     SyntaxRule.groups(s"(\\.)(${ident})", Punctuation, Identifier),

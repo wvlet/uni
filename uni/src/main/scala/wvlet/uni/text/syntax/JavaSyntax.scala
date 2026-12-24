@@ -24,8 +24,8 @@ private[syntax] object JvmRules:
     Number
   )
 
-  val annotation: SyntaxRule = SyntaxRule(s"@${ident}(?:\\.${ident})*", Tag)
-  val char: SyntaxRule       = SyntaxRule("'(?:[^'\\\\]|\\\\.)*'", String)
+  val annotation: SyntaxRule = SyntaxRule(s"@${ident}(?:\\.${ident})${Loops.any}", Tag)
+  val char: SyntaxRule       = SyntaxRule(s"${Loops.quoted('\'')}'", String)
 
   // One character at a time, so a comment right after an operator (`a+// x`) still starts
   val operators: Seq[SyntaxRule] = Seq(
@@ -85,7 +85,7 @@ private[syntax] object JavaSyntax:
       SyntaxRule("//.*", Comment),
       SyntaxRule("/\\*", Comment).push("comment"),
       SyntaxRule("\"\"\"", String).push("textblock"),
-      SyntaxRule("\"(?:[^\"\\\\]|\\\\.)*\"?", String),
+      SyntaxRule(s"${Loops.quoted('"')}\"?", String),
       char,
       number,
       annotation,

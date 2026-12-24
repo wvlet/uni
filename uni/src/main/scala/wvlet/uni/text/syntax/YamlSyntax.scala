@@ -37,12 +37,12 @@ private[syntax] object YamlSyntax:
     else
       String
 
-  private val dq    = "\"(?:[^\"\\\\]|\\\\.)*\""
-  private val sq    = "'(?:[^']|'')*'"
+  private val dq    = s"${Loops.quoted('"')}\""
+  private val sq    = Loops.doubled('\'')
   private val endOf = "(\\s+|$)"
 
   // A colon with no white space after it is part of a key, as in `Fn::If:`
-  private val keyRest = "(?:[^#:]|:+[^\\s#:])*?"
+  private val keyRest = s"(?:\\s*(?:[^\\s#:]|:+[^\\s#:]))${Loops.any}"
 
   private val value: Seq[SyntaxRule] = Seq(
     // A `#` starts a comment only at the start of a token, as no rule below ends right before one
@@ -58,7 +58,7 @@ private[syntax] object YamlSyntax:
     SyntaxRule.groups(s"(-)${endOf}", Punctuation, Text),
     SyntaxRule.groups("([|>][-+0-9]*)(\\s*)(#.*)?$", Operator, Text, Comment).push("block"),
     SyntaxRule(dq, String),
-    SyntaxRule(sq, String),
+    SyntaxRule(Loops.doubledOrOpen('\''), String),
     SyntaxRule("\"", String).push("dquote"),
     SyntaxRule("'", String).push("squote"),
     SyntaxRule("[&*][^\\s,\\[\\]{}]+", Variable),

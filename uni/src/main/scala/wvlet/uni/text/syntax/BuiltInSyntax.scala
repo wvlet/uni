@@ -56,7 +56,7 @@ private[syntax] object SqlSyntax:
           SyntaxRule("--.*", Comment),
           SyntaxRule("/\\*", Comment).push("comment"),
           SyntaxRule("'", String).push("string"),
-          SyntaxRule("\"(?:[^\"]|\"\")*\"", Identifier),
+          SyntaxRule(Loops.doubledOrOpen('"'), Identifier),
           SyntaxRule("`[^`]*`", Identifier),
           SyntaxRule("(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][-+]?[0-9]+)?", Number),
           SyntaxRule.classify("[A-Za-z_][A-Za-z0-9_$]*")(word),
@@ -84,8 +84,9 @@ end SqlSyntax
 
 private[syntax] object JsonSyntax:
   // A string, and one still open at the end of the line, which colors as a string while typed
-  private val closedStr = "\"(?:[^\"\\\\]|\\\\.)*\""
-  private val str       = s"${closedStr}|\"(?:[^\"\\\\]|\\\\.)*$$"
+  private val open      = Loops.quoted('"')
+  private val closedStr = s"${open}\""
+  private val str       = s"${closedStr}|${open}$$"
 
   val language: Language = Language(
     "json",

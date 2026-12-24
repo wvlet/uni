@@ -70,7 +70,7 @@ private[syntax] object MarkdownSyntax:
 
   private val inline: Seq[SyntaxRule] = Seq(
     SyntaxRule("\\\\.", Text),
-    SyntaxRule("``(?:[^`]|`[^`])*``|`[^`]+`", String),
+    SyntaxRule(s"``(?:[^`]|`[^`])${Loops.any}``|`[^`]+`", String),
     SyntaxRule("<!--.*?-->", Comment),
     SyntaxRule("<(?:https?|mailto|ftp):[^>\\s]*>", Tag),
     SyntaxRule("</?[A-Za-z][A-Za-z0-9-]*(?:\\s[^<>]*)?/?>", Tag),
@@ -82,10 +82,13 @@ private[syntax] object MarkdownSyntax:
       Tag,
       Punctuation
     ),
-    SyntaxRule("\\*\\*(?:[^*]|\\*[^*])+\\*\\*|__(?:[^_]|_[^_])+__", Keyword),
+    SyntaxRule(
+      s"\\*\\*(?:[^*]|\\*[^*])${Loops.some}\\*\\*|__(?:[^_]|_[^_])${Loops.some}__",
+      Keyword
+    ),
     SyntaxRule("\\*[^*\\s](?:[^*]*[^*\\s])?\\*|_[^_\\s](?:[^_]*[^_\\s])?_", Variable),
     // A word with inner underscores, such as snake_case, is not emphasis
-    SyntaxRule("[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)*", Text),
+    SyntaxRule(s"[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)${Loops.any}", Text),
     SyntaxRule("\\|", Punctuation)
   )
 

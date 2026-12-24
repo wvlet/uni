@@ -42,7 +42,7 @@ private[syntax] object ScalaSyntax:
     SyntaxRule.groups(s"(${ident})(\"\"\")", Function, String).push("itriple"),
     SyntaxRule("\"\"\"", String).push("triple"),
     SyntaxRule.groups(s"(${ident})(\")", Function, String).push("istring"),
-    SyntaxRule("\"(?:[^\"\\\\]|\\\\.)*\"?", String),
+    SyntaxRule(s"${Loops.quoted('"')}\"?", String),
     SyntaxRule("'(?:[^'\\\\]|\\\\.)'", String),
     SyntaxRule(
       "(?:0[xX][0-9a-fA-F_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][-+]?[0-9]+)?|\\.[0-9]+)[lLfFdD]?",
