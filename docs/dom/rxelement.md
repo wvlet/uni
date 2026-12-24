@@ -26,7 +26,7 @@ nothing:
 |------|------|
 | `def render: RxElement` | Returns the markup. Required |
 | `beforeRender: Unit` | Before the first render |
-| `onMount(node: Any): Unit` | After the element is attached to the DOM. `node` is the `dom.Node` |
+| `onMount(node: Any): Unit` | Once per mount, after the element is attached to the DOM. `node` is the `dom.Node` |
 | `beforeUnmount: Unit` | Before the element is detached |
 
 ```scala
