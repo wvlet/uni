@@ -76,6 +76,19 @@ object AliasWeaverTest:
   // An alias with a recursive type inside
   case class Menu(name: String, items: ByName[Menu])
 
+  object Named
+  type Named[A] = List[List[A]]
+
+  // Each step has a larger type
+  type Wrap[A] = Nest[List[A]]
+  case class Nest[A](v: Int, next: Option[Wrap[A]])
+
+  class Outer(val tag: String):
+    type Grid[A] = List[List[A]]
+    case class P(x: Int, label: String = tag)
+    // The argument belongs to this instance, and the alias to the other one
+    def gridOf(other: Outer): Surface = Surface.of[other.Grid[P]]
+
   opaque type OpaqueGrid[A] = List[List[A]]
   object OpaqueGrid:
     def apply[A](v: List[List[A]]): OpaqueGrid[A] = v
@@ -253,6 +266,15 @@ class AliasWeaverTest extends UniTest:
     val menu  = Menu("top", Map("a" -> Menu("sub", Map.empty)))
     val menus = weaverOf(Surface.of[Menu])
     menus.fromJson(menus.toJson(menu)) shouldBe menu
+  }
+
+  test("aliases with type parameters in unusual places") {
+    weaverOf(Surface.of[Named[Point]]).toJson(List(List(Point(1, 2)))) shouldBe
+      """[[{"x":1,"y":2}]]"""
+    // Not a stack overflow of the compiler
+    scala.compiletime.testing.typeCheckErrors("Surface.of[Nest[Int]]").nonEmpty shouldBe true
+    val p = Outer("this").gridOf(Outer("other")).dealias.typeArgs.head.typeArgs.head
+    p.params(1).getDefaultValue shouldBe Some("this")
   }
 
   test("an array of an alias of Byte is binary, and reads the older array form") {

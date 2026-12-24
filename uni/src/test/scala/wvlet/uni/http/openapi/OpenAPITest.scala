@@ -98,6 +98,15 @@ object OpenAPITest:
     def findUser(id: String, filter: Address, tags: Seq[String] = Seq.empty): Option[Page[User]] =
       ???
 
+  type ByteName = Byte
+
+  class Download:
+    @Endpoint(HttpMethod.GET, "/bytes")
+    def bytes(): Array[Byte] = ???
+
+    @Endpoint(HttpMethod.GET, "/alias")
+    def alias(): Array[ByteName] = ???
+
   class Duplicate:
     @Endpoint(HttpMethod.GET, "/a")
     def health(): String = "ok"
@@ -226,6 +235,11 @@ class OpenAPITest extends UniTest:
     str(get, "responses", "200", "content", "application/json", "schema", "$ref") shouldBe
       ref("Page_User_")
     str(get, "responses", "204", "description") shouldBe "No Content"
+  }
+
+  test("describe bytes as binary, also with an alias of Byte") {
+    val spec = OpenAPI.of(Router.of[Download]).toJSON
+    spec.split("application/octet-stream").length shouldBe 3
   }
 
   test("reject two types with the same schema name") {
