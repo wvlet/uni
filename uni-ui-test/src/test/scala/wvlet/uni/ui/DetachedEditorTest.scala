@@ -306,7 +306,7 @@ class DetachedEditorTest extends DetachedWindowSupport:
     // Counted from before the editor mounts, so patch the window as it opens
     val page                            = dom.window.asInstanceOf[js.Dynamic]
     val open                            = page.open
-    val added                           = ArrayBuffer.empty[(js.Any, String)]
+    val added                           = ArrayBuffer.empty[(js.Any, String, js.Any)]
     var total                           = 0
     def patch(target: js.Dynamic): Unit =
       val add    = target.addEventListener
@@ -314,14 +314,14 @@ class DetachedEditorTest extends DetachedWindowSupport:
       target.addEventListener =
         (
             (e: String, f: js.Any, o: js.Any) =>
-              added += (f -> e)
+              added += ((f, e, o))
               total += 1
               add.call(target, e, f, o)
         ): js.Function3[String, js.Any, js.Any, Any]
       target.removeEventListener =
         (
             (e: String, f: js.Any, o: js.Any) =>
-              added -= (f -> e)
+              added -= ((f, e, o))
               remove.call(target, e, f, o)
         ): js.Function3[String, js.Any, js.Any, Any]
     page.open =
