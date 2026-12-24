@@ -284,7 +284,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     val symbolInOwner = t.typeSymbol.maybeOwner.declarations.find(_.name == t.typeSymbol.name)
     symbolInOwner.map(_.typeRef.dealias) match
       case Some(tpe) =>
-        surfaceOf(tpe)
+        surfaceOf(seenFromOuterOf(t, tpe))
       case _ =>
         val dealiased = t.dealias
         if t != dealiased then
@@ -662,48 +662,76 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     !owner.isNoSymbol && owner.isClassDef && !owner.flags.is(Flags.Package) &&
     (!owner.flags.is(Flags.Module) || isNestedInInstance(owner))
 
-  /** The path to the instance that holds the class, such as `outer` for `outer.Inner[Int]` */
-  private def outerOf(t: TypeRepr): Option[Term] =
-    t match
-      case AppliedType(tycon, _) =>
-        outerOf(tycon)
-      case TypeRef(prefix, _) =>
-        pathOf(prefix)
-      case _ =>
-        None
-
-  private def pathOf(t: TypeRepr): Option[Term] =
-    t match
-      case ThisType(tpe) if ownersOf(Symbol.spliceOwner).contains(tpe.typeSymbol) =>
-        Some(This(tpe.typeSymbol))
-      case ThisType(tpe) if tpe.typeSymbol.flags.is(Flags.Module) =>
-        // An object seen from inside itself, as an alias of a type in it is
-        val module = tpe.typeSymbol
-        ownersOf(Symbol.spliceOwner)
-          .find(_ == module.owner)
-          .map(This(_).select(module.companionModule))
-      case ref @ TermRef(prefix, _) =>
-        if !isNestedInInstance(ref.termSymbol) then
-          Some(Ref(ref.termSymbol))
-        else
-          pathOf(prefix).map(_.select(ref.termSymbol))
-      case _ =>
-        None
+  /** The class whose instance holds `s`. The generated code may be inside it, and can use `this` */
+  private def isInsideOuterOf(s: Symbol): Boolean = ownersOf(s.owner)
+    .find(!_.flags.is(Flags.Module))
+    .exists(outer => ownersOf(Symbol.spliceOwner).contains(outer))
 
   private def ownersOf(s: Symbol): Iterator[Symbol] = Iterator
     .iterate(s)(_.maybeOwner)
     .takeWhile(!_.isNoSymbol)
 
-  /** Whether the class needs an instance that the generated code can't refer to: `Outer#Inner` */
+  /** The instance that holds the class, such as `outer.type` for `outer.Inner[Int]` */
+  private def outerTypeOf(t: TypeRepr): Option[TypeRepr] =
+    t match
+      case AppliedType(tycon, _) =>
+        outerTypeOf(tycon)
+      case AnnotatedType(underlying, _) =>
+        outerTypeOf(underlying)
+      case Refinement(parent, _, _) =>
+        outerTypeOf(parent)
+      case ref: TermRef =>
+        outerTypeOf(ref.widen)
+      case TypeRef(prefix, _) =>
+        Some(prefix)
+      case _ =>
+        None
+
+  /** The code that refers to an instance, unless its type names no reachable one: `Outer#Inner` */
+  private def pathOf(t: TypeRepr): Option[Term] =
+    t match
+      case ThisType(tpe) if ownersOf(Symbol.spliceOwner).contains(tpe.typeSymbol) =>
+        Some(This(tpe.typeSymbol))
+      case ref @ TermRef(prefix, _) =>
+        if isNestedInInstance(ref.termSymbol) then
+          pathOf(prefix).map(_.select(ref.termSymbol))
+        else
+          Some(Ref(ref.termSymbol))
+      case _ =>
+        None
+
+  private def outerOf(t: TypeRepr): Option[Term] = outerTypeOf(t).flatMap(pathOf)
+
   private def isOutOfReach(t: TypeRepr): Boolean =
-    isNestedInInstance(t.typeSymbol) && outerOf(t).isEmpty
+    isNestedInInstance(t.typeSymbol) && outerOf(t).isEmpty && !isInsideOuterOf(t.typeSymbol)
 
   private def companionOf(t: TypeRepr): Option[Term] =
     val companion = t.typeSymbol.companionModule
     if isNestedInInstance(t.typeSymbol) then
-      outerOf(t).map(_.select(companion))
+      outerOf(t)
+        .map(_.select(companion))
+        .orElse(Option.when(isInsideOuterOf(t.typeSymbol))(Ref(companion)))
     else
       Some(Ref(companion))
+
+  /**
+    * A type declared in the class that holds `t`, as seen from the instance of `t`: `this.Item` in
+    * a field of `outer.Order` becomes `outer.Item`
+    */
+  private def seenFromOuterOf(t: TypeRepr, declared: TypeRepr): TypeRepr =
+    outerTypeOf(t) match
+      case Some(outer: TermRef) if isNestedInInstance(t.typeSymbol) =>
+        def rebind(tpe: TypeRepr): TypeRepr =
+          tpe match
+            case AppliedType(tycon, args) =>
+              rebind(tycon).appliedTo(args.map(rebind))
+            case TypeRef(ThisType(cls), _) if outer.baseClasses.contains(cls.typeSymbol) =>
+              outer.select(tpe.typeSymbol)
+            case _ =>
+              tpe
+        rebind(declared)
+      case _ =>
+        declared
 
   private def requiredCompanionOf(t: TypeRepr): Term = companionOf(t).getOrElse {
     val name  = t.typeSymbol.name
@@ -970,7 +998,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       newGenericSurfaceOf(r.info)
     case t if isScalaEnum(t) =>
       enumSurfaceOf(t, Nil)
-    case t if hasStringUnapply(t) =>
+    case t if hasStringUnapply(t) && !isOutOfReach(t) =>
       // Build EnumSurface.apply code
       // EnumSurface(classOf[t], { (cl: Class[?], s: String) => (companion object).unapply(s).asInstanceOf[Option[Any]] }
       val unapplyMethod = getStringUnapply(t).get
@@ -1140,7 +1168,7 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           // println(s"=== ${v.show} ${s.flags.show} ${s.flags.is(Flags.Implicit)}")
           // Substitute type param to actual types
 
-          val resolved = resolveType(v, typeArgTable)
+          val resolved = resolveType(seenFromOuterOf(t, v), typeArgTable)
 
           val isSecret           = hasSecretAnnotation(s) || isSecretMember(t, method, s.name)
           val isRequired         = hasRequiredAnnotation(s)

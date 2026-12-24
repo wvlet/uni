@@ -33,7 +33,20 @@ class InnerClassOuter(val tag: String):
 
   def heldSurface: Surface = Surface.of[Holder.HeldAlias]
 
-  type IntInner = Inner[Int]
+  type IntInner   = Inner[Int]
+  type ColorAlias = Color
+
+  case class Paint(color: Color, item: Item, items: Seq[Item])
+
+  // Types that wrap a reference to a nested type
+  case class Wrapped(
+      red: Color.Red.type,
+      color: Color @unchecked,
+      item: Item @unchecked,
+      projected: InnerClassOuter#Color
+  )
+
+  def wrappedSurface: Surface = Surface.of[Wrapped]
 
   class Middle(val m: Int):
     class Deep(val d: Int):
@@ -123,6 +136,32 @@ class InnerClassTest extends UniTest:
   test("an enum without a known instance is a compile error") {
     val errors = scala.compiletime.testing.typeCheckErrors("Surface.of[InnerClassOuter#Color]")
     errors.map(_.message).mkString shouldContain "needs an instance of it"
+  }
+
+  test("fields whose types are nested in the same instance") {
+    val outer = InnerClassOuter("x")
+    val s     = Surface.of[outer.Paint]
+    s.params.map(_.surface.name) shouldBe Seq("Color", "Item", "Seq[Item]")
+    create(s.params(1).surface, 1, "a") shouldBe outer.Item(1, "a")
+    s.params(1).surface.params(1).getDefaultValue shouldBe Some("x")
+    s.params(2).surface.typeArgs.head.objectFactory.isDefined shouldBe true
+    s.params(0).surface shouldMatch { case e: EnumSurface =>
+      (e.stringExtractor(e.rawType, "Red") == Some(outer.Color.Red)) shouldBe true
+    }
+    Surface.of[outer.ColorAlias].dealias shouldMatch { case _: EnumSurface =>
+    }
+    create(Surface.of[outer.IntInner], 1).asInstanceOf[outer.Inner[Int]].outerTag shouldBe "x"
+  }
+
+  test("singleton, annotated, and projected types inside the outer class") {
+    val s = InnerClassOuter("x").wrappedSurface
+    s.params.map(_.name) shouldBe Seq("red", "color", "item", "projected")
+    s.params(2).surface.objectFactory.isDefined shouldBe true
+    s.params(2).surface.params(1).getDefaultValue shouldBe Some("x")
+  }
+
+  test("a class with a string extractor and no known instance") {
+    Surface.of[Seq[InnerClassOuter#Code]].typeArgs.head.name shouldBe "Code"
   }
 
   test("a class nested in two instances") {
