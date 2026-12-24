@@ -235,4 +235,45 @@ class KeyOrderingTest extends UniTest:
       }
   }
 
+  /** MessagePack maps of one entry count, and so of one hash code pattern, as keys of a tree */
+  private def collidingPairs(first: Int => Value): Seq[(Value, Int)] = (0 until 100).map(i =>
+    ArrayValue(IndexedSeq(first(i), StringValue(colliding(i)))) -> i
+  )
+
+  private def mapOf(keys: Value*): MapValue = MapValue(keys.map(_ -> NilValue).toMap)
+
+  test("compare maps nested in map keys without sorting them again at each level") {
+    val l = mapOf(
+      mapOf(StringValue("s"), StringValue("t")),
+      mapOf(StringValue("s"), StringValue("u"))
+    )
+    def key = (1 to 60).foldLeft(mapOf(NilValue, BooleanValue(true)))((x, _) => mapOf(x, l))
+    val m   = CollisionSafeMap.from(collidingPairs(_ => key))
+    m.isInstanceOf[TreeMap[?, ?]] shouldBe true
+    m.size shouldBe 100
+    m.get(ArrayValue(IndexedSeq(key, StringValue(colliding(5))))) shouldBe Some(5)
+  }
+
+  test("compare deeply nested keys") {
+    def arrays = (1 to 300).foldLeft[Value](NilValue)((x, _) => ArrayValue(IndexedSeq(x)))
+    def maps   = (1 to 300).foldLeft[Value](NilValue)((x, _) => MapValue(Map(LongValue(1) -> x)))
+    CollisionSafeMap.from(collidingPairs(_ => arrays)).size shouldBe 100
+    CollisionSafeMap.from(collidingPairs(_ => maps)).size shouldBe 100
+  }
+
+  test("look for collisions in linear time") {
+    // The repeated 0 starts the search, and mutable.HashMap puts the others into one bucket
+    val n = 32000
+    val s = Seq.fill(KeyOrdering.MaxShared + 1)(0) ++ (1 to n).map(_ * 65537)
+    CollisionSafeSet.from(s).size shouldBe n + 1
+  }
+
+  test("order a long decimal number among short ones") {
+    val long  = BigDecimal(s"1.${"0" * 100000}1")
+    val short = (20000 until 0 by -1).map(i => BigDecimal(s"1.${100000 + i}"))
+    val s = CollisionSafeSet.from((0 until 100).map(i => BigDecimal(number(i))) ++ (long +: short))
+    s.isInstanceOf[TreeSet[?]] shouldBe true
+    s.size shouldBe 20101
+  }
+
 end KeyOrderingTest
