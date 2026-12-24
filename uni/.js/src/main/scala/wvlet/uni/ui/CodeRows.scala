@@ -14,6 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
+import wvlet.uni.dom.AnyRealm
 import wvlet.uni.text.syntax.SyntaxHighlighter
 
 import scala.collection.mutable.ArrayBuffer
@@ -279,7 +280,7 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
     * when it changed
     */
   private def fitWidth(): Boolean =
-    val style   = dom.window.getComputedStyle(input)
+    val style   = AnyRealm.windowOf(input).getComputedStyle(input)
     val padding =
       style.paddingLeft.stripSuffix("px").toDoubleOption.getOrElse(0.0) +
         style.paddingRight.stripSuffix("px").toDoubleOption.getOrElse(0.0)

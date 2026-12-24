@@ -14,6 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
+import wvlet.uni.dom.AnyRealm
 import wvlet.uni.rx.Cancelable
 import wvlet.uni.text.syntax.{CompletionItem, LanguageSupport, TokenKind}
 import wvlet.uni.ui.base.{Anchored, Rect, Side}
@@ -53,7 +54,7 @@ private[ui] class CodeCompletion(
   // Set while an accepted item goes in, so its input doesn't reopen the list
   private var inserting = false
   // A pending open while typing, and the word whose list Esc closed, by its start and text then
-  private var suggestTimer = -1
+  private val suggestTimer = WindowTimer()
   private var dismissed    = (-1, "")
 
   private def input: dom.html.TextArea = inputOf()
@@ -74,7 +75,7 @@ private[ui] class CodeCompletion(
     */
   def keyDown(e: dom.KeyboardEvent): Unit =
     if e.key.length != 1 || e.ctrlKey || e.metaKey || e.altKey then
-      dom.window.clearTimeout(suggestTimer)
+      suggestTimer.cancel()
 
   /** The keys an open list takes; true when the key was handled */
   def key(e: dom.KeyboardEvent): Boolean =
@@ -239,7 +240,7 @@ private[ui] class CodeCompletion(
               b,
               el.offsetWidth,
               el.offsetHeight,
-              Rect.viewport,
+              Rect.viewportOf(el),
               Side.Bottom,
               offset = 2
             )
@@ -262,7 +263,7 @@ private[ui] class CodeCompletion(
 
   def onClick(e: dom.Event): Unit =
     e.target match
-      case target: dom.Element =>
+      case AnyRealm.Element(target) =>
         val row = target.closest(".uni-code-completion-item")
         if row != null then
           row.getAttribute("data-index").toIntOption.foreach(accept)
@@ -278,25 +279,22 @@ private[ui] class CodeCompletion(
       val caret = input.selectionStart
       suggestWhileTyping() &&
       (support ne LanguageSupport.empty) && support.suggestWhileTyping && !completionOpen &&
-      input.selectionEnd == caret && dom.document.activeElement == input &&
+      input.selectionEnd == caret &&
+      (AnyRealm.activeElementOf(input) eq input) &&
       SuggestWhileTyping.wordAt(input.value, caret).exists(!inDismissedWord(_, caret)) &&
       !insideToken(caret, TokenKind.String) && !insideToken(caret, TokenKind.Comment)
-    dom.window.clearTimeout(suggestTimer)
+    suggestTimer.cancel()
     if ready then
-      suggestTimer = dom
-        .window
-        .setTimeout(
-          () =>
-            if ready then
-              request(),
-          SuggestWhileTyping.delayMillis
-        )
+      suggestTimer.start(input, SuggestWhileTyping.delayMillis) {
+        if ready then
+          request()
+      }
 
   private def inDismissedWord(start: Int, caret: Int): Boolean =
     start == dismissed._1 && input.value.substring(start, caret).startsWith(dismissed._2)
 
   def close(): Unit =
-    dom.window.clearTimeout(suggestTimer)
+    suggestTimer.cancel()
     completionOpen = false
     completionRequest.cancel
     completionRequest = Cancelable.empty

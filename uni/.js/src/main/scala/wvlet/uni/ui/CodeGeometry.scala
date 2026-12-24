@@ -14,6 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
+import wvlet.uni.dom.AnyRealm
 import wvlet.uni.ui.base.Rect
 
 import scala.collection.mutable.ArrayBuffer
@@ -62,7 +63,7 @@ private[ui] class CodeGeometry(
       None
     else
       val (node, start) = nodes(k)
-      val range         = dom.document.createRange()
+      val range         = AnyRealm.documentOf(node).createRange()
       range.setStart(node, col - start)
       range.setEnd(node, col - start + 1)
       val rects = range.getClientRects()

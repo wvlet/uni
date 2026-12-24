@@ -634,7 +634,8 @@ class DataTable[A, K] private (
     for
       root <- core.container.toSeq
       k    <- core.activeNow.toSeq
-      cell <- Option(dom.document.getElementById(core.cellId(k, activeColumn.get))).toSeq
+      cell <-
+        Option(AnyRealm.documentOf(root).getElementById(core.cellId(k, activeColumn.get))).toSeq
       if root.contains(cell)
       w <- DataTable.widgetsIn(cell)
     yield w
@@ -741,7 +742,7 @@ class DataTable[A, K] private (
       el,
       (_, _) =>
         if contentWidths.isEmpty then
-          dom.window.requestAnimationFrame(_ => fitColumns(el, Nil)): Unit
+          AnyRealm.windowOf(el).requestAnimationFrame(_ => fitColumns(el, Nil)): Unit
     )
     ro.observe(el)
     val fonts = AnyRealm.documentOf(el).asInstanceOf[js.Dynamic].fonts

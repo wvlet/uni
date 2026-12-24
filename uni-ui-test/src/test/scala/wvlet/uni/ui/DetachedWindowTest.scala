@@ -21,7 +21,6 @@ import wvlet.uni.rx.{Rx, RxVar}
 import wvlet.uni.ui.agent.{ActStatus, UiAgent}
 import wvlet.uni.ui.base.InputHistory
 
-import java.util.concurrent.TimeUnit
 import scala.language.implicitConversions
 import scala.scalajs.js
 
@@ -30,49 +29,7 @@ import scala.scalajs.js
   * realm, so the events here are built from its own constructors, as a user's keys and pointer
   * would be.
   */
-class DetachedWindowTest extends DomTestSupport:
-
-  private val stylesheet = dom.document.createElement("style")
-  stylesheet.textContent = UniUiCss.text
-
-  override protected def beforeAll: Unit = dom.document.head.appendChild(stylesheet)
-  override protected def afterAll: Unit  = dom.document.head.removeChild(stylesheet)
-
-  // Detaches a panel holding `content` and returns its window
-  private def detached(content: RxElement)(body: dom.Window => Rx[Unit]): Rx[Unit] =
-    val layout = Rx.variable(DockLayout.of("a", "p"))
-    val d      = Dock(
-      layout,
-      label = "Dock",
-      panels = Seq(DockPanel("a", title = "A", content = div("a")), DockPanel("p", "P", content))
-    ).withDetach(true)
-    mount(div(styleAttr -> "width: 600px; height: 400px; display: flex", d))
-    d.detach("p") shouldBe true
-    val w = d.windowOf("p").get
-    body(w).map(_ => d.reattach("p"))
-
-  private def event(w: dom.Window, kind: String, tpe: String, init: js.Object): dom.Event =
-    val ctor = w.asInstanceOf[js.Dynamic].selectDynamic(kind)
-    js.Dynamic.newInstance(ctor)(tpe, init).asInstanceOf[dom.Event]
-
-  private def keyDown(
-      w: dom.Window,
-      target: dom.EventTarget,
-      key: String,
-      altKey: Boolean = false
-  ): Boolean =
-    val e = event(
-      w,
-      "KeyboardEvent",
-      "keydown",
-      js.Dynamic.literal(key = key, altKey = altKey, bubbles = true, cancelable = true)
-    )
-    target.dispatchEvent(e)
-
-  private def find(w: dom.Window, selector: String): dom.HTMLElement = w
-    .document
-    .querySelector(selector)
-    .asInstanceOf[dom.HTMLElement]
+class DetachedWindowTest extends DetachedWindowSupport:
 
   test("events from a detached window come from another realm") {
     detached(div("x")) { w =>
@@ -172,17 +129,6 @@ class DetachedWindowTest extends DomTestSupport:
       }
     }
   }
-
-  private def exists(w: dom.Window, selector: String): Boolean = Option(find(w, selector)).isDefined
-
-  // Waits for an observer of the popup, and fails rather than waiting forever
-  private def eventually(what: String, attempts: Int = 100)(cond: => Boolean): Rx[Unit] =
-    if cond then
-      Rx.single(())
-    else if attempts == 0 then
-      Rx.exception(AssertionError(s"${what} was not reported"))
-    else
-      Rx.delay(20, TimeUnit.MILLISECONDS).flatMap(_ => eventually(what, attempts - 1)(cond))
 
   test("portals render in the detached window") {
     detached(

@@ -372,6 +372,8 @@ class OverlayTest extends DomTestSupport:
   test("toasts stack, announce errors as alerts, and close on their button or timer") {
     val toasts = Toaster()
     mount(div(toasts))
+    // The real mouse may rest here since another suite's click, and would hold the toast open
+    find(".uni-toaster").get.style.setProperty("pointer-events", "none")
     toasts.info("Saved", durationMs = 0)
     toasts.error("Offline", durationMs = 0)
     val shown = dom.document.querySelectorAll(".uni-toast")

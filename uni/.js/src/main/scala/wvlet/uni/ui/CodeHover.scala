@@ -14,6 +14,7 @@
 package wvlet.uni.ui
 
 import org.scalajs.dom
+import wvlet.uni.dom.AnyRealm
 import wvlet.uni.rx.Cancelable
 import wvlet.uni.text.markdown.Markdown
 import wvlet.uni.text.syntax.{HoverInfo, Language, LanguageSupport, SyntaxHighlighter, TextRange}
@@ -29,8 +30,8 @@ private[ui] class CodeHover(
   import CodeHover.*
 
   // The pending timer, the request, and the range the open card describes
-  private var hoverTimer: Int               = -1
-  private var hideTimer: Int                = -1
+  private val hoverTimer                    = WindowTimer()
+  private val hideTimer                     = WindowTimer()
   private var hoverRequest: Cancelable      = Cancelable.empty
   private var hoverRange: Option[TextRange] = None
 
@@ -44,7 +45,7 @@ private[ui] class CodeHover(
     if (support ne LanguageSupport.empty) && e.buttons == 0 then
       val x = e.clientX
       val y = e.clientY
-      dom.window.clearTimeout(hoverTimer)
+      hoverTimer.cancel()
       val inRange = hoverRange.exists(r =>
         geometry.offsetAtPoint(x, y).exists(o => o >= r.start && o < r.end)
       )
@@ -54,10 +55,10 @@ private[ui] class CodeHover(
         // The answer for the old position no longer applies
         hoverRequest.cancel
         hoverRequest = Cancelable.empty
-        if isOpen && hideTimer < 0 then
+        if isOpen && !hideTimer.isPending then
           // A delay, so the pointer can move onto the card
           scheduleHide()
-        hoverTimer = dom.window.setTimeout(() => hoverAt(x, y), hoverDelayMillis)
+        hoverTimer.start(input, hoverDelayMillis)(hoverAt(x, y))
 
   private def hoverAt(x: Double, y: Double): Unit =
     if input != null then
@@ -111,7 +112,7 @@ private[ui] class CodeHover(
           b,
           card.offsetWidth,
           card.offsetHeight,
-          Rect.viewport,
+          Rect.viewportOf(card),
           Side.Top,
           offset = 4
         )
@@ -120,22 +121,11 @@ private[ui] class CodeHover(
       }
 
   def scheduleHide(): Unit =
-    dom.window.clearTimeout(hoverTimer)
+    hoverTimer.cancel()
     clearHideTimer()
-    hideTimer = dom
-      .window
-      .setTimeout(
-        () =>
-          hideTimer = -1
-          closeDocCard()
-        ,
-        hideDelayMillis
-      )
+    hideTimer.start(input, hideDelayMillis)(closeDocCard())
 
-  def clearHideTimer(): Unit =
-    if hideTimer >= 0 then
-      dom.window.clearTimeout(hideTimer)
-      hideTimer = -1
+  def clearHideTimer(): Unit = hideTimer.cancel()
 
   private def closeDocCard(): Unit =
     hoverRequest.cancel
@@ -146,7 +136,7 @@ private[ui] class CodeHover(
 
   /** Close the card and drop a pending hover */
   def hide(): Unit =
-    dom.window.clearTimeout(hoverTimer)
+    hoverTimer.cancel()
     clearHideTimer()
     closeDocCard()
 

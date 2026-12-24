@@ -975,11 +975,13 @@ object DomRenderer extends LogSupport:
       c1: Cancelable
   ): Cancelable =
     val c2 = rx.traverseModifiers(m => renderToInternal(localContext, elem, m))
+    // The observer reports after this render, when the element may be unmounted again
+    var unmounted = false
     if rx.onMount ne RxElement.NoOp then
       val observer: MutationObserver = MutationObserver { (mut, obs) =>
         mut.foreach { m =>
           m.addedNodes
-            .find(_ eq elem)
+            .find(n => (n eq elem) && !unmounted)
             .foreach { n =>
               elem match
                 case AnyRealm.Element(e) if Option(e.id).exists(_.nonEmpty) =>
@@ -997,7 +999,7 @@ object DomRenderer extends LogSupport:
                         .window
                         .setTimeout(
                           () =>
-                            if found then
+                            if found && !unmounted then
                               rx.onMount(elem),
                           0
                         )
@@ -1018,7 +1020,11 @@ object DomRenderer extends LogSupport:
     // elem is already in place, but re-inserting it is what reports it to the observer above as an
     // added node, so onMount fires. Keep this call.
     node.mountHere(elem, anchor)
-    Cancelable.merge(Cancelable(() => rx.beforeUnmount), Cancelable.merge(c1, c2))
+    val unmount = Cancelable { () =>
+      unmounted = true
+      rx.beforeUnmount
+    }
+    Cancelable.merge(unmount, Cancelable.merge(c1, c2))
 
   end renderMounted
 

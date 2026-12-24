@@ -99,8 +99,8 @@ private class GatedText(text: RxVar[String], handler: () => ChangeHandler):
         val field = e.currentTarget
         // Browsers differ on whether the last input event comes before or after compositionend.
         // When it comes after, it passes the gate itself, and this commit finds nothing new
-        dom
-          .window
+        AnyRealm
+          .windowOf(field.asInstanceOf[dom.Node])
           .setTimeout(
             () =>
               if !gated.commit() then
