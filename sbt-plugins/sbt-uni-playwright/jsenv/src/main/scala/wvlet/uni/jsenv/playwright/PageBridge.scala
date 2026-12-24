@@ -59,8 +59,7 @@ private[playwright] object PageBridge:
     * promise after the function ran: the call fails and what `fetch` took is lost.
     */
   private class ChromiumBridge(page: Page) extends PageBridge:
-    private val gson: Gson      = GsonBuilder().serializeNulls().create()
-    private val cdp: CDPSession = page.context().newCDPSession(page)
+    private val gson: Gson = GsonBuilder().serializeNulls().create()
 
     // A crashed page never answers, so end the call that waits for it and make later ones fail
     private var crashed = false
@@ -68,6 +67,9 @@ private[playwright] object PageBridge:
       crashed = true
       failCrashed()
     }
+
+    // Opened after onCrash is set, as it dispatches events
+    private val cdp: CDPSession = page.context().newCDPSession(page)
 
     private def failCrashed(): Nothing = throw RuntimeException("The Playwright page crashed")
 

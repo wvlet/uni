@@ -123,6 +123,14 @@ class PlaywrightEngineTest extends munit.FunSuite:
     assertFailure(result, "failed to run the Scala.js bridge")
   }
 
+  // Chromium rewrites a renderer's arguments on Linux in a form that ProcessHandle doesn't show
+  private def commandLine(p: ProcessHandle): String =
+    val proc = Path.of(s"/proc/${p.pid}/cmdline")
+    if Files.exists(proc) then
+      Try(Files.readString(proc)).getOrElse("")
+    else
+      p.info().commandLine().orElse("")
+
   // Kills the browser processes that `run` started and `select` accepts once the page is polled
   private def runAndKill(dir: Path)(select: String => Boolean): Try[Unit] =
     def processes   = ProcessHandle.current().descendants().iterator().asScala.toList
@@ -132,9 +140,7 @@ class PlaywrightEngineTest extends munit.FunSuite:
       "scalajsCom.init(function() {}); scalajsCom.send('polled');",
       onMessage =
         _ =>
-          val targets = processes.filter(p =>
-            !before.contains(p.pid) && p.info().commandLine().filter(select(_)).isPresent
-          )
+          val targets = processes.filter(p => !before.contains(p.pid) && select(commandLine(p)))
           assert(targets.nonEmpty)
           targets.foreach(_.destroyForcibly())
     )

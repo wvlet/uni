@@ -54,7 +54,7 @@ Rerun the failed job (`gh run rerun <id> --failed`) only when the log matches an
 
 - HTTP 429 from repo1.maven.org while sbt or a plugin downloads; `Unresolved dependencies` for Uni's own sbt plugins at startup.
 - `sbt server did not start within 300 seconds` in a scripted test job; `hashFiles(...) failed` in the setup-sbt cache step.
-- `RunTerminatedException` in a Scala.js job when Playwright's browser died, or when it reports "Execution context was destroyed" while a test opens windows. The second needs a uni-jsenv-playwright newer than 2026.12.0 in `project/plugin.sbt`: older ones lose a poll's messages when Chromium collects the promise that `page.evaluate` waits for. With a newer one it is a real navigation.
+- `RunTerminatedException` in a Scala.js job when Playwright's browser died, or when it reports "Execution context was destroyed" while a test opens windows. The second loses a poll's messages when Chromium collects the promise that `page.evaluate` waits for, and is fixed in uni-jsenv-playwright releases after 2026.12.12; with one of those in `project/plugin.sbt`, it is a real navigation.
 - Drag-autoscroll tests (`CollectionTest`, `BehaviorTest`) on slow runners; a fresh push is a more reliable retry than a rerun. `UUIDv7Test`'s 50 ms window.
 
 Investigate instead of rerunning:
