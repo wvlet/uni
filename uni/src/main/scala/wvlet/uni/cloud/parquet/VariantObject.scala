@@ -1,8 +1,11 @@
 package wvlet.uni.cloud.parquet
 
-import scala.collection.generic.DefaultSerializable
+import wvlet.uni.util.CollisionSafeMap
+
+import scala.annotation.unchecked.uncheckedVariance
 import scala.collection.immutable.AbstractMap
 import scala.collection.immutable.SeqMap
+import scala.collection.mutable
 
 /**
   * The fields of a decoded VARIANT object. The toString of Scala's maps calls about 15 methods per
@@ -12,7 +15,7 @@ import scala.collection.immutable.SeqMap
 private[parquet] final class VariantObject[+V](fields: Map[String, V])
     extends AbstractMap[String, V]
     with SeqMap[String, V]
-    with DefaultSerializable:
+    with Serializable:
 
   override def get(key: String): Option[V]             = fields.get(key)
   override def iterator: Iterator[(String, V)]         = fields.iterator
@@ -22,6 +25,17 @@ private[parquet] final class VariantObject[+V](fields: Map[String, V])
   override def updated[V1 >: V](key: String, value: V1): SeqMap[String, V1] = VariantObject(
     fields.updated(key, value)
   )
+
+  // filter, take, and the like build their result with these
+  override protected def fromSpecific(
+      entries: IterableOnce[(String, V @uncheckedVariance)]
+  ): SeqMap[String, V] = VariantObject(CollisionSafeMap.ordered(entries.iterator.toSeq))
+
+  override protected def newSpecificBuilder
+      : mutable.Builder[(String, V @uncheckedVariance), SeqMap[String, V]] = mutable
+    .ArrayBuffer
+    .newBuilder[(String, V)]
+    .mapResult(fromSpecific(_))
 
   override def toString: String =
     val sb = StringBuilder()

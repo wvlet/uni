@@ -121,6 +121,8 @@ class VariantTest extends UniTest:
     val names = (0 until 30000).map(CollisionSafeMapTest.colliding)
     decodeFirst(nullFields(names)) shouldMatch { case m: Map[?, ?] =>
       m.keys.toSeq shouldBe names
+      m.filter(_ => true).size shouldBe names.size
+      m.partition(_ => true)._1.size shouldBe names.size
     }
   }
 
@@ -161,6 +163,7 @@ class VariantTest extends UniTest:
       o.hashCode shouldBe entries.toMap.hashCode
       o.updated("a", 1).toSeq shouldBe entries :+ ("a" -> 1)
       o.removed("k8").toSeq shouldBe entries.filter(_._1 != "k8")
+      o.filter((k, _) => k != "k8").toSeq shouldBe entries.filter(_._1 != "k8")
       o.map((k, v) => k -> 1).toSeq shouldBe names.map(_ -> 1)
       o.toString shouldBe names.map(n => s"${n} -> null").mkString("Map(", ", ", ")")
     }
