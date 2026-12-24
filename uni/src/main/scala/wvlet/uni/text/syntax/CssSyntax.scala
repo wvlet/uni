@@ -25,8 +25,8 @@ private[syntax] object CssSyntax:
 
   private val common: Seq[SyntaxRule] = Seq(
     SyntaxRule("/\\*", Comment).push("comment"),
-    SyntaxRule("\"(?:[^\"\\\\]|\\\\.)*\"?", String),
-    SyntaxRule("'(?:[^'\\\\]|\\\\.)*'?", String)
+    SyntaxRule(s"${Loops.quoted('"')}\"?", String),
+    SyntaxRule(s"${Loops.quoted('\'')}'?", String)
   )
 
   // `@media` and similar hold what their parent holds: rules at the top, declarations in a block
@@ -74,7 +74,9 @@ private[syntax] object CssSyntax:
 
   // The selector of a nested rule, up to its `{` on the same line. A declaration ends before one.
   private val nestedRule =
-    SyntaxRule("[A-Za-z.#:>+~*&\\[](?:[^{};\"'\\[/]|\\[[^\\]]*\\])*\\{", Text).push("nested").ahead
+    SyntaxRule(s"[A-Za-z.#:>+~*&\\[](?:[^{};\"'\\[/]|\\[[^\\]]*\\])${Loops.any}\\{", Text)
+      .push("nested")
+      .ahead
 
   private def mediaPrelude(state: String, body: String): SyntaxState = SyntaxState(
     state,

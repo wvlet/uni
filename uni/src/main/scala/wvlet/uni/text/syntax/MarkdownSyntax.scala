@@ -48,7 +48,11 @@ private[syntax] object MarkdownSyntax:
     fence("`", "[^`]*", "fence") ++ fence("~", ".*", "tildefence") ++
       Seq(
         SyntaxRule("[ ]{0,3}#{1,6}(?:\\s.*)?$", Keyword),
-        SyntaxRule("[ ]{0,3}(?:(?:-[ ]*){3,}|(?:\\*[ ]*){3,}|(?:_[ ]*){3,})$", Punctuation),
+        SyntaxRule(
+          s"[ ]{0,3}(?:(?:-[ ]*)${Loops.atLeast(3)}|(?:\\*[ ]*)${Loops.atLeast(3)}|(?:_[ ]*)${Loops
+              .atLeast(3)})$$",
+          Punctuation
+        ),
         SyntaxRule("[ ]{0,3}=+\\s*$", Keyword),
         SyntaxRule("[ ]{0,3}>.*", Comment),
         SyntaxRule("[ ]{0,3}<!--", Comment).switchTo("htmlcomment"),
@@ -70,7 +74,7 @@ private[syntax] object MarkdownSyntax:
 
   private val inline: Seq[SyntaxRule] = Seq(
     SyntaxRule("\\\\.", Text),
-    SyntaxRule("``(?:[^`]|`[^`])*``|`[^`]+`", String),
+    SyntaxRule(s"``(?:[^`]|`[^`])${Loops.any}``|`[^`]+`", String),
     SyntaxRule("<!--.*?-->", Comment),
     SyntaxRule("<(?:https?|mailto|ftp):[^>\\s]*>", Tag),
     SyntaxRule("</?[A-Za-z][A-Za-z0-9-]*(?:\\s[^<>]*)?/?>", Tag),
@@ -82,10 +86,13 @@ private[syntax] object MarkdownSyntax:
       Tag,
       Punctuation
     ),
-    SyntaxRule("\\*\\*(?:[^*]|\\*[^*])+\\*\\*|__(?:[^_]|_[^_])+__", Keyword),
+    SyntaxRule(
+      s"\\*\\*(?:[^*]|\\*[^*])${Loops.some}\\*\\*|__(?:[^_]|_[^_])${Loops.some}__",
+      Keyword
+    ),
     SyntaxRule("\\*[^*\\s](?:[^*]*[^*\\s])?\\*|_[^_\\s](?:[^_]*[^_\\s])?_", Variable),
     // A word with inner underscores, such as snake_case, is not emphasis
-    SyntaxRule("[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)*", Text),
+    SyntaxRule(s"[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)${Loops.any}", Text),
     SyntaxRule("\\|", Punctuation)
   )
 

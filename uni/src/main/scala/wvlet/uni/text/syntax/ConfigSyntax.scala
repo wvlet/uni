@@ -21,14 +21,14 @@ import wvlet.uni.text.syntax.TokenKind.*
   * stack with `root` below, so the next line starts inside them.
   */
 private[syntax] object TomlSyntax:
-  private val bareKey = "[A-Za-z0-9_-]+|\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*'"
-  private val key     = s"(?:${bareKey})(?:\\s*\\.\\s*(?:${bareKey}))*"
+  private val bareKey = s"[A-Za-z0-9_-]+|${Loops.quoted('"')}\"|'[^']*'"
+  private val key     = s"(?:${bareKey})(?:\\s*\\.\\s*(?:${bareKey}))${Loops.any}"
 
   private val values: Seq[SyntaxRule] = Seq(
     SyntaxRule("#.*", Comment),
     SyntaxRule("\"\"\"", String).push("mdquote"),
     SyntaxRule("'''", String).push("msquote"),
-    SyntaxRule("\"(?:[^\"\\\\]|\\\\.)*\"?", String),
+    SyntaxRule(s"${Loops.quoted('"')}\"?", String),
     SyntaxRule("'[^']*'?", String),
     // Dates and times before numbers, so `1979-05-27` stays one token
     SyntaxRule(

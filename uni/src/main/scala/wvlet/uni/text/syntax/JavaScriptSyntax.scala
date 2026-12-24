@@ -57,7 +57,9 @@ private[syntax] object JavaScriptSyntax:
 
   // A regular expression literal: its body can't start with `*` or `/`, which start comments
   private val regex =
-    "(/(?:[^/\\\\\\[*\\n]|\\\\.|\\[(?:[^\\]\\\\]|\\\\.)*\\])(?:[^/\\\\\\[\\n]|\\\\.|\\[(?:[^\\]\\\\]|\\\\.)*\\])*/[A-Za-z]*)"
+    val escapeOrClass = s"\\\\.|\\[(?:[^\\]\\\\]|\\\\.)${Loops.any}\\]"
+    s"(/(?:[^/\\\\\\[*\\n]|${escapeOrClass})(?:[^/\\\\\\[\\n]|${escapeOrClass})${Loops
+        .any}/[A-Za-z]*)"
 
   private val jsxName = "[A-Za-z][A-Za-z0-9_$.:-]*"
 
@@ -84,7 +86,7 @@ private[syntax] object JavaScriptSyntax:
         SyntaxRule("//.*", Comment),
         SyntaxRule("/\\*", Comment).push("comment"),
         // Type arguments, as in `<Select<Option> ...>`
-        SyntaxRule("<[^<>]*(?:<[^<>]*>[^<>]*)*>", Type),
+        SyntaxRule(s"<[^<>]*(?:<[^<>]*>[^<>]*)${Loops.any}>", Type),
         SyntaxRule("[A-Za-z_$][A-Za-z0-9_$:-]*", Property),
         SyntaxRule("=", Operator),
         SyntaxRule("\"", String).push("jsxdouble"),
@@ -132,8 +134,8 @@ private[syntax] object JavaScriptSyntax:
     Seq(
       SyntaxRule("//.*", Comment),
       SyntaxRule("/\\*", Comment).push("comment"),
-      SyntaxRule("\"(?:[^\"\\\\]|\\\\.)*\"?", String),
-      SyntaxRule("'(?:[^'\\\\]|\\\\.)*'?", String),
+      SyntaxRule(s"${Loops.quoted('"')}\"?", String),
+      SyntaxRule(s"${Loops.quoted('\'')}'?", String),
       SyntaxRule("`", String).push("template")
     ) ++ Seq(condition) ++ afterPrefix(regex, String) ++
       afterPrefix(s"(<)(${jsxName})", Tag, Tag).map(_.push(tag)) ++
@@ -147,7 +149,7 @@ private[syntax] object JavaScriptSyntax:
           "(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:[0-9][0-9_]*(?:\\.[0-9_]*)?|\\.[0-9][0-9_]*)(?:[eE][-+]?[0-9_]+)?)n?",
           Number
         ),
-        SyntaxRule(s"@${ident}(?:\\.${ident})*", Tag),
+        SyntaxRule(s"@${ident}(?:\\.${ident})${Loops.any}", Tag),
         SyntaxRule.groups(s"(function\\*?)(\\s+)(${ident})", Keyword, Text, Function),
         SyntaxRule.groups(s"(\\??\\.)(#?${ident})", Punctuation, Identifier),
         SyntaxRule.classify(ident)(word),

@@ -13,6 +13,8 @@
  */
 package wvlet.uni.text.syntax
 
+import wvlet.uni.log.Platform
+
 import java.util.regex.Matcher
 import java.util.regex.Pattern
 import scala.collection.mutable.ArrayBuffer
@@ -37,7 +39,7 @@ case class SyntaxRule(
     groupKinds: Seq[TokenKind] = Seq.empty,
     lookAhead: Boolean = false
 ):
-  private[syntax] val compiled: Pattern = Pattern.compile(pattern)
+  private[syntax] val compiled: Pattern = SyntaxRule.compile(pattern)
 
   /** Enter `state` after the match; [[pop]] returns to the current state */
   def push(state: String): SyntaxRule = copy(change = StateChange.Push(state))
@@ -56,6 +58,16 @@ case class SyntaxRule(
   def switchTo(state: String): SyntaxRule = copy(change = StateChange.Switch(state))
 
 object SyntaxRule:
+  private val leadingFlags = "\\(\\?[A-Za-z-]+\\)".r
+
+  // `Matcher.lookingAt` of Scala.js searches the rest of the line when a rule doesn't match at the
+  // current position, which takes quadratic time on a long line. `^` ends that search at once.
+  private def compile(pattern: String): Pattern =
+    if Platform.isScalaJS then
+      val flags = leadingFlags.findPrefixOf(pattern).getOrElse("")
+      Pattern.compile(s"${flags}^(?:${pattern.substring(flags.length)})")
+    else
+      Pattern.compile(pattern)
 
   /**
     * A rule that colors each capturing group with its own kind, such as a JSON key and its colon:
