@@ -25,6 +25,7 @@ jobs:
   changes:
     if: ${{ github.event_name != 'workflow_run' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pull-requests: read
     outputs:
@@ -51,6 +52,7 @@ jobs:
       ${{ !cancelled() && (needs.changes.outputs.docs == 'true' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,6 +87,7 @@ jobs:
     needs: build-doc
     if: ${{ !cancelled() && needs.build-doc.result == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
