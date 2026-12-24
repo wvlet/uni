@@ -117,8 +117,7 @@ private[parquet] final class FilteredBatches(
         addLevel(build(inBulk.map(_._1), inBulk.flatMap(_._2), rows), selected)
       val rest = fields.filterNot(f => inBulk.exists(_._1 eq f))
       if rest.nonEmpty then
-        val leaves = rest.flatMap(FilteredBatches.leaves)
-        addLevel(build(rest, leaves.map(p => selective(p.columnIndex).select(rows, current, n)), n))
+        addLevel(decode(rest, rows, current, n))
     val column   = (name: String) => decoded(name)._1
     val position = (name: String) => index(decoded(name)._2)
     steps.foreach { step =>
@@ -165,6 +164,16 @@ private[parquet] final class FilteredBatches(
     )
 
   end next
+
+  /** Decodes the fields for the `n` selected rows of the next `rows` */
+  private def decode(
+      fields: IndexedSeq[ParquetField],
+      rows: Int,
+      selected: Array[Int],
+      n: Int
+  ): IndexedSeq[ColumnVector] =
+    val leaves = fields.flatMap(FilteredBatches.leaves)
+    build(fields, leaves.map(p => selective(p.columnIndex).select(rows, selected, n)), n)
 
   private def build(
       fields: IndexedSeq[ParquetField],

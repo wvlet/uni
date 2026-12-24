@@ -697,6 +697,26 @@ private[parquet] final class ColumnChunkCursor(
           n = math.min(limit.toLong, n.toLong * 4).toInt
     header
 
+  private def decodeDictionary(
+      chunk: Array[Byte],
+      start: Int,
+      size: Int,
+      uncompressedSize: Int,
+      numValues: Int
+  ): ValueBuffer =
+    val page = pageBytes(chunk, start, size, uncompressedSize)
+    val dict = newValues(math.min(numValues, 1 << 16))
+    ValueDecoder.decodePlain(
+      field.physicalType,
+      field.typeLength,
+      page,
+      pageOffset,
+      pageOffset + uncompressedSize,
+      numValues,
+      dict
+    )
+    dict
+
   /** Reads pages until one with values is held, or the chunk ends */
   private def loadNextPage(): Unit =
     compact()
@@ -725,22 +745,11 @@ private[parquet] final class ColumnChunkCursor(
           if d.numValues < 0 then
             throw ParquetException.corrupt(s"dictionary has ${d.numValues} values")
           // Only the chunk's first dictionary page is decoded already
-          dictionary = decodedDictionary
-            .filter(_ => dictionary.isEmpty)
-            .orElse {
-              val page = pageBytes(chunk, pageStart, size, header.uncompressedSize)
-              val dict = newValues(math.min(d.numValues, 1 << 16))
-              ValueDecoder.decodePlain(
-                field.physicalType,
-                field.typeLength,
-                page,
-                pageOffset,
-                pageOffset + header.uncompressedSize,
-                d.numValues,
-                dict
-              )
-              Some(dict)
-            }
+          dictionary =
+            if dictionary.isEmpty && decodedDictionary.isDefined then
+              decodedDictionary
+            else
+              Some(decodeDictionary(chunk, pageStart, size, header.uncompressedSize, d.numValues))
           dictionaryBytes += pos - headerStart
         case PageType.DATA_PAGE =>
           val h = header
