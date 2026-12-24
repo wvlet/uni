@@ -505,11 +505,14 @@ private[io] object FileSystemNative extends FileSystemBase:
         targetFile.getCanonicalPath
       )
 
+      // Deleting a link to a folder keeps the files of the folder
+      val deletesFolder = deletesSource && isDirectoryNoFollow(sourceFile)
+
       def copyFolder(from: File, to: File, entered: List[String]): Unit =
         val real = from.getCanonicalPath
         guard.checkFolder(from.getPath, real, entered)
         createDirectory(IOPath.parse(to.getPath))
-        if deletesSource then
+        if deletesFolder then
           guard.checkMoveTarget(to.getPath, to.getCanonicalPath)
         listFilesOrEmpty(from).foreach { file =>
           val targetChild = File(to, file.getName)
@@ -518,7 +521,8 @@ private[io] object FileSystemNative extends FileSystemBase:
           else
             if !options.overwrite && targetChild.exists() then
               throw FileAlreadyExistsException(targetChild.getPath)
-            copyFile(file, targetChild, deletesSource)
+            // checkMoveTarget covers moves: a file met again here is outside of the source
+            copyFile(file, targetChild, deletesSource = false)
         }
 
       copyFolder(sourceFile, targetFile, Nil)
@@ -574,7 +578,8 @@ private[io] object FileSystemNative extends FileSystemBase:
     */
   private def isSameEntry(a: File, b: File): Boolean =
     def folder(file: File): String = File(file.getAbsoluteFile.getParent).getCanonicalPath
-    a.getName.equalsIgnoreCase(b.getName) && folder(a) == folder(b)
+    a.getName.equalsIgnoreCase(b.getName) && folder(a) == folder(b) &&
+    isSymbolicLink(a) == isSymbolicLink(b)
 
   /** The volume and the number of the file that a path leads to. */
   private def fileId(file: File): Option[(Long, Long)] =

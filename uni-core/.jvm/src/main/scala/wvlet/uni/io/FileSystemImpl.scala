@@ -501,6 +501,8 @@ private[io] object FileSystemJvm extends FileSystemBase:
         sourcePath.toRealPath().toString,
         targetPath.toRealPath().toString
       )
+      // Deleting a link to a folder keeps the files of the folder
+      val deletesFolder = deletesSource && info(source).fileType == FileType.Directory
       Files.walkFileTree(
         sourcePath,
         java.util.EnumSet.of(java.nio.file.FileVisitOption.FOLLOW_LINKS),
@@ -517,12 +519,13 @@ private[io] object FileSystemJvm extends FileSystemBase:
             val targetDir = targetPath.resolve(sourcePath.relativize(dir))
             if !Files.exists(targetDir) then
               Files.createDirectories(targetDir)
-            if deletesSource then
+            if deletesFolder then
               guard.checkMoveTarget(targetDir.toString, targetDir.toRealPath().toString)
             FileVisitResult.CONTINUE
           override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
             val targetFile = targetPath.resolve(sourcePath.relativize(file))
-            copyFile(file, targetFile, copyOptions.toSeq, deletesSource)
+            // checkMoveTarget covers moves: a file met again here is outside of the source
+            copyFile(file, targetFile, copyOptions.toSeq, deletesSource = false)
             FileVisitResult.CONTINUE
       )
     else
@@ -557,7 +560,8 @@ private[io] object FileSystemJvm extends FileSystemBase:
     */
   private def isSameEntry(a: Path, b: Path): Boolean =
     def folder(p: Path): Path = p.toAbsolutePath.getParent.toRealPath()
-    a.getFileName.toString.equalsIgnoreCase(b.getFileName.toString) && folder(a) == folder(b)
+    a.getFileName.toString.equalsIgnoreCase(b.getFileName.toString) && folder(a) == folder(b) &&
+    Files.isSymbolicLink(a) == Files.isSymbolicLink(b)
 
   override def move(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
     val sourcePath = toNioPath(source)

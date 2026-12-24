@@ -59,4 +59,17 @@ class SelfCopyTest extends UniTest:
     FileSystem.readString(link) shouldBe "keep"
   }
 
+  test("a copy replaces a link whose name differs only in case") {
+    requireSymlinkSupport()
+    val dir = FileSystem.createTempDirectory("copy-case-link-test")
+    FileSystem.writeString(dir / "a.txt", "keep")
+    if FileSystem.exists(dir / "A.txt") then
+      skip("The file system ignores case")
+    FileSystem.createSymlink(dir / "A.txt", dir / "a.txt")
+
+    FileSystem.copy(dir / "a.txt", dir / "A.txt", CopyOptions(overwrite = true))
+    FileSystem.info(dir / "A.txt").fileType shouldBe FileType.File
+    FileSystem.readString(dir / "A.txt") shouldBe "keep"
+  }
+
 end SelfCopyTest
