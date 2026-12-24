@@ -29,10 +29,12 @@ class WindowsJunctionDeleteTest extends UniTest:
     if !IOPath.isWindows then
       skip("Junctions exist only on Windows")
 
-  private def createJunction(link: IOPath, target: IOPath): Unit =
+  private def createJunction(link: IOPath, target: IOPath): Unit = makeLink("/J", link, target)
+
+  private def makeLink(kind: String, link: IOPath, target: IOPath): Unit =
     // mklink reads / as an option
     def windowsPath(p: IOPath) = p.path.replace('/', '\\')
-    IO.call("cmd", "/C", "mklink", "/J", windowsPath(link), windowsPath(target))
+    IO.call("cmd", "/C", "mklink", kind, windowsPath(link), windowsPath(target))
 
   // tree/joined is a junction to target, which holds files in two levels
   private def newTree(): (IOPath, IOPath) =
@@ -111,6 +113,33 @@ class WindowsJunctionDeleteTest extends UniTest:
     intercept[IOOperationException] {
       FileSystem.copy(tree, tree.parent.get / "copied")
     }.getMessage shouldContain "to-tree"
+  }
+
+  test("a file copied onto itself through a junction keeps its content") {
+    requireWindows()
+    val (tree, target) = newTree()
+    val overwrite      = CopyOptions(overwrite = true)
+    val joined         = tree / "joined" / "keep.txt"
+    FileSystem.copy(joined, target / "keep.txt", overwrite)
+    FileSystem.copy(target / "keep.txt", joined, overwrite)
+    checkKept(target)
+    // Files of target/nested are met again through linked/nested
+    val linked = tree.parent.get / "linked"
+    FileSystem.createDirectory(linked)
+    createJunction(linked / "nested", target / "nested")
+    FileSystem.copy(target, linked, overwrite)
+    checkKept(target)
+    checkKept(linked)
+  }
+
+  test("a file copied onto its hard link keeps its content") {
+    requireWindows()
+    val (_, target) = newTree()
+    val hard        = target / "hard.txt"
+    makeLink("/H", hard, target / "keep.txt")
+    FileSystem.copy(target / "keep.txt", hard, CopyOptions(overwrite = true))
+    FileSystem.readString(hard) shouldBe "keep"
+    checkKept(target)
   }
 
   test("a dataset reads the files behind a junction, and an overwrite doesn't replace them") {
