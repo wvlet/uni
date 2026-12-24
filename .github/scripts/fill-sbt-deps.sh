@@ -9,8 +9,8 @@ cd "$(dirname "$0")/../.."
 # `update` doesn't cover the compiler bridge (compile), the Scala.js linker, or scalafmt itself
 ./sbt "projectJVM/update; projectJS/update; projectNative/update; exampleUiGallery/update; \
   coreJVM/compile; Global/scalaJSLinkerImpl/fullClasspath; coreJVM/scalafmtCheck"
-# Code format also checks these two builds
-(cd sbt-plugins && ../sbt "scalafmtCheckAll; scalafmtSbtCheck")
+# Code format also checks these two builds, and the release publishes the plugins
+(cd sbt-plugins && ../sbt "update; scalafmtCheckAll; scalafmtSbtCheck")
 (cd examples/electron-app && ../../sbt scalafmtCheckAll)
 
 # What the jobs would otherwise download, by the check that they use

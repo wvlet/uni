@@ -13,4 +13,4 @@ fi
 files=$(find ~/.cache/coursier -type f \( -name '*.jar' -o -name '*.pom' -o -name '*.xml' \) -cnewer "${marker}" | sort)
 count=$(printf '%s' "${files}" | grep -c . || true)
 echo "Downloaded dependencies: ${count}"
-printf '%s\n' "${files}" | head -200
+printf '%s\n' "${files}" | sed -n '1,200p'

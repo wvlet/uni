@@ -47,7 +47,9 @@ jobs:
           distribution: 'zulu'
           java-version: '25'
       - uses: ./.github/actions/sbt-launcher
+      # A manual run can check out a tag from before this action existed
       - uses: ./.github/actions/sbt-deps
+        if: hashFiles('.github/actions/sbt-deps/action.yml') != ''
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
