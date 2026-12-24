@@ -370,7 +370,7 @@ private[ui] object EditHistory:
 
   /** The steps of a history and the text they apply to */
   class Saved(
-      val text: String,
+      private[EditHistory] val text: String,
       private[EditHistory] val undoSteps: Seq[Step],
       private[EditHistory] val redoSteps: Seq[Step]
   )

@@ -227,6 +227,10 @@ class CodeEditor(
   private var history: EditHistory = null
   // What the next mount continues with, as when a Dock panel moves to another window
   private var lastView: Option[SavedView] = None
+  // Where the view is scrolled to
+  private var scrollPosition = ScrollPosition(0, 0, 0)
+  // Restored again at each relayout until the user acts: a new window may load its styles late
+  private var pendingScroll: Option[ScrollPosition] = None
 
   override def beforeRender: Unit = field.mount()
 
@@ -362,6 +366,8 @@ class CodeEditor(
     )
     doc.clear()
     lastSynced = null
+    scrollPosition = ScrollPosition(0, 0, 0)
+    pendingScroll = None
     overlay.innerHTML = ""
     markerEls.clear()
     gutter.innerHTML = ""
@@ -443,6 +449,7 @@ class CodeEditor(
       hover.hide()
       completion.pointerDown()
     }
+    Seq("wheel", "pointerdown", "keydown").foreach(listen(root, _)(_ => pendingScroll = None))
     // Keep focus in the text while the pointer picks an item
     listen(completionEl, "mousedown")(_.preventDefault())
     listen(completionEl, "click")(completion.onClick)
@@ -475,27 +482,30 @@ class CodeEditor(
     rows.fontProbes.foreach(ro.observe(_))
     cleanups += (() => ro.disconnect())
     sync(input.value)
-    lastView.filter(_.history.text == input.value).foreach(restoreView)
+    lastView.filter(_.text == input.value).foreach(restoreView)
     lastView = None
 
   end setup
 
-  private def saveView(): SavedView =
-    val line = rows.lineAt(input.scrollTop)
-    SavedView(
-      history.saved,
-      (input.selectionStart, input.selectionEnd),
-      line,
-      input.scrollTop - rows.top(line),
-      input.scrollLeft
-    )
+  // The text area may have left the page already, where it has no scroll position
+  private def saveView(): SavedView = SavedView(
+    input.value,
+    history.saved,
+    (input.selectionStart, input.selectionEnd),
+    pendingScroll.getOrElse(scrollPosition)
+  )
 
-  /** Put the selection back, and the line that was at the top, as wrapped lines may differ now */
   private def restoreView(v: SavedView): Unit =
     input.setSelectionRange(v.selection._1, v.selection._2)
-    input.scrollTop = rows.top(v.topLine) + v.topOffset
-    input.scrollLeft = v.scrollLeft
+    pendingScroll = Some(v.scroll)
+    restoreScroll()
+
+  /** Put the line that was at the top back there: rows may wrap differently in the new place */
+  private def restoreScroll(): Unit = pendingScroll.foreach { p =>
+    input.scrollTop = rows.top(p.line) + math.min(p.offset, rows.height(p.line) - 1)
+    input.scrollLeft = p.left
     syncScroll()
+  }
 
   // ---- Text to overlay ----
 
@@ -505,6 +515,7 @@ class CodeEditor(
     if overlay == null || t == lastSynced then
       return
     lastSynced = t
+    pendingScroll = None
     val oldLen = doc.lines.size
     doc
       .update(t)
@@ -553,6 +564,8 @@ class CodeEditor(
 
   private def syncScroll(): Unit =
     if input != null then
+      val line = rows.lineAt(input.scrollTop)
+      scrollPosition = ScrollPosition(line, input.scrollTop - rows.top(line), input.scrollLeft)
       overlay.style.transform = s"translate(${-input.scrollLeft}px, ${-input.scrollTop}px)"
       decorations.style.transform = overlay.style.transform
       // The line highlight spans the visible width at any horizontal scroll
@@ -564,6 +577,7 @@ class CodeEditor(
 
   /** Scroll line `i` to the middle of the view */
   private def centerLine(i: Int): Unit =
+    pendingScroll = None
     input.scrollTop = math.max(0.0, rows.top(i) - (input.clientHeight - rows.height(i)) / 2)
     syncScroll()
 
@@ -581,6 +595,7 @@ class CodeEditor(
   private def relayout(): Unit =
     rows.resized()
     layout()
+    restoreScroll()
     decorate()
 
   // ---- Gutter and markers ----
@@ -1150,12 +1165,14 @@ end CodeEditor
 
 /** What a [[CodeEditor]] keeps while it isn't mounted */
 private case class SavedView(
+    text: String,
     history: EditHistory.Saved,
     selection: (Int, Int),
-    topLine: Int,
-    topOffset: Double,
-    scrollLeft: Double
+    scroll: ScrollPosition
 )
+
+/** The line at the top of the view, the pixels of it above the view, and the sideways scroll */
+private case class ScrollPosition(line: Int, offset: Double, left: Double)
 
 // ⌘ is the Mod key on macOS, Ctrl elsewhere
 private lazy val macPlatform: Boolean =
