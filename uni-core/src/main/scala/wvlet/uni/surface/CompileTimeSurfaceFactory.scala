@@ -1,6 +1,7 @@
 package wvlet.uni.surface
 
 import java.util.concurrent.atomic.AtomicInteger
+import scala.annotation.tailrec
 import scala.collection.immutable.ListMap
 import scala.quoted.*
 import scala.reflect.ClassTag
@@ -94,17 +95,17 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     Symbol.noSymbol
   )
 
-  private var usesInstanceSurfaces = false
+  private var instanceSurfacesUses = 0
 
   private def instanceSurfacesRef: Expr[InstanceSurfaces] =
-    usesInstanceSurfaces = true
+    instanceSurfacesUses += 1
     Ref(instanceSurfaces).asExprOf[InstanceSurfaces]
 
   def hasInstanceTypes: Boolean = instanceTypes.nonEmpty
 
   /** Defines the InstanceSurfaces that the generated code refers to */
   def withInstanceSurfaces[A: Type](expr: Expr[A]): Expr[A] =
-    if usesInstanceSurfaces then
+    if instanceSurfacesUses > 0 then
       val init =
         '{
           InstanceSurfaces()
@@ -184,7 +185,8 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       seen += t -> observedSurfaceCount.getAndIncrement()
       // For debugging
       // println(s"[${typeNameOf(t)}]\n  ${t}\nfull type name: ${fullTypeNameOf(t)}\nclass: ${t.getClass}")
-      val generator = factory.andThen { expr =>
+      val usesBefore = instanceSurfacesUses
+      val generator  = factory.andThen { expr =>
         if !lazySurface.contains(t) then
           // Generate the surface code without using the cache
           expr
@@ -214,8 +216,9 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
             else
               fullTypeNameOf(t)
           val key = Literal(StringConstant(cacheKey)).asExprOf[String]
-          // methodsOf replaces a surface that Surface.of cached without its subtypes
-          val replace = Expr(collectSubtypes)
+          // methodsOf replaces a surface that Surface.of cached without its subtypes. The code of
+          // this surface may also be the only one that fills InstanceSurfaces
+          val replace = Expr(collectSubtypes || instanceSurfacesUses > usesBefore)
           '{
             if ${
                 replace
@@ -777,10 +780,13 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
       case ThisType(tpe) if ownersOf(Symbol.spliceOwner).contains(tpe.typeSymbol) =>
         Some(This(tpe.typeSymbol))
       case ref @ TermRef(prefix, _) =>
-        if isNestedInInstance(ref.termSymbol) then
-          pathOf(prefix).map(_.select(ref.termSymbol))
+        val s = ref.termSymbol
+        if isNestedInInstance(s) then
+          pathOf(prefix).map(_.select(s))
         else
-          Some(Ref(ref.termSymbol))
+          // Not a parameter of another method
+          val isLocal = !s.owner.isClassDef
+          Option.when(!isLocal || ownersOf(Symbol.spliceOwner).contains(s.owner))(Ref(s))
       case _ =>
         None
 
@@ -803,27 +809,38 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     * a field of `outer.Order` becomes `outer.Item`
     */
   private def seenFromOuterOf(t: TypeRepr, declared: TypeRepr): TypeRepr =
+    /** The instance of `cls` around a class whose owner is `owner`, held by `outer` */
+    @tailrec
+    def instanceOf(cls: Symbol, outer: TypeRepr, owner: Symbol): Option[TypeRepr] =
+      outer match
+        case _: TermRef | _: ThisType if owner.isClassDef =>
+          if cls.typeRef.baseClasses.contains(owner) then
+            Some(outer)
+          else
+            outerTypeOf(outer.baseType(owner)) match
+              case Some(next) =>
+                instanceOf(cls, next, owner.owner)
+              case None =>
+                None
+        case _ =>
+          None
+
+    def rebind(tpe: TypeRepr, outer: TypeRepr): TypeRepr =
+      tpe match
+        case AppliedType(tycon, args) =>
+          rebind(tycon, outer).appliedTo(args.map(rebind(_, outer)))
+        case TypeRef(ThisType(cls), _) =>
+          instanceOf(cls.typeSymbol, outer, t.typeSymbol.owner).fold(tpe)(_.select(tpe.typeSymbol))
+        case _ =>
+          tpe
+
     outerTypeOf(t) match
-      case Some(outer: TermRef) if isNestedInInstance(t.typeSymbol) =>
-        // From the innermost object or instance to the outermost
-        val path =
-          List.unfold[TypeRepr, TypeRepr](outer) {
-            case ref @ TermRef(prefix, _) =>
-              Some(ref -> prefix)
-            case _ =>
-              None
-          }
-        def rebind(tpe: TypeRepr): TypeRepr =
-          tpe match
-            case AppliedType(tycon, args) =>
-              rebind(tycon).appliedTo(args.map(rebind))
-            case TypeRef(ThisType(cls), _) =>
-              path.find(_.baseClasses.contains(cls.typeSymbol)).fold(tpe)(_.select(tpe.typeSymbol))
-            case _ =>
-              tpe
-        rebind(declared)
+      case Some(outer) if isNestedInInstance(t.typeSymbol) =>
+        rebind(declared, outer)
       case _ =>
         declared
+
+  end seenFromOuterOf
 
   private def requiredCompanionOf(t: TypeRepr): Term = companionOf(t).getOrElse {
     val name  = t.typeSymbol.name

@@ -87,7 +87,35 @@ class InnerClassOuter(val tag: String):
 end InnerClassOuter
 
 class InnerClassSub extends InnerClassOuter("sub"):
+  def subNode: Surface    = Surface.of[Node]
+  def subExpr: Surface    = Surface.of[Expr[Int]]
   def subSurface: Surface = Surface.of[Inner[Int]]
+
+class InnerClassCycle:
+  case class N(m: Option[M])
+  case class M(n: Option[N])
+
+object InnerClassStatic extends InnerClassCycle
+
+// Recursive, and not nested in an instance itself
+case class InnerClassHolder(n: InnerClassStatic.N, next: Option[InnerClassHolder])
+case class InnerClassPair(holder: InnerClassHolder, m: InnerClassStatic.M)
+
+class InnerClassOut(val tag: String):
+  case class Leaf(label: String = tag)
+  class In:
+    case class N(leaf: Leaf)
+
+  // The class around it is also its superclass
+  class Extending(t: String) extends InnerClassOut(t):
+    case class N(leaf: InnerClassOut.this.Leaf)
+
+class InnerClassOutSub(val a: InnerClassOut) extends InnerClassOut("sub"):
+  val in: a.In = a.In()
+
+trait InnerClassApi:
+  def f(o: InnerClassOuter): o.Maybe[Int]
+  def g(o: InnerClassOuter): o.Item
 
 case class InnerClassTree[A](value: A, children: List[InnerClassTree[A]])
 
@@ -232,6 +260,46 @@ class InnerClassTest extends UniTest:
       val s     = Surface.of[InnerClassTree[outer.Node]]
       val child = s.params(1).surface.typeArgs.head
       child.params(0).surface.params(2).getDefaultValue shouldBe Some(tag)
+  }
+
+  test("a recursive type that holds one nested in an object") {
+    // The second call finds InnerClassHolder in the cache
+    for _ <- 0 until 2 do
+      val s = Surface.of[InnerClassPair]
+      val n = s.params(1).surface.params(0).surface.typeArgs.head
+      n.params.map(_.name) shouldBe Seq("m")
+      s.params(0).surface.params(1).surface.typeArgs.head.params.size shouldBe 2
+  }
+
+  test("a field type belongs to the instance around its class") {
+    val sub  = InnerClassOutSub(InnerClassOut("a"))
+    val leaf = Surface.of[sub.in.N].params.head.surface
+    leaf.params.map(_.name) shouldBe Seq("label")
+    leaf.params.head.getDefaultValue shouldNotBe Some("sub")
+    val out = InnerClassOut("out")
+    val ext = out.Extending("ext")
+    Surface.of[ext.N].params.head.surface.params.head.getDefaultValue shouldBe Some("out")
+  }
+
+  test("types nested in a method parameter") {
+    val methods = Surface.methodsOf[InnerClassApi]
+    val f       = methods.find(_.name == "f").get
+    f.returnType.name shouldBe "Maybe[Int]"
+    val item = methods.find(_.name == "g").get.returnType
+    item.params.map(_.name) shouldBe Seq("id", "name")
+    item.objectFactory shouldBe None
+  }
+
+  test("recursive types of a superclass") {
+    val sub  = InnerClassSub()
+    val node = sub.subNode.params(1).surface.typeArgs.head
+    node.params(2).getDefaultValue shouldBe Some("sub")
+    (create(node, 1, None, "a") == sub.Node(1, None, "a")) shouldBe true
+    sub.subExpr shouldMatch { case e: EnumSurface =>
+      e.cases(1) shouldMatch { case EnumCase.Parameterized("Neg", neg) =>
+        Surface.resolve(neg.params.head.surface) shouldBeTheSameInstanceAs e
+      }
+    }
   }
 
   test("methods that use recursive nested types belong to their own instance") {
