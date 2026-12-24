@@ -24,7 +24,7 @@ import wvlet.uni.text.syntax.TokenKind.*
   * `]`, a slash divides. A JSX tag starts a line or follows whitespace, an opening bracket, or an
   * operator. A tag spans lines, unless it follows a word on its line, where `a <b` may compare. A
   * tag outside other elements also ends at a character that no tag can hold there, such as `;` or
-  * `(`, so a wrong guess can't color the rest of the file.
+  * `(`, or at a statement such as `const x`, so a wrong guess ends soon.
   *
   * The text of an element runs to its closing tag. As `<T>` can also be a TypeScript cast or type
   * parameter, the text of an outermost element spans lines only when its line ends with a tag.
@@ -76,8 +76,13 @@ private[syntax] object JavaScriptSyntax:
   // The rules inside a tag, whose attribute values open `splice`
   private def tagRules(withText: Boolean, splice: String, guessed: Boolean): Seq[SyntaxRule] =
     val open = SyntaxRule(">", Tag)
-    // A character that no tag holds here, so the guess was wrong
-    val noTag = Seq("=[=>]", "[^\\sA-Za-z_$=\"'{>/<]", "/[^>/*]").map(SyntaxRule(_, Text).ahead.pop)
+    // What no tag holds here, so the guess was wrong
+    val noTag = Seq(
+      "(?:const|let|var|return|function|class|import|export)\\s+[A-Za-z_$\\[{]",
+      "=[=>]",
+      "[^\\sA-Za-z_$=\"'{>/<]",
+      "/[^>/*]"
+    ).map(SyntaxRule(_, Text).ahead.pop)
     val always =
       (
         if withText then
@@ -101,6 +106,8 @@ private[syntax] object JavaScriptSyntax:
       noTag ++ always :+ SyntaxRule("<", Text).ahead.pop
     else
       always
+
+  end tagRules
 
   // The `(` of a condition, whose `)` a statement follows and not an operator
   private val condition: SyntaxRule = SyntaxRule
@@ -266,8 +273,9 @@ private[syntax] object JavaScriptSyntax:
     .Pattern
     .compile("<(?:const\\s+)?[A-Z][A-Za-z0-9_$]*(?:\\s+extends\\s|\\s*[,=]|\\s*>\\()")
 
-  // The end of a type parameter list on lines of its own, before the parameters
-  private val beforeParameters = java.util.regex.Pattern.compile(">\\s*\\(")
+  // The end of a type parameter list on lines of its own, before the parameters. Quotes and
+  // parentheses, and most braces, before the `>` are of attributes instead.
+  private val beforeParameters = java.util.regex.Pattern.compile("^(?:\\s*\\})?[^{}\"'()]*>\\s*\\(")
 
   private def tokenize(line: String, state: LineState, from: LineState): LineTokens =
     val lt = textRules.tokenizeLine(line, from)
@@ -288,7 +296,7 @@ private[syntax] object JavaScriptSyntax:
         codeRules.tokenizeLine(line, from)
 
   private val codeStates = Set(LineState.root, "splice", "condition", "nested")
-  private val tagAtStart = java.util.regex.Pattern.compile("\\s*<[A-Za-z]")
+  private val tagAtStart = java.util.regex.Pattern.compile("^\\s*<[A-Za-z]")
 
   // A JSX tag at the start of a line has nothing before it for the code rules to see
   private val tokenizer: Tokenizer =

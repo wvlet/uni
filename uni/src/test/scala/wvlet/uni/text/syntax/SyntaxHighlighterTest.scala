@@ -967,6 +967,19 @@ class SyntaxHighlighterTest extends UniTest:
       )
   }
 
+  test("text follows a multi-line JSX tag whose last attribute has a parenthesis") {
+    Seq(
+      "onClick={() => (open ? close() : show())}>",
+      "onClick={x => (x)}>",
+      "disabled={n > (max)}>",
+      "className='list'>{items.map((item) => (item))}"
+    ).foreach { last =>
+      colored(Seq("return (", "<Button", last, "Don't save if new", "</Button>", "return"))
+        .takeRight(3) shouldBe
+        Seq(Seq("Don't save if new" -> Text), Seq("</Button>" -> Tag), Seq("return" -> Keyword))
+    }
+  }
+
   test("a cast in an attribute of a multi-line JSX tag doesn't start text") {
     val lines = Seq("return (", "<Button", "onClick={() => {", "const w = <any>window;")
     colored(lines :+ "return").last shouldBe Seq("return" -> Keyword)
@@ -988,6 +1001,9 @@ class SyntaxHighlighterTest extends UniTest:
       Seq("const c = a", "  <b", "const d = 1;"),
       Seq("const c = a", "  <b", "f()"),
       Seq("const c = a", "  <b", "x => 1"),
+      Seq("const c = a", "  <b", "const d = e > f"),
+      Seq("const f = <T extends {", "  a: string", "}>(x: T) => x"),
+      Seq("const f = <T extends A", "  = Map<A, B>>(x: T) => x"),
       Seq("const f = <T extends Item", ">(x: T) => x"),
       Seq("const f = <", "  T,", ">(x: T) => x"),
       Seq("const f = <T,", "  U>(x: T) => x")

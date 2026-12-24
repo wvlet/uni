@@ -4,7 +4,7 @@
 
 - The attributes and text of a JSX tree's first tag color correctly when the tag spans lines.
 - A multi-line template literal in such a tag no longer colors the rest of the file as a string.
-- A wrong guess, such as `a <b`, still can't color the rest of the file.
+- A wrong guess, such as `a <b`, still ends soon.
 
 ## Background
 
