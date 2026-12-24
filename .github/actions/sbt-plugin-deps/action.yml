@@ -1,17 +1,32 @@
 name: Cache the dependencies of an sbt-plugins job
 description: >-
-  Restore the Coursier cache that this job filled on an earlier run. Every job with setup-java's
-  sbt cache shares one key, which the first job to finish saves, so dependencies that only the
-  sbt-plugins builds use (sbt-salad-days, sbt-pack, released Uni plugins) never enter it, and these
-  jobs downloaded them from Maven Central on every run, where HTTP 429 failed them. The key is per
-  job, and the restore keys let a pull request that edits the build start from the last cache.
+  Restore the Coursier cache that this job filled on an earlier run. These jobs run sbt inside
+  scripted tests, so the shared cache of the sbt-deps action lacks part of what they resolve, and
+  downloading that from Maven Central on every run failed with HTTP 429. The key is per job, and the
+  restore keys let a pull request that edits the build start from the last cache; only runs on
+  main save, to stay within the repository's cache limit. Don't restore the
+  sbt-deps cache in the same job: each of these caches would then hold a copy of it.
 runs:
   using: composite
   steps:
+    - id: key
+      # test_sbt_plugin also publishes Uni from the root build
+      run: echo "key=${KEY}" >> "${GITHUB_OUTPUT}"
+      shell: bash
+      env:
+        KEY: sbt-plugin-deps-${{ runner.os }}-${{ github.job }}-${{ hashFiles('project/build.properties', 'sbt-plugins/**/*.sbt', 'sbt-plugins/project/build.properties') }}${{ github.job == 'test_sbt_plugin' && format('-{0}', hashFiles('build.sbt', 'project/*.sbt')) || '' }}
+    # Not ~/.ivy2/local: it holds the snapshots each job publishes for its scripted tests
     - uses: actions/cache@v6
+      if: github.event_name != 'pull_request'
       with:
-        # Not ~/.ivy2/local: it holds the snapshots each job publishes for its scripted tests
         path: ~/.cache/coursier
-        key: sbt-plugin-deps-${{ runner.os }}-${{ github.job }}-${{ hashFiles('project/build.properties', 'sbt-plugins/**/*.sbt', 'sbt-plugins/project/build.properties') }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          sbt-plugin-deps-${{ runner.os }}-${{ github.job }}-
+    - uses: actions/cache/restore@v6
+      if: github.event_name == 'pull_request'
+      with:
+        path: ~/.cache/coursier
+        key: ${{ steps.key.outputs.key }}
         restore-keys: |
           sbt-plugin-deps-${{ runner.os }}-${{ github.job }}-

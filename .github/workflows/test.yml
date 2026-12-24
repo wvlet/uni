@@ -154,8 +154,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-deps
       - name: scalafmt
         run: ./sbt "scalafmtCheckAll; scalafmtSbtCheck"
       # Test bodies use braces: `test("name") { ... }`. scalafmt cannot rewrite the colon form
@@ -177,6 +177,9 @@ jobs:
       # format check covers the example as well.
       - name: scalafmt (electron-app example)
         run: (cd examples/electron-app && ../../sbt scalafmtCheckAll)
+      - name: List the dependencies missing from the cache
+        if: ${{ !cancelled() }}
+        run: .github/scripts/report-sbt-downloads.sh
   test_scala_3:
     name: Scala 3
     needs: changes
@@ -189,8 +192,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-deps
       # An S3-compatible server for the wvlet.uni.cloud.storage and Parquet S3 integration tests.
       # Versity S3 Gateway verifies SigV4 signatures and stores buckets as directories. MinIO
       # no longer publishes community binaries or images, so it is not used here.
@@ -258,6 +261,9 @@ jobs:
         run: uv run --no-project --with pyarrow==26.0.1 python uni/scripts/check-writer-with-pyarrow.py target/parquet-samples
       - name: Iceberg partition check with pyiceberg
         run: uv run --no-project --with "pyiceberg[pyarrow]==0.12.0" python uni/scripts/check-iceberg-with-pyiceberg.py target/parquet-samples
+      - name: List the dependencies missing from the cache
+        if: ${{ !cancelled() }}
+        run: .github/scripts/report-sbt-downloads.sh
       - name: Publish Test Report
         uses: mikepenz/action-junit-report@v6
         if: always() # always run even if the previous step fails
@@ -278,8 +284,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-deps
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -302,6 +308,9 @@ jobs:
         run: |
           JVM_OPTS=-Xmx4g ./sbt "npm/npmPackage"
           uni-npm/npm-test/run.sh uni-npm/target/npm
+      - name: List the dependencies missing from the cache
+        if: ${{ !cancelled() }}
+        run: .github/scripts/report-sbt-downloads.sh
       # On failure, keep Playwright screenshots (actual/diff images, failure traces) and any golden
       # images written for a missing golden, so they can be inspected or committed.
       # The artifact also holds the committed goldens; list the newly written ones.
@@ -339,8 +348,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-deps
       - name: Install libcurl
         # libgc: the examples/rpc-native test binary links the Boehm GC to cover uni_gc_shim.c
         run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libgc-dev
@@ -357,6 +366,9 @@ jobs:
       # never link libcurl can, and their build breaks (issue #622). Check the object directly.
       - name: Assert the curl shim references no libcurl symbol
         run: .github/scripts/check-curl-shim.sh
+      - name: List the dependencies missing from the cache
+        if: ${{ !cancelled() }}
+        run: .github/scripts/report-sbt-downloads.sh
       - name: Publish Test Report
         uses: mikepenz/action-junit-report@v6
         if: always() # always run even if the previous step fails
@@ -491,8 +503,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-deps
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -505,6 +517,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - name: Verify packageSrc (detect cross-platform class name conflicts)
         run: ./sbt "projectJVM/packageSrc" "projectJS/packageSrc" "projectNative/packageSrc"
+      - name: List the dependencies missing from the cache
+        if: ${{ !cancelled() }}
+        run: .github/scripts/report-sbt-downloads.sh
   test_sbt_plugin:
     name: sbt plugin scripted test
     needs: changes
@@ -517,7 +532,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
       - uses: ./.github/actions/sbt-plugin-deps
       - name: Install sbt
@@ -546,7 +560,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
       - uses: ./.github/actions/sbt-plugin-deps
       - name: Install sbt
@@ -576,7 +589,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
       - uses: ./.github/actions/sbt-plugin-deps
       - name: Install sbt
@@ -598,7 +610,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
       - uses: ./.github/actions/sbt-plugin-deps
       - name: Install sbt

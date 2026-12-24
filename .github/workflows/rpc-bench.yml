@@ -80,8 +80,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-deps
       - name: Install oha
         run: |
           mkdir -p "${HOME}/.local/bin" && echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
