@@ -98,14 +98,22 @@ object Surface:
   def getCached(fullName: String): Surface = surfaceCache(fullName)
 
   /**
-    * The surface that a type alias stands for. Unlike `dealias`, it keeps opaque types, whose
-    * values must not be treated as the type behind them
+    * The surface that a type alias or a recursive reference stands for. Unlike `dealias`, it keeps
+    * opaque types, whose values must not be treated as the type behind them, and aliases such as
+    * `type IntMap[V] = Map[Int, V]`, whose target has lost its type arguments
     */
   @scala.annotation.tailrec
-  private[uni] def resolveAlias(surface: Surface): Surface =
+  private[uni] def resolve(surface: Surface): Surface =
     surface match
-      case a: Alias if !a.isOpaque =>
-        resolveAlias(a.ref)
+      case a: Alias if !a.isOpaque && !a.ref.isInstanceOf[HigherKindedTypeSurface] =>
+        resolve(a.ref)
+      case l: LazySurface =>
+        // The name of the reference can differ from the name of the surface it stands for
+        surfaceCache.get(l.fullName) match
+          case Some(s) =>
+            resolve(s)
+          case None =>
+            l
       case other =>
         other
 

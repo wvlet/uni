@@ -300,6 +300,12 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     t match
       case AppliedType(tycon, _) =>
         reachesOpaqueType(tycon)
+      case AnnotatedType(underlying, _) =>
+        reachesOpaqueType(underlying)
+      case Refinement(parent, _, _) =>
+        reachesOpaqueType(parent)
+      case r: TermRef =>
+        reachesOpaqueType(r.widen)
       case r: TypeRef if isOpaqueType(r) =>
         true
       case r: TypeRef if r.typeSymbol.isAliasType =>

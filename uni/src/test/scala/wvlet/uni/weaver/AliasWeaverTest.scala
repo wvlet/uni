@@ -10,6 +10,9 @@ import wvlet.uni.surface.Surface
 import wvlet.uni.surface.Zero
 import wvlet.uni.test.UniTest
 
+type TopNext = Option[TopNode]
+case class TopNode(id: Int, next: TopNext)
+
 object AliasWeaverTest:
   enum Color:
     case Red,
@@ -39,6 +42,10 @@ object AliasWeaverTest:
 
   type NextNode = Option[Node]
   case class Node(id: Int, next: NextNode)
+
+  case class Pair[A, B](a: A, b: B)
+  type IntPair[B]    = Pair[Int, B]
+  type StringPair[B] = Pair[String, B]
 
   type TreeName = Tree
   case class Tree(id: Int, children: List[TreeName])
@@ -74,6 +81,9 @@ object AliasWeaverTest:
     def innerSurface: Surface = Surface.of[OpaqueOptName]
 
   type OpaqueOptName = OpaqueOpt
+  type AnnotatedOpt  = OpaqueOpt @unchecked
+
+  case class AnnotatedField(opt: OpaqueOpt @unchecked)
 
   opaque type OpaqueInt = Int
   object OpaqueInt:
@@ -87,6 +97,9 @@ object AliasWeaverTest:
 
     @Endpoint(HttpMethod.GET, "/none")
     def none: OptPoint = None
+
+    @Endpoint(HttpMethod.GET, "/next")
+    def next: TopNext = Some(TopNode(1, Some(TopNode(2, None))))
 
 end AliasWeaverTest
 
@@ -159,11 +172,29 @@ class AliasWeaverTest extends UniTest:
     w.unweave(w.weave(node)) shouldBe node
     val next = weaverOf(Surface.of[NextNode])
     next.unweave(next.weave(node.next)) shouldBe node.next
+    // The alias inside points back to the type that the surface starts from
+    for s <- Seq(Surface.of[Option[TopNode]], Surface.of[TopNext], Surface.of[TopNode]) do
+      val v: Any =
+        if s.isOption then
+          Some(TopNode(1, Some(TopNode(2, None))))
+        else
+          TopNode(1, Some(TopNode(2, None)))
+      val w = weaverOf(s)
+      w.unweave(w.weave(v)) shouldBe v
+    Weaver.fromSurfaceOpt(Surface.of[Option[Node]]).isDefined shouldBe true
+    Weaver.fromSurfaceOpt(Surface.of[List[Tree]]).isDefined shouldBe true
     val tree = Tree(1, List(Tree(2, Nil)))
     val t    = weaverOf(Surface.of[Tree])
     t.unweave(t.weave(tree)) shouldBe tree
     val name = weaverOf(Surface.of[TreeName])
     name.unweave(name.weave(tree)) shouldBe tree
+  }
+
+  test("aliases that fix different type parameters of a class keep their own weavers") {
+    val ints    = weaverOf(Surface.of[IntPair[Int]])
+    val strings = weaverOf(Surface.of[StringPair[Int]])
+    ints.toJson(Pair(1, 2)) shouldBe """{"a":1,"b":2}"""
+    strings.toJson(Pair("x", 2)) shouldBe """{"a":"x","b":2}"""
   }
 
   test("the zero of an alias of a collection is empty") {
@@ -174,6 +205,8 @@ class AliasWeaverTest extends UniTest:
     Seq(
       Surface.of[OpaqueOpt],
       Surface.of[OpaqueOptName],
+      Surface.of[AnnotatedOpt],
+      Surface.of[AnnotatedField].params.head.surface,
       OpaqueOpt.innerSurface,
       Surface.of[OpaqueInt],
       Surface.of[OpaqueIntName]
@@ -181,7 +214,7 @@ class AliasWeaverTest extends UniTest:
       s shouldMatch { case a: Alias =>
         a.isOpaque shouldBe true
       }
-      Surface.resolveAlias(s) shouldBeTheSameInstanceAs s
+      Surface.resolve(s) shouldBeTheSameInstanceAs s
     }
     // No option weaver, as before
     Weaver.fromSurfaceOpt(Surface.of[OpaqueOpt]) shouldBe None
@@ -198,7 +231,11 @@ class AliasWeaverTest extends UniTest:
         r.contentAsString shouldBe Some("""{"x":1,"y":2}""")
         handler.handle(Request.get("/none"))
       }
-      .map(r => r.statusCode shouldBe 204)
+      .flatMap { r =>
+        r.statusCode shouldBe 204
+        handler.handle(Request.get("/next"))
+      }
+      .map(_.contentAsString shouldBe Some("""{"id":1,"next":{"id":2,"next":null}}"""))
   }
 
 end AliasWeaverTest
