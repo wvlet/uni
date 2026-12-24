@@ -2,6 +2,7 @@ package wvlet.uni.cloud
 
 import wvlet.uni.auth.AuthHttp
 import wvlet.uni.http.Http
+import wvlet.uni.http.HttpClientConfig
 import wvlet.uni.http.HttpStatus
 import wvlet.uni.http.Request
 import wvlet.uni.http.Response
@@ -26,14 +27,16 @@ abstract class OAuth2ClientCredentialsSuite extends UniTest:
     .withHandler(handler)
     .startAndAwait(server => Rx.single(body(s"http://localhost:${server.localPort}/token")))
 
-  private def withToken[A](uri: String)(body: OAuth2ClientCredentials => A): A =
+  private def withToken[A](uri: String, http: HttpClientConfig = Http.client)(
+      body: OAuth2ClientCredentials => A
+  ): A =
     val oauth = OAuth2ClientCredentials(
       uri,
       "id",
       "secret",
       "all",
       basicAuth = false,
-      Http.client,
+      http,
       () => 0L
     )
     try body(oauth)
@@ -93,6 +96,29 @@ abstract class OAuth2ClientCredentialsSuite extends UniTest:
         debug(s"sent ${sent.get()} of ${chunks} chunks")
         (sent.get() > 0) shouldBe true
         (sent.get() < chunks) shouldBe true
+      }
+    }
+
+  for (body, events) <- Seq[(String, () => Rx[ServerSentEvent])](
+      "never ends" -> { () =>
+        val events = Rx.queue[ServerSentEvent]()
+        events.put(ServerSentEvent.data("x"))
+        events
+      },
+      "keeps coming slowly" -> { () =>
+        Rx.intervalMillis(50).map(i => ServerSentEvent.data(s"${i}"))
+      }
+    )
+  do
+    test(s"time out when the body ${body}") {
+      withServer(_ => Response.eventStream(events())) { uri =>
+        withToken(uri, Http.client.withReadTimeoutMillis(300)) { oauth =>
+          val start         = System.nanoTime()
+          val e             = intercept[Exception](oauth.token)
+          val elapsedMillis = (System.nanoTime() - start) / 1000000
+          debug(s"${e} after ${elapsedMillis} ms")
+          (elapsedMillis < 10000) shouldBe true
+        }
       }
     }
 

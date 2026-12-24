@@ -15,17 +15,20 @@ package wvlet.uni.http
 
 import wvlet.uni.rx.{OnFailure, Rx, RxDeferred, RxScheduler}
 
+import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient.Redirect
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
 import java.net.http.HttpClient
+import java.net.http.HttpTimeoutException
 import java.util.concurrent.{
   CancellationException,
   CompletableFuture,
   ExecutionException,
-  Semaphore
+  Semaphore,
+  TimeUnit
 }
 import java.util.function.Consumer
 import java.util.zip.{GZIPInputStream, InflaterInputStream}
@@ -260,8 +263,33 @@ class JavaHttpChannel extends HttpChannel:
       readResponseBody(head, httpResp)
 
   override private[uni] def sendCapped(request: Request, config: HttpClientConfig): Response =
+    val start    = System.nanoTime()
     val httpResp = javaClient.send(buildRequest(request, config), BodyHandlers.ofInputStream())
-    readResponseBody(readResponseHead(httpResp), httpResp, config.maxResponseBytes + 1)
+    // The timeout of the request ends with the response head, so limit the rest of the call here.
+    // A read that waits for more of the body ends when another thread closes it
+    val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+    val timer   = CompletableFuture[Unit]()
+    timer
+      .orTimeout((config.readTimeoutMillis - elapsed).max(1), TimeUnit.MILLISECONDS)
+      .whenComplete { (_, e) =>
+        if e != null then
+          httpResp.body().close()
+      }
+    def timeout: HttpTimeoutException = HttpTimeoutException(
+      s"The response took longer than ${config.readTimeoutMillis} ms"
+    )
+    try
+      val head = readResponseHead(httpResp)
+      val resp = readResponseBody(head, httpResp, config.maxResponseBytes + 1)
+      // False when the timer ended the read
+      if !timer.complete(()) then
+        throw timeout
+      resp
+    catch
+      case e: IOException if !timer.complete(()) =>
+        throw timeout
+    finally
+      timer.complete(())
 
   override def close(): Unit = ()
 
