@@ -63,7 +63,9 @@ line `n`.
 - F8 and Shift-F8 move to the next and previous marker and show its message. Alt-Enter activates a
   clickable marker.
 - Mod-Z undoes, and Shift-Mod-Z or Ctrl-Y redoes. The browser's Undo and Redo menu items work too.
-  When the app sets `text`, the undo history starts over.
+  When the app sets `text`, the undo history starts over. When the editor moves to another place on
+  the page, or its Dock panel to a window of its own, the undo steps, the selection, and the scroll
+  position move with it.
 
 While the editor has focus, it highlights the cursor line and the bracket pair next to the cursor.
 To change their colors, set `--uni-code-line-highlight` and `--uni-code-bracket-match`.

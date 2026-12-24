@@ -101,6 +101,149 @@ class DetachedEditorTest extends DetachedWindowSupport:
     }
   }
 
+  test("undo and redo steps move with the panel to its window and back") {
+    val text = Rx.variable("")
+    val ed   = CodeEditor(text).withLanguage(Language.sql)
+    detachedAndBack(ed) { w =>
+      settle().map { _ =>
+        editorOf(w).focus()
+        typeText(w, "one two three")
+        mod(w, "z") shouldBe false
+        text.get shouldBe "one two "
+        editorOf(w).setSelectionRange(1, 3)
+      }
+    } {
+      val w  = dom.window
+      val ta = editorOf(w)
+      (ta.selectionStart, ta.selectionEnd) shouldBe (1, 3)
+      ta.focus()
+      mod(w, "z", shift = true) shouldBe false
+      text.get shouldBe "one two three"
+      mod(w, "z") shouldBe false
+      mod(w, "z") shouldBe false
+      text.get shouldBe "one "
+      // Typing after the move is a step of its own
+      ta.setSelectionRange(4, 4)
+      typeText(w, "x")
+      mod(w, "z") shouldBe false
+      text.get shouldBe "one "
+      mod(w, "z") shouldBe false
+      text.get shouldBe ""
+      settle()
+    }
+  }
+
+  test("edits made in the page can be undone in the detached window") {
+    val text  = Rx.variable("")
+    val shown = Rx.variable(true)
+    val ed    = CodeEditor(text).withLanguage(Language.sql)
+    val m     = mount(
+      div(
+        shown.map(s =>
+          if s then
+            ed
+          else
+            span("closed")
+        )
+      )
+    )
+    settle()
+      .flatMap { _ =>
+        m.get(".uni-code-input").asInstanceOf[dom.html.TextArea].focus()
+        typeText(dom.window, "one two")
+        shown := false
+        settle()
+      }
+      .flatMap { _ =>
+        detached(ed) { w =>
+          settle().map { _ =>
+            val ta = editorOf(w)
+            (ta.selectionStart, ta.selectionEnd) shouldBe (7, 7)
+            ta.focus()
+            mod(w, "z") shouldBe false
+            text.get shouldBe "one "
+          }
+        }
+      }
+  }
+
+  test("the history starts over when the text changed while the editor was away") {
+    val text  = Rx.variable("")
+    val shown = Rx.variable(true)
+    val ed    = CodeEditor(text).withLanguage(Language.sql)
+    val m     = mount(
+      div(
+        shown.map(s =>
+          if s then
+            ed
+          else
+            span("closed")
+        )
+      )
+    )
+    settle()
+      .flatMap { _ =>
+        editorOf(dom.window).focus()
+        typeText(dom.window, "one two")
+        shown := false
+        settle()
+      }
+      .flatMap { _ =>
+        text  := "one tw0"
+        shown := true
+        settle()
+      }
+      .map { _ =>
+        editorOf(dom.window).focus()
+        mod(dom.window, "z") shouldBe false
+        text.get shouldBe "one tw0"
+        mod(dom.window, "z", shift = true) shouldBe false
+        text.get shouldBe "one tw0"
+      }
+  }
+
+  Seq(false, true).foreach { wrapped =>
+    test(s"the scroll position moves with the panel (word wrap: ${wrapped})") {
+      val text = Rx.variable((1 to 3000).map(i => s"select ${i}, ${"name " * 20}").mkString("\n"))
+      val ed   = CodeEditor(text).withLanguage(Language.sql)
+      def top(w: dom.Window): Double      = editorOf(w).scrollTop
+      def drawn(w: dom.Window, s: String) = find(w, ".uni-code-overlay").textContent.contains(s)
+      var line                            = ""
+      detachedAndBack(
+        div(
+          cls       -> "dw-box",
+          styleAttr -> "flex: none; height: 200px; width: 300px",
+          if wrapped then
+            ed.withWordWrap()
+          else
+            ed
+        )
+      ) { w =>
+        settle()
+          .flatMap { _ =>
+            editorOf(w).scrollTop = editorOf(w).scrollHeight / 2
+            eventually("the middle lines")(!drawn(w, "select 1,"))
+          }
+          .map(_ => line = firstLine(w))
+      } {
+        val w = dom.window
+        eventually("the same lines")(firstLine(w) == line).map { _ =>
+          (top(w) > 1000) shouldBe true
+        }
+      }
+    }
+  }
+
+  // The text of the line at the top of the view
+  private def firstLine(w: dom.Window): String =
+    val view  = editorOf(w).getBoundingClientRect().top
+    val lines = w.document.querySelectorAll(".uni-code-line")
+    (0 until lines.length)
+      .map(lines(_).asInstanceOf[dom.HTMLElement])
+      .find(_.getBoundingClientRect().bottom > view + 4)
+      .map(_.textContent)
+      .getOrElse("")
+
   test("the caret line and brackets follow the selection in a detached window") {
     val text = Rx.variable("f(a)\nb")
     both(CodeEditor(text).withLanguage(Language.sql)) { w =>

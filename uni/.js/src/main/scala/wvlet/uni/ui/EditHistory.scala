@@ -27,10 +27,13 @@ import scala.scalajs.js
   *
   * @param listen
   *   adds an event listener that the editor removes on unmount
+  * @param previous
+  *   the steps from before the editor was mounted again, continued when the text is still the same
   */
 private[ui] class EditHistory(
     input: dom.html.TextArea,
-    listen: (dom.EventTarget, String) => (dom.Event => Unit) => Unit
+    listen: (dom.EventTarget, String) => (dom.Event => Unit) => Unit,
+    previous: Option[EditHistory.Saved] = None
 ):
   import EditHistory.*
 
@@ -59,6 +62,16 @@ private[ui] class EditHistory(
   private var composeCount = 0
   // A text change not yet matched by an input event
   private var pendingWrite: String = null
+
+  previous
+    .filter(_.text == last)
+    .foreach { p =>
+      undoSteps ++= p.undoSteps
+      redoSteps ++= p.redoSteps
+    }
+
+  /** The steps, for the history of the text area that the editor gets when it is mounted again */
+  def saved: Saved = Saved(last, undoSteps.toSeq, redoSteps.toSeq)
 
   listen(input, "beforeinput") { e =>
     inputTypeOf(e) match
@@ -355,7 +368,14 @@ private[ui] object EditHistory:
   // In a longer text, two more editing commands would slow down undo
   private val maxOffer = 500_000
 
-  private class Step(
+  /** The steps of a history and the text they apply to */
+  class Saved(
+      val text: String,
+      private[EditHistory] val undoSteps: Seq[Step],
+      private[EditHistory] val redoSteps: Seq[Step]
+  )
+
+  private[EditHistory] class Step(
       var start: Int,
       var removed: String,
       var inserted: String,

@@ -225,10 +225,14 @@ class CodeEditor(
   private var resizeObserver: dom.ResizeObserver = null
   // The editor's own undo history, made on mount
   private var history: EditHistory = null
+  // What the next mount continues with, as when a Dock panel moves to another window
+  private var lastView: Option[SavedView] = None
 
   override def beforeRender: Unit = field.mount()
 
   override def beforeUnmount: Unit =
+    if input != null then
+      lastView = Some(saveView())
     field.unmount()
     subscriptions.foreach(_.cancel)
     subscriptions = Nil
@@ -247,6 +251,7 @@ class CodeEditor(
     root = null
     input = null
     find = null
+    history = null
 
   override def render: RxElement = div(
     cls          -> "uni-code-editor",
@@ -350,7 +355,11 @@ class CodeEditor(
     cleanups += (() => target.removeEventListener(event, g))
 
   private def setup(): Unit =
-    history = EditHistory(input, (target, event) => f => listen(target, event)(f))
+    history = EditHistory(
+      input,
+      (target, event) => f => listen(target, event)(f),
+      lastView.map(_.history)
+    )
     doc.clear()
     lastSynced = null
     overlay.innerHTML = ""
@@ -466,8 +475,27 @@ class CodeEditor(
     rows.fontProbes.foreach(ro.observe(_))
     cleanups += (() => ro.disconnect())
     sync(input.value)
+    lastView.filter(_.history.text == input.value).foreach(restoreView)
+    lastView = None
 
   end setup
+
+  private def saveView(): SavedView =
+    val line = rows.lineAt(input.scrollTop)
+    SavedView(
+      history.saved,
+      (input.selectionStart, input.selectionEnd),
+      line,
+      input.scrollTop - rows.top(line),
+      input.scrollLeft
+    )
+
+  /** Put the selection back, and the line that was at the top, as wrapped lines may differ now */
+  private def restoreView(v: SavedView): Unit =
+    input.setSelectionRange(v.selection._1, v.selection._2)
+    input.scrollTop = rows.top(v.topLine) + v.topOffset
+    input.scrollLeft = v.scrollLeft
+    syncScroll()
 
   // ---- Text to overlay ----
 
@@ -1119,6 +1147,15 @@ class CodeEditor(
   private def support: LanguageSupport = currentLanguage.support
 
 end CodeEditor
+
+/** What a [[CodeEditor]] keeps while it isn't mounted */
+private case class SavedView(
+    history: EditHistory.Saved,
+    selection: (Int, Int),
+    topLine: Int,
+    topOffset: Double,
+    scrollLeft: Double
+)
 
 // ⌘ is the Mod key on macOS, Ctrl elsewhere
 private lazy val macPlatform: Boolean =
