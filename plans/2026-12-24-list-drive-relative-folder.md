@@ -2,7 +2,7 @@
 
 ## Goals
 
-- `FileSystem.list("D:")` on Scala Native returns paths that open, such as `D:x`, as on the JVM and Node.js.
+- `FileSystem.list("D:")` and `listInfo("D:")` on Scala Native returns paths that open, such as `D:x`, as on the JVM and Node.js.
 
 ## Background
 
@@ -12,5 +12,5 @@
 ## Design
 
 - Lane: Express, approved with the goal run.
-- Build each child path from the listed `IOPath` and the file name, and list subfolders through it.
+- Build each child path from the listed `IOPath` and the file name, in `list` and `listInfo`, and list subfolders through it.
 - The Windows CI job lists a drive-relative folder on Scala Native and the JVM.

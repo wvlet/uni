@@ -293,6 +293,12 @@ private[io] object FileSystemNative extends FileSystemBase:
     try out.write(content)
     finally out.close()
 
+  // File.listFiles turns a file of `D:`, the current folder on drive D, into `D:\file`.
+  // IOPath.resolve would read a file name such as `a:b` as a path on a drive
+  private def childPaths(dir: IOPath): Seq[IOPath] = listFilesOrEmpty(toJavaFile(dir))
+    .toSeq
+    .map(f => IOPath(dir.segments :+ f.getName, dir.isAbsolute))
+
   override def list(path: IOPath, options: ListOptions): Seq[IOPath] =
     val dir = toJavaFile(path)
     if !dir.isDirectory then
@@ -308,12 +314,8 @@ private[io] object FileSystemNative extends FileSystemBase:
         if currentDepth > maxDepth then
           Seq.empty
         else
-          // File.listFiles turns a file of `D:`, the current folder on drive D, into `D:\file`.
-          // IOPath.resolve would read a file name such as `a:b` as a path on a drive
-          val children = listFilesOrEmpty(toJavaFile(currentDir))
-            .toSeq
-            .map(f => IOPath(currentDir.segments :+ f.getName, currentDir.isAbsolute))
-          var result = children
+          val children = childPaths(currentDir)
+          var result   = children
 
           // Filter hidden files
           if !options.includeHidden then
@@ -355,24 +357,18 @@ private[io] object FileSystemNative extends FileSystemBase:
   override def listInfo(path: IOPath): Seq[FileInfo] =
     val entries =
       if LinktimeInfo.isWindows then
-        listFilesOrEmpty(toJavaFile(path))
-          .toSeq
-          .map(f => windowsListedInfo(path, f))
+        childPaths(path)
+          .map(windowsListedInfo)
           // Deleted after the listing
           .filter(_.fileType != FileType.NotFound)
       else
         posixListInfo(path)
     entries.sortBy(_.fileName)
 
-  private def windowsListedInfo(dir: IOPath, f: File): FileInfo =
-    val fileType = windowsFileType(f)
-    FileInfo.listed(
-      dir.resolve(f.getName),
-      fileType,
-      windowsSize(f, fileType),
-      f.lastModified(),
-      None
-    )
+  private def windowsListedInfo(path: IOPath): FileInfo =
+    val file     = toJavaFile(path)
+    val fileType = windowsFileType(file)
+    FileInfo.listed(path, fileType, windowsSize(file, fileType), file.lastModified(), None)
 
   private def posixListInfo(path: IOPath): Seq[FileInfo] =
     import scalanative.posix.dirent
