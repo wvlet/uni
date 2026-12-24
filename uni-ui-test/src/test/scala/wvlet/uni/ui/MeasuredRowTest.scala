@@ -452,6 +452,138 @@ class MeasuredRowTest extends DetachedWindowSupport:
     }
   }
 
+  test("a row moved to the other end with Alt+End and Alt+Home stays in view") {
+    val rows: RxVar[Seq[Note]] = Rx.variable(notes(1000))
+    val m                      = mount(noteList(rows).withReorder(rows)(styleAttr += box))
+    val list                   = html(m.get(".uni-virtual-list"))
+    settle().map { _ =>
+      list.focus()
+      Seq("End" -> 999, "Home" -> 0).foreach { (key, at) =>
+        fireEvent.keyDown(list, key, altKey = true)
+        rows.get(at).id shouldBe 0
+        val row = m.get("[data-active=true]").getBoundingClientRect()
+        val box = list.getBoundingClientRect()
+        (row.top >= box.top - 1 && row.bottom <= box.bottom + 1) shouldBe true
+        checkFilled(list)
+      }
+    }
+  }
+
+  test("a page key keeps the nodes of the rows in view") {
+    val m    = mount(noteList(Rx.const(notes(500)))(styleAttr += "height: 900px; width: 200px"))
+    val list = html(m.get(".uni-virtual-list"))
+    settle().map { _ =>
+      list.focus()
+      val shown = inView(list).size
+      val rows  = rowsOf(list).take(shown)
+      fireEvent.keyDown(list, "PageUp")
+      rows.forall(_.isConnected) shouldBe true
+      (1 until shown - 1).foreach(_ => fireEvent.keyDown(list, "ArrowDown"))
+      val now = rowsOf(list).filter(r =>
+        r.getBoundingClientRect().top >= m.get("[data-active=true]").getBoundingClientRect().top
+      )
+      fireEvent.keyDown(list, "PageDown")
+      now.head.isConnected shouldBe true
+    }
+  }
+
+  test("a sliver of the row above the view does not hold the view") {
+    val extra = Rx.variable(0)
+    val m     = mount(
+      VirtualList(
+        Rx.const((0 until 200).toSeq),
+        rowHeight = 24,
+        key = identity,
+        render =
+          (i: Int) =>
+            div(
+              s"#${i} ",
+              extra.map(h =>
+                div(
+                  styleAttr ->
+                    s"height: ${
+                        if i == 49 then
+                          20.4 + h
+                        else
+                          20
+                      }px"
+                )
+              )
+            )
+      ).withMeasuredRowHeights()(styleAttr += box)
+    )
+    val list = html(m.get(".uni-virtual-list"))
+    settle()
+      .flatMap { _ =>
+        list.focus()
+        (0 to 80).foreach(_ => fireEvent.keyDown(list, "ArrowDown"))
+        (0 to 30).foreach(_ => fireEvent.keyDown(list, "ArrowUp"))
+        val top = inView(list).find(_._1 == "#50").get._2
+        (top >= 0 && top < 1) shouldBe true
+        extra := 40
+        frames()
+      }
+      .map { _ =>
+        (math.abs(inView(list).find(_._1 == "#50").get._2) <= 1) shouldBe true
+      }
+  }
+
+  test("rows that grow a list with a max-height raise no observer loop error") {
+    val extra = Rx.variable(0)
+    val m     = mount(
+      VirtualList(
+        Rx.const((0 until 5).toSeq),
+        rowHeight = 24,
+        key = identity,
+        render = (i: Int) => div(s"#${i} ", extra.map(h => div(styleAttr -> s"height: ${h}px")))
+      ).withMeasuredRowHeights()(styleAttr += "max-height: 400px; width: 200px")
+    )
+    val list = html(m.get(".uni-virtual-list"))
+    settle()
+      .flatMap(_ => frames())
+      .flatMap { _ =>
+        // An uncaught loop error ends the test run
+        extra := 30
+        frames()
+      }
+      .flatMap { _ =>
+        list.clientHeight.toDouble shouldBe
+          math.round(rowsOf(list).map(_.getBoundingClientRect().height).sum).toDouble
+        extra := 200
+        frames()
+      }
+      .map { _ =>
+        list.clientHeight shouldBe 400
+        (list.scrollHeight > 1000) shouldBe true
+      }
+  }
+
+  test("a list with fixed heights inside a measured row keeps them") {
+    val m = mount(
+      DataTable(
+        Rx.const(notes(3)),
+        key = _.id,
+        columns = Seq(
+          Column[Note](
+            "rows",
+            "Rows",
+            cell =
+              n =>
+                VirtualList(
+                  Rx.const((0 until 50).toSeq),
+                  rowHeight = 24,
+                  key = identity,
+                  render = i => span(s"Inner ${i}" + " word" * 40)
+                )(styleAttr += "height: 100px; width: 200px")
+          )
+        )
+      ).withMeasuredRowHeights()(styleAttr += "height: 400px; width: 260px")
+    )
+    settle().map { _ =>
+      rowsOf(m.get(".uni-virtual-list")).map(_.offsetHeight).distinct shouldBe Seq(24.0)
+    }
+  }
+
   test("rows are measured in a detached window") {
     detached(noteList(Rx.const(notes(1000)))(styleAttr += box)) { w =>
       val list = find(w, ".uni-virtual-list")

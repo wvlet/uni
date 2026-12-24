@@ -34,7 +34,7 @@ private[ui] object RowLayout:
 
   /** Rows of different heights, found by offset. */
   trait Searched extends RowLayout:
-    protected def count: Int
+    def count: Int
 
     /** The last row that starts at or above `y`. */
     def rowAt(y: Double): Int
@@ -48,7 +48,7 @@ private[ui] object RowLayout:
     private val tops: Array[Double] =
       heights.iterator.map(h => math.max(0, h).toDouble).scanLeft(0.0)(_ + _).toArray
 
-    override protected def count: Int = tops.length - 1
+    override def count: Int = tops.length - 1
 
     override def top(i: Int): Double = tops(i)
 
@@ -81,7 +81,7 @@ private[ui] object RowLayout:
           t(parent) += t(i)
       t
 
-    override protected def count: Int = heights.length
+    override def count: Int = heights.length
 
     def height(i: Int): Double = heights(i)
 

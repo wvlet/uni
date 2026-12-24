@@ -2102,7 +2102,8 @@
     overflow-anchor: none;
   }
 
-  .uni-list--measured .uni-list__row {
+  /* Child selectors: a row may hold a list of its own, with fixed heights */
+  .uni-list--measured > .uni-list__spacer > .uni-list__row {
     height: auto;
     min-height: var(--uni-row-height);
     padding-block: 4px;
@@ -2208,12 +2209,12 @@
     white-space: nowrap;
   }
 
-  .uni-list--measured .uni-list__row > .uni-table__cell {
+  .uni-list--measured > .uni-list__spacer > .uni-list__row > .uni-table__cell {
     padding-block: 4px;
     white-space: normal;
   }
 
-  .uni-list--measured.uni-table .uni-list__row {
+  .uni-list--measured.uni-table > .uni-list__spacer > .uni-list__row {
     padding-block: 0;
   }
 

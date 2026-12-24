@@ -146,7 +146,7 @@ private[ui] class ListCore[A, K](
   private var shownRows: Set[K] = Set.empty
   private var observed          = Set.empty[dom.Element]
   private var firstRendered     = 0
-  private var renderedCount     = 0
+  private var rendered          = IndexedSeq.empty[A]
   private var inResizeObserver  = false
   private var measurePending    = false
   private var rowsChanged       = false
@@ -347,9 +347,9 @@ private[ui] class ListCore[A, K](
   private def measureRendered(el: dom.HTMLElement): Boolean =
     layout match
       case heights: RowLayout.Measured =>
-        val rendered = renderedRows
-        val win      = AnyRealm.windowOf(el)
-        val changed  = rendered.flatMap { (i, row) =>
+        val rows    = renderedRows
+        val win     = AnyRealm.windowOf(el)
+        val changed = rows.flatMap { (i, k, row) =>
           // The fraction of a pixel counts: offsetHeight would round it away in every row. "auto"
           // while the list is hidden.
           win
@@ -358,19 +358,19 @@ private[ui] class ListCore[A, K](
             .stripSuffix("px")
             .toDoubleOption
             .filter(h => math.abs(h - heights.height(i)) > 0.01)
-            .map(h => (i, h))
+            .map(h => (i, k, h))
         }
         val before = el.scrollTop
         // Decided on the old heights, which placed the rows the user sees
         val scrollAfter = scrollKeeper(heights, before, viewportHeight(el))
-        changed.foreach { (i, h) =>
+        changed.foreach { (i, k, h) =>
           heights.setHeight(i, h)
-          measured(key(current(i))) = h
+          measured(k) = h
         }
-        shownRows = rendered.iterator.map((i, _) => key(current(i))).toSet
+        shownRows = rows.iterator.map(_._2).toSet
         rowsChanged = false
         if changed.nonEmpty then
-          placeRows()
+          placeRows(heights)
           val top = scrollAfter()
           if top != before then
             el.scrollTop = top
@@ -379,16 +379,16 @@ private[ui] class ListCore[A, K](
       case _ =>
         false
 
-  // The rendered rows with their indexes. By id, since rows with a repeated key render once.
-  private def renderedRows: Seq[(Int, dom.Element)] =
+  // The rendered rows with their indexes and keys. By id, since rows with a repeated key render once.
+  private def renderedRows: Seq[(Int, K, dom.Element)] =
     val byId =
-      current
+      rendered
         .iterator
-        .slice(firstRendered, firstRendered + renderedCount)
+        .map(key)
         .zipWithIndex
-        .map((a, i) => rowId(key(a)) -> (firstRendered + i))
+        .map((k, i) => rowId(k) -> (firstRendered + i, k))
         .toMap
-    spacer.toSeq.flatMap(_.children.toSeq.flatMap(c => byId.get(c.id).map(i => (i, c))))
+    spacer.toSeq.flatMap(_.children.toSeq).flatMap(c => byId.get(c.id).map((i, k) => (i, k, c)))
 
   // Where to scroll once the heights have changed. The row at the top of the view stays, unless it
   // has just come into view from above: then the first row that was already there does, so the new
@@ -398,11 +398,21 @@ private[ui] class ListCore[A, K](
       scroll: Double,
       space: Double
   ): () => Double =
-    if scroll <= 0 || current.isEmpty then
+    if scroll <= 0 || heights.count == 0 then
       () => scroll
     else
-      val first                      = heights.rowAt(scroll)
-      def wasShown(i: Int): Boolean  = shownRows.contains(key(current(i)))
+      val last  = heights.count - 1
+      val first =
+        // scrollTop is in whole pixels, so less than one of a row is not in view
+        heights.rowAt(scroll) match
+          case i if i < last && heights.top(i + 1) - scroll < 1 =>
+            i + 1
+          case i =>
+            i
+      // Not from `current`, which may be a List of many thousand rows
+      def wasShown(i: Int): Boolean = rendered
+        .lift(i - firstRendered)
+        .exists(a => shownRows.contains(key(a)))
       def keep(i: Int): () => Double =
         val past = scroll - heights.top(i)
         // A row that got shorter than what was scrolled past ends at the top edge
@@ -410,13 +420,13 @@ private[ui] class ListCore[A, K](
       if rowsChanged || wasShown(first) then
         keep(first)
       else
-        val inView = first + 1 to math.min(heights.rowAt(scroll + space), current.size - 1)
+        val inView = first + 1 to math.min(heights.rowAt(scroll + space), last)
         inView.find(wasShown) match
           case Some(i) =>
             keep(i)
           // A jump to the end stays at the end
-          case None if scroll + space >= heights.top(current.size) - 1 =>
-            () => heights.top(current.size) - space
+          case None if scroll + space >= heights.top(heights.count) - 1 =>
+            () => heights.top(heights.count) - space
           case None =>
             keep(first)
 
@@ -424,7 +434,7 @@ private[ui] class ListCore[A, K](
   // reports, a change of what it observes is a loop error: a removed row counts as resized to
   // nothing, so it is let go at once, and an added row waits for the next frame.
   private def observeRows(el: dom.HTMLElement): Unit = resize.foreach { ro =>
-    val now = renderedRows.iterator.map(_._2).toSet
+    val now = renderedRows.iterator.map(_._3).toSet
     (observed -- now).foreach(ro.unobserve)
     observed = observed & now
     val added = now -- observed
@@ -440,12 +450,38 @@ private[ui] class ListCore[A, K](
         }
   }
 
+  private def observeAll(el: dom.HTMLElement): Unit =
+    resize.foreach { ro =>
+      ro.observe(el)
+      // The header and the footer take room from the rows, also when only their own height
+      // changes, as when a web font loads late
+      el.children.toSeq.filterNot(c => spacer.exists(_ eq c)).foreach(ro.observe)
+    }
+    if measureRows then
+      observeRows(el)
+
+  // New heights can resize the list itself, through a scrollbar or a max-height. The observer can't
+  // report that in the same frame, so measure again here and observe everything anew in the next.
+  private def onResize(el: dom.HTMLElement): Unit =
+    val before = (el.clientWidth, el.clientHeight)
+    measure()
+    if measureRows && (el.clientWidth, el.clientHeight) != before then
+      measure()
+      resize.foreach(_.disconnect())
+      observed = Set.empty
+      AnyRealm
+        .windowOf(el)
+        .requestAnimationFrame { _ =>
+          if root.contains(el) then
+            observeAll(el)
+        }
+
   // The spacer's height, and the space above the first rendered row
-  private def placeRows(): Unit =
+  private def placeRows(heights: RowLayout.Measured): Unit =
     val w = ListCore.Window(
-      current.size,
-      height = layout.top(current.size),
-      above = layout.top(firstRendered)
+      heights.count,
+      height = heights.top(heights.count),
+      above = heights.top(firstRendered)
     )
     if w != window.get then
       window := w
@@ -462,12 +498,21 @@ private[ui] class ListCore[A, K](
         else
           (from, layout.inView(layout.top(from), space)._2 - 1)
       if measureRows then
-        // Render and measure the page, or an estimate could skip rows the user has not seen
+        // Render and measure the page, or an estimate could skip rows the user has not seen. Rows in
+        // view next to it stay rendered, and so keep their DOM nodes.
         var rounds = 0
         var more   = true
         while more && rounds < ListCore.maxRounds do
-          val (first, count) = page
-          viewport := (first, count + 1)
+          val (first, count)    = page
+          val (inView, visible) = layout.inView(el.scrollTop, space)
+          val start             = math.min(first, inView)
+          val end               = math.max(first + count + 1, inView + visible)
+          viewport := (
+            if end - start <= count + 1 + visible then
+              (start, end - start)
+            else
+              (first, count + 1)
+          )
           more = measureRendered(el)
           rounds += 1
         val size = page._2
@@ -659,6 +704,9 @@ private[ui] class ListCore[A, K](
   override def onMount(node: Any): Unit =
     node match
       case AnyRealm.HTMLElement(el) =>
+        // The renderer can report one mount twice
+        resize.foreach(_.disconnect())
+        observed = Set.empty
         root = Some(el)
         heightPending = false
         spacer = Option(el.querySelector(":scope > .uni-list__spacer"))
@@ -672,17 +720,12 @@ private[ui] class ListCore[A, K](
           el,
           (_, _) =>
             inResizeObserver = true
-            try measure()
+            try onResize(el)
             finally inResizeObserver = false
             fitHeight()
         )
-        ro.observe(el)
-        // The header and the footer take room from the rows, also when only their own height
-        // changes, as when a web font loads late
-        el.children.toSeq.filterNot(c => spacer.exists(_ eq c)).foreach(ro.observe)
         resize = Some(ro)
-        if measureRows then
-          observeRows(el)
+        observeAll(el)
       case _ =>
 
   override def beforeUnmount: Unit =
@@ -937,9 +980,9 @@ private[ui] class ListCore[A, K](
       viewport.map { v =>
         val (start, end) = Windowing.range(v._1, v._2, xs.size, overscan)
         firstRendered = start
-        renderedCount = end - start
+        rendered = xs.slice(start, end).toIndexedSeq
         window := ListCore.Window(xs.size, height = layout.top(xs.size), above = layout.top(start))
-        xs.slice(start, end)
+        rendered
       }
     }
     div(
