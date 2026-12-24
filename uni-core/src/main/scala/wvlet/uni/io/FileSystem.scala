@@ -102,7 +102,7 @@ object WriteOptions:
 case class ListOptions(
     /** Include hidden files in the listing */
     includeHidden: Boolean = false,
-    /** Recursively list subdirectories */
+    /** Recursively list subdirectories. Links to directories are listed, but not entered */
     recursive: Boolean = false,
     /** Maximum depth for recursive listing (None = unlimited) */
     maxDepth: Option[Int] = None,
@@ -453,7 +453,8 @@ trait FileSystemBase:
 
   /**
     * Lists the contents of a directory. If `path` is a symbolic link to a directory, that directory
-    * is listed under the link's path.
+    * is listed under the link's path. A recursive list has the links and Windows junctions below
+    * `path`, but not the contents of the directories they point to.
     * @throws UnsupportedOperationException
     *   in browser environments
     */
@@ -560,7 +561,10 @@ trait FileSystemBase:
   // ============================================================
 
   /**
-    * Copies a file or directory.
+    * Copies a file or directory. The copy follows links: it holds the files that they point to, and
+    * no links.
+    * @throws IOOperationException
+    *   if a link leads back to a directory that contains it, or the target is inside the source
     * @throws UnsupportedOperationException
     *   in browser environments
     */

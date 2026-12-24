@@ -42,6 +42,7 @@ private[io] object NodeFSModule extends js.Object:
   def mkdtempSync(prefix: String): String                                     = js.native
   def symlinkSync(target: String, path: String): Unit                         = js.native
   def readlinkSync(path: String): String                                      = js.native
+  def realpathSync(path: String): String                                      = js.native
   def chmodSync(path: String, mode: Int): Unit                                = js.native
   def openSync(path: String, flags: String): Int                              = js.native
   def writeSync(fd: Int, buffer: Uint8Array, offset: Int, length: Int): Int   = js.native

@@ -315,8 +315,8 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
   /**
     * Walks the tree in pre-order like Files.walk, but skips entries deleted concurrently during the
-    * walk instead of failing with NoSuchFileException. A root that is a symbolic link is followed,
-    * and its entries keep the link's path. Links below the root are not followed.
+    * walk instead of failing with NoSuchFileException. A root that is a link is followed, and its
+    * entries keep the link's path. Links and junctions below the root are listed, not followed.
     */
   private def walkTolerant(root: Path, maxDepth: Int): Seq[Path] =
     if Files.isSymbolicLink(root) then
@@ -339,7 +339,11 @@ private[io] object FileSystemJvm extends FileSystemBase:
         override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
           if dir != root then
             result += dir
-          FileVisitResult.CONTINUE
+          // The walk goes into Windows junctions
+          if dir == root || nioFileType(attrs) == FileType.Directory then
+            FileVisitResult.CONTINUE
+          else
+            FileVisitResult.SKIP_SUBTREE
 
         override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
           // With maxDepth = 0, the root itself arrives here
@@ -349,6 +353,10 @@ private[io] object FileSystemJvm extends FileSystemBase:
 
         override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
           exc match
+            // The walk opens a junction first, which fails when its target is gone or unreadable
+            case _ if file != root && isJunction(file) =>
+              result += file
+              FileVisitResult.CONTINUE
             case _: java.nio.file.NoSuchFileException =>
               FileVisitResult.CONTINUE
             case _ =>
@@ -467,11 +475,23 @@ private[io] object FileSystemJvm extends FileSystemBase:
       copyOptions += StandardCopyOption.COPY_ATTRIBUTES
 
     if Files.isDirectory(sourcePath) && options.recursive then
-      // Recursive directory copy
+      // Without FOLLOW_LINKS, a link to a folder arrives as a file, and Files.copy makes an empty
+      // folder of it
+      Files.createDirectories(targetPath)
       Files.walkFileTree(
         sourcePath,
+        java.util.EnumSet.of(java.nio.file.FileVisitOption.FOLLOW_LINKS),
+        Int.MaxValue,
         new SimpleFileVisitor[Path]:
+          override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
+            exc match
+              case _: java.nio.file.FileSystemLoopException =>
+                throw CopyErrors.linkCycle(file.toString)
+              case _ =>
+                throw exc
           override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+            if Files.isSameFile(dir, targetPath) then
+              throw CopyErrors.targetInside(source.path, target.path)
             val targetDir = targetPath.resolve(sourcePath.relativize(dir))
             if !Files.exists(targetDir) then
               Files.createDirectories(targetDir)
@@ -487,6 +507,7 @@ private[io] object FileSystemJvm extends FileSystemBase:
       if parent != null && !Files.exists(parent) then
         Files.createDirectories(parent)
       Files.copy(sourcePath, targetPath, copyOptions.toSeq*)
+    end if
 
   end copyNio
 

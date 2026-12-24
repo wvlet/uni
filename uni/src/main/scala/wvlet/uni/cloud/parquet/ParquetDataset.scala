@@ -5,7 +5,9 @@ import wvlet.uni.cloud.delta.*
 import wvlet.uni.cloud.iceberg.*
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.IOPath
+import wvlet.uni.io.FileType
 import wvlet.uni.io.ListOptions
+import wvlet.uni.log.Platform
 import wvlet.uni.json.JSON.JSONObject
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.column.Assembly
@@ -1743,10 +1745,30 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     else if !FileSystem.isDirectory(root) then
       Seq.empty
     else
-      FileSystem
-        .list(root, ListOptions.default.withRecursive(true).withIncludeHidden(true))
-        .filter(FileSystem.isFile)
-        .map(p => Listed(p.path, FileSystem.info(p).size, p.relativeTo(root).segments))
+      localFiles(root).map(p =>
+        Listed(p.path, FileSystem.info(p).size, p.relativeTo(root).segments)
+      )
+
+  private def localFiles(dir: IOPath): Seq[IOPath] =
+    val (files, others) = FileSystem
+      .list(dir, ListOptions.default.withRecursive(true).withIncludeHidden(true))
+      .partition(FileSystem.isFile)
+    files ++ others.filter(readsLinkedFolder).flatMap(localFiles)
+
+  /**
+    * Whether a dataset reads the files behind a link or a Windows junction, which `list` doesn't
+    * enter. On the JVM it reads those behind junctions only.
+    */
+  private def readsLinkedFolder(p: IOPath): Boolean =
+    FileSystem.isDirectory(p) && (
+      FileSystem.info(p).fileType match
+        case FileType.SymbolicLink =>
+          !Platform.isScalaJVM
+        case FileType.Other =>
+          true
+        case _ =>
+          false
+    )
 
   /** Builds the dataset from a listing: skip rules, sorting, and partition columns */
   private[parquet] def build(
