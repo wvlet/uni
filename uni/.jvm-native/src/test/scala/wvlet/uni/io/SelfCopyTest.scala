@@ -72,4 +72,17 @@ class SelfCopyTest extends UniTest:
     FileSystem.readString(dir / "A.txt") shouldBe "keep"
   }
 
+  test("an archive finds itself behind a folder that does not exist") {
+    val dir     = FileSystem.createTempDirectory("zip-parent-path-test")
+    val archive = dir / "missing" / ".." / "out.zip"
+    FileSystem.writeString(dir / "a.txt", "a")
+    Zip.create(archive, Seq(dir))
+    Zip.list(dir / "out.zip").map(_.name).filterNot(_.endsWith("/")) shouldBe
+      Seq(s"${dir.fileName}/a.txt")
+    intercept[IOOperationException] {
+      Zip.create(archive, Seq(dir / "out.zip"))
+    }
+    Zip.list(dir / "out.zip").size shouldBe 2
+  }
+
 end SelfCopyTest

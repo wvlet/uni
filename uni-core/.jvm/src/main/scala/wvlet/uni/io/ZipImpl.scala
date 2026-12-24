@@ -31,9 +31,11 @@ trait ZipCompat extends ZipApi:
   private val BufferSize = 8192
 
   override def create(target: IOPath, sources: Seq[IOPath]): Unit =
-    checkSources(target, sources)
     val targetPath = Path.of(target.path).toAbsolutePath.normalize()
-    val parent     = targetPath.getParent
+    // Compare with the path that is opened: without normalization, `..` may lead elsewhere
+    val openedTarget = IOPath.parse(targetPath.toString)
+    checkSources(openedTarget, sources)
+    val parent = targetPath.getParent
     if parent != null then
       Files.createDirectories(parent)
 
@@ -42,9 +44,9 @@ trait ZipCompat extends ZipApi:
     try sources.foreach { source =>
         val sourcePath = Path.of(source.path)
         if Files.isDirectory(sourcePath) then
-          addDirectory(zos, sourcePath, sourcePath.getFileName.toString, target)
+          addDirectory(zos, sourcePath, sourcePath.getFileName.toString, openedTarget)
         else
-          addFile(zos, sourcePath, sourcePath.getFileName.toString, target)
+          addFile(zos, sourcePath, sourcePath.getFileName.toString, openedTarget)
       }
     finally zos.close()
 
