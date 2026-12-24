@@ -533,19 +533,19 @@ private[io] object FileSystemNative extends FileSystemBase:
             if !options.overwrite && existsNoFollow(targetChild) then
               throw FileAlreadyExistsException(targetChild.getPath)
             // checkMoveTarget covers moves: a file met again here is outside of the source
-            copyFile(file, targetChild, deletesSource = false)
+            copyFile(file, targetChild, deletesSource = false, isMove = deletesSource)
         }
 
       copyFolder(sourceFile, targetFile, Nil)
     else
       if !options.overwrite && existsNoFollow(targetFile) then
         throw FileAlreadyExistsException(target.path)
-      copyFile(sourceFile, targetFile, deletesSource)
+      copyFile(sourceFile, targetFile, deletesSource, isMove = deletesSource)
     end if
 
   end copyFiles
 
-  private def copyFile(source: File, target: File, deletesSource: Boolean): Unit =
+  private def copyFile(source: File, target: File, deletesSource: Boolean, isMove: Boolean): Unit =
     val in = readStream(IOPath.parse(source.getPath))
     try
       val buffer = new Array[Byte](8192)
@@ -568,8 +568,9 @@ private[io] object FileSystemNative extends FileSystemBase:
           throw IOOperationException(
             s"Can't move ${source.getPath} to ${target.getPath}: both are the same file"
           )
-      else if isSymbolicLink(target) then
-        // Opening the link would write to the file that it points to
+      else if isSymbolicLink(target) || (isMove && !sameFile && hasHardLinks(target)) then
+        // Opening the target would write to the file that a symbolic link points to, or to another
+        // file of the source, which the move deletes
         deleteFile(target)
         writeAll(WriteMode.CreateNew)
       // Opening a hard link of the source would empty both
@@ -583,8 +584,12 @@ private[io] object FileSystemNative extends FileSystemBase:
 
   /** Whether two paths lead to one file, through links, junctions, or hard links. */
   private def isSameFile(a: File, b: File): Boolean =
-    val id = fileId(b)
-    id.isDefined && id == fileId(a)
+    val id = fileStat(b).map(_.id)
+    id.isDefined && id == fileStat(a).map(_.id)
+
+  private def hasHardLinks(file: File): Boolean =
+    // A folder also has several links
+    file.isFile && fileStat(file).exists(_.links > 1)
 
   /**
     * Whether two paths of one file name the same folder entry, so that deleting one deletes both.
@@ -595,20 +600,23 @@ private[io] object FileSystemNative extends FileSystemBase:
     a.getName.equalsIgnoreCase(b.getName) && folder(a) == folder(b) &&
     isSymbolicLink(a) == isSymbolicLink(b)
 
-  /** The volume and the number of the file that a path leads to. */
-  private def fileId(file: File): Option[(Long, Long)] =
+  /** The volume and the number of a file, and how many names it has */
+  private case class FileStat(id: (Long, Long), links: Long)
+
+  /** Describes the file that a path leads to. */
+  private def fileStat(file: File): Option[FileStat] =
     if LinktimeInfo.isWindows then
-      windowsFileId(file)
+      windowsFileStat(file)
     else
       Zone {
         val buf = stackalloc[statMod.stat]()
         if statMod.stat(toCString(file.getPath), buf) == 0 then
-          Some((buf.st_dev.toLong, buf.st_ino.toLong))
+          Some(FileStat((buf.st_dev.toLong, buf.st_ino.toLong), buf.st_nlink.toLong))
         else
           None
       }
 
-  private def windowsFileId(file: File): Option[(Long, Long)] = Zone {
+  private def windowsFileStat(file: File): Option[FileStat] = Zone {
     val handle = CreateFileW(
       windowsApiPath(file),
       desiredAccess = 0.toUInt,
@@ -624,7 +632,12 @@ private[io] object FileSystemNative extends FileSystemBase:
       try
         val data = stackalloc[ByHandleFileInformation]()
         if GetFileInformationByHandle(handle, data) then
-          Some((data.volumeSerialNumber.toLong, data.fileIndex.toLong))
+          Some(
+            FileStat(
+              (data.volumeSerialNumber.toLong, data.fileIndex.toLong),
+              data.numberOfLinks.toLong
+            )
+          )
         else
           None
       finally

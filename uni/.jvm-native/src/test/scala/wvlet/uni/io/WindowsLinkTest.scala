@@ -153,4 +153,19 @@ class WindowsLinkTest extends UniTest:
     FileSystem.readString(link) shouldBe "other"
   }
 
+  test("a copy that can't read its source keeps the target file") {
+    requireWindows()
+    val dir    = newDir("unreadable-source-file")
+    val source = dir / "source.txt"
+    val target = dir / "target.txt"
+    FileSystem.writeString(source, "secret")
+    FileSystem.writeString(target, "keep")
+    // Everyone may still read the attributes, but not the data
+    IO.call("icacls", source.path.replace('/', '\\'), "/deny", "*S-1-1-0:(RD)")
+    intercept[java.io.IOException](FileSystem.readString(source))
+
+    intercept[java.io.IOException](FileSystem.copy(source, target, CopyOptions(overwrite = true)))
+    FileSystem.readString(target) shouldBe "keep"
+  }
+
 end WindowsLinkTest
