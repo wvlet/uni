@@ -15,6 +15,7 @@ package wvlet.uni.json
 
 import wvlet.uni.json.JSON.*
 import wvlet.uni.log.LogSupport
+import wvlet.uni.util.BigNumberText
 
 import scala.compiletime.uninitialized
 
@@ -126,7 +127,13 @@ class JSONValueBuilder extends JSONContext[JSONValue] with LogSupport:
         catch
           case _: NumberFormatException =>
             // JSON is not suited to representing scientific values.
-            throw IntegerOverflow(BigInt(v).bigInteger)
+            val n =
+              try
+                BigNumberText.toBigInt(v)
+              catch
+                case e: NumberFormatException =>
+                  throw TooManyDigits(e.getMessage)
+            throw IntegerOverflow(n.bigInteger)
     add(num)
 
   override def addBoolean(s: JSONSource, v: Boolean, start: Int, end: Int): Unit =

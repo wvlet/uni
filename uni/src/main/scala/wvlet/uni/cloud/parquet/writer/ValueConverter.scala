@@ -5,6 +5,7 @@ import wvlet.uni.msgpack.spi.Value.*
 import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.format.*
+import wvlet.uni.util.BigNumberText
 import wvlet.uni.weaver.codec.PrimitiveWeaver
 
 import java.time.Instant
@@ -286,20 +287,34 @@ private[parquet] object ValueConverter:
           BigDecimal.decimal(x)
         case StringValue(s) =>
           try
-            BigDecimal(s.trim)
+            BigNumberText.toBigDecimal(s.trim)
           catch
             case _: NumberFormatException =>
-              mismatch(v, "a decimal")
+              mismatch(v, s"a decimal of up to ${BigNumberText.MaxDigits} digits")
         case _ =>
           mismatch(v, "a decimal")
+    if d.signum == 0 then
+      BigInt(0)
+    else
+      unscaled(d, scale, precision)
+
+  end decimal
+
+  private def unscaled(d: BigDecimal, scale: Int, precision: Int): BigInt =
+    def tooLarge      = Mismatch(s"${d} does not fit DECIMAL(${precision}, ${scale})")
+    def tooFine       = Mismatch(s"${d} has more than ${scale} digits after the decimal point")
+    val integerDigits = d.precision.toLong - d.scale
+    // Setting the scale of 1e1000000000 would write out its zeros
+    if integerDigits > precision.toLong - scale then
+      throw tooLarge
+    if integerDigits <= -scale.toLong then
+      throw tooFine
     val scaled =
       try
         d.setScale(scale, BigDecimal.RoundingMode.UNNECESSARY)
       catch
         case _: ArithmeticException =>
-          throw Mismatch(s"${d} has more than ${scale} digits after the decimal point")
-    if scaled.precision > precision && scaled.signum != 0 then
-      throw Mismatch(s"${d} does not fit DECIMAL(${precision}, ${scale})")
+          throw tooFine
     BigInt(scaled.underlying.unscaledValue)
 
   /** Sign-extends a big-endian two's complement integer to `len` bytes */

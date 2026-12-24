@@ -5,6 +5,7 @@ import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.format.*
 import wvlet.uni.cloud.parquet.io.ByteReader
 import wvlet.uni.cloud.parquet.writer.ColumnStats
+import wvlet.uni.util.BigNumberText
 import wvlet.uni.weaver.codec.PrimitiveWeaver
 
 import java.time.Instant
@@ -868,13 +869,16 @@ object ParquetFilter:
           Some(BigDecimal(b))
         case s: String =>
           try
-            Some(BigDecimal(s))
+            Some(BigNumberText.toBigDecimal(s))
           catch
             case _: NumberFormatException =>
               None
         case _ =>
           None
-    d.toRight("a BigDecimal, an integer, or a decimal string such as \"0.05\"")
+    d.toRight(
+      s"a BigDecimal, an integer, or a decimal string of up to ${BigNumberText
+          .MaxDigits} digits such as \"0.05\""
+    )
 
   /**
     * `x` as an unscaled value of a column with this scale: its floor, and 1 when `x` lies above the

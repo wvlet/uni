@@ -36,6 +36,17 @@ class YAMLTest extends UniTest:
     json("a: http://example.com:8080/x") shouldBe """{"a":"http://example.com:8080/x"}"""
   }
 
+  test("octal and hex numbers of any length") {
+    def value(s: String) = YAML.parse(s)
+    value("0x" + "0" * 100000 + "1F") shouldBe JSONLong(31)
+    value("0o" + "0" * 100000) shouldBe JSONLong(0)
+    value("0x7FFFFFFFFFFFFFFF") shouldBe JSONLong(Long.MaxValue)
+    value("0x10000000000000000") shouldBe JSONDouble(math.pow(2, 64))
+    value("0x1" + "0" * 255) shouldBe JSONDouble(math.pow(2, 1020))
+    value("0x" + "F" * 1000000) shouldBe JSONDouble(Double.PositiveInfinity)
+    value("0o" + "7" * 1000000) shouldBe JSONDouble(Double.PositiveInfinity)
+  }
+
   test("parse special floats") {
     YAML.parse("a: .inf") shouldBe JSONObject(Seq("a" -> JSONDouble(Double.PositiveInfinity)))
     YAML.parse("a: -.Inf") shouldBe JSONObject(Seq("a" -> JSONDouble(Double.NegativeInfinity)))
