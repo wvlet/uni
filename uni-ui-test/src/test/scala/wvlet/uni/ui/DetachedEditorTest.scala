@@ -101,6 +101,213 @@ class DetachedEditorTest extends DetachedWindowSupport:
     }
   }
 
+  test("undo and redo steps move with the panel to its window and back") {
+    val text = Rx.variable("")
+    val ed   = CodeEditor(text).withLanguage(Language.sql)
+    detachedAndBack(ed) { w =>
+      settle().map { _ =>
+        editorOf(w).focus()
+        typeText(w, "one two three")
+        mod(w, "z") shouldBe false
+        text.get shouldBe "one two "
+        editorOf(w).setSelectionRange(1, 3)
+      }
+    } {
+      val w  = dom.window
+      val ta = editorOf(w)
+      (ta.selectionStart, ta.selectionEnd) shouldBe (1, 3)
+      ta.focus()
+      mod(w, "z", shift = true) shouldBe false
+      text.get shouldBe "one two three"
+      mod(w, "z") shouldBe false
+      mod(w, "z") shouldBe false
+      text.get shouldBe "one "
+      // Typing after the move is a step of its own
+      ta.setSelectionRange(4, 4)
+      typeText(w, "x")
+      mod(w, "z") shouldBe false
+      text.get shouldBe "one "
+      mod(w, "z") shouldBe false
+      text.get shouldBe ""
+      settle()
+    }
+  }
+
+  test("edits made in the page can be undone in the detached window") {
+    val text  = Rx.variable("")
+    val shown = Rx.variable(true)
+    val ed    = CodeEditor(text).withLanguage(Language.sql)
+    val m     = mount(
+      div(
+        shown.map(s =>
+          if s then
+            ed
+          else
+            span("closed")
+        )
+      )
+    )
+    settle()
+      .flatMap { _ =>
+        m.get(".uni-code-input").asInstanceOf[dom.html.TextArea].focus()
+        typeText(dom.window, "one two")
+        shown := false
+        settle()
+      }
+      .flatMap { _ =>
+        detached(ed) { w =>
+          settle().map { _ =>
+            val ta = editorOf(w)
+            (ta.selectionStart, ta.selectionEnd) shouldBe (7, 7)
+            ta.focus()
+            mod(w, "z") shouldBe false
+            text.get shouldBe "one "
+          }
+        }
+      }
+  }
+
+  test("the history starts over when the text changed while the editor was away") {
+    val text  = Rx.variable("")
+    val shown = Rx.variable(true)
+    val ed    = CodeEditor(text).withLanguage(Language.sql)
+    val m     = mount(
+      div(
+        shown.map(s =>
+          if s then
+            ed
+          else
+            span("closed")
+        )
+      )
+    )
+    settle()
+      .flatMap { _ =>
+        editorOf(dom.window).focus()
+        typeText(dom.window, "one two")
+        shown := false
+        settle()
+      }
+      .flatMap { _ =>
+        text  := "one tw0"
+        shown := true
+        settle()
+      }
+      .map { _ =>
+        editorOf(dom.window).focus()
+        mod(dom.window, "z") shouldBe false
+        text.get shouldBe "one tw0"
+        mod(dom.window, "z", shift = true) shouldBe false
+        text.get shouldBe "one tw0"
+      }
+  }
+
+  Seq(false, true).foreach { wrapped =>
+    test(s"the scroll position moves to the window and back (word wrap: ${wrapped})") {
+      val text = Rx.variable(
+        (1 to 3000).map(i => s"select ${i}, ${"name " * (i % 40)}").mkString("\r\n")
+      )
+      val editor = CodeEditor(text).withLanguage(Language.sql)
+      val ed     =
+        if wrapped then
+          editor.withWordWrap()
+        else
+          editor
+      val box   = div(cls -> "dw-box", styleAttr -> "flex: none; height: 200px; width: 300px", ed)
+      val shown = Rx.variable(true)
+      val page  = dom.window
+      var line  = ""
+      def scroll(w: dom.Window, share: Int) =
+        val ta = editorOf(w)
+        ta.dispatchEvent(event(w, "WheelEvent", "wheel", js.Dynamic.literal(bubbles = true)))
+        ta.scrollTop = ta.scrollHeight / share
+        ta.scrollLeft = 20
+        ta.dispatchEvent(event(w, "Event", "scroll", js.Dynamic.literal()))
+        line = firstLine(w)
+        line.startsWith("select ") shouldBe true
+      mount(
+        div(
+          shown.map(s =>
+            if s then
+              box
+            else
+              span("closed")
+          )
+        )
+      )
+      settle()
+        .flatMap { _ =>
+          eventually("the page's editor")(firstLine(page).nonEmpty)
+        }
+        .flatMap { _ =>
+          editorOf(page).setSelectionRange(2, 5)
+          scroll(page, 2)
+          shown := false
+          settle()
+        }
+        .flatMap { _ =>
+          detachedAndBack(box) { w =>
+            eventually("the page's lines in the window")(firstLine(w) == line)
+              .flatMap { _ =>
+                editorOf(w).selectionStart shouldBe 2
+                editorOf(w).selectionEnd shouldBe 5
+                // As when the window's stylesheet loads after the editor is there
+                find(w, ".uni-code-editor").style.setProperty("--uni-code-font-size", "19px")
+                eventually("the new font")(firstLine(w) != line).flatMap(_ =>
+                  eventually("the same line in the new font")(firstLine(w) == line)
+                )
+              }
+              .map(_ => scroll(w, 3))
+          } {
+            eventually("the window's lines in the page")(firstLine(page) == line).map { _ =>
+              if !wrapped then
+                editorOf(page).scrollLeft shouldBe 20.0
+            }
+          }
+        }
+    }
+  }
+
+  test("a restored scroll position stays only until the user scrolls") {
+    val text = Rx.variable((1 to 3000).map(i => s"select ${i}").mkString("\n"))
+    val box  = div(
+      cls       -> "dw-box",
+      styleAttr -> "flex: none; height: 200px; width: 300px",
+      CodeEditor(text)
+    )
+    detachedAndBack(box) { w =>
+      eventually("the editor")(firstLine(w).nonEmpty)
+        .map(_ => editorOf(w).scrollTop = 9000)
+        .flatMap(_ => eventually("the scroll")(!firstLine(w).endsWith("select 1")))
+    } {
+      val w  = dom.window
+      val ta = editorOf(w)
+      eventually("the restored scroll")(ta.scrollTop == 9000.0)
+        .flatMap { _ =>
+          ta.dispatchEvent(event(w, "WheelEvent", "wheel", js.Dynamic.literal(bubbles = true)))
+          ta.scrollTop = 0
+          find(w, ".dw-box").style.height = "300px"
+          // The editor's resize observer runs in the first frame
+          var framed = false
+          w.requestAnimationFrame(_ => w.requestAnimationFrame(_ => framed = true))
+          eventually("two frames")(framed)
+        }
+        .map { _ =>
+          ta.scrollTop shouldBe 0.0
+        }
+    }
+  }
+
+  // The text of the line at the top of the view
+  private def firstLine(w: dom.Window): String =
+    val view  = editorOf(w).getBoundingClientRect().top
+    val lines = w.document.querySelectorAll(".uni-code-line")
+    (0 until lines.length)
+      .map(lines(_).asInstanceOf[dom.HTMLElement])
+      .find(_.getBoundingClientRect().bottom > view + 4)
+      .map(_.textContent)
+      .getOrElse("")
+
   test("the caret line and brackets follow the selection in a detached window") {
     val text = Rx.variable("f(a)\nb")
     both(CodeEditor(text).withLanguage(Language.sql)) { w =>
