@@ -117,6 +117,22 @@ trait HttpAsyncChannel extends AutoCloseable:
       onResponse: HttpResponse => Unit
   ): Rx[Array[Byte]] = HttpAsyncChannel.streamBuffered(send(request, config), onResponse)
 
+  /**
+    * Like `sendStreaming` with `onResponse`, but streams the body of a non-2xx response too, so the
+    * caller can limit how much of it is read. Only a redirect that `config` follows fails the
+    * stream, with an [[HttpException]] that carries the response.
+    */
+  private[uni] def streamAnyStatus(
+      request: HttpRequest,
+      config: HttpClientConfig,
+      onResponse: HttpResponse => Unit
+  ): Rx[Array[Byte]] = send(request, config).flatMap { response =>
+    if config.follows(response.status) then
+      Rx.exception(HttpException.fromResponse(response))
+    else
+      HttpAsyncChannel.streamBody(response, onResponse)
+  }
+
   def close(): Unit = ()
 
 end HttpAsyncChannel
@@ -127,14 +143,20 @@ private[http] object HttpAsyncChannel:
       response: Rx[HttpResponse],
       onResponse: HttpResponse => Unit
   ): Rx[Array[Byte]] = response.flatMap { response =>
-    onResponse(response.withContent(HttpContent.Empty))
-    if !response.isSuccessful then
+    if response.isSuccessful then
+      streamBody(response, onResponse)
+    else
+      onResponse(response.withContent(HttpContent.Empty))
       Rx.exception(HttpException.fromResponse(response))
-    else if response.content.isEmpty then
+  }
+
+  /** Emit the body of a buffered response of any status as one chunk, after reporting its head. */
+  def streamBody(response: HttpResponse, onResponse: HttpResponse => Unit): Rx[Array[Byte]] =
+    onResponse(response.withContent(HttpContent.Empty))
+    if response.content.isEmpty then
       Rx.empty
     else
       Rx.single(response.content.toContentBytes)
-  }
 
 /**
   * Factory for creating platform-specific HttpChannel implementations.

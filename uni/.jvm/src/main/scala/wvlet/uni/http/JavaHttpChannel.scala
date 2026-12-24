@@ -329,6 +329,26 @@ class JavaHttpAsyncChannel extends HttpAsyncChannel:
         throw e
   }
 
+  override private[uni] def streamAnyStatus(
+      request: Request,
+      config: HttpClientConfig,
+      onResponse: Response => Unit
+  ): Rx[Array[Byte]] = streamChunks { transfer =>
+    val httpResp = transfer.await(
+      javaClient.sendAsync(buildRequest(request, config), BodyHandlers.ofInputStream())
+    )
+    val head = readResponseHead(httpResp)
+    try
+      if config.follows(head.status) then
+        throw HttpException.fromResponse(head)
+      onResponse(head)
+      openBody(head, httpResp)
+    catch
+      case e: Throwable =>
+        httpResp.body().close()
+        throw e
+  }
+
   override def close(): Unit = ()
 
 end JavaHttpAsyncChannel

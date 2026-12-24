@@ -285,25 +285,25 @@ private[uni] object AuthHttp:
       throw IllegalArgumentException(s"The ${what} must use HTTPS (plain HTTP only to loopback)")
 
   /**
-    * GETs a JSON document: its body and its Cache-Control header. Reading stops when the body
-    * exceeds [[MaxBodyBytes]]. `timeoutMillis` limits the whole call, since a streamed body has no
-    * timeout of its own.
+    * Sends `request` and reads the response, whatever its status. Reading stops once the body
+    * exceeds [[MaxBodyBytes]], so check the result with [[isTooLarge]]. `onResponse` gets the
+    * status and headers first, and may throw to refuse the body. `timeoutMillis` limits the whole
+    * call, since a streamed body has no timeout of its own.
     */
-  def getJson(
-      uri: String,
-      what: String,
-      timeoutMillis: Long = client.readTimeoutMillis
-  ): Rx[(String, Option[String])] = Rx
+  def send(
+      request: Request,
+      timeoutMillis: Long = client.readTimeoutMillis,
+      onResponse: HttpResponse => Unit = _ => ()
+  ): Rx[HttpResponse] = Rx
     .single(())
     .flatMap { _ =>
       var head: HttpResponse = null
       val body               = ByteArrayOutputStream()
       asyncClient
-        .sendStreaming(
-          Request.get(uri).addHeader(HttpHeader.Accept, "application/json"),
+        .streamAnyStatus(
+          request,
           resp =>
-            if !resp.isSuccessful then
-              throw RemoteKeySet.fetchFailed(s"${what} request answered HTTP ${resp.statusCode}")
+            onResponse(resp)
             head = resp
         )
         .map { chunk =>
@@ -315,22 +315,39 @@ private[uni] object AuthHttp:
         .lastOption
         .toRx
         .timeout(timeoutMillis)
-        .map { _ =>
-          if body.size > MaxBodyBytes then
-            throw RemoteKeySet.fetchFailed(s"${what} is larger than ${MaxBodyBytes} bytes")
-          val content = HttpContent.fromBytes(body.toByteArray, head.headers)
-          (content.toContentString, head.header(HttpHeader.CacheControl))
-        }
+        .map(_ => head.withContent(HttpContent.fromBytes(body.toByteArray, head.headers)))
     }
     .recoverWith { case e: Rx.TimeoutException =>
       // The timer thread serves the whole process, so don't run the waiting callers on it
-      Rx.AsyncOp[(String, Option[String])](
+      Rx.AsyncOp[HttpResponse](
         callback =>
           RxScheduler.blocking.execute(() => callback(Failure(e)))
           Cancelable.empty
         ,
         "AuthHttp.timeout"
       )
+    }
+
+  end send
+
+  /** True when [[send]] cut the body, which then isn't the whole answer */
+  def isTooLarge(resp: HttpResponse): Boolean = resp.content.length > MaxBodyBytes
+
+  /** GETs a JSON document: its body and its Cache-Control header */
+  def getJson(
+      uri: String,
+      what: String,
+      timeoutMillis: Long = client.readTimeoutMillis
+  ): Rx[(String, Option[String])] = send(
+    Request.get(uri).addHeader(HttpHeader.Accept, "application/json"),
+    timeoutMillis,
+    resp =>
+      if !resp.isSuccessful then
+        throw RemoteKeySet.fetchFailed(s"${what} request answered HTTP ${resp.statusCode}")
+  ).map { resp =>
+      if isTooLarge(resp) then
+        throw RemoteKeySet.fetchFailed(s"${what} is larger than ${MaxBodyBytes} bytes")
+      (resp.content.toContentString, resp.header(HttpHeader.CacheControl))
     }
     .recover {
       case e: JwtException =>

@@ -47,6 +47,13 @@ class FetchChannel extends HttpAsyncChannel:
   end send
 
   override def sendStreaming(request: HttpRequest, config: HttpClientConfig): Rx[Array[Byte]] =
+    streamAnyStatus(request, config, _ => ())
+
+  override private[uni] def streamAnyStatus(
+      request: HttpRequest,
+      config: HttpClientConfig,
+      onResponse: HttpResponse => Unit
+  ): Rx[Array[Byte]] =
     streamResponse(request, config) { resp =>
       val head = readResponseHead(resp)
       if config.follows(head.status) then
@@ -54,6 +61,7 @@ class FetchChannel extends HttpAsyncChannel:
           resp.body.cancel()
         Rx.exception(HttpException.fromResponse(head))
       else
+        onResponse(head)
         readBody(resp)
     }
 

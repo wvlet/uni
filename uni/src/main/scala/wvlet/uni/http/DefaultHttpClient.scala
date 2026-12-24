@@ -194,6 +194,22 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
       )
     )
 
+  override private[uni] def streamAnyStatus(
+      request: HttpRequest,
+      onResponse: HttpResponse => Unit
+  ): Rx[Array[Byte]] =
+    streaming(request)((trace, req) =>
+      streamWithRedirects(req, redirectCount = 0, trace)(
+        channel.streamAnyStatus(
+          _,
+          config,
+          response =>
+            trace.onResponse(response)
+            onResponse(response)
+        )
+      )
+    )
+
   /** Prepare a streaming request and trace it when telemetry is enabled */
   private def streaming[A](request: HttpRequest)(
       body: (HttpClientTrace, HttpRequest) => Rx[A]
