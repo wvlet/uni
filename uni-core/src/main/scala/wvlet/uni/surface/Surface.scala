@@ -109,7 +109,7 @@ object Surface:
         resolve(a.ref)
       case l: LazySurface =>
         // The name of the reference can differ from the name of the surface it stands for
-        surfaceCache.get(l.fullName) match
+        l.target match
           case Some(s) =>
             resolve(s)
           case None =>
