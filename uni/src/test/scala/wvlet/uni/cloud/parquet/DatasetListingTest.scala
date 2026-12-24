@@ -12,6 +12,10 @@ import wvlet.uni.http.HttpChannelFactory
 import wvlet.uni.http.HttpClientConfig
 import wvlet.uni.http.Request
 import wvlet.uni.http.Response
+import wvlet.uni.io.FileSystem
+import wvlet.uni.io.FileSystemInit
+import wvlet.uni.io.IOPath
+import wvlet.uni.log.Platform
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 
@@ -19,6 +23,7 @@ import java.util.concurrent.TimeUnit
 
 /** How much of a root a dataset write lists */
 class DatasetListingTest extends UniTest:
+  FileSystemInit.init()
 
   /** Answers S3, GCS, and Azure listings two objects at a time, and nothing else */
   private class Listings(keys: String*):
@@ -215,5 +220,25 @@ class DatasetListingTest extends UniTest:
         }
         .reduce[Rx[Any]]((a, b) => a.flatMap(_ => b))
     }
+
+  test("read the files of linked folders where a dataset did so before") {
+    if IOPath.isWindows || FileSystem.isBrowser then
+      skip("Needs symbolic links")
+    val base = FileSystem.createTempDirectory("uni-dataset-links")
+    try
+      FileSystem.writeString(base / "root" / "dt=1" / "a.parquet", "a")
+      FileSystem.writeString(base / "outside" / "b.parquet", "b")
+      FileSystem.writeString(base / "outside" / "sub" / "c.parquet", "c")
+      FileSystem.createSymlink(base / "root" / "dt=2", base / "outside")
+      val linked =
+        if Platform.isScalaJVM then
+          Seq.empty
+        else
+          Seq("dt=2/b.parquet", "dt=2/sub/c.parquet")
+      ParquetDataset.listLocal(base / "root").map(_.segments.mkString("/")).sorted shouldBe
+        "dt=1/a.parquet" +: linked
+    finally
+      FileSystem.deleteRecursively(base)
+  }
 
 end DatasetListingTest

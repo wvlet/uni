@@ -448,6 +448,13 @@ private[io] object FileSystemJS extends FileSystemBase:
     else
       FileType.Other
 
+  private def isDirectoryNoFollow(path: IOPath): Boolean =
+    try
+      NodeFSModule.lstatSync(path.path).isDirectory()
+    catch
+      case _: Throwable =>
+        false
+
   private def listRecursive(
       base: IOPath,
       current: Seq[IOPath],
@@ -458,7 +465,7 @@ private[io] object FileSystemJS extends FileSystemBase:
     if depth >= maxDepth then
       current
     else
-      val subdirs    = current.filter(isDirectory)
+      val subdirs    = current.filter(isDirectoryNoFollow)
       val subentries = subdirs.flatMap { dir =>
         val dirOptions = js.Dynamic.literal(withFileTypes = true)
         try
@@ -531,41 +538,45 @@ private[io] object FileSystemJS extends FileSystemBase:
     else
       requireNode("deleteRecursively")
 
+  // Unlike realpathSync, its native variant gives the letter case on the disk
+  private def realPath(path: IOPath): String = NodeFSModule
+    .realpathSync
+    .native(path.path)
+    .asInstanceOf[String]
+
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
     if isNodeEnv then
       NodeErrors.wrap {
         ensureParentDirectory(target)
+        val mode =
+          if options.overwrite then
+            0
+          else
+            1 // COPYFILE_EXCL = 1
         if isDirectory(source) && options.recursive then
-          copyDirectoryRecursive(source, target, options)
+          createDirectory(target)
+          val guard = CopyGuard(source, target, realPath(source), realPath(target))
+
+          def copyFolder(from: IOPath, to: IOPath, entered: List[String]): Unit =
+            val real = realPath(from)
+            guard.checkFolder(from.path, real, entered)
+            createDirectory(to)
+            list(from, ListOptions(includeHidden = true)).foreach { entry =>
+              val targetEntry = to.resolve(entry.relativeTo(from))
+              if isDirectory(entry) then
+                copyFolder(entry, targetEntry, real :: entered)
+              else
+                NodeFSModule.copyFileSync(entry.path, targetEntry.path, mode)
+            }
+
+          copyFolder(source, target, Nil)
         else
-          val mode =
-            if options.overwrite then
-              0
-            else
-              1 // COPYFILE_EXCL = 1
           NodeFSModule.copyFileSync(source.path, target.path, mode)
       }
     else if isBrowserEnv then
       BrowserFileSystem.copy(source, target, options)
     else
       requireNode("copy")
-
-  private def copyDirectoryRecursive(source: IOPath, target: IOPath, options: CopyOptions): Unit =
-    createDirectory(target)
-    val entries = list(source, ListOptions(includeHidden = true))
-    entries.foreach { entry =>
-      val relativePath = entry.relativeTo(source)
-      val targetEntry  = target.resolve(relativePath)
-      if isDirectory(entry) then
-        copyDirectoryRecursive(entry, targetEntry, options)
-      else
-        val mode =
-          if options.overwrite then
-            0
-          else
-            1
-        NodeFSModule.copyFileSync(entry.path, targetEntry.path, mode)
-    }
 
   override def move(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
     if isNodeEnv then

@@ -71,4 +71,39 @@ class WindowsJunctionDeleteTest extends UniTest:
     checkKept(target)
   }
 
+  private def names(root: IOPath): Seq[String] =
+    FileSystem.list(root, ListOptions(recursive = true)).map(_.relativeTo(root).posixPath).sorted
+
+  test("a recursive list has a junction, not the files of its target") {
+    requireWindows()
+    val (tree, target) = newTree()
+    FileSystem.createDirectory(tree / "a-target")
+    createJunction(tree / "b-broken", tree / "a-target")
+    FileSystem.deleteRecursively(tree / "a-target")
+    names(tree) shouldBe Seq("b-broken", "file.txt", "joined")
+    // The listed path itself may be a junction
+    names(tree / "joined") shouldBe Seq("keep.txt", "nested", "nested/keep.txt")
+    checkKept(target)
+  }
+
+  test("a recursive copy holds the files behind a junction") {
+    requireWindows()
+    val (tree, target) = newTree()
+    val copied         = tree.parent.get / "copied"
+    FileSystem.copy(tree, copied)
+    names(copied) shouldBe
+      Seq("file.txt", "joined", "joined/keep.txt", "joined/nested", "joined/nested/keep.txt")
+    FileSystem.info(copied / "joined").fileType shouldBe FileType.Directory
+    checkKept(target)
+  }
+
+  test("a recursive copy fails at a junction to a folder that holds it") {
+    requireWindows()
+    val (tree, _) = newTree()
+    createJunction(tree / "to-tree", tree)
+    intercept[IOOperationException] {
+      FileSystem.copy(tree, tree.parent.get / "copied")
+    }.getMessage shouldContain "to-tree"
+  }
+
 end WindowsJunctionDeleteTest

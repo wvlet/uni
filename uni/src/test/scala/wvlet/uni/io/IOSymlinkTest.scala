@@ -122,4 +122,130 @@ class IOSymlinkTest extends UniTest:
     checkKept(outside)
   }
 
+  private def names(root: IOPath): Seq[String] =
+    FileSystem
+      .list(root, ListOptions(recursive = true, includeHidden = true))
+      .map(_.relativeTo(root).posixPath)
+      .sorted
+
+  test("a recursive list has the links below its root, not what they point to") {
+    requireSymlinkSupport()
+    val (tree, outside) = newLinkedTree("list-links")
+    FileSystem.createSymlink(tree / "to-dir", outside)
+    FileSystem.createSymlink(tree / "sub" / "to-file", outside / "keep.txt")
+    FileSystem.createSymlink(tree / "sub" / "dangling", outside / "missing")
+    FileSystem.createSymlink(tree / "sub" / "to-parent", tree)
+    val listed = Seq(
+      "sub",
+      "sub/dangling",
+      "sub/inside.txt",
+      "sub/to-file",
+      "sub/to-parent",
+      "to-dir"
+    )
+    names(tree) shouldBe listed
+
+    val link = testDir / "list-links" / "to-tree"
+    FileSystem.createSymlink(link, tree)
+    names(link) shouldBe listed
+  }
+
+  test("a recursive copy holds the files of linked folders") {
+    requireSymlinkSupport()
+    val (tree, outside) = newLinkedTree("copy-links")
+    FileSystem.createSymlink(tree / "to-dir", outside)
+    FileSystem.createSymlink(tree / "sub" / "to-same-dir", outside)
+    FileSystem.createSymlink(tree / "sub" / "to-file", outside / "keep.txt")
+    val link = testDir / "copy-links" / "to-tree"
+    FileSystem.createSymlink(link, tree)
+
+    Seq(tree -> "copied", link -> "copied-link").foreach { (source, name) =>
+      val copied = testDir / "copy-links" / name
+      FileSystem.copy(source, copied)
+      names(copied) shouldBe
+        Seq(
+          "sub",
+          "sub/inside.txt",
+          "sub/to-file",
+          "sub/to-same-dir",
+          "sub/to-same-dir/keep.txt",
+          "sub/to-same-dir/nested",
+          "sub/to-same-dir/nested/keep.txt",
+          "to-dir",
+          "to-dir/keep.txt",
+          "to-dir/nested",
+          "to-dir/nested/keep.txt"
+        )
+      FileSystem.info(copied / "to-dir").fileType shouldBe FileType.Directory
+      FileSystem.info(copied / "sub" / "to-file").fileType shouldBe FileType.File
+      FileSystem.readString(copied / "to-dir" / "nested" / "keep.txt") shouldBe "keep"
+    }
+    checkKept(outside)
+  }
+
+  test("a recursive copy fails at a link to a folder that holds it") {
+    requireSymlinkSupport()
+    val (tree, _) = newLinkedTree("copy-cycle")
+    FileSystem.createSymlink(tree / "sub" / "to-parent", tree)
+    val e = intercept[IOOperationException] {
+      FileSystem.copy(tree, testDir / "copy-cycle" / "copied")
+    }
+    e.getMessage shouldContain "to-parent"
+  }
+
+  test("a recursive copy fails when a link leads to its target") {
+    requireSymlinkSupport()
+    val (tree, outside) = newLinkedTree("copy-target")
+    FileSystem.createSymlink(tree / "to-dir", outside)
+    val e = intercept[IOOperationException] {
+      FileSystem.copy(tree, outside / "copied")
+    }
+    e.getMessage shouldContain "copied"
+    checkKept(outside)
+  }
+
+  test("a recursive copy fails when a link leads to a folder it writes") {
+    requireSymlinkSupport()
+    val source = testDir / "copy-into-target" / "source"
+    val target = testDir / "copy-into-target" / "target"
+    FileSystem.createDirectory(source / "x")
+    FileSystem.createDirectory(target / "x")
+    FileSystem.createSymlink(source / "x" / "y", target / "x")
+    intercept[IOOperationException] {
+      FileSystem.copy(source, target)
+    }
+    FileSystem.exists(target / "x" / "y" / "y") shouldBe false
+  }
+
+  test("a recursive copy fails when the target is in the source") {
+    val source = testDir / "copy-inside"
+    FileSystem.writeString(source / "a.txt", "a")
+    intercept[IOOperationException] {
+      FileSystem.copy(source, source / "backup")
+    }
+    intercept[IOOperationException] {
+      FileSystem.copy(source, source, CopyOptions(overwrite = true))
+    }
+    FileSystem.readString(source / "a.txt") shouldBe "a"
+  }
+
+  test("copy a folder into its parent, and one whose name starts with the target's") {
+    val parent = testDir / "copy-to-parent"
+    FileSystem.writeString(parent / "source" / "sub" / "a.txt", "a")
+    FileSystem.writeString(parent / "source-2" / "b.txt", "b")
+    FileSystem.copy(parent / "source", parent)
+    FileSystem.readString(parent / "sub" / "a.txt") shouldBe "a"
+    FileSystem.copy(parent / "source-2", parent / "source")
+    FileSystem.readString(parent / "source" / "b.txt") shouldBe "b"
+  }
+
+  test("a recursive copy fails at a link to nothing") {
+    requireSymlinkSupport()
+    val (tree, outside) = newLinkedTree("copy-dangling")
+    FileSystem.createSymlink(tree / "sub" / "dangling", outside / "missing")
+    intercept[java.io.IOException] {
+      FileSystem.copy(tree, testDir / "copy-dangling" / "copied")
+    }
+  }
+
 end IOSymlinkTest

@@ -316,7 +316,7 @@ private[io] object FileSystemNative extends FileSystemBase:
 
           // Recurse into subdirectories
           if options.recursive && currentDepth < maxDepth then
-            val subdirs = files.filter(_.isDirectory)
+            val subdirs = files.filter(isDirectoryNoFollow)
             result = result ++ subdirs.flatMap(subdir => listRecursive(subdir, currentDepth + 1))
 
           result
@@ -459,7 +459,7 @@ private[io] object FileSystemNative extends FileSystemBase:
       deleteRecursivelyInternal(file)
       true
 
-  // File.isDirectory follows links, which would delete the files of the linked folder
+  // File.isDirectory would follow a link and delete the files of the linked folder
   private def deleteRecursivelyInternal(file: File): Unit =
     if isDirectoryNoFollow(file) then
       listFilesOrEmpty(file).foreach(deleteRecursivelyInternal)
@@ -484,11 +484,35 @@ private[io] object FileSystemNative extends FileSystemBase:
     createParentDirectories(target)
 
     if sourceFile.isDirectory && options.recursive then
-      copyDirectoryRecursive(sourceFile, targetFile, options)
+      createDirectory(target)
+      val guard = CopyGuard(
+        source,
+        target,
+        sourceFile.getCanonicalPath,
+        targetFile.getCanonicalPath
+      )
+
+      def copyFolder(from: File, to: File, entered: List[String]): Unit =
+        val real = from.getCanonicalPath
+        guard.checkFolder(from.getPath, real, entered)
+        createDirectory(IOPath.parse(to.getPath))
+        listFilesOrEmpty(from).foreach { file =>
+          val targetChild = File(to, file.getName)
+          if file.isDirectory then
+            copyFolder(file, targetChild, real :: entered)
+          else
+            if !options.overwrite && targetChild.exists() then
+              throw FileAlreadyExistsException(targetChild.getPath)
+            copyFile(file, targetChild)
+        }
+
+      copyFolder(sourceFile, targetFile, Nil)
     else
       if !options.overwrite && targetFile.exists() then
         throw FileAlreadyExistsException(target.path)
       copyFile(sourceFile, targetFile)
+
+  end copy
 
   private def copyFile(source: File, target: File): Unit =
     val fis = readStream(IOPath.parse(source.getPath))
@@ -506,18 +530,6 @@ private[io] object FileSystemNative extends FileSystemBase:
         fos.close()
     finally
       fis.close()
-
-  private def copyDirectoryRecursive(source: File, target: File, options: CopyOptions): Unit =
-    createDirectory(IOPath.parse(target.getPath))
-    listFilesOrEmpty(source).foreach { file =>
-      val targetChild = File(target, file.getName)
-      if file.isDirectory then
-        copyDirectoryRecursive(file, targetChild, options)
-      else
-        if !options.overwrite && targetChild.exists() then
-          throw FileAlreadyExistsException(targetChild.getPath)
-        copyFile(file, targetChild)
-    }
 
   override def move(source: IOPath, target: IOPath, overwrite: Boolean): Unit =
     val sourceFile = toJavaFile(source)
