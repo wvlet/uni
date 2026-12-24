@@ -1,6 +1,9 @@
 package wvlet.uni.cloud.parquet
 
 import wvlet.uni.cloud.parquet.column.BinaryBuffer
+import wvlet.uni.cloud.parquet.column.ChunkInput
+import wvlet.uni.cloud.parquet.column.ColumnChunkCursor
+import wvlet.uni.cloud.parquet.column.SelectiveCursor
 import wvlet.uni.cloud.parquet.encoding.DeltaDecoder
 import wvlet.uni.cloud.parquet.encoding.ValueDecoder
 import wvlet.uni.cloud.parquet.format.CompressionCodec
@@ -196,6 +199,31 @@ class MalformedPageTest extends UniTest:
     intercept[ParquetException] {
       ValueDecoder.decodePlain(PhysicalType.BOOLEAN, 0, new Array[Byte](1), 0, 1, Int.MaxValue, out)
     }
+  }
+
+  test("a dictionary decoded beforehand stands for the first dictionary page only") {
+    def dict(value: String) = dictionaryPage(1, le32(value.length) ++ value.getBytes("UTF-8"))
+    val data                = dataPage(2, Encoding.RLE_DICTIONARY, Array[Byte](0) ++ rleRun(2, 0))
+    val chunk               = dict("a") ++ data ++ dict("b") ++ data
+    val meta                =
+      Parquet
+        .open(withChunk(strFile, 4, chunk, dictionary = true))
+        .metadata
+        .rowGroups
+        .head
+        .columns
+        .head
+    val field = Parquet.open(strFile).schema.columns.head
+    def input = ChunkInput.OfArray(chunk, 0, chunk.length)
+    val first = SelectiveCursor(field, meta.copy(encodings = Seq(Encoding.RLE_DICTIONARY)), input)
+    first.decodedBound
+    first.decodedDictionary.isDefined shouldBe true
+    for known <- Seq(None, first.decodedDictionary) do
+      val c = ColumnChunkCursor(field, meta, input, 1024, 1024, decodedDictionary = known)
+      c.fill(4, toEnd = true) shouldBe 4
+      val b = c.take(4).values.asInstanceOf[BinaryBuffer]
+      (0 until 4).map(i => String(b.data, b.offsets(i), b.length(i), "UTF-8")) shouldBe
+        Seq("a", "a", "b", "b")
   }
 
   test("pages that decode past maxDecodedBytes fail, and read with a larger budget") {

@@ -5,10 +5,25 @@ import wvlet.uni.io.FileSystemInit
 import wvlet.uni.io.ListOptions
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.ParquetFilter.*
+import wvlet.uni.cloud.parquet.column.FilteredBatches
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
 case class SelInner(a: Option[Int], b: Option[String]) derives Weaver
+
+case class DenseRow(
+    id: Long,
+    k: Int,
+    d: Double,
+    od: Option[Double],
+    n: Option[Int],
+    none: Option[Long],
+    flag: Option[Boolean],
+    s: Option[String],
+    word: String,
+    inner: Option[SelInner],
+    tags: Seq[String]
+) derives Weaver
 
 case class SelRow(
     id: Long,
@@ -163,6 +178,93 @@ class LateMaterializationTest extends UniTest:
       )
     do
       check(bytes, filter, options)
+  }
+
+  // Dense selections decode the other columns for every row; NaN and null rows fail comparisons
+  private val denseRows = (0 until 6000).map { i =>
+    DenseRow(
+      id = i.toLong,
+      k = (i * 7919) % 100,
+      d =
+        if i % 11 == 0 then
+          Double.NaN
+        else
+          i.toDouble
+      ,
+      od =
+        Option.when(i % 6 != 0)(
+          if i % 13 == 0 then
+            Double.NaN
+          else
+            -i.toDouble
+        ),
+      n = Option.when(i % 5 != 2)(i % 300),
+      none = None,
+      flag = Option.when(i % 3 != 0)(i % 2 == 0),
+      s = Option.when(i % 4 != 1)(s"v${i % 37}"),
+      word = s"w${i}" * (i % 3 + 1),
+      inner =
+        Option.when(i % 9 != 0)(
+          SelInner(Option.when(i % 2 == 0)(i), Option.when(i % 3 != 0)(s"b${i % 5}"))
+        ),
+      tags = (0 until i % 3).map(t => s"t${t}")
+    )
+  }
+
+  test("return the same rows when a filter keeps all or most of them") {
+    val expected = Seq[(ParquetFilter, DenseRow => Boolean)](
+      (col("k") >= 0, _ => true),
+      // Two steps that keep every row, then one that drops some
+      (col("k") >= 0 && col("id") >= 0L && col("s").isNotNull, _.s.isDefined),
+      (col("k") < 50, _.k < 50),
+      (
+        col("k") < 40 && col("n").isNotNull && col("d") >= 0.0,
+        r => r.k < 40 && r.n.isDefined && r.d >= 0
+      ),
+      (col("d") >= 0.0, _.d >= 0),
+      (col("od") <= 0.0, _.od.exists(_ <= 0)),
+      (col("none").isNull, _ => true),
+      (col("inner.b").isNotNull && col("k") >= 0, _.inner.exists(_.b.isDefined)),
+      // Dense, with gaps that hold whole pages
+      (col("id") < 1500L || col("id") > 4000L, r => r.id < 1500 || r.id > 4000)
+    )
+    for
+      dict         <- Seq(true, false)
+      rowGroupSize <- Seq(64 * 1024, 16 * 1024 * 1024)
+    do
+      val bytes = Parquet.writeBytes(
+        denseRows,
+        ParquetWriteOptions
+          .default
+          .withRowGroupSize(rowGroupSize)
+          .withPageSize(2 * 1024)
+          .withDictionaryEnabled(dict)
+      )
+      for
+        (filter, keeps) <- expected
+        options         <- Seq(
+          ParquetReadOptions.default.withBinaryAsString(true),
+          ParquetReadOptions.default.withVerifyChecksums(true).withColumns("word", "none", "inner"),
+          ParquetReadOptions.default.withBatchSize(500),
+          // Too small for some columns to be decoded in one batch
+          ParquetReadOptions.default.withMaxDecodedBytes(200 * 1024)
+        )
+      do
+        check(bytes, filter, options).size shouldBe denseRows.count(keeps)
+  }
+
+  test("read every row when few are dropped, but not when whole pages can be skipped") {
+    def dense(rows: Int)(keep: Int => Boolean): Boolean =
+      val selected = Array.range(0, rows).filter(keep)
+      FilteredBatches.isDense(selected, selected.length, rows)
+    FilteredBatches.isDense(null, 10000, 10000) shouldBe true
+    dense(10000)(_ => true) shouldBe true
+    dense(10000)(_ % 2 == 0) shouldBe true
+    dense(10000)(_ % 10 == 0) shouldBe false
+    dense(10000)(_ < 5000) shouldBe false
+    dense(10000)(_ >= 5000) shouldBe false
+    dense(10000)(i => i < 3000 || i >= 6000) shouldBe false
+    dense(10000)(_ => false) shouldBe false
   }
 
   test("return the expected rows") {
