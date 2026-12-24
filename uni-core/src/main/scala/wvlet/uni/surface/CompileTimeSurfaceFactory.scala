@@ -372,6 +372,9 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
     // so extracting the dealiased type from the type definition in the owner
     val symbolInOwner = t.typeSymbol.maybeOwner.declarations.find(_.name == t.typeSymbol.name)
     symbolInOwner.map(_.typeRef.dealias) match
+      case Some(target: TypeLambda) if hasPlainTypeArgs(t) && !reachesOpaqueType(t) =>
+        // `type Grid[A] = List[List[A]]`: Grid[Int] stands for List[List[Int]]
+        surfaceOf(seenFromOuterOf(t, target.appliedTo(t.typeArgs)))
       case Some(tpe) =>
         surfaceOf(seenFromOuterOf(t, tpe))
       case _ =>
@@ -380,6 +383,16 @@ private[surface] class CompileTimeSurfaceFactory[Q <: Quotes](using quotes: Q):
           surfaceOf(dealiased)
         else
           surfaceOf(t.simplified)
+
+  private def hasPlainTypeArgs(t: TypeRepr): Boolean =
+    t.typeArgs.nonEmpty &&
+      t.typeArgs
+        .forall {
+          case _: TypeBounds | _: TypeLambda =>
+            false
+          case _ =>
+            true
+        }
 
   private def isOpaqueType(t: TypeRepr): Boolean = t.typeSymbol.typeRef.isOpaqueAlias
 

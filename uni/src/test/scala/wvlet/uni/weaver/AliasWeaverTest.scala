@@ -47,6 +47,39 @@ object AliasWeaverTest:
   type IntPair[B]    = Pair[Int, B]
   type StringPair[B] = Pair[String, B]
 
+  type Grid[A]       = List[List[A]]
+  type ByName[V]     = Map[String, V]
+  type Swapped[A, B] = Pair[B, A]
+  type Points        = Grid[Point]
+  type NamedGrid[V]  = ByName[Grid[V]]
+  type ByteName      = Byte
+  type ByteAlias     = ByteName
+
+  case class Rearranged(
+      grid: Grid[Point],
+      byName: ByName[Point],
+      swapped: Swapped[Int, String],
+      points: Points,
+      named: NamedGrid[Color],
+      bytes: Array[ByteAlias]
+  )
+
+  case class DirectRearranged(
+      grid: List[List[Point]],
+      byName: Map[String, Point],
+      swapped: Pair[String, Int],
+      points: List[List[Point]],
+      named: Map[String, List[List[Color]]],
+      bytes: Array[Byte]
+  )
+
+  // An alias with a recursive type inside
+  case class Menu(name: String, items: ByName[Menu])
+
+  opaque type OpaqueGrid[A] = List[List[A]]
+  object OpaqueGrid:
+    def apply[A](v: List[List[A]]): OpaqueGrid[A] = v
+
   type TreeName = Tree
   case class Tree(id: Int, children: List[TreeName])
 
@@ -195,6 +228,57 @@ class AliasWeaverTest extends UniTest:
     val strings = weaverOf(Surface.of[StringPair[Int]])
     ints.toJson(Pair(1, 2)) shouldBe """{"a":1,"b":2}"""
     strings.toJson(Pair("x", 2)) shouldBe """{"a":"x","b":2}"""
+  }
+
+  test("an alias that rearranges type parameters encodes like its target") {
+    val point = Point(1, 2)
+    val v     = Rearranged(
+      List(List(point)),
+      Map("a" -> point),
+      Pair("x", 1),
+      List(List(point), Nil),
+      Map("b" -> List(List(Color.Red))),
+      Array[Byte](1, -2)
+    )
+    val direct  = DirectRearranged(v.grid, v.byName, v.swapped, v.points, v.named, v.bytes)
+    val w       = weaverOf(Surface.of[Rearranged])
+    val directW = weaverOf(Surface.of[DirectRearranged])
+    for config <- Seq(WeaverConfig(), WeaverConfig().withPackBytesAsBinary(true)) do
+      val packed = w.weave(v, config)
+      packed.toSeq shouldBe directW.weave(direct, config).toSeq
+      val read = w.unweave(packed).asInstanceOf[Rearranged]
+      read.bytes.toSeq shouldBe v.bytes.toSeq
+      read.copy(bytes = v.bytes) shouldBe v
+    w.toJson(v) shouldContain """"grid":[[{"x":1,"y":2}]],"byName":{"a":{"x":1,"y":2}}"""
+    val menu  = Menu("top", Map("a" -> Menu("sub", Map.empty)))
+    val menus = weaverOf(Surface.of[Menu])
+    menus.fromJson(menus.toJson(menu)) shouldBe menu
+  }
+
+  test("an array of an alias of Byte is binary, and reads the older array form") {
+    val config = WeaverConfig().withPackBytesAsBinary(true)
+    val w      = weaverOf(Surface.of[Array[ByteAlias]])
+    val packed = w.weave(Array[Byte](1, -2), config)
+    packed.toSeq shouldBe weaverOf(Surface.of[Array[Byte]]).weave(Array[Byte](1, -2), config).toSeq
+    // Older versions wrote an array of integers
+    val older = weaverOf(Surface.of[Array[Int]]).weave(Array(1, -2), config)
+    older.toSeq shouldNotBe packed.toSeq
+    for bytes <- Seq(packed, older) do
+      w.unweave(bytes).asInstanceOf[Array[Byte]].toSeq shouldBe Seq[Byte](1, -2)
+  }
+
+  test("read what older versions wrote for aliases that rearrange type parameters") {
+    // Elements without a structure were written the same way
+    weaverOf(Surface.of[Grid[Int]]).fromJson("[[1,2],[]]") shouldBe List(List(1, 2), Nil)
+    // Maps were written without their entries, and case classes as their toString
+    weaverOf(Surface.of[ByName[Int]]).fromJson("{}") shouldBe Map.empty
+    intercept[Exception](weaverOf(Surface.of[Grid[Point]]).fromJson("""[["Point(1,2)"]]"""))
+  }
+
+  test("an opaque type with type parameters encodes as before") {
+    val s = Surface.of[OpaqueGrid[Point]]
+    Surface.resolve(s) shouldBeTheSameInstanceAs s
+    weaverOf(s).toJson(OpaqueGrid(List(List(Point(1, 2))))) shouldBe """[["Point(1,2)"]]"""
   }
 
   test("the zero of an alias of a collection is empty") {
