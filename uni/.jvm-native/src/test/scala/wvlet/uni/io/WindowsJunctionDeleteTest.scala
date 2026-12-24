@@ -121,9 +121,11 @@ class WindowsJunctionDeleteTest extends UniTest:
     val rows    = Seq(DatedRow(1L, "a"), DatedRow(2L, "b"))
     val byDay   = ParquetDatasetWriteOptions.default.withPartitionBy("day")
     Parquet.writeDataset(root.path, rows, byDay)
-    FileSystem.move(root / "day=b", outside)
-    createJunction(root / "day=b", outside)
-    createJunction(root / "day=a" / "to-root", root)
+    // cmd splits a path at =, so the junctions are above the partition folders
+    FileSystem.createDirectory(outside)
+    FileSystem.move(root / "day=b", outside / "day=b")
+    createJunction(root / "linked", outside)
+    createJunction(root / "to-root", root)
 
     def read(): Seq[DatedRow] =
       val ds = Parquet.dataset(root.path)
