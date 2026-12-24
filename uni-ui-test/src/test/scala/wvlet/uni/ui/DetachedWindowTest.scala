@@ -187,27 +187,57 @@ class DetachedWindowTest extends DetachedWindowSupport:
       ): js.Function2[String, String, js.Any]
     () => names
 
-  test("a palette of the page opened from a detached window raises the page") {
+  test("a palette of the page opened from a detached window raises the page, then returns") {
     val open  = Rx.variable(false)
+    val next  = Rx.variable(false)
     val bound = Keyboard.bind("ctrl+k", () => open := true)
     detached(input(cls -> "dw-field")) { w =>
-      mount(CommandPalette(open, Rx.const(Seq(Command("a", "Alpha")))))
-      val opens = recordOpens(w)
+      mount(
+        div(
+          CommandPalette(
+            open,
+            Rx.const(Seq(new Command("a", "Alpha", action = () => next := true)))
+          ),
+          Dialog(next, content = button("OK")).withTitle("Next")
+        )
+      )
+      var returns = 0
+      w.asInstanceOf[js.Dynamic].focus = (() => returns += 1): js.Function0[Unit]
+      def palette = dom.document.activeElement
+      val opens   = recordOpens(w)
       dom.window.name = "app"
       val field = find(w, ".dw-field")
       field.focus()
       keyDown(w, field, "k", ctrlKey = true)
       open.get shouldBe true
-      settle().map { _ =>
-        // It found the page itself, and left its name as it was
-        opens() shouldBe Seq("uni-page")
-        dom.window.name shouldBe "app"
-        dom.window.closed shouldBe false
-        dom.document.activeElement.getAttribute("role") shouldBe "combobox"
-        dom.window.name = ""
-        open := false
-        bound.cancel
-      }
+      settle()
+        .flatMap { _ =>
+          // It found the page itself, and left its name as it was
+          opens() shouldBe Seq("uni-page")
+          dom.window.name shouldBe "app"
+          dom.window.closed shouldBe false
+          dom.document.activeElement.getAttribute("role") shouldBe "combobox"
+          dom.window.name = ""
+          keyDown(dom.window, palette, "Escape")
+          settle()
+        }
+        .flatMap { _ =>
+          returns shouldBe 1
+          (w.document.activeElement eq field) shouldBe true
+          // A command that opens a dialog in the page stays there
+          keyDown(w, field, "k", ctrlKey = true)
+          settle()
+        }
+        .flatMap { _ =>
+          keyDown(dom.window, palette, "Enter")
+          settle()
+        }
+        .map { _ =>
+          next.get shouldBe true
+          returns shouldBe 1
+          next := false
+          bound.cancel
+        }
     }
   }
 

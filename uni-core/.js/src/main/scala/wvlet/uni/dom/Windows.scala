@@ -80,12 +80,13 @@ private[uni] object Windows:
 
   /**
     * Brings the page's window to the front when an added window has the focus. Browsers allow this
-    * only shortly after the user pressed a key or clicked there.
+    * only shortly after the user pressed a key or clicked there. Returns the window that had the
+    * focus, for [[returnTo]].
     */
-  def raisePage(): Unit = documents
+  def raisePage(): Option[dom.Window] = documents
     .find(_.hasFocus())
     .flatMap(d => Option(d.defaultView))
-    .foreach { focused =>
+    .map { focused =>
       val page = dom.window
       val name = page.name
       // Browsers ignore `focus()` from the page itself, but raise a window that another one opens by
@@ -97,7 +98,29 @@ private[uni] object Windows:
           opened.close()
       finally
         page.name = name
+      focused
     }
+
+  /**
+    * Brings `window` back to the front once `overlay`, which [[raisePage]] was called for, closed.
+    * The page stays in front when something else in it took the focus, such as a dialog opened by a
+    * palette's command. Browsers ignore this until the user typed or clicked in the page; Escape
+    * doesn't count.
+    */
+  def returnTo(window: dom.Window, overlay: Option[dom.Element]): Unit =
+    // Later, as the command runs after its palette closes
+    dom
+      .window
+      .setTimeout(
+        () =>
+          val active = dom.document.activeElement
+          val free   =
+            active == null || (active eq dom.document.body) || overlay.exists(_.contains(active))
+          if free && !window.closed then
+            window.focus()
+        ,
+        0
+      )
 
   private val pageName = "uni-page"
 

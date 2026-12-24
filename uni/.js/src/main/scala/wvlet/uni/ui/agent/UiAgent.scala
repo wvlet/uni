@@ -209,7 +209,7 @@ class UiAgent private (val policy: AgentPolicy, root: () => dom.Element):
               case Some(message) =>
                 // The question shows in the main window, so bring it up from a detached panel's
                 if e.element.ownerDocument ne dom.document then
-                  Windows.raisePage()
+                  Windows.raisePage(): Unit
                 confirmThenRun(message, ref, a, value).flatMap(finish(ref, a, _))
 
   // Waits for an action that takes time, such as a search, and reports the component as it is then

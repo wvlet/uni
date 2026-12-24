@@ -115,8 +115,10 @@ Drag a tab onto another group or onto an edge:
   browser window of its own. From code, call `dock.detach(id)` and `dock.reattach(id)`. A detached
   window is not saved, so after a reload the panel is back in its tab. The panel's dialogs, menus,
   and portals open in its window, and global `Keyboard.bind` shortcuts work there too. When a
-  shortcut opens a dialog or command palette of the page, the page's window comes to the front. The
-  window follows the stylesheets in the page's `<head>`, including those added or changed later,
+  shortcut opens a dialog or command palette of the page, the page's window comes to the front.
+  Closing it brings the detached window back, except after Escape with nothing typed or clicked,
+  when browsers don't allow it. A detached window
+  follows the stylesheets in the page's `<head>`, including those added or changed later,
   but not rules added with `insertRule`. In an Electron app, allow `about:blank` in `setWindowOpenHandler`.
 - **Maximize.** The button at the end of a group's tab bar makes that group fill the dock. From
   code, call `dock.maximize(id)` and `dock.restore()`. The layout saves the state in `maximized`.

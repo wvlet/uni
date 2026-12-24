@@ -62,10 +62,12 @@ private[ui] class OverlaySurface(
   private var root: Option[dom.HTMLElement]    = None
   private var cleanup: Cancelable              = Cancelable.empty
   private var focusReturn: Option[FocusReturn] = None
-  private var unmounted                        = false
-  private var closing                          = false
-  private var watch: Cancelable                = Cancelable.empty
-  private var exiting: Cancelable              = Cancelable.empty
+  // The detached window this overlay brought the page in front of
+  private var raisedFrom: Option[dom.Window] = None
+  private var unmounted                      = false
+  private var closing                        = false
+  private var watch: Cancelable              = Cancelable.empty
+  private var exiting: Cancelable            = Cancelable.empty
   // Set while rendering, so an overlay closed before onMount can still play its exit
   private val rendered = DomRef[dom.HTMLElement]()
 
@@ -87,8 +89,7 @@ private[ui] class OverlaySurface(
       closing = true
       cleanup.cancel
       cleanup = Cancelable.empty
-      focusReturn.foreach(_.restore(root))
-      focusReturn = None
+      restoreFocus()
       // Before onMount (closed in the frame it opened), the rendered element plays the exit
       root.orElse(rendered.current.filter(_.isConnected)) match
         case Some(el) =>
@@ -96,6 +97,12 @@ private[ui] class OverlaySurface(
         case None =>
           // Never reached the document: nothing to animate
           exit.done()
+
+  private def restoreFocus(): Unit =
+    focusReturn.foreach(_.restore(root))
+    focusReturn = None
+    raisedFrom.foreach(Windows.returnTo(_, root))
+    raisedFrom = None
 
   override def render: RxElement = content.add(rendered.binding)
 
@@ -190,7 +197,7 @@ private[ui] class OverlaySurface(
         cleanup = Cancelable.merge(Seq(layer, background, placement))
         // Opened by a shortcut in a detached window, a dialog of the page may be behind that window
         if modal && !inPlace && (AnyRealm.documentOf(el) eq dom.document) then
-          Windows.raisePage()
+          raisedFrom = Windows.raisePage()
         initialFocus(el).foreach(_.focus())
       case _ =>
 
@@ -200,7 +207,7 @@ private[ui] class OverlaySurface(
     exiting.cancel
     cleanup.cancel
     cleanup = Cancelable.empty
-    focusReturn.foreach(_.restore(root))
+    restoreFocus()
     root = None
 
 end OverlaySurface
