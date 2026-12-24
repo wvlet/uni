@@ -14,7 +14,7 @@
 package wvlet.uni.ui.agent
 
 import org.scalajs.dom
-import wvlet.uni.dom.{DomNode, DomRenderer}
+import wvlet.uni.dom.{DomNode, DomRenderer, Windows}
 import wvlet.uni.dom.all.data
 import wvlet.uni.json.JSON.{JSONArray, JSONLong, JSONObject}
 import wvlet.uni.ai.mcp.MCPServer
@@ -209,7 +209,7 @@ class UiAgent private (val policy: AgentPolicy, root: () => dom.Element):
               case Some(message) =>
                 // The question shows in the main window, so bring it up from a detached panel's
                 if e.element.ownerDocument ne dom.document then
-                  dom.window.focus()
+                  Windows.raisePage(): Unit
                 confirmThenRun(message, ref, a, value).flatMap(finish(ref, a, _))
 
   // Waits for an action that takes time, such as a search, and reports the component as it is then
