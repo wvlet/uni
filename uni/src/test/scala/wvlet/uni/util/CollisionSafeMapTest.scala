@@ -38,9 +38,9 @@ class CollisionSafeMapTest extends UniTest:
     (0 until 100).map(colliding).distinct.size shouldBe 100
   }
 
-  test("use a TreeMap only when many string keys share a hash code") {
+  test("use a TreeMap only when many keys share a hash code") {
     def tree(m: Map[?, ?]): Boolean = m.isInstanceOf[TreeMap[?, ?]]
-    val max                         = CollisionSafeMap.MaxShared
+    val max                         = KeyOrdering.MaxShared
     tree(CollisionSafeMap.from((0 until max).map(i => colliding(i) -> i))) shouldBe false
     tree(CollisionSafeMap.from((0 to max).map(i => colliding(i) -> i))) shouldBe true
     tree(CollisionSafeMap.from((0 until 1000).map(i => s"k${i}" -> i))) shouldBe false

@@ -1,6 +1,7 @@
 package wvlet.uni.weaver
 
 import wvlet.uni.util.CollisionSafeMap
+import wvlet.uni.util.CollisionSafeSet
 import wvlet.uni.msgpack.spi.Packer
 import wvlet.uni.msgpack.spi.Unpacker
 import wvlet.uni.msgpack.spi.ValueType
@@ -80,7 +81,7 @@ class SetWeaver(elem: Weaver[?]) extends Weaver[Set[?]]:
       case ValueType.ARRAY =>
         CollectionWeaver.unpackArrayToBuffer(u, context, elem) match
           case Some(buffer) =>
-            context.setObject(buffer.toSet)
+            context.setObject(CollisionSafeSet.from(buffer))
           case None => // Error already set
       case ValueType.NIL =>
         u.unpackNil
@@ -173,7 +174,7 @@ class JavaSetWeaver(elem: Weaver[?]) extends Weaver[java.util.Set[?]]:
       case ValueType.ARRAY =>
         CollectionWeaver.unpackArrayToBuffer(u, context, elem) match
           case Some(buffer) =>
-            context.setObject(java.util.HashSet[Any](buffer.asJava))
+            context.setObject(CollisionSafeSet.mutableJavaSet(buffer))
           case None => // Error already set
       case ValueType.NIL =>
         u.unpackNil

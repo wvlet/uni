@@ -14,8 +14,7 @@ private[uni] object ValueMap:
 
   /**
     * A builder of a map that keeps the order of its entries, in about linear time. As with
-    * CollisionSafeMap, the order is lost when many string keys share a hash code, and keys of other
-    * types that share one still take quadratic time.
+    * CollisionSafeMap, the order is lost when many keys share a hash code.
     *
     * @param maxSize
     *   the most entries that will be added. Nothing is allocated for it, so it may come from
