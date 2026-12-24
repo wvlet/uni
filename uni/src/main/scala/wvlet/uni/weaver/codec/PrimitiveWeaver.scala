@@ -1,6 +1,7 @@
 package wvlet.uni.weaver.codec
 
 import wvlet.uni.util.CollisionSafeMap
+import wvlet.uni.util.CollisionSafeSet
 import wvlet.uni.msgpack.spi.Packer
 import wvlet.uni.msgpack.spi.Unpacker
 import wvlet.uni.msgpack.spi.ValueType
@@ -554,7 +555,7 @@ object PrimitiveWeaver:
         p.packArrayHeader(v.size)
         v.asScala.foreach(elementWeaver.pack(p, _, config))
       ,
-      buf => buf.toSet.asJava
+      CollisionSafeSet.from(_).asJava
     )
 
   given listMapWeaver[K, V](using
@@ -615,7 +616,7 @@ object PrimitiveWeaver:
   given setWeaver[A](using elementWeaver: Weaver[A]): Weaver[Set[A]] = iterableCollectionWeaver(
     elementWeaver,
     "Set",
-    _.toSet
+    CollisionSafeSet.from(_)
   )
 
   given bigIntWeaver: Weaver[BigInt] =
