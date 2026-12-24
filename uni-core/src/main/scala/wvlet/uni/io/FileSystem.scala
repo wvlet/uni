@@ -564,8 +564,8 @@ trait FileSystemBase:
     * Copies a file or directory. The copy follows links: it holds the files that they point to, and
     * no links.
     * @throws IOOperationException
-    *   if a link leads back to a directory that contains it, or the copy would include
-    *   files of the target
+    *   if a link leads back to a directory that contains it, or the copy would include files of the
+    *   target
     * @throws UnsupportedOperationException
     *   in browser environments
     */
