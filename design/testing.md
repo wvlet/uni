@@ -39,7 +39,7 @@ Each suite runs only when its environment variables are set; CI's JVM job starts
 - `RxElement.onMount` runs from a MutationObserver after insertion. Wait before interacting with anything that `onMount` sets.
 - Wait for the event the code depends on, such as `waitFrame()` for frame operators, never a fixed delay: CI runners can take over 100 ms to draw a frame.
 - The `Playwright` element commands of uni-test wait 5 s by default, shorter than Playwright's 30 s, because a waiting command pauses the test run's console output.
-- The JSEnv polls Chromium with a plain CDP `Runtime.evaluate` (`PageBridge`), not `page.evaluate`: `window.open` blocks the page while Playwright attaches, and Chromium can then collect the promise that `page.evaluate` waits for, after the call ran.
+- The JSEnv polls Chromium with a plain CDP `Runtime.evaluate` (`PageBridge`, in releases after 2026.12.12), not `page.evaluate`: `window.open` blocks the page while Playwright attaches, and Chromium can then collect the promise that `page.evaluate` waits for, after the call ran.
 - `Playwright.click` leaves the real mouse where it clicked, and suites share one page, so an element of a later suite that appears there gets `pointerenter`. On a slow runner this paused a toast's timer for good. Set `pointer-events: none` on the element when hover would change the result.
 - Installing a Playwright version deletes the cached browsers of versions that no live installation refers to, which can break another checkout's tests. Set `PLAYWRIGHT_SKIP_BROWSER_GC=1` for the install and for the sbt server.
 - Tests load no app CSS such as `gallery.css`, so geometry that depends on it differs from the real page.
@@ -63,5 +63,5 @@ Investigate instead of rerunning:
 
 - A scripted test whose log contains `Cause of test exception`: the first `[error]` lines are sbt launcher warnings.
 - `SocketServerStabilityTest` thread counts and `OpfsTest` writes: their flakiness was fixed, so a failure is a real leak or race.
-- `RunTerminatedException` with "Execution context was destroyed" in a Scala.js job. With Playwright 1.49 a poll reported this when a test opened a window, because Chromium 131 collected the promise that `page.evaluate` waits for. It doesn't happen with 1.66.1 (uni's plugins from 2026.12.12), so now the page really navigated.
+- `RunTerminatedException` with "Execution context was destroyed" in a Scala.js job: the page really navigated.
 - `gh pr checks --required` lists nothing on this repository; watch all checks and the PR's `mergeStateStatus`.
