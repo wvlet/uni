@@ -117,6 +117,8 @@ abstract class OAuth2ClientCredentialsSuite extends UniTest:
           val e             = intercept[Exception](oauth.token)
           val elapsedMillis = (System.nanoTime() - start) / 1000000
           debug(s"${e} after ${elapsedMillis} ms")
+          // Not an unrelated failure
+          (elapsedMillis >= 250) shouldBe true
           (elapsedMillis < 10000) shouldBe true
         }
       }
