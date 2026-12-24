@@ -216,7 +216,7 @@ class MalformedPageTest extends UniTest:
     val field = Parquet.open(strFile).schema.columns.head
     def input = ChunkInput.OfArray(chunk, 0, chunk.length)
     val first = SelectiveCursor(field, meta.copy(encodings = Seq(Encoding.RLE_DICTIONARY)), input)
-    first.decodedBound
+    first.decodedBound(4)
     first.decodedDictionary.isDefined shouldBe true
     for known <- Seq(None, first.decodedDictionary) do
       val c = ColumnChunkCursor(field, meta, input, 1024, 1024, decodedDictionary = known)

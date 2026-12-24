@@ -306,6 +306,25 @@ val hint = ParquetReadOptions.default.withRowGroupFilter(col("country") === "JP"
 file.selectRowGroups(hint) // the row groups a read with this filter opens
 ```
 
+## Reading rows by position
+
+When you already know which rows you want, for example from your own index, pass their positions.
+They count from 0 over the whole file:
+
+```scala
+val hits = ParquetReadOptions.default.withColumns("country").withRowPositions(Seq(7L, 120_034L))
+file.readRows(hits) // at most two rows, in the file's order
+```
+
+- **Order.** Rows come in the file's order, each once. The order of the positions, and repeated
+  positions, make no difference. An empty list gives no rows.
+- **Range.** A position that is not a row of the file fails when the read starts.
+- **With a filter**, a row must be at one of the positions and also match the filter.
+- **Cost.** Row groups and pages without a wanted row are not decoded. From local files, most of
+  their bytes are not read either. Over HTTP and from object stores, the selected columns of a row
+  group are fetched whole. List and map columns are decoded for the whole row group.
+- **One file only.** Datasets refuse positions, since they can have many files.
+
 ## Reading a dataset of files
 
 Spark, Hive, Trino, DuckDB, and Athena usually write many files under one folder or bucket

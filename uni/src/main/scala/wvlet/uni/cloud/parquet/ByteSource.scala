@@ -45,6 +45,12 @@ trait ByteSource extends AsyncByteSource:
     */
   private[parquet] def readsInto: Boolean = false
 
+  /**
+    * Whether a small read costs little, as from a local file, so that reading only the pages a read
+    * needs is faster than fetching whole column chunks. False when each read is a request.
+    */
+  private[parquet] def readsSmallRanges: Boolean = false
+
   /** Reads bytes [offset, offset + length) into `buf(0)` to `buf(length - 1)` */
   private[parquet] def readInto(offset: Long, length: Int, buf: Array[Byte]): Unit =
     throw UnsupportedOperationException(s"${name} doesn't read into a caller's buffer")
@@ -59,6 +65,8 @@ trait ByteSource extends AsyncByteSource:
   )
 
   override def readTailAsync(length: Int): Rx[(Array[Byte], Long)] = Rx.single(readTail(length))
+
+end ByteSource
 
 object ByteSource:
   /** A Parquet file held in memory */
@@ -184,7 +192,10 @@ private[parquet] final class AsyncObjectSource(
       store.close()
 
 private[parquet] final class BytesSource(bytes: Array[Byte], val name: String) extends ByteSource:
-  def size: Long                                   = bytes.length.toLong
+  def size: Long = bytes.length.toLong
+
+  override private[parquet] def readsSmallRanges: Boolean = true
+
   def read(offset: Long, length: Int): Array[Byte] =
     if offset < 0 || length < 0 || length > bytes.length - offset then
       throw ParquetException.corrupt(

@@ -16,10 +16,14 @@ private[parquet] trait ChunkInput:
     */
   def bytes(pos: Long, len: Int): Array[Byte]
 
+  /** The most bytes to ask for at first when reading a page header, whose size isn't known */
+  def headerBytes: Int = ChunkInput.MaxHeaderRead
+
   /** The offset of `pos` in the array the last [[bytes]] call returned */
   def offset: Int
 
 private[parquet] object ChunkInput:
+  final val MaxHeaderRead = 64 * 1024
 
   /** A chunk held in a fetched range of the file */
   final class OfArray(buf: Array[Byte], start: Int, val length: Long) extends ChunkInput:
@@ -68,6 +72,7 @@ private[parquet] object ChunkInput:
   ) extends ChunkInput:
     private var windowStart                     = 0L
     private var window                          = Array.emptyByteArray
+    override def headerBytes: Int               = math.min(windowSize, MaxHeaderRead)
     var offset: Int                             = 0
     def bytes(pos: Long, len: Int): Array[Byte] =
       if pos >= windowStart && pos + len <= windowStart + window.length then
