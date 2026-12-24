@@ -1494,6 +1494,8 @@ class ParquetDataset private[parquet] (
                 conformField(v, f)
               case None =>
                 columnDefaults.get(f.name) match
+                  case Some(IcebergTable.InvalidDefault(message)) =>
+                    throw ParquetException(message)
                   case Some(v) =>
                     defaultColumn(f, v, n, plan.options)
                   case None =>

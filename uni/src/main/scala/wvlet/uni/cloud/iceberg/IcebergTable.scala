@@ -11,6 +11,7 @@ import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.cloud.parquet.format.Repetition
 import wvlet.uni.cloud.parquet.format.TimeUnit
+import wvlet.uni.cloud.parquet.writer.ValueConverter
 import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.util.BigNumberText
 
@@ -62,6 +63,9 @@ private[cloud] object IcebergTable:
       buckets: Map[String, Int] = Map.empty
   )
 
+  /** A default its column can't hold, which fails only the reads that need it */
+  case class InvalidDefault(message: String)
+
   /** The table at the chosen snapshot */
   case class Resolved(
       root: String,
@@ -79,7 +83,8 @@ private[cloud] object IcebergTable:
       /**
         * The `initial-default` of top-level primitive columns that have one (format version 3), for
         * files written before the column was added: a Boolean, Int, Long, Float, Double, BigInt
-        * (the unscaled value of a decimal), or Array[Byte] (strings, binary, fixed, and UUIDs)
+        * (the unscaled value of a decimal), Array[Byte] (strings, binary, fixed, and UUIDs), or an
+        * [[InvalidDefault]]
         */
       defaults: Map[String, Any] = Map.empty,
       /** The deleted row positions of each data file, sorted, from delete files and vectors */
@@ -999,18 +1004,20 @@ private[cloud] object IcebergTable:
     fields
       .filter(hasDefault)
       .map { f =>
-        val name           = string(f, "name").getOrElse("")
-        val v              = f.get("initial-default").get
+        val name      = string(f, "name").getOrElse("")
+        val v         = f.get("initial-default").get
+        def described = s"Column ${name} of ${source} has an initial-default ${shortened(v.toJSON)}"
         def bad(): Nothing =
-          throw ParquetException(
-            s"Column ${name} of ${source} has an initial-default ${v
-                .toJSON}, which Uni can't read for its type"
-          )
+          throw ParquetException(s"${described}, which Uni can't read for its type")
         val value: Any =
           (f.get("type"), v) match
             case (Some(JSONString(tpe)), _) =>
               try
-                defaultValue(tpe, v).getOrElse(bad())
+                defaultValue(tpe, v).getOrElse(bad()) match
+                  case DoesNotFit =>
+                    InvalidDefault(s"${described}, which does not fit its type ${tpe}")
+                  case value =>
+                    value
               catch
                 case e: ParquetException =>
                   throw e
@@ -1022,7 +1029,18 @@ private[cloud] object IcebergTable:
       }
       .toMap
 
-  /** Iceberg's single-value JSON serialization of a primitive value, decoded */
+  private def shortened(s: String): String =
+    if s.length <= 100 then
+      s
+    else
+      s"${s.take(100)}... (${s.length} characters)"
+
+  private case object DoesNotFit
+
+  /**
+    * Iceberg's single-value JSON serialization of a primitive value, decoded, or DoesNotFit for a
+    * decimal beyond the column's precision
+    */
   private def defaultValue(tpe: String, v: JSONValue): Option[Any] =
     def num: Option[BigDecimal] =
       v match
@@ -1090,10 +1108,14 @@ private[cloud] object IcebergTable:
         str.map(hex)
       case FixedType(n) =>
         str.map(hex).filter(_.length == n.toInt)
-      case DecimalType(_, sc) =>
-        str
-          .map(s => BigNumberText.toBigDecimal(s).setScale(sc.toInt).bigDecimal.unscaledValue)
-          .map(BigInt(_))
+      case DecimalType(p, sc) =>
+        str.map { s =>
+          val d = BigNumberText.toBigDecimal(s)
+          if ValueConverter.exceedsPrecision(d, sc.toInt, p.toInt) then
+            DoesNotFit
+          else
+            ValueConverter.unscaled(d, sc.toInt)
+        }
       case _ =>
         None
     end match
