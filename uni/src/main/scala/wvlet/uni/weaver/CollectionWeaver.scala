@@ -81,7 +81,7 @@ class SetWeaver(elem: Weaver[?]) extends Weaver[Set[?]]:
       case ValueType.ARRAY =>
         CollectionWeaver.unpackArrayToBuffer(u, context, elem) match
           case Some(buffer) =>
-            context.setObject(CollisionSafeSet.from(buffer))
+            CollectionWeaver.setBuilt(context)(CollisionSafeSet.from(buffer))
           case None => // Error already set
       case ValueType.NIL =>
         u.unpackNil
@@ -105,7 +105,7 @@ class MapWeaver(keyWeaver: Weaver[?], valueWeaver: Weaver[?]) extends Weaver[Map
       case ValueType.MAP =>
         CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
           case Some(buffer) =>
-            context.setObject(CollisionSafeMap.from(buffer))
+            CollectionWeaver.setBuilt(context)(CollisionSafeMap.from(buffer))
           case None => // Error already set
       case ValueType.NIL =>
         u.unpackNil
@@ -174,7 +174,7 @@ class JavaSetWeaver(elem: Weaver[?]) extends Weaver[java.util.Set[?]]:
       case ValueType.ARRAY =>
         CollectionWeaver.unpackArrayToBuffer(u, context, elem) match
           case Some(buffer) =>
-            context.setObject(CollisionSafeSet.mutableJavaSet(buffer))
+            CollectionWeaver.setBuilt(context)(CollisionSafeSet.mutableJavaSet(buffer))
           case None => // Error already set
       case ValueType.NIL =>
         u.unpackNil
@@ -199,7 +199,7 @@ class JavaMapWeaver(keyWeaver: Weaver[?], valueWeaver: Weaver[?])
       case ValueType.MAP =>
         CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
           case Some(buffer) =>
-            context.setObject(CollisionSafeMap.mutableJavaMap(buffer))
+            CollectionWeaver.setBuilt(context)(CollisionSafeMap.mutableJavaMap(buffer))
           case None => // Error already set
       case ValueType.NIL =>
         u.unpackNil
@@ -212,6 +212,13 @@ class JavaMapWeaver(keyWeaver: Weaver[?], valueWeaver: Weaver[?])
   * Shared helper methods for unpacking collections.
   */
 object CollectionWeaver:
+  /** Sets the collection, or the error of building it from too many colliding keys */
+  private[weaver] def setBuilt(context: WeaverContext)(collection: => Any): Unit =
+    try
+      context.setObject(collection)
+    catch
+      case e: IllegalArgumentException =>
+        context.setError(e)
 
   def unpackArrayToBuffer(
       u: Unpacker,

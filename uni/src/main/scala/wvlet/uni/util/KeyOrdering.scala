@@ -4,7 +4,10 @@ import wvlet.uni.msgpack.spi.Value
 import wvlet.uni.msgpack.spi.Value.*
 
 import java.math.BigDecimal as JBigDecimal
+import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.util.UUID
 import scala.collection.mutable.ArrayBuffer
 import scala.concurrent.duration.FiniteDuration
@@ -35,7 +38,7 @@ private[util] class KeyOrdering private (cooperative: Boolean) extends Ordering[
   def compare(a: Any, b: Any): Int =
     val c =
       if cooperative then
-        content(canonical(a), canonical(b))
+        content(a, b)
       else
         val k = Integer.compare(numberKind(a), numberKind(b))
         if k != 0 then
@@ -47,7 +50,7 @@ private[util] class KeyOrdering private (cooperative: Boolean) extends Ordering[
             case (x: Float, y: Float) =>
               java.lang.Float.compare(x, y)
             case _ =>
-              content(canonical(a), canonical(b))
+              content(a, b)
     if c != 0 || same(a, b) then
       c
     else
@@ -60,12 +63,19 @@ private[util] class KeyOrdering private (cooperative: Boolean) extends Ordering[
 
   /**
     * Whether more than MaxShared different keys share a hash code, and a tree in this order can
-    * hold all the keys
+    * hold all the keys. Fails when neither a tree nor a hash map can hold them in reasonable time
     */
   def needsTree(size: Int, keys: => Iterator[Any]): Boolean =
     size > MaxShared && {
       val repeated = repeatedHashes(size, keys)
-      repeated.nonEmpty && sharesHash(repeated, keys) && keys.forall(isKnown)
+      repeated.nonEmpty && {
+        checkScales(keys)
+        if keys.forall(isKnown) then
+          sharesHash(repeated, keys)
+        else
+          checkComparisons(repeated, keys)
+          false
+      }
     }
 
   /** The hash codes that occur more than MaxShared times, in order. Equal keys count too */
@@ -101,11 +111,65 @@ private[util] class KeyOrdering private (cooperative: Boolean) extends Ordering[
       }
     }
 
+  /** Counts the comparisons that a hash map needs for keys of unknown types */
+  private def checkComparisons(repeated: Array[Int], keys: Iterator[Any]): Unit =
+    val distinct    = Array.fill(repeated.length)(ArrayBuffer.empty[Any])
+    var comparisons = 0L
+    keys.foreach { k =>
+      val i = java.util.Arrays.binarySearch(repeated, hash(k))
+      if i >= 0 then
+        val sharing = distinct(i)
+        val found   = sharing.indexWhere(same(_, k))
+        if found >= 0 then
+          comparisons += found + 1
+        else
+          comparisons += sharing.size
+          sharing += k
+        if comparisons > MaxComparisons then
+          throw tooManyShared
+    }
+
+  /**
+    * Comparing two BigDecimals of one magnitude scales one of them up, so a number with very many
+    * digits is slow to compare with each of many short ones. Only numbers with one hash code are
+    * compared that way
+    */
+  private def checkScales(keys: Iterator[Any]): Unit =
+    // The hash code of each number in the upper half, then its scale from 0
+    val scales = Array.newBuilder[Long]
+    keys.foreach(
+      foreachBigDecimal(_)(d => scales += (d.##.toLong << 32) | (d.scale.toLong - Int.MinValue))
+    )
+    val sorted = scales.result()
+    java.util.Arrays.sort(sorted)
+    var start = 0
+    var i     = 0
+    while i < sorted.length do
+      if (sorted(i) >> 32) != (sorted(start) >> 32) then
+        start = i
+      val digits = sorted(i) - sorted(start)
+      if digits > MaxCheapDigits && (i - start + 1) * digits > MaxComparisons then
+        throw tooManyShared
+      i += 1
+
+  private def tooManyShared: IllegalArgumentException = IllegalArgumentException(
+    "Too many keys share a hash code"
+  )
+
 end KeyOrdering
 
 private[util] object KeyOrdering:
   /** The most different keys that may share a hash code in a hash map or set */
   val MaxShared = 32
+
+  /**
+    * The most comparisons of keys in a hash map or set: about 8,000 different keys with one hash
+    * code
+    */
+  val MaxComparisons = 32 * 1024 * 1024
+
+  /** Numbers whose scales differ by less, such as all doubles, are fast to compare */
+  val MaxCheapDigits = 1000
 
   /** For Scala collections */
   val scalaKeys: KeyOrdering = KeyOrdering(cooperative = true)
@@ -119,10 +183,15 @@ private[util] object KeyOrdering:
   private inline val MapRank        = 8
   private inline val ArrayValueRank = 16
   private inline val MapValueRank   = 17
+  private inline val SomeRank       = 23
+  private inline val LeftRank       = 24
+  private inline val RightRank      = 25
+  private inline val TupleRank      = 26
 
   /**
-    * A sequence, or a map as its keys and values in the order of the keys, at every level. Sorting
-    * maps while comparing them would sort the maps inside again for each comparison.
+    * A map key, or a part of one, as its parts: those of a map are its keys and values in the order
+    * of the keys. Sorting maps while comparing them would sort the maps inside again for each
+    * comparison.
     */
   private class Canonical(val rank: Int, val items: Array[Any])
 
@@ -138,10 +207,18 @@ private[util] object KeyOrdering:
         canonicalSeq(ArrayValueRank, a.elems)
       case m: MapValue =>
         canonicalMap(MapValueRank, m.entries)
+      case Some(x) =>
+        Canonical(SomeRank, Array(canonical(x)))
+      case Left(x) =>
+        Canonical(LeftRank, Array(canonical(x)))
+      case Right(x) =>
+        Canonical(RightRank, Array(canonical(x)))
+      case t: Tuple =>
+        canonicalSeq(TupleRank, t.productIterator)
       case _ =>
         key
 
-  private def canonicalSeq(rank: Int, s: scala.collection.Seq[?]): Canonical =
+  private def canonicalSeq(rank: Int, s: IterableOnce[?]): Canonical =
     val items = ArrayBuffer.empty[Any]
     val it    = s.iterator
     while it.hasNext do
@@ -178,12 +255,28 @@ private[util] object KeyOrdering:
         22
       case c: Canonical =>
         c.rank
+      case _: Some[?] =>
+        SomeRank
+      case _: Left[?, ?] =>
+        LeftRank
+      case _: Right[?, ?] =>
+        RightRank
+      case _: Tuple =>
+        TupleRank
       case _: Instant =>
         3
       case _: UUID =>
         4
       case _: FiniteDuration =>
         5
+      case _: LocalDate =>
+        27
+      case _: LocalTime =>
+        28
+      case _: Duration =>
+        29
+      case None =>
+        30
       case _: Array[?] =>
         6
       case _: scala.collection.Seq[?] =>
@@ -211,19 +304,42 @@ private[util] object KeyOrdering:
       case _ =>
         UnknownRank
 
-  /** Whether `content` tells every two different keys of this kind apart */
-  private def isKnown(key: Any): Boolean =
+  /** The keys that a key is made of, if its equality is that of its parts */
+  private def partsOf(key: Any): Option[Iterator[Any]] =
     key match
       case s: scala.collection.Seq[?] =>
-        s.forall(isKnown)
+        Some(s.iterator)
       case m: scala.collection.Map[?, ?] =>
-        m.forall((k, v) => isKnown(k) && isKnown(v))
+        Some(m.iterator.flatMap((k, v) => Iterator(k, v)))
       case ArrayValue(elems) =>
-        elems.forall(isKnown)
+        Some(elems.iterator)
       case MapValue(entries) =>
-        isKnown(entries)
+        partsOf(entries)
+      case Some(x) =>
+        Some(Iterator(x))
+      case Left(x) =>
+        Some(Iterator(x))
+      case Right(x) =>
+        Some(Iterator(x))
+      case t: Tuple =>
+        Some(t.productIterator)
       case _ =>
+        None
+
+  /** Whether `content` tells every two different keys of this kind apart */
+  def isKnown(key: Any): Boolean =
+    partsOf(key) match
+      case Some(parts) =>
+        parts.forall(isKnown)
+      case None =>
         rank(key) != UnknownRank
+
+  private def foreachBigDecimal(key: Any)(f: BigDecimal => Unit): Unit =
+    key match
+      case d: BigDecimal =>
+        f(d)
+      case _ =>
+        partsOf(key).foreach(_.foreach(foreachBigDecimal(_)(f)))
 
   private def numberKind(key: Any): Int =
     key match
@@ -250,8 +366,8 @@ private[util] object KeyOrdering:
 
   /**
     * Compares the type, then the content. 0 for equal keys, and for those that no content tells
-    * apart: NaN, arrays, which are equal only to themselves, and keys that hold them. Takes
-    * sequences and maps in their canonical form
+    * apart: NaN, arrays, which are equal only to themselves, and keys that hold them. Reads no more
+    * of a long key than the other key has, since a tree compares it with many short ones
     */
   private def content(a: Any, b: Any): Int =
     (a, b) match
@@ -279,6 +395,12 @@ private[util] object KeyOrdering:
         x.compareTo(y)
       case (x: UUID, y: UUID) =>
         x.compareTo(y)
+      case (x: LocalDate, y: LocalDate) =>
+        x.compareTo(y)
+      case (x: LocalTime, y: LocalTime) =>
+        x.compareTo(y)
+      case (x: Duration, y: Duration) =>
+        x.compareTo(y)
       case (x: FiniteDuration, y: FiniteDuration) =>
         x.compare(y)
       case (x: ULID, y: ULID) =>
@@ -292,6 +414,22 @@ private[util] object KeyOrdering:
           x.compare(y)
       case (x: Canonical, y: Canonical) =>
         compareAll(x.items, y.items)
+      case (Some(x), Some(y)) =>
+        content(x, y)
+      case (Left(x), Left(y)) =>
+        content(x, y)
+      case (Right(x), Right(y)) =>
+        content(x, y)
+      case (x: Tuple, y: Tuple) =>
+        compareParts(x.productIterator, y.productIterator)
+      case (x: scala.collection.Seq[?], y: scala.collection.Seq[?]) =>
+        compareParts(x.iterator, y.iterator)
+      case (x: ArrayValue, y: ArrayValue) =>
+        compareParts(x.elems.iterator, y.elems.iterator)
+      case (x: scala.collection.Map[?, ?], y: scala.collection.Map[?, ?]) =>
+        compareMaps(x, y)
+      case (x: MapValue, y: MapValue) =>
+        compareMaps(x.entries, y.entries)
       case (x: BooleanValue, y: BooleanValue) =>
         java.lang.Boolean.compare(x.v, y.v)
       case (x: BigIntegerValue, y: BigIntegerValue) =>
@@ -385,6 +523,22 @@ private[util] object KeyOrdering:
       java.lang.Byte.compare(x(i), y(i))
     else
       Integer.compare(x.length, y.length)
+
+  private def compareParts(x: Iterator[Any], y: Iterator[Any]): Int =
+    var c = 0
+    while c == 0 && x.hasNext && y.hasNext do
+      c = content(x.next(), y.next())
+    if c != 0 then
+      c
+    else
+      java.lang.Boolean.compare(x.hasNext, y.hasNext)
+
+  private def compareMaps(x: scala.collection.Map[?, ?], y: scala.collection.Map[?, ?]): Int =
+    val c = Integer.compare(x.size, y.size)
+    if c != 0 then
+      c
+    else
+      content(canonicalMap(MapRank, x), canonicalMap(MapRank, y))
 
   private def compareAll(x: Array[Any], y: Array[Any]): Int =
     var c = Integer.compare(x.length, y.length)

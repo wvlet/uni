@@ -99,7 +99,7 @@ object PrimitiveWeaver:
           case ValueType.ARRAY =>
             CollectionWeaver.unpackArrayToBuffer(u, context, elementWeaver) match
               case Some(buffer) =>
-                context.setObject(factory(buffer.asInstanceOf[ListBuffer[A]]))
+                CollectionWeaver.setBuilt(context)(factory(buffer.asInstanceOf[ListBuffer[A]]))
               case None =>
           case ValueType.NIL =>
             safeUnpackNil(context, u)
@@ -491,7 +491,7 @@ object PrimitiveWeaver:
           case ValueType.MAP =>
             CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
               case Some(buffer) =>
-                context.setObject(CollisionSafeMap.from(buffer))
+                CollectionWeaver.setBuilt(context)(CollisionSafeMap.from(buffer))
               case None => // Error already set in unpackMapToBuffer
           case ValueType.NIL =>
             safeUnpackNil(context, u)
@@ -537,7 +537,7 @@ object PrimitiveWeaver:
           case ValueType.MAP =>
             CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
               case Some(buffer) =>
-                context.setObject(CollisionSafeMap.from(buffer).asJava)
+                CollectionWeaver.setBuilt(context)(CollisionSafeMap.from(buffer).asJava)
               case None =>
           case ValueType.NIL =>
             safeUnpackNil(context, u)
@@ -579,9 +579,7 @@ object PrimitiveWeaver:
           case ValueType.MAP =>
             CollectionWeaver.unpackMapToBuffer(u, context, keyWeaver, valueWeaver) match
               case Some(buffer) =>
-                context.setObject(
-                  scala.collection.immutable.ListMap.from(buffer.asInstanceOf[ListBuffer[(K, V)]])
-                )
+                CollectionWeaver.setBuilt(context)(CollisionSafeMap.listMap(buffer))
               case None => // Error already set in unpackMapToBuffer
           case ValueType.NIL =>
             safeUnpackNil(context, u)
