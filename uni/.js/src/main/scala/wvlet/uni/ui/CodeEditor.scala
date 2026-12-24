@@ -420,6 +420,10 @@ class CodeEditor(
     }
     listen(input, "keydown")(e => onKeyDown(e.asInstanceOf[dom.KeyboardEvent]))
     listen(input, "focus") { _ =>
+      // The find bar drops browser steps, so it comes first
+      if find != null then
+        find.textFocused()
+      history.offerMenu()
       focusHandler.foreach(_())
       decorate()
     }
@@ -482,7 +486,7 @@ class CodeEditor(
     rows.fontProbes.foreach(ro.observe(_))
     cleanups += (() => ro.disconnect())
     sync(input.value)
-    lastView.filter(_.text == input.value).foreach(restoreView)
+    lastView.foreach(restoreView)
     lastView = None
 
   end setup
@@ -492,13 +496,21 @@ class CodeEditor(
     input.value,
     history.saved,
     (input.selectionStart, input.selectionEnd),
-    pendingScroll.getOrElse(scrollPosition)
+    pendingScroll.getOrElse(scrollPosition),
+    Option(find).map(_.saved)
   )
 
   private def restoreView(v: SavedView): Unit =
-    input.setSelectionRange(v.selection._1, v.selection._2)
-    pendingScroll = Some(v.scroll)
-    restoreScroll()
+    val sameText = v.text == input.value
+    if sameText then
+      input.setSelectionRange(v.selection._1, v.selection._2)
+      pendingScroll = Some(v.scroll)
+      restoreScroll()
+    v.find
+      .foreach { f =>
+        makeFind()
+        find.restore(f, sameText)
+      }
 
   /** Put the line that was at the top back there: rows may wrap differently in the new place */
   private def restoreScroll(): Unit = pendingScroll.foreach { p =>
@@ -751,24 +763,27 @@ class CodeEditor(
 
   end onKeyDown
 
+  private def makeFind(): Unit =
+    find = CodeFind(
+      root,
+      input,
+      overlay,
+      decorations,
+      doc.lines,
+      rows,
+      (start, end, s, caret) => replace(start, end, s, caret),
+      revealCaret,
+      relayout,
+      macPlatform
+    )
+    resizeObserver.observe(find.bar)
+
   /** Mod-F opens the find bar, and Alt-Mod-F or Ctrl-H its replace row; Esc closes it */
   private def findKey(e: dom.KeyboardEvent): Boolean =
     val replaceKey = CodeFind.isReplaceKey(e, macPlatform)
     if replaceKey || CodeFind.isFindKey(e, macPlatform) then
       if find == null then
-        find = CodeFind(
-          root,
-          input,
-          overlay,
-          decorations,
-          doc.lines,
-          rows,
-          (start, end, s, caret) => replace(start, end, s, caret),
-          revealCaret,
-          relayout,
-          macPlatform
-        )
-        resizeObserver.observe(find.bar)
+        makeFind()
       find.open(replaceKey)
       true
     else
@@ -1168,7 +1183,8 @@ private case class SavedView(
     text: String,
     history: EditHistory.Saved,
     selection: (Int, Int),
-    scroll: ScrollPosition
+    scroll: ScrollPosition,
+    find: Option[CodeFind.Saved]
 )
 
 /** The line at the top of the view, the pixels of it above the view, and the sideways scroll */

@@ -119,8 +119,7 @@ private[ui] class CodeFind(
         search(select = true)
     }
     // Chromium keeps one undo history for the page. Replacing the fields drops their typing from it,
-    // so undo in the text undoes the text's edits.
-    on(input, "focus")(_ => dropFieldHistory())
+    // so undo in the text undoes the text's edits (`textFocused`).
     // ...and undo in a field doesn't reach the text's edits
     on(input, "beforeinput") { e =>
       val ie = e.asInstanceOf[dom.InputEvent]
@@ -159,8 +158,7 @@ private[ui] class CodeFind(
     * `withReplace`, also show the replace row, unless the editor is read-only.
     */
   def open(withReplace: Boolean): Unit =
-    val readOnly = input.readOnly
-    val sel      = input.value.substring(input.selectionStart, input.selectionEnd)
+    val sel = input.value.substring(input.selectionStart, input.selectionEnd)
     anchor = input.selectionStart
     if sel.nonEmpty && !sel.contains('\n') then
       query.value =
@@ -175,18 +173,57 @@ private[ui] class CodeFind(
       else
         None
     )
-    openState = true
-    bar.setAttribute("data-state", "open")
-    toggle.style.display =
-      if readOnly then
-        "none"
-      else
-        ""
-    setReplace(withReplace || replaceOpen, focusField = withReplace)
+    show(withReplace || replaceOpen, focusField = withReplace)
     if !withReplace then
       query.focus()
       query.select()
     search(select = sel.isEmpty || sel.contains('\n'))
+
+  private def show(withReplace: Boolean, focusField: Boolean): Unit =
+    openState = true
+    bar.setAttribute("data-state", "open")
+    toggle.style.display =
+      if input.readOnly then
+        "none"
+      else
+        ""
+    setReplace(withReplace, focusField)
+
+  /** The state for the bar of the text area that the editor gets when it is mounted again */
+  def saved: Saved = Saved(
+    query.value,
+    replacement.value,
+    options,
+    openState,
+    replaceOpen,
+    scope,
+    selected,
+    anchor
+  )
+
+  /**
+    * Continue with the state of the bar from before a remount, without taking focus or moving the
+    * selection. The searched part stays only for the same text.
+    */
+  def restore(s: Saved, sameText: Boolean): Unit =
+    query.value = s.query
+    replacement.value = s.replacement
+    options = s.options
+    Seq(
+      caseButton  -> options.matchCase,
+      wordButton  -> options.wholeWord,
+      regexButton -> options.regex
+    ).foreach((b, on) => b.setAttribute("aria-pressed", on.toString))
+    replaceOpen = s.replaceOpen
+    if s.open then
+      indexLines()
+      if sameText then
+        anchor = s.anchor
+        scope = s.scope
+        scopeButton.setAttribute("aria-pressed", scope.nonEmpty.toString)
+      select(s.selected.filter(_ => sameText))
+      show(replaceOpen, focusField = false)
+      search(select = false)
 
   /** Hide the bar and its match boxes, and return focus to the text with the current match */
   def close(): Unit =
@@ -212,6 +249,9 @@ private[ui] class CodeFind(
       select(selected.flatMap(_.moved(c, lines, caret)))
       scopeButton.setAttribute("aria-pressed", scope.nonEmpty.toString)
       search(select = false)
+
+  /** The text got focus */
+  def textFocused(): Unit = dropFieldHistory()
 
   /** The selection of the focused text changed: find in selection can take it */
   def selectionChanged(): Unit =
@@ -660,6 +700,18 @@ private[ui] class CodeFind(
 end CodeFind
 
 private[ui] object CodeFind:
+  /** What a bar keeps while its editor isn't mounted */
+  case class Saved(
+      query: String,
+      replacement: String,
+      options: FindOptions,
+      open: Boolean,
+      replaceOpen: Boolean,
+      scope: Option[FindScope],
+      selected: Option[FindScope],
+      anchor: Int
+  )
+
   private val maxBoxes = 2000
 
   private val findKey       = KeyStroke("f", mod = true)

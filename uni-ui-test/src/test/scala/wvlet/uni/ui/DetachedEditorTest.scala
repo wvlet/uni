@@ -454,6 +454,214 @@ class DetachedEditorTest extends DetachedWindowSupport:
     }
   }
 
+  private def label(w: dom.Window, name: String): dom.HTMLElement = find(
+    w,
+    s"[aria-label='${name}']"
+  )
+
+  private def value(w: dom.Window, name: String): String =
+    label(w, name).asInstanceOf[dom.html.Input].value
+
+  private def pressed(w: dom.Window): Seq[String] = Seq(
+    "Match case",
+    "Match whole word",
+    "Use regular expression",
+    "Find in selection"
+  ).filter(label(w, _).getAttribute("aria-pressed") == "true")
+
+  private def findCount(w: dom.Window): String = find(w, ".uni-code-find-count").textContent
+
+  private def barOpen(w: dom.Window): Boolean = exists(w, ".uni-code-find[data-state=open]")
+
+  // Shows `ed` in the page, runs `steps`, and takes it away again
+  private def pageFirst(ed: RxElement)(steps: => Rx[Unit]): Rx[Unit] =
+    val shown = Rx.variable(true)
+    mount(
+      div(
+        shown.map(s =>
+          if s then
+            ed
+          else
+            span("closed")
+        )
+      )
+    )
+    settle()
+      .flatMap(_ => steps)
+      .flatMap { _ =>
+        shown := false
+        settle()
+      }
+
+  test("an open find bar moves from the page to a window and back") {
+    val text = Rx.variable("One one\none two\nOne one\nend")
+    val ed   = CodeEditor(text).withLanguage(Language.sql)
+    val page = dom.window
+
+    def check(w: dom.Window): Unit =
+      barOpen(w) shouldBe true
+      find(w, ".uni-code-find").getAttribute("data-replace") shouldBe "true"
+      value(w, "Find") shouldBe "O(ne)"
+      value(w, "Replace") shouldBe "$1"
+      pressed(w) shouldBe Seq("Match case", "Use regular expression", "Find in selection")
+      // Only the last two lines are searched
+      findCount(w) shouldBe "1 of 1"
+      w.document.querySelectorAll(".uni-code-find-match[data-state]").length shouldBe 1
+      exists(w, ".uni-code-find-scope[data-state=visible]") shouldBe true
+      find(w, ".uni-code-editor").getAttribute("data-find") shouldBe "open"
+      (editorOf(w).selectionStart, editorOf(w).selectionEnd) shouldBe (16, 19)
+      // The remount takes no focus
+      exists(w, ".uni-code-editor:focus-within") shouldBe false
+
+    pageFirst(ed) {
+      val ta = editorOf(page)
+      ta.focus()
+      ta.setSelectionRange(8, 23)
+      keyDown(page, ta, "f", altKey = true, ctrlKey = !mac, metaKey = mac)
+      typeText(page, "$1")
+      label(page, "Find").focus()
+      typeText(page, "O(ne)")
+      Seq("Match case", "Use regular expression", "Find in selection").foreach(
+        label(page, _).click()
+      )
+      findCount(page) shouldBe "1 of 1"
+      settle()
+    }.flatMap { _ =>
+      detachedAndBack(ed)(w => settle().map(_ => check(w))) {
+        check(page)
+        // The bar still works: Replace, then Esc
+        label(page, "Replace (Enter)").click()
+        text.get shouldBe "One one\none two\nne one\nend"
+        keyDown(page, label(page, "Find"), "Escape")
+        barOpen(page) shouldBe false
+        (page.document.activeElement eq editorOf(page)) shouldBe true
+        settle()
+      }
+    }
+  }
+
+  test("a find bar searches the whole new text when the text changed while away") {
+    val text = Rx.variable("one\none\none")
+    val ed   = CodeEditor(text)
+    val page = dom.window
+    pageFirst(ed) {
+      val ta = editorOf(page)
+      ta.focus()
+      ta.setSelectionRange(0, 7)
+      mod(page, "f")
+      typeText(page, "one")
+      label(page, "Find in selection").click()
+      findCount(page) shouldBe "1 of 2"
+      settle()
+    }.flatMap { _ =>
+      text := "one"
+      detached(ed) { w =>
+        settle().map { _ =>
+          barOpen(w) shouldBe true
+          value(w, "Find") shouldBe "one"
+          pressed(w) shouldBe Nil
+          label(w, "Find in selection").hasAttribute("disabled") shouldBe true
+          findCount(w) shouldBe "1 of 1"
+        }
+      }
+    }
+  }
+
+  test("a closed find bar stays closed after a move and keeps its text") {
+    val ed = CodeEditor(Rx.variable("one two"))
+    detachedAndBack(ed) { w =>
+      settle().map { _ =>
+        editorOf(w).focus()
+        editorOf(w).setSelectionRange(0, 0)
+        mod(w, "f")
+        typeText(w, "two")
+        label(w, "Match case").click()
+        keyDown(w, label(w, "Find"), "Escape")
+        editorOf(w).setSelectionRange(0, 0)
+      }
+    } {
+      val w = dom.window
+      barOpen(w) shouldBe false
+      find(w, ".uni-code-editor").hasAttribute("data-find") shouldBe false
+      w.document.querySelectorAll(".uni-code-find-match[data-state]").length shouldBe 0
+      editorOf(w).focus()
+      mod(w, "f")
+      value(w, "Find") shouldBe "two"
+      pressed(w) shouldBe Seq("Match case")
+      settle()
+    }
+  }
+
+  test("the browser's Undo and Redo items work from the first focus after a move") {
+    val text   = Rx.variable("")
+    var writes = Seq.empty[String]
+    val ed     = CodeEditor(text).withLanguage(Language.sql)
+    val page   = dom.window
+
+    def enabled(w: dom.Window, command: String): Boolean = w.document.queryCommandEnabled(command)
+
+    pageFirst(ed) {
+      editorOf(page).focus()
+      typeText(page, "one two three")
+      mod(page, "z") shouldBe false
+      editorOf(page).setSelectionRange(1, 3)
+      settle()
+    }.flatMap { _ =>
+      detached(ed) { w =>
+        settle().map { _ =>
+          val ta  = editorOf(w)
+          val run = text.run(t => writes :+= t)
+          enabled(w, "undo") shouldBe false
+          enabled(w, "redo") shouldBe false
+          ta.focus()
+          enabled(w, "undo") shouldBe true
+          enabled(w, "redo") shouldBe true
+          ta.value shouldBe "one two "
+          (ta.selectionStart, ta.selectionEnd) shouldBe (1, 3)
+          // From another field, these steps are nothing to undo or redo
+          val other = w.document.createElement("input").asInstanceOf[dom.html.Input]
+          w.document.body.appendChild(other)
+          other.focus()
+          menu(w, "historyUndo") shouldBe false
+          menu(w, "historyRedo") shouldBe false
+          text.get shouldBe "one two "
+          ta.focus()
+          menu(w, "historyRedo") shouldBe false
+          text.get shouldBe "one two three"
+          menu(w, "historyUndo") shouldBe false
+          menu(w, "historyUndo") shouldBe false
+          text.get shouldBe "one "
+          // The app saw only the editor's own steps
+          writes shouldBe Seq("one two ", "one two three", "one two ", "one ")
+          run.cancel
+        }
+      }
+    }
+  }
+
+  test("the first focus after a move keeps the undo steps of another field") {
+    val text = Rx.variable("")
+    val ed   = CodeEditor(text)
+    detachedAndBack(ed) { w =>
+      settle().map { _ =>
+        editorOf(w).focus()
+        typeText(w, "one")
+      }
+    } {
+      val w     = dom.window
+      val other = w.document.createElement("input").asInstanceOf[dom.html.Input]
+      w.document.body.appendChild(other)
+      other.focus()
+      w.document.execCommand("insertText", false, "x")
+      editorOf(w).focus()
+      w.document.execCommand("undo")
+      other.value shouldBe ""
+      text.get shouldBe "one"
+      w.document.body.removeChild(other)
+      settle()
+    }
+  }
+
   test("a long text draws the lines near the view in a detached window") {
     val text = Rx.variable((1 to 3000).map(i => s"select ${i}").mkString("\n"))
     both(
