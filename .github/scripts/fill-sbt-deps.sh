@@ -12,3 +12,6 @@ cd "$(dirname "$0")/../.."
 # Code format also checks these two builds
 (cd sbt-plugins && ../sbt "scalafmtCheckAll; scalafmtSbtCheck")
 (cd examples/electron-app && ../../sbt scalafmtCheckAll)
+
+# What the jobs would otherwise download, by the check that they use
+.github/scripts/report-sbt-downloads.sh
