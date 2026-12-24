@@ -236,7 +236,7 @@ object RouterHandler:
 
   @scala.annotation.tailrec
   private def unwrapOption(surface: Surface): Surface =
-    surface match
+    Surface.resolveAlias(surface) match
       case opt: OptionSurface =>
         unwrapOption(opt.elementSurface)
       case other =>

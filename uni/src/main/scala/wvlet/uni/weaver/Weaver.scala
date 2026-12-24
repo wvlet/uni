@@ -345,9 +345,9 @@ object Weaver:
     surface match
       case l: LazySurface =>
         // A recursive reference. Its name can differ from the name of the surface it stands for
-        fromResolvedSurface(Surface.surfaceCache.getOrElse(l.fullName, l))
+        fromResolvedSurface(Surface.resolveAlias(Surface.surfaceCache.getOrElse(l.fullName, l)))
       case _ =>
-        fromResolvedSurface(surface)
+        fromResolvedSurface(Surface.resolveAlias(surface))
 
   private def fromResolvedSurface(surface: Surface): Weaver[?] =
     val key    = surface.fullName

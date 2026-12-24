@@ -291,7 +291,7 @@ object OpenAPI:
           s.typeArgs.head
         else
           s
-      afterRx match
+      Surface.resolveAlias(afterRx) match
         case o: OptionSurface =>
           peel(o.elementSurface)
         case other =>

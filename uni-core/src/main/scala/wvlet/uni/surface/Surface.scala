@@ -96,3 +96,17 @@ object Surface:
   val methodSurfaceCache = ConcurrentHashMap[String, Seq[MethodSurface]].asScala
 
   def getCached(fullName: String): Surface = surfaceCache(fullName)
+
+  /**
+    * The surface that a type alias stands for. Unlike `dealias`, it keeps opaque types, whose
+    * values must not be treated as the type behind them
+    */
+  @scala.annotation.tailrec
+  private[uni] def resolveAlias(surface: Surface): Surface =
+    surface match
+      case a: Alias if !a.isOpaque =>
+        resolveAlias(a.ref)
+      case other =>
+        other
+
+end Surface
