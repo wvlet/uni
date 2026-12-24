@@ -145,7 +145,7 @@ These languages are built in:
 | `Language.markdown` | Headings, lists, emphasis, code spans, links, and fenced code in the fence's language | Fenced code, HTML comments |
 | `Language.shell` | Keywords, builtins, `$variables`, quotes | Quoted strings, here-documents |
 | `Language.python` | Keywords, `def` and class names, builtins, decorators, f-string fields | `"""` and `'''` strings |
-| `Language.javascript`, `Language.typescript` | Keywords, types, regular expressions, `${...}` in templates, JSX tags and text | Template literals, block comments, JSX text |
+| `Language.javascript`, `Language.typescript` | Keywords, types, regular expressions, `${...}` in templates, JSX tags and text | Template literals, block comments, JSX tags and text |
 | `Language.java` | Keywords, primitive types, annotations | Text blocks, block comments |
 | `Language.kotlin` | Keywords, `fun` names, annotations, `$x` and `${...}` in strings | `"""` strings, nested block comments |
 | `Language.html` | Tags, attributes, entities, `<script>` as JavaScript, and `<style>` as CSS | Tags, comments, `<script>`, `<style>` |

@@ -731,8 +731,6 @@ class SyntaxHighlighterTest extends UniTest:
       )
     kinds("(<a><b></b></a><c/>", Language.javascript) shouldBe
       IndexedSeq("(" -> Punctuation, "<a><b></b></a><c/>" -> Tag)
-    // A tag's attributes color only on its first line
-    endState(Seq("(<Button", "  onClick={f}"), Language.javascript) shouldBe LineState.initial
   }
 
   test("Java annotations, primitive types, numbers, and text blocks") {
@@ -842,7 +840,6 @@ class SyntaxHighlighterTest extends UniTest:
         "/>"    -> Tag
       )
     kinds("<>", Language.javascript) shouldBe IndexedSeq("<>" -> Tag)
-    endState(Seq("<Button", "  x"), Language.javascript) shouldBe LineState.initial
     endState(Seq("const q = `a", "<b>`;"), Language.javascript) shouldBe LineState.initial
   }
 
@@ -912,6 +909,112 @@ class SyntaxHighlighterTest extends UniTest:
         ");:Punctuation"
       )
     endState(Seq("const a = <>", "  if", "</>"), Language.javascript) shouldBe LineState.initial
+  }
+
+  test("an outermost JSX tag colors its attributes and text across lines") {
+    val tag = Seq("onClick={() => {", "f(1)", "}}", "// a > b", "kind='a'", "disabled")
+    Seq(
+      Seq("return (", "  <Button"),
+      Seq("<Button"),
+      Seq("  <Button"),
+      Seq("const a = <Button size={1}"),
+      Seq("const a = b ? c : <Button"),
+      Seq("f(<Button"),
+      Seq("if (x) {", "  <Button")
+    ).foreach { open =>
+      val lines = open ++ tag ++ Seq(">", "Save if new", "</Button>", "return")
+      val ts    = colored(lines).drop(open.size)
+      ts shouldBe
+        Seq(
+          Seq(
+            "onClick" -> Property,
+            "="       -> Operator,
+            "{()"     -> Punctuation,
+            "=>"      -> Operator,
+            "{"       -> Punctuation
+          ),
+          Seq("f"           -> Identifier, "(" -> Punctuation, "1" -> Number, ")" -> Punctuation),
+          Seq("}}"          -> Punctuation),
+          Seq("// a > b"    -> Comment),
+          Seq("kind"        -> Property, "="   -> Operator, "'a'"  -> String),
+          Seq("disabled"    -> Property),
+          Seq(">"           -> Tag),
+          Seq("Save if new" -> Text),
+          Seq("</Button>"   -> Tag),
+          Seq("return"      -> Keyword)
+        )
+      // Text on the line that ends the tag
+      colored(open ++ Seq("kind='a'>Save", "if", "</Button>", "return")).drop(open.size) shouldBe
+        Seq(
+          Seq("kind" -> Property, "=" -> Operator, "'a'" -> String, ">" -> Tag, "Save" -> Text),
+          Seq("if"   -> Text),
+          Seq("</Button>" -> Tag),
+          Seq("return"    -> Keyword)
+        )
+      colored(open ++ Seq("kind='a'", "/>", "return")).takeRight(2) shouldBe
+        Seq(Seq("/>" -> Tag), Seq("return" -> Keyword))
+    }
+  }
+
+  test("a template literal in an outermost JSX tag spans lines") {
+    val lines = Seq("return <span className={`a ${", "  b ? 'x' : 'y'", "}`}>", "Hi", "</span>;")
+    colored(lines :+ "return").takeRight(4) shouldBe
+      Seq(
+        Seq("}"       -> Punctuation, "`" -> String, "}" -> Punctuation, ">" -> Tag),
+        Seq("Hi"      -> Text),
+        Seq("</span>" -> Tag, ";"         -> Punctuation),
+        Seq("return"  -> Keyword)
+      )
+  }
+
+  test("text follows a multi-line JSX tag whose last attribute has a parenthesis") {
+    Seq(
+      "onClick={() => (open ? close() : show())}>",
+      "onClick={x => (x)}>",
+      "disabled={n > (max)}>",
+      "className='list'>{items.map((item) => (item))}"
+    ).foreach { last =>
+      colored(Seq("return (", "<Button", last, "Don't save if new", "</Button>", "return"))
+        .takeRight(3) shouldBe
+        Seq(Seq("Don't save if new" -> Text), Seq("</Button>" -> Tag), Seq("return" -> Keyword))
+    }
+  }
+
+  test("a cast in an attribute of a multi-line JSX tag doesn't start text") {
+    val lines = Seq("return (", "<Button", "onClick={() => {", "const w = <any>window;")
+    colored(lines :+ "return").last shouldBe Seq("return" -> Keyword)
+    colored(lines ++ Seq("}}>Save", "if", "</Button>")).takeRight(3) shouldBe
+      Seq(
+        Seq("}}"        -> Punctuation, ">" -> Tag, "Save" -> Text),
+        Seq("if"        -> Text),
+        Seq("</Button>" -> Tag)
+      )
+  }
+
+  test("a comparison or type parameter that looks like an open JSX tag ends soon") {
+    // The state after each, and the line that follows, are plain code
+    Seq(
+      Seq("if (a <b"),
+      Seq("while (i <n && j <m"),
+      Seq("const ok = a <b"),
+      Seq("const c = a", "  <b;"),
+      Seq("const c = a", "  <b", "const d = 1;"),
+      Seq("const c = a", "  <b", "f()"),
+      Seq("const c = a", "  <b", "x => 1"),
+      Seq("const c = a", "  <b", "const d = e > f"),
+      Seq("const f = <T extends {", "  a: string", "}>(x: T) => x"),
+      Seq("const f = <T extends A", "  = Map<A, B>>(x: T) => x"),
+      Seq("const f = <T extends Item", ">(x: T) => x"),
+      Seq("const f = <", "  T,", ">(x: T) => x"),
+      Seq("const f = <T,", "  U>(x: T) => x")
+    ).foreach { lines =>
+      val stack = endState(lines, Language.typescript).stack
+      stack.exists(_.startsWith("jsx")) shouldBe false
+      colored(lines :+ "return").last shouldBe Seq("return" -> Keyword)
+    }
+    // At worst, names up to the next punctuation have the wrong color
+    colored(Seq("{", "  a", "  <b", "c", "}", "return")).takeRight(2) shouldBe
+      Seq(Seq("}" -> Punctuation), Seq("return" -> Keyword))
   }
 
   test("a TypeScript cast or type parameter doesn't start JSX text") {
