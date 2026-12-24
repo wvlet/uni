@@ -634,6 +634,10 @@ private[io] object FileSystemNative extends FileSystemBase:
           throw errnoError(s"Failed to create symlink: ${link.path} -> ${target.path}")
       }
 
+  override private[uni] def realPath(path: IOPath): IOPath = IOPath.parse(
+    File(path.path).getCanonicalPath
+  )
+
   override def readSymlink(link: IOPath): IOPath =
     if LinktimeInfo.isWindows then
       throw UnsupportedOperationException("readSymlink is not supported on Scala Native + Windows")

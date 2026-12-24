@@ -538,12 +538,6 @@ private[io] object FileSystemJS extends FileSystemBase:
     else
       requireNode("deleteRecursively")
 
-  // Unlike realpathSync, its native variant gives the letter case on the disk
-  private def realPath(path: IOPath): String = NodeFSModule
-    .realpathSync
-    .native(path.path)
-    .asInstanceOf[String]
-
   override def copy(source: IOPath, target: IOPath, options: CopyOptions): Unit =
     if isNodeEnv then
       NodeErrors.wrap {
@@ -555,10 +549,10 @@ private[io] object FileSystemJS extends FileSystemBase:
             1 // COPYFILE_EXCL = 1
         if isDirectory(source) && options.recursive then
           createDirectory(target)
-          val guard = CopyGuard(source, target, realPath(source), realPath(target))
+          val guard = CopyGuard(source, target, realPath(source).path, realPath(target).path)
 
           def copyFolder(from: IOPath, to: IOPath, entered: List[String]): Unit =
-            val real = realPath(from)
+            val real = realPath(from).path
             guard.checkFolder(from.path, real, entered)
             createDirectory(to)
             list(from, ListOptions(includeHidden = true)).foreach { entry =>
@@ -897,6 +891,16 @@ private[io] object FileSystemJS extends FileSystemBase:
       BrowserFileSystem.readSymlink(link)
     else
       requireNode("readSymlink")
+
+  override private[uni] def realPath(path: IOPath): IOPath =
+    if isNodeEnv then
+      // Unlike realpathSync, its native variant gives the letter case on the disk
+      IOPath.parse(
+        NodeErrors.wrap(NodeFSModule.realpathSync.native(path.path).asInstanceOf[String])
+      )
+    else
+      // Browser storage has no links
+      path
 
   override def permissions(path: IOPath): PermSet =
     if isNodeEnv then

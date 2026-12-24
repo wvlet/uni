@@ -5,9 +5,9 @@ import wvlet.uni.cloud.delta.*
 import wvlet.uni.cloud.iceberg.*
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.IOPath
+import wvlet.uni.io.CopyGuard
 import wvlet.uni.io.FileType
 import wvlet.uni.io.ListOptions
-import wvlet.uni.log.Platform
 import wvlet.uni.json.JSON.JSONObject
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.column.Assembly
@@ -1682,8 +1682,16 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
 
   // ---- Discovery ----
 
-  /** A listed file: its path or URI, size, and path segments below the root */
-  private[cloud] case class Listed(path: String, size: Long, segments: Seq[String])
+  /**
+    * A listed file: its path or URI, size, path segments below the root, and whether a link to a
+    * folder leads to it
+    */
+  private[cloud] case class Listed(
+      path: String,
+      size: Long,
+      segments: Seq[String],
+      behindLink: Boolean = false
+  )
 
   private[cloud] def isObjectUri(root: String): Boolean = root.contains("://")
 
@@ -1745,30 +1753,42 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     else if !FileSystem.isDirectory(root) then
       Seq.empty
     else
-      localFiles(root).map(p =>
-        Listed(p.path, FileSystem.info(p).size, p.relativeTo(root).segments)
+      localFiles(root, behindLink = false, Nil).map((p, behindLink) =>
+        Listed(p.path, FileSystem.info(p).size, p.relativeTo(root).segments, behindLink)
       )
 
-  private def localFiles(dir: IOPath): Seq[IOPath] =
+  /**
+    * The files under a folder, and whether each is behind a link to a folder or a Windows junction.
+    * A link to a folder that contains the link is skipped: its files are in the dataset already.
+    *
+    * @param entered
+    *   the real folders of the links that led here
+    */
+  private def localFiles(
+      dir: IOPath,
+      behindLink: Boolean,
+      entered: List[String]
+  ): Seq[(IOPath, Boolean)] =
     val (files, others) = FileSystem
       .list(dir, ListOptions.default.withRecursive(true).withIncludeHidden(true))
       .partition(FileSystem.isFile)
-    files ++ others.filter(readsLinkedFolder).flatMap(localFiles)
+    files.map(_ -> behindLink) ++
+      others
+        .filter(isFolderLink)
+        .flatMap { link =>
+          val target  = FileSystem.realPath(link).path
+          val folders = FileSystem.realPath(link.parent.getOrElse(dir)).path :: entered
+          if folders.exists(CopyGuard.isWithin(_, target)) then
+            Seq.empty
+          else
+            localFiles(link, behindLink = true, folders)
+        }
 
-  /**
-    * Whether a dataset reads the files behind a link or a Windows junction, which `list` doesn't
-    * enter. On the JVM it reads those behind junctions only.
-    */
-  private def readsLinkedFolder(p: IOPath): Boolean =
-    FileSystem.isDirectory(p) && (
-      FileSystem.info(p).fileType match
-        case FileType.SymbolicLink =>
-          !Platform.isScalaJVM
-        case FileType.Other =>
-          true
-        case _ =>
-          false
-    )
+  private def isFolderLink(p: IOPath): Boolean =
+    FileSystem.isDirectory(p) && {
+      val fileType = FileSystem.info(p).fileType
+      fileType == FileType.SymbolicLink || fileType == FileType.Other
+    }
 
   /** Builds the dataset from a listing: skip rules, sorting, and partition columns */
   private[parquet] def build(

@@ -436,6 +436,74 @@ class DatasetWriterTest extends UniTest:
     end for
   }
 
+  // A dataset whose partition of the second day is a link to a folder outside it
+  private def newLinkedRoot(): (IOPath, IOPath) =
+    if IOPath.isWindows || FileSystem.isBrowser then
+      skip("Needs symbolic links")
+    val base    = newRoot()
+    val root    = base / "root"
+    val outside = base / "outside"
+    Parquet.writeDataset(root.path, sales, byDtCountry)
+    FileSystem.move(root / s"dt=${days(1)}", outside)
+    FileSystem.createSymlink(root / s"dt=${days(1)}", outside)
+    readSales(root)._2 shouldBe sales
+    (root, outside)
+
+  test("fail an overwrite of files behind a link before it changes anything") {
+    val (root, outside) = newLinkedRoot()
+    def state           = (allFilesUnder(root), allFilesUnder(outside), readSales(root)._2)
+    val before          = state
+    before._1.contains("_SUCCESS") shouldBe true
+
+    intercept[ParquetException] {
+      Parquet.writeDataset(
+        root.path,
+        sales.take(1),
+        byDtCountry.withMode(ParquetWriteMode.Overwrite)
+      )
+    }.getMessage shouldContain "a link leads to its folder"
+    state shouldBe before
+
+    // The first partition is written, one file per row, before a row reaches the linked one
+    val rows = sales.filter(_.dt == days(0)).take(4) :+ sales.find(_.dt == days(1)).get
+    intercept[ParquetException] {
+      Parquet.writeDataset(
+        root.path,
+        rows,
+        byDtCountry.withMode(ParquetWriteMode.OverwritePartitions).withMaxRowsPerFile(1)
+      )
+    }.getMessage shouldContain "a link leads to its folder"
+    state shouldBe before
+  }
+
+  test("overwrite partitions beside a linked one, and append behind a link") {
+    val (root, outside) = newLinkedRoot()
+    val kept            = allFilesUnder(outside)
+    val replacement     = Sale(100L, 1.0, days(0), "JP")
+    Parquet.writeDataset(
+      root.path,
+      Seq(replacement),
+      byDtCountry.withMode(ParquetWriteMode.OverwritePartitions)
+    )
+    val expected = sales.filterNot(s => s.dt == days(0) && s.country == "JP") :+ replacement
+    readSales(root)._2 shouldBe expected
+    allFilesUnder(outside) shouldBe kept
+
+    val added = Sale(101L, 1.0, days(1), "JP")
+    Parquet.writeDataset(root.path, Seq(added), byDtCountry.withMode(ParquetWriteMode.Append))
+    readSales(root)._2 shouldBe expected :+ added
+  }
+
+  test("overwrite a dataset through a link to its root") {
+    val (linked, _) = newLinkedRoot()
+    val root        = linked.parent.get / "plain"
+    val link        = linked.parent.get / "link"
+    Parquet.writeDataset(root.path, sales, byDtCountry)
+    FileSystem.createSymlink(link, root)
+    Parquet.writeDataset(link.path, sales.take(3), byDtCountry.withMode(ParquetWriteMode.Overwrite))
+    readSales(root)._2 shouldBe sales.take(3)
+  }
+
   test("refuse to overwrite a file system root") {
     intercept[IllegalArgumentException] {
       Parquet.newDatasetWriter[Sale]("/", byDtCountry.withMode(ParquetWriteMode.Overwrite))
