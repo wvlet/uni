@@ -32,6 +32,7 @@ Each vendor client returns an `Rx` of the response, or an `Rx` of stream events:
 
 ```scala
 import wvlet.uni.ai.anthropic.*
+import wvlet.uni.json.JSON
 import wvlet.uni.rx.Rx
 
 val claude = AnthropicClient(AnthropicConfig.fromEnv) // ANTHROPIC_API_KEY
@@ -49,8 +50,21 @@ reply.map(r => println(r.text))
 val text: Rx[String] = claude.stream(request).flatMap(e => Rx.fromSeq(e.textDelta.toSeq))
 ```
 
-`MessageAccumulator` folds the events into the final `MessagesResponse`. The other vendors have
-the same pair of calls:
+`MessageAccumulator` folds the events into the final `MessagesResponse`.
+
+To read a summary of Claude's thinking, set `display`. Send the thinking blocks of a reply back
+unchanged with the tool results:
+
+```scala
+val thinking = request
+  .withThinking(ThinkingConfig.adaptive.withDisplay("summarized"))
+  .withExtra("output_config", JSON.parseAny("""{"effort":"high"}"""))
+```
+
+Fields that Uni has no name for are kept in `extra` when a request or reply is decoded, and are
+encoded again unchanged.
+
+The other vendors have the same pair of calls:
 
 ```scala
 import wvlet.uni.ai.openai.*

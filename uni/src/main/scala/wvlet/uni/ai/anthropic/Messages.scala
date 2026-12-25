@@ -3,6 +3,7 @@ package wvlet.uni.ai.anthropic
 import wvlet.uni.ai.Json
 import wvlet.uni.ai.JsonCodec
 import wvlet.uni.ai.JsonCodecException
+import wvlet.uni.ai.JsonField
 import wvlet.uni.ai.JsonObj
 import wvlet.uni.json.JSON.*
 
@@ -13,11 +14,15 @@ import wvlet.uni.json.JSON.*
   *
   * Field names follow Scala style; the codecs write the API's snake_case keys. Block, tool, and
   * event types this version does not model decode to an `Unknown` case that keeps the raw JSON, so
-  * newer payloads round-trip unchanged.
+  * newer payloads round-trip unchanged. `extra` keeps fields that a modeled type does not name,
+  * such as a tool's `strict` or a tool call's `caller`; they are encoded again as they are.
   */
 enum Role(val name: String):
   case User      extends Role("user")
   case Assistant extends Role("assistant")
+
+  /** An instruction in the middle of a conversation; the first ones go in `system` */
+  case System extends Role("system")
 
 object Role:
   def of(s: String): Role = values
@@ -29,15 +34,64 @@ object Role:
     v => of(JsonCodec[String].decode(v))
   )
 
+private[anthropic] object AnthropicJson:
+  /** Fields the API sent as null or `[]`, which a modeled field reads like an absent one */
+  def emptyFields(o: JsonObj, keys: String*): Map[String, JSONValue] =
+    keys
+      .flatMap(k => o.value.get(k).map(k -> _))
+      .filter {
+        case (_, _: JSONNull) =>
+          true
+        case (_, JSONArray(xs)) =>
+          xs.isEmpty
+        case _ =>
+          false
+      }
+      .toMap
+
+  /** Append the extra fields, leaving out those that a modeled field has a value for */
+  def withExtra(fields: Seq[JsonField], extra: Map[String, JSONValue]): Seq[JsonField] =
+    val defined = fields.collect { case (k, Some(_)) =>
+      k
+    }
+    fields ++ Json.extra(extra -- defined)
+
+  /**
+    * Apply a delta of a block type this version does not model, such as the `content` of a
+    * `compaction` block: strings grow, other values are replaced.
+    */
+  def applyDelta(block: JSONObject, delta: JSONObject): JSONObject =
+    delta
+      .v
+      .filter(_._1 != "type")
+      .foldLeft(block) { case (b, (k, v)) =>
+        val next =
+          (b.get(k), v) match
+            case (Some(JSONString(x)), JSONString(y)) =>
+              JSONString(x + y)
+            case (Some(x), _: JSONNull) =>
+              x
+            case _ =>
+              v
+        JSONObject(b.v.filterNot(_._1 == k) :+ (k -> next))
+      }
+
+end AnthropicJson
+
 /** Prompt-caching breakpoint, `{"type": "ephemeral", "ttl": "5m" | "1h"}` */
-case class CacheControl(`type`: String = "ephemeral", ttl: Option[String] = None)
+case class CacheControl(
+    `type`: String = "ephemeral",
+    ttl: Option[String] = None,
+    extra: Map[String, JSONValue] = Map.empty
+)
 
 object CacheControl:
   val ephemeral: CacheControl = CacheControl()
 
   given JsonCodec[CacheControl] = JsonCodec.obj(
-    c => Seq(Json.field("type", c.`type`), Json.opt("ttl", c.ttl)),
-    o => CacheControl(o.getOrElse("type", "ephemeral"), o.strOpt("ttl"))
+    c => Seq(Json.field("type", c.`type`), Json.opt("ttl", c.ttl)) ++ Json.extra(c.extra),
+    o =>
+      CacheControl(o.getOrElse("type", "ephemeral"), o.strOpt("ttl"), o.extra(Set("type", "ttl")))
   )
 
 /** Where image and document bytes come from */
@@ -91,11 +145,16 @@ object ContentBlock:
   case class Text(
       text: String,
       citations: Seq[JSONValue] = Nil,
-      cacheControl: Option[CacheControl] = None
+      cacheControl: Option[CacheControl] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ContentBlock:
     def blockType = "text"
 
-  case class Image(source: Source, cacheControl: Option[CacheControl] = None) extends ContentBlock:
+  case class Image(
+      source: Source,
+      cacheControl: Option[CacheControl] = None,
+      extra: Map[String, JSONValue] = Map.empty
+  ) extends ContentBlock:
     def blockType = "image"
 
   case class Document(
@@ -103,7 +162,8 @@ object ContentBlock:
       title: Option[String] = None,
       context: Option[String] = None,
       citations: Option[JSONValue] = None,
-      cacheControl: Option[CacheControl] = None
+      cacheControl: Option[CacheControl] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ContentBlock:
     def blockType = "document"
 
@@ -111,7 +171,8 @@ object ContentBlock:
       id: String,
       name: String,
       input: JSONValue = JSONObject.empty,
-      cacheControl: Option[CacheControl] = None
+      cacheControl: Option[CacheControl] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ContentBlock:
     def blockType = "tool_use"
 
@@ -122,14 +183,20 @@ object ContentBlock:
       toolUseId: String,
       content: Seq[ContentBlock] = Nil,
       isError: Option[Boolean] = None,
-      cacheControl: Option[CacheControl] = None
+      cacheControl: Option[CacheControl] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ContentBlock:
     def blockType = "tool_result"
 
-  case class Thinking(thinking: String, signature: String) extends ContentBlock:
+  case class Thinking(
+      thinking: String,
+      signature: String,
+      extra: Map[String, JSONValue] = Map.empty
+  ) extends ContentBlock:
     def blockType = "thinking"
 
-  case class RedactedThinking(data: String) extends ContentBlock:
+  case class RedactedThinking(data: String, extra: Map[String, JSONValue] = Map.empty)
+      extends ContentBlock:
     def blockType = "redacted_thinking"
 
   /** A call of a tool that Anthropic runs, such as `web_search` or `code_execution` */
@@ -137,7 +204,8 @@ object ContentBlock:
       id: String,
       name: String,
       input: JSONValue = JSONObject.empty,
-      cacheControl: Option[CacheControl] = None
+      cacheControl: Option[CacheControl] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ContentBlock:
     def blockType = "server_tool_use"
 
@@ -148,102 +216,113 @@ object ContentBlock:
 
   private def cache(c: Option[CacheControl]) = Json.opt("cache_control", c)
 
+  private def typed(t: String, fields: JsonField*)(extra: Map[String, JSONValue]): JSONValue = Json
+    .obj(AnthropicJson.withExtra(Json.field("type", t) +: fields, extra)*)
+
   given codec: JsonCodec[ContentBlock] = JsonCodec.of(encode, decode)
 
   private def encode(b: ContentBlock): JSONValue =
     b match
-      case Text(t, cit, c) =>
-        Json.obj(
-          Json.field("type", "text"),
-          Json.field("text", t),
-          Json.nonEmpty("citations", cit),
-          cache(c)
-        )
-      case Image(s, c) =>
-        Json.obj(Json.field("type", "image"), Json.field("source", s), cache(c))
-      case Document(s, title, ctx, cit, c) =>
-        Json.obj(
-          Json.field("type", "document"),
+      case Text(t, cit, c, extra) =>
+        typed("text", Json.field("text", t), Json.nonEmpty("citations", cit), cache(c))(extra)
+      case Image(s, c, extra) =>
+        typed("image", Json.field("source", s), cache(c))(extra)
+      case Document(s, title, ctx, cit, c, extra) =>
+        typed(
+          "document",
           Json.field("source", s),
           Json.opt("title", title),
           Json.opt("context", ctx),
           Json.opt("citations", cit),
           cache(c)
-        )
-      case ToolUse(id, name, input, c) =>
-        Json.obj(
-          Json.field("type", "tool_use"),
+        )(extra)
+      case ToolUse(id, name, input, c, extra) =>
+        typed(
+          "tool_use",
           Json.field("id", id),
           Json.field("name", name),
           Json.field("input", input),
           cache(c)
-        )
-      case ToolResult(id, content, isError, c) =>
-        Json.obj(
-          Json.field("type", "tool_result"),
+        )(extra)
+      case ToolResult(id, content, isError, c, extra) =>
+        typed(
+          "tool_result",
           Json.field("tool_use_id", id),
           Json.nonEmpty("content", content),
           Json.opt("is_error", isError),
           cache(c)
-        )
-      case Thinking(t, sig) =>
-        Json.obj(
-          Json.field("type", "thinking"),
-          Json.field("thinking", t),
-          Json.field("signature", sig)
-        )
-      case RedactedThinking(d) =>
-        Json.obj(Json.field("type", "redacted_thinking"), Json.field("data", d))
-      case ServerToolUse(id, name, input, c) =>
-        Json.obj(
-          Json.field("type", "server_tool_use"),
+        )(extra)
+      case Thinking(t, sig, extra) =>
+        typed("thinking", Json.field("thinking", t), Json.field("signature", sig))(extra)
+      case RedactedThinking(d, extra) =>
+        typed("redacted_thinking", Json.field("data", d))(extra)
+      case ServerToolUse(id, name, input, c, extra) =>
+        typed(
+          "server_tool_use",
           Json.field("id", id),
           Json.field("name", name),
           Json.field("input", input),
           cache(c)
-        )
+        )(extra)
       case Unknown(raw) =>
         raw
 
   private def decode(v: JSONValue): ContentBlock =
-    val o = JsonObj(v)
+    val o                                               = JsonObj(v)
+    def cacheControl                                    = o.opt[CacheControl]("cache_control")
+    def extra(modeled: String*): Map[String, JSONValue] = o.extra(
+      modeled.toSet ++ Set("type", "cache_control")
+    )
     o.strOrEmpty("type") match
       case "text" =>
-        Text(o.str("text"), o.seq[JSONValue]("citations"), o.opt[CacheControl]("cache_control"))
+        Text(
+          o.str("text"),
+          o.seq[JSONValue]("citations"),
+          cacheControl,
+          extra("text", "citations") ++ AnthropicJson.emptyFields(o, "citations")
+        )
       case "image" =>
-        Image(o.get[Source]("source"), o.opt[CacheControl]("cache_control"))
+        Image(o.get[Source]("source"), cacheControl, extra("source"))
       case "document" =>
         Document(
           o.get[Source]("source"),
           o.strOpt("title"),
           o.strOpt("context"),
           o.opt[JSONValue]("citations"),
-          o.opt[CacheControl]("cache_control")
+          cacheControl,
+          extra("source", "title", "context", "citations")
         )
       case "tool_use" =>
         ToolUse(
           o.str("id"),
           o.str("name"),
           o.getOrElse[JSONValue]("input", JSONObject.empty),
-          o.opt[CacheControl]("cache_control")
+          cacheControl,
+          extra("id", "name", "input")
         )
       case "tool_result" =>
         ToolResult(
           o.str("tool_use_id"),
           blocksOf(o.raw("content")),
           o.opt[Boolean]("is_error"),
-          o.opt[CacheControl]("cache_control")
+          cacheControl,
+          extra("tool_use_id", "content", "is_error")
         )
       case "thinking" =>
-        Thinking(o.strOrEmpty("thinking"), o.strOrEmpty("signature"))
+        Thinking(
+          o.strOrEmpty("thinking"),
+          o.strOrEmpty("signature"),
+          o.extra(Set("type", "thinking", "signature"))
+        )
       case "redacted_thinking" =>
-        RedactedThinking(o.str("data"))
+        RedactedThinking(o.str("data"), o.extra(Set("type", "data")))
       case "server_tool_use" =>
         ServerToolUse(
           o.str("id"),
           o.str("name"),
           o.getOrElse[JSONValue]("input", JSONObject.empty),
-          o.opt[CacheControl]("cache_control")
+          cacheControl,
+          extra("id", "name", "input")
         )
       case _ =>
         Unknown(o.value)
@@ -265,48 +344,72 @@ object ContentBlock:
 
 end ContentBlock
 
-case class Message(role: Role, content: Seq[ContentBlock]):
+case class Message(
+    role: Role,
+    content: Seq[ContentBlock],
+    extra: Map[String, JSONValue] = Map.empty
+):
   /** The concatenated text of the Text blocks */
   def text: String =
     content
-      .collect { case ContentBlock.Text(t, _, _) =>
-        t
+      .collect { case t: ContentBlock.Text =>
+        t.text
       }
       .mkString
 
 object Message:
   def user(text: String): Message      = Message(Role.User, Seq(ContentBlock.Text(text)))
   def assistant(text: String): Message = Message(Role.Assistant, Seq(ContentBlock.Text(text)))
+  def system(text: String): Message    = Message(Role.System, Seq(ContentBlock.Text(text)))
 
   given JsonCodec[Message] = JsonCodec.obj(
-    m => Seq(Json.field("role", m.role), Json.field("content", m.content)),
-    o => Message(o.get[Role]("role"), ContentBlock.blocksOf(o.raw("content")))
+    m => Seq(Json.field("role", m.role), Json.field("content", m.content)) ++ Json.extra(m.extra),
+    o =>
+      Message(
+        o.get[Role]("role"),
+        ContentBlock.blocksOf(o.raw("content")),
+        o.extra(Set("role", "content"))
+      )
   )
 
 /**
-  * A tool definition. `Custom` is a client tool described by a JSON Schema; `Unknown` keeps tools
-  * that Anthropic runs or defines (`web_search_20250305`, `bash_20250124`, `mcp_toolset`, ...).
+  * A tool definition. `Custom` is a client tool described by a JSON Schema, with fields such as
+  * `strict`, `defer_loading`, and `input_examples` in `extra`; `Unknown` keeps tools that Anthropic
+  * runs or defines (`web_search_20250305`, `bash_20250124`, `mcp_toolset`, ...).
   */
 sealed trait Tool
 
 object Tool:
+  private val known = Set("name", "description", "input_schema", "cache_control")
+
   case class Custom(
       name: String,
       inputSchema: JSONValue,
       description: Option[String] = None,
-      cacheControl: Option[CacheControl] = None
-  ) extends Tool
+      cacheControl: Option[CacheControl] = None,
+      extra: Map[String, JSONValue] = Map.empty
+  ) extends Tool:
+    /** Constrain the tool input to the schema, `"strict": true` */
+    def withStrict(strict: Boolean): Custom = withExtra("strict", JSONBoolean(strict))
+
+    /** Set a field this version does not model, such as `eager_input_streaming` */
+    def withExtra(key: String, v: JSONValue): Custom = copy(extra = extra + (key -> v))
 
   case class Unknown(raw: JSONObject) extends Tool
 
   given JsonCodec[Tool] = JsonCodec.of(
     {
-      case Custom(name, schema, desc, c) =>
+      case Custom(name, schema, desc, c, extra) =>
         Json.obj(
-          Json.field("name", name),
-          Json.opt("description", desc),
-          Json.field("input_schema", schema),
-          Json.opt("cache_control", c)
+          AnthropicJson.withExtra(
+            Seq(
+              Json.field("name", name),
+              Json.opt("description", desc),
+              Json.field("input_schema", schema),
+              Json.opt("cache_control", c)
+            ),
+            extra
+          )*
         )
       case Unknown(raw) =>
         raw
@@ -319,7 +422,8 @@ object Tool:
             o.str("name"),
             o.get[JSONValue]("input_schema"),
             o.strOpt("description"),
-            o.opt[CacheControl]("cache_control")
+            o.opt[CacheControl]("cache_control"),
+            o.extra(known)
           )
         case _ =>
           Unknown(o.value)
@@ -366,10 +470,23 @@ object ToolChoice:
 end ToolChoice
 
 /**
-  * Extended thinking: `{"type": "enabled", "budget_tokens": N}`, `{"type": "disabled"}`, or
-  * `{"type": "adaptive"}`
+  * Thinking: `{"type": "adaptive"}`, `{"type": "disabled"}`, or, up to Claude 4.6,
+  * `{"type": "enabled", "budget_tokens": N}`
+  *
+  * @param display
+  *   the text that thinking blocks come back with, `summarized` or `omitted`; the default depends
+  *   on the model
   */
-case class ThinkingConfig(`type`: String, budgetTokens: Option[Int] = None)
+case class ThinkingConfig(
+    `type`: String,
+    budgetTokens: Option[Int] = None,
+    display: Option[String] = None,
+    extra: Map[String, JSONValue] = Map.empty
+):
+  def withBudgetTokens(n: Int): ThinkingConfig = copy(budgetTokens = Some(n))
+  def noBudgetTokens(): ThinkingConfig         = copy(budgetTokens = None)
+  def withDisplay(d: String): ThinkingConfig   = copy(display = Some(d))
+  def noDisplay(): ThinkingConfig              = copy(display = None)
 
 object ThinkingConfig:
   def enabled(budgetTokens: Int): ThinkingConfig = ThinkingConfig("enabled", Some(budgetTokens))
@@ -377,8 +494,19 @@ object ThinkingConfig:
   val adaptive: ThinkingConfig                   = ThinkingConfig("adaptive")
 
   given JsonCodec[ThinkingConfig] = JsonCodec.obj(
-    t => Seq(Json.field("type", t.`type`), Json.opt("budget_tokens", t.budgetTokens)),
-    o => ThinkingConfig(o.str("type"), o.opt[Int]("budget_tokens"))
+    t =>
+      Seq(
+        Json.field("type", t.`type`),
+        Json.opt("budget_tokens", t.budgetTokens),
+        Json.opt("display", t.display)
+      ) ++ Json.extra(t.extra),
+    o =>
+      ThinkingConfig(
+        o.str("type"),
+        o.opt[Int]("budget_tokens"),
+        o.strOpt("display"),
+        o.extra(Set("type", "budget_tokens", "display"))
+      )
   )
 
 /**
@@ -489,10 +617,12 @@ object StopReason:
   val PauseTurn: String                  = "pause_turn"
   val Refusal: String                    = "refusal"
   val ModelContextWindowExceeded: String = "model_context_window_exceeded"
+  val SchemaEnforcementFailed: String    = "schema_enforcement_failed"
+  val Compaction: String                 = "compaction"
 
 /**
-  * Token usage. `extra` keeps fields such as `server_tool_use`, `cache_creation`, and
-  * `service_tier`.
+  * Token usage. `extra` keeps fields such as `server_tool_use`, `cache_creation`,
+  * `output_tokens_details`, and `service_tier`.
   */
 case class Usage(
     inputTokens: Long = 0,
@@ -500,7 +630,32 @@ case class Usage(
     cacheCreationInputTokens: Option[Long] = None,
     cacheReadInputTokens: Option[Long] = None,
     extra: Map[String, JSONValue] = Map.empty
-)
+):
+  /** The part of the output tokens spent on thinking, when the reply reports it */
+  def thinkingTokens: Option[Long] =
+    for
+      case JsonObj(details) <- extra.get("output_tokens_details")
+      n <- details.opt[Long]("thinking_tokens")
+    yield n
+
+  /**
+    * Apply the usage of a later stream event. Its counts are cumulative; the ones it leaves out
+    * keep their value.
+    */
+  def updatedWith(u: Usage): Usage = Usage(
+    inputTokens =
+      if u.inputTokens > 0 then
+        u.inputTokens
+      else
+        inputTokens
+    ,
+    outputTokens = u.outputTokens,
+    cacheCreationInputTokens = u.cacheCreationInputTokens.orElse(cacheCreationInputTokens),
+    cacheReadInputTokens = u.cacheReadInputTokens.orElse(cacheReadInputTokens),
+    extra = Json.updated(extra, u.extra)
+  )
+
+end Usage
 
 object Usage:
   private val known = Set(
@@ -512,19 +667,22 @@ object Usage:
 
   given JsonCodec[Usage] = JsonCodec.obj(
     u =>
-      Seq(
+      val fields = Seq(
         Json.field("input_tokens", u.inputTokens),
         Json.field("output_tokens", u.outputTokens),
         Json.opt("cache_creation_input_tokens", u.cacheCreationInputTokens),
         Json.opt("cache_read_input_tokens", u.cacheReadInputTokens)
-      ) ++ Json.extra(u.extra),
+      )
+      AnthropicJson.withExtra(fields, u.extra)
+    ,
     o =>
       Usage(
         o.getOrElse[Long]("input_tokens", 0L),
         o.getOrElse[Long]("output_tokens", 0L),
         o.opt[Long]("cache_creation_input_tokens"),
         o.opt[Long]("cache_read_input_tokens"),
-        o.extra(known)
+        o.extra(known) ++
+          AnthropicJson.emptyFields(o, "cache_creation_input_tokens", "cache_read_input_tokens")
       )
   )
 
@@ -600,12 +758,18 @@ object CountTokensResponse:
 /**
   * An API error, `{"type": "error", "error": {"type": "overloaded_error", "message": ...}}`
   */
-case class ErrorDetail(`type`: String, message: String)
+case class ErrorDetail(`type`: String, message: String, extra: Map[String, JSONValue] = Map.empty):
+  /** The cause within the type, such as `enforced_spend_limit_reached` */
+  def errorCode: Option[String] =
+    for
+      case JsonObj(details) <- extra.get("details")
+      code <- details.strOpt("error_code")
+    yield code
 
 object ErrorDetail:
   given JsonCodec[ErrorDetail] = JsonCodec.obj(
-    e => Seq(Json.field("type", e.`type`), Json.field("message", e.message)),
-    o => ErrorDetail(o.strOrEmpty("type"), o.strOrEmpty("message"))
+    e => Seq(Json.field("type", e.`type`), Json.field("message", e.message)) ++ Json.extra(e.extra),
+    o => ErrorDetail(o.strOrEmpty("type"), o.strOrEmpty("message"), o.extra(Set("type", "message")))
   )
 
   /** Error types and the HTTP status each one is returned with */

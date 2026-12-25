@@ -187,20 +187,13 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
             trace.response(m.id, m.model)
             usage = m.usage
             trace.setUsage(AnthropicConverter.toLlmUsage(usage))
-          case StreamEvent.MessageDelta(reason, _, u, _) =>
-            trace.setFinishReasons(reason.toSeq)
-            usage = usage.copy(
-              inputTokens = Some(u.inputTokens).filter(_ > 0).getOrElse(usage.inputTokens),
-              outputTokens = u.outputTokens,
-              cacheCreationInputTokens = u
-                .cacheCreationInputTokens
-                .orElse(usage.cacheCreationInputTokens),
-              cacheReadInputTokens = u.cacheReadInputTokens.orElse(usage.cacheReadInputTokens)
-            )
+          case d: StreamEvent.MessageDelta =>
+            trace.setFinishReasons(d.stopReason.toSeq)
+            usage = usage.updatedWith(d.usage)
             trace.setUsage(AnthropicConverter.toLlmUsage(usage))
           // An error event ends the stream without a failed HTTP response
-          case StreamEvent.Error(err) =>
-            trace.setError(err.`type`)
+          case e: StreamEvent.Error =>
+            trace.setError(e.error.`type`)
           case _ =>
             ()
         trace.streamEvent(LlmStreamOutput.hasOutput(event))
@@ -220,11 +213,20 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
         countTokensOnAnthropic(r)
 
   private def countTokensOnAnthropic(r: MessagesRequest): Rx[CountTokensResponse] =
-    val req = request(r.copy(maxTokens = 0), stream = false, "/v1/messages/count_tokens")
-    // count_tokens takes no max_tokens
+    val req = request(r, stream = false, "/v1/messages/count_tokens")
+    // The endpoint rejects fields that only matter for generating a reply
     val json = withoutKeys(
       JSON.parseAny(req.content.asString.getOrElse("{}")),
-      Set("max_tokens", "stream")
+      Set(
+        "max_tokens",
+        "metadata",
+        "service_tier",
+        "stop_sequences",
+        "stream",
+        "temperature",
+        "top_k",
+        "top_p"
+      )
     )
     LlmHttp
       .postJson(http, req.withJsonContent(json.toJSON))

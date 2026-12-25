@@ -223,7 +223,7 @@ class LlmConverterTest extends UniTest:
     m.id shouldBe "resp_1"
     m.model shouldBe "gpt-5.1"
     m.content.size shouldBe 3
-    m.content(0) shouldMatch { case an.ContentBlock.Thinking("Thinking", sig) =>
+    m.content(0) shouldMatch { case an.ContentBlock.Thinking("Thinking", sig, _) =>
       // The encrypted reasoning comes back from Claude Code in the signature
       LlmConvert.Carrier.decode(sig).map(_._1) shouldBe Some(ProviderMetadata.OpenAI)
     }

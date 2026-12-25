@@ -174,6 +174,22 @@ object Json:
   /** Unmodeled fields, appended as they are */
   def extra(m: Map[String, JSONValue]): Seq[JsonField] = m.toSeq.map((k, v) => k -> Some(v))
 
+  /**
+    * Add the fields of a later stream event to the ones seen so far. A null does not erase a value,
+    * since vendors write null for what an event does not report.
+    */
+  private[ai] def updated(
+      fields: Map[String, JSONValue],
+      later: Map[String, JSONValue]
+  ): Map[String, JSONValue] =
+    fields ++
+      later.filter {
+        case (k, _: JSONNull) =>
+          !fields.contains(k)
+        case _ =>
+          true
+      }
+
   /** Parse a JSON string, or return it as a JSON string when it is not valid JSON */
   def parseOrString(s: String): JSONValue =
     try

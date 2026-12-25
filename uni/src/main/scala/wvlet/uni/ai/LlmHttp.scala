@@ -4,6 +4,7 @@ import wvlet.uni.http.Http
 import wvlet.uni.http.HttpAsyncClient
 import wvlet.uni.http.HttpException
 import wvlet.uni.http.HttpMaxRetryException
+import wvlet.uni.http.HttpStatus
 import wvlet.uni.http.Request
 import wvlet.uni.http.ServerSentEvent
 import wvlet.uni.json.JSON
@@ -48,7 +49,8 @@ object LlmApiException:
         val msg = err
           .flatMap(_.strOpt("message"))
           .orElse(JsonObj.unapply(json).flatMap(_.strOpt("message")))
-          .getOrElse(body)
+          .orElse(Some(body).filter(_.trim.nonEmpty))
+          .getOrElse(s"${HttpStatus.ofCode(code).reason} (empty body)")
         LlmApiException(code, tpe, msg, body, e)
       case None =>
         e

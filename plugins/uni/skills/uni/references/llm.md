@@ -14,7 +14,10 @@ Full page: https://wvlet.org/uni/ai/
   derivation: the codecs write the vendor's exact keys and drop absent fields. `codec.weaver`
   adapts one to a `Weaver`.
 - Unknown block, item, tool, and event types decode to `Unknown(raw)` and re-encode unchanged;
-  unmodeled request fields are in `extra` (`req.withExtra("key", json)`).
+  unmodeled fields are in `extra` (`req.withExtra("key", json)`). In the Anthropic package, blocks,
+  tools, usage, and errors have `extra` too, so match blocks by type (`case t: ContentBlock.Text`).
+- Claude thinking: `ThinkingConfig.adaptive.withDisplay("summarized")`, with the effort in
+  `withExtra("output_config", ...)`. `ThinkingConfig.enabled(n)` is only for Claude 4.6 and older.
 - Clients return `Rx`; nothing is sent until the `Rx` runs. They never retry (a retry is billed
   again). Failures end the `Rx` with `wvlet.uni.ai.LlmApiException` (`statusCode`, `errorType`,
   `body`, `isRetryable`).

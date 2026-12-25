@@ -129,6 +129,8 @@ class LlmClientJvmTest extends UniTest:
               .getBytes(UTF_8)
           )
         )
+      case "/no-such-path/v1/messages" =>
+        respond(ex, 404, "text/plain", Nil)
       case "/v1/messages/count_tokens" =>
         respond(ex, 200, "application/json", Seq("""{"input_tokens":12}""".getBytes(UTF_8)))
       case "/v1/responses" =>
@@ -221,6 +223,19 @@ class LlmClientJvmTest extends UniTest:
 
     single(anthropic.countTokens(request)).inputTokens shouldBe 12
     last.get().body.contains("max_tokens") shouldBe false
+    // The endpoint rejects fields that only matter for generating a reply
+    val full = request.copy(
+      temperature = Some(1.0),
+      topP = Some(0.99),
+      topK = Some(5),
+      stopSequences = Seq("END"),
+      metadata = Some(JSON.parseAny("""{"user_id":"u1"}""")),
+      serviceTier = Some("auto"),
+      thinking = Some(an.ThinkingConfig.adaptive)
+    )
+    single(anthropic.countTokens(full)).inputTokens shouldBe 12
+    JsonObj(JSON.parseAny(last.get().body)).fields.map(_._1).toSet shouldBe
+      Set("model", "messages", "thinking")
 
     val (events, terminal) = runStream(anthropic.stream(request))
     terminal shouldBe OnCompletion
@@ -237,6 +252,20 @@ class LlmClientJvmTest extends UniTest:
       e.errorType shouldBe Some("overloaded_error")
       e.isRetryable shouldBe true
     }
+  }
+
+  test("an error reply without a body has a readable message") {
+    val client = an.AnthropicClient(
+      an.AnthropicConfig(an.AnthropicHost.Direct("key-1", s"${base}/no-such-path"))
+    )
+    Seq(runStream(client.messages(request))._2, runStream(client.stream(request))._2).foreach {
+      _ shouldMatch { case OnFailure(e: LlmApiException) =>
+        e.statusCode shouldBe 404
+        e.getMessage shouldBe "404: Not Found (empty body)"
+        e.body shouldBe ""
+      }
+    }
+    client.close()
   }
 
   test("a neutral request served by OpenAI Responses and Chat Completions") {
