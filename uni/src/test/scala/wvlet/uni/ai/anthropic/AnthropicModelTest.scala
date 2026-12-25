@@ -1,6 +1,8 @@
 package wvlet.uni.ai.anthropic
 
+import wvlet.uni.ai.FinishReason
 import wvlet.uni.ai.JsonCodec
+import wvlet.uni.ai.LlmStreamPart
 import wvlet.uni.ai.TestJson
 import wvlet.uni.http.ServerSentEventParser
 import wvlet.uni.json.JSON
@@ -143,6 +145,135 @@ class AnthropicModelTest extends UniTest:
     m.stopReason shouldBe Some(StopReason.ToolUse)
     m.usage.inputTokens shouldBe 25
     m.usage.outputTokens shouldBe 42
+  }
+
+  test("fields that Uni does not model survive a request round trip") {
+    val r = roundTrip[MessagesRequest]("""{"model":"m","max_tokens":100,
+        |"thinking":{"type":"adaptive","display":"summarized","block_binding":{"prefix_mismatch_behavior":"drop_block"}},
+        |"tools":[{"type":"custom","name":"f","input_schema":{"type":"object"},"strict":true,"eager_input_streaming":true,
+        |  "defer_loading":true,"input_examples":[{"x":1}],"allowed_callers":["direct"]}],
+        |"messages":[
+        | {"role":"user","content":[
+        |   {"type":"image","source":{"type":"url","url":"https://example.com/a.png"},"transformations":{"oversized_image":"downsize"}},
+        |   {"type":"text","text":"Hi","cache_control":{"type":"ephemeral","ttl":"1h","scope":"x"}}]},
+        | {"role":"assistant","content":[
+        |   {"type":"thinking","thinking":"","signature":"sig1","future":1},
+        |   {"type":"redacted_thinking","data":"d1","future":2},
+        |   {"type":"tool_use","id":"toolu_1","name":"f","input":{},"caller":{"type":"direct"},"toolset_name":"t"}]},
+        | {"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","status":"running"}]},
+        | {"role":"system","content":[{"type":"text","text":"Be brief."}],"clear_at":"next_user_message"}
+        |]}""".stripMargin)
+    r.thinking.flatMap(_.display) shouldBe Some("summarized")
+    r.messages.last.role shouldBe Role.System
+    r.tools.head shouldMatch { case t: Tool.Custom =>
+      t.extra("strict") shouldBe JSON.JSONBoolean(true)
+    }
+  }
+
+  test("tool fields can be set") {
+    val t: Tool = Tool.Custom("f", JSON.parseAny("""{"type":"object"}""")).withStrict(true)
+    sameJson(
+      JsonCodec[Tool].toJson(t),
+      """{"name":"f","input_schema":{"type":"object"},"strict":true}"""
+    )
+    sameJson(
+      JsonCodec[ThinkingConfig].toJson(ThinkingConfig.adaptive.withDisplay("omitted")),
+      """{"type":"adaptive","display":"omitted"}"""
+    )
+  }
+
+  private def accumulate(events: String*): MessagesResponse =
+    val acc = MessageAccumulator()
+    events.foreach(e => acc.add(roundTrip[StreamEvent](e)))
+    acc.result
+
+  private val messageStart =
+    """{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m","content":[],
+      |"container":null,"stop_reason":null,"stop_sequence":null,"stop_details":null,
+      |"usage":{"input_tokens":25,"output_tokens":1,"service_tier":"standard"}}}""".stripMargin
+
+  test("a folded stream keeps what the final event reports") {
+    val m = accumulate(
+      messageStart,
+      """{"type":"message_delta",
+        |"delta":{"stop_reason":"refusal","stop_sequence":null,"container":null,
+        |  "stop_details":{"type":"refusal","category":"cyber","explanation":null}},
+        |"usage":{"output_tokens":42,"output_tokens_details":{"thinking_tokens":30}},
+        |"context_management":{"applied_edits":[]}}""".stripMargin
+    )
+    m.extra("stop_details") shouldBe
+      JSON.parseAny("""{"type":"refusal","category":"cyber","explanation":null}""")
+    m.extra("context_management") shouldBe JSON.parseAny("""{"applied_edits":[]}""")
+    m.usage.inputTokens shouldBe 25
+    m.usage.extra("service_tier") shouldBe JSON.JSONString("standard")
+    m.usage.thinkingTokens shouldBe Some(30)
+    AnthropicConverter.toLlmUsage(m.usage).reasoningTokens shouldBe 30
+    val back = AnthropicConverter.fromLlmUsage(AnthropicConverter.toLlmUsage(m.usage))
+    back.thinkingTokens shouldBe Some(30)
+  }
+
+  test("a folded stream keeps the summary of a compaction block") {
+    val events = Seq(
+      messageStart,
+      """{"type":"content_block_start","index":0,"content_block":{"type":"compaction","content":null}}""",
+      """{"type":"content_block_delta","index":0,"delta":{"type":"compaction_delta","content":"Summary"}}""",
+      """{"type":"content_block_stop","index":0}"""
+    )
+    val block = """{"type":"compaction","content":"Summary"}"""
+    sameJson(JsonCodec[ContentBlock].toJson(accumulate(events*).content.head), block)
+    // The neutral stream keeps it too
+    val decoder = AnthropicConverter.StreamDecoder()
+    events
+      .map(JsonCodec[StreamEvent].fromJson)
+      .flatMap(decoder.decode)
+      .collect { case LlmStreamPart.Raw(_, raw) =>
+        TestJson.normalize(raw)
+      } shouldBe Seq(TestJson.parse(block))
+  }
+
+  test("citations join the empty list that a text block starts with") {
+    val m = accumulate(
+      messageStart,
+      """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"","citations":[]}}""",
+      """{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"char_location","cited_text":"Blue."}}}""",
+      """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Blue"}}""",
+      """{"type":"content_block_stop","index":0}"""
+    )
+    sameJson(
+      JsonCodec[ContentBlock].toJson(m.content.head),
+      """{"type":"text","text":"Blue","citations":[{"type":"char_location","cited_text":"Blue."}]}"""
+    )
+  }
+
+  test("null counts and citations survive a round trip") {
+    roundTrip[Usage](
+      """{"input_tokens":1,"output_tokens":2,"cache_creation_input_tokens":null,"cache_read_input_tokens":null}"""
+    )
+    roundTrip[ContentBlock]("""{"type":"text","text":"a","citations":null}""")
+  }
+
+  test("a stream error keeps its code and request id") {
+    val e = roundTrip[StreamEvent](
+      """{"type":"error","error":{"type":"rate_limit_error","message":"Limit",
+        |"details":{"error_code":"enforced_spend_limit_reached"}},"request_id":"req_1"}"""
+        .stripMargin
+    )
+    e shouldMatch { case StreamEvent.Error(err, Some("req_1")) =>
+      err.errorCode shouldBe Some("enforced_spend_limit_reached")
+    }
+  }
+
+  test("neutral conversion of a system message and of a failed schema") {
+    val r = AnthropicConverter.toLlmRequest(
+      MessagesRequest("m", 10, Seq(Message.user("Hi"), Message.system("Be brief."))).withSystem(
+        "Help."
+      )
+    )
+    r.system.map(_.text) shouldBe Seq("Help.", "Be brief.")
+    r.messages.size shouldBe 1
+    val f = AnthropicConverter.toFinishReason(Some(StopReason.SchemaEnforcementFailed))
+    f.kind shouldBe FinishReason.Kind.Error
+    AnthropicConverter.fromFinishReason(f) shouldBe StopReason.SchemaEnforcementFailed
   }
 
   test("Anthropic error body decodes") {

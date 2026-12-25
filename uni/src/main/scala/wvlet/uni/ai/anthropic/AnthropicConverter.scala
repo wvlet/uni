@@ -29,12 +29,12 @@ object AnthropicConverter:
         r.thinking.map(t => "thinking" -> JsonCodec[ThinkingConfig].encode(t))
     LlmRequest(
       model = r.model,
-      messages = r.messages.flatMap(toLlmMessages),
-      system = r
-        .system
-        .collect { case ContentBlock.Text(t, _, c) =>
-          LlmPart.Text(t, cacheMeta(c))
-        },
+      messages = r.messages.filter(_.role != Role.System).flatMap(toLlmMessages),
+      // The neutral model has no system message inside a conversation
+      system = (r.system ++ r.messages.filter(_.role == Role.System).flatMap(_.content)).collect {
+        case t: ContentBlock.Text =>
+          LlmPart.Text(t.text, cacheMeta(t.cacheControl))
+      },
       tools = r.tools.map(toLlmTool),
       toolChoice = r.toolChoice.flatMap(toLlmToolChoice),
       parallelToolCalls = r
@@ -85,7 +85,7 @@ object AnthropicConverter:
 
   private def toLlmTool(t: Tool): LlmTool =
     t match
-      case Tool.Custom(name, schema, desc, c) =>
+      case Tool.Custom(name, schema, desc, c, _) =>
         LlmTool.Function(name, schema, desc, cacheMeta(c))
       case Tool.Unknown(raw) =>
         LlmTool.Provider(vendor, raw)
@@ -144,15 +144,15 @@ object AnthropicConverter:
     val parts   = Seq.newBuilder[LlmPart]
     m.content
       .foreach {
-        case ContentBlock.Text(t, _, c) =>
+        case ContentBlock.Text(t, _, c, _) =>
           parts += attach(LlmPart.Text(t, cacheMeta(c)))
-        case ContentBlock.Image(s, c) =>
+        case ContentBlock.Image(s, c, _) =>
           parts += toLlmFile(s, None, c, "image/jpeg")
-        case ContentBlock.Document(s, title, _, _, c) =>
+        case ContentBlock.Document(s, title, _, _, c, _) =>
           parts += toLlmFile(s, title, c, "application/pdf")
-        case ContentBlock.ToolUse(id, name, input, c) =>
+        case ContentBlock.ToolUse(id, name, input, c, _) =>
           parts += attach(LlmPart.ToolCall(id, name, input, providerMetadata = cacheMeta(c)))
-        case ContentBlock.ToolResult(id, content, isError, c) =>
+        case ContentBlock.ToolResult(id, content, isError, c, _) =>
           results +=
             LlmPart.ToolResult(
               id,
@@ -160,7 +160,7 @@ object AnthropicConverter:
               isError = isError.contains(true),
               providerMetadata = cacheMeta(c)
             )
-        case ContentBlock.Thinking(t, sig) =>
+        case ContentBlock.Thinking(t, sig, _) =>
           Carrier.decode(sig) match
             case Some((ProviderMetadata.Gemini, data)) =>
               pendingMeta = Map(ProviderMetadata.Gemini -> data)
@@ -168,17 +168,17 @@ object AnthropicConverter:
               parts += LlmPart.Reasoning(t, providerMetadata = Map(other -> data))
             case None =>
               parts += LlmPart.Reasoning(t, Some(sig))
-        case ContentBlock.RedactedThinking(d) =>
+        case ContentBlock.RedactedThinking(d, _) =>
           parts += LlmPart.Reasoning("", redactedData = Some(d))
         case b @ (_: ContentBlock.ServerToolUse | _: ContentBlock.Unknown) =>
           parts += LlmPart.Raw(vendor, JsonCodec[ContentBlock].encode(b))
       }
     val role =
       m.role match
-        case Role.User =>
-          LlmRole.User
         case Role.Assistant =>
           LlmRole.Assistant
+        case Role.User | Role.System =>
+          LlmRole.User
     Seq(LlmMessage(LlmRole.Tool, results.result()), LlmMessage(role, parts.result())).filter(
       _.parts.nonEmpty
     )
@@ -369,6 +369,8 @@ object AnthropicConverter:
               FinishReason.Kind.ToolCalls
             case StopReason.Refusal =>
               FinishReason.Kind.ContentFilter
+            case StopReason.SchemaEnforcementFailed =>
+              FinishReason.Kind.Error
             case _ =>
               FinishReason.Kind.Other
         FinishReason(kind, Some(r))
@@ -380,7 +382,9 @@ object AnthropicConverter:
     StopReason.ToolUse,
     StopReason.PauseTurn,
     StopReason.Refusal,
-    StopReason.ModelContextWindowExceeded
+    StopReason.ModelContextWindowExceeded,
+    StopReason.SchemaEnforcementFailed,
+    StopReason.Compaction
   )
 
   def fromFinishReason(f: FinishReason): String =
@@ -402,13 +406,24 @@ object AnthropicConverter:
   def toLlmUsage(u: Usage): LlmUsage =
     val read  = u.cacheReadInputTokens.getOrElse(0L)
     val write = u.cacheCreationInputTokens.getOrElse(0L)
-    LlmUsage(u.inputTokens + read + write, u.outputTokens, read, write)
+    LlmUsage(
+      u.inputTokens + read + write,
+      u.outputTokens,
+      read,
+      write,
+      reasoningTokens = u.thinkingTokens.getOrElse(0L)
+    )
 
   def fromLlmUsage(u: LlmUsage): Usage = Usage(
     inputTokens = u.noCacheInputTokens,
     outputTokens = u.outputTokens,
     cacheCreationInputTokens = Some(u.cacheWriteTokens),
-    cacheReadInputTokens = Some(u.cacheReadTokens)
+    cacheReadInputTokens = Some(u.cacheReadTokens),
+    extra =
+      if u.reasoningTokens > 0 then
+        Map("output_tokens_details" -> Json.obj(Json.field("thinking_tokens", u.reasoningTokens)))
+      else
+        Map.empty
   )
 
   def toLlmResponse(r: MessagesResponse): LlmResponse = LlmResponse(
@@ -444,29 +459,29 @@ object AnthropicConverter:
     private val signature            = mutable.Map.empty[Int, String]
     private val rawBlocks            = mutable.Map.empty[Int, (ContentBlock, StringBuilder)]
     private var stop: Option[String] = None
-    private var usage                = LlmUsage()
+    private var usage                = Usage()
     private var finished             = false
 
     def decode(e: StreamEvent): Seq[LlmStreamPart] =
       import LlmStreamPart as P
       e match
         case StreamEvent.MessageStart(m) =>
-          usage = toLlmUsage(m.usage)
-          Seq(P.Start(m.id, m.model, usage))
+          usage = m.usage
+          Seq(P.Start(m.id, m.model, toLlmUsage(usage)))
         case StreamEvent.ContentBlockStart(i, b) =>
           val id = s"${i}"
           b match
-            case ContentBlock.Text(t, _, _) =>
+            case ContentBlock.Text(t, _, _, _) =>
               open(i) = (Block.Text, id)
               Seq(P.TextStart(id)) ++ Option.when(t.nonEmpty)(P.TextDelta(id, t))
-            case ContentBlock.Thinking(t, sig) =>
+            case ContentBlock.Thinking(t, sig, _) =>
               open(i) = (Block.Reasoning, id)
               if sig.nonEmpty then
                 signature(i) = sig
               Seq(P.ReasoningStart(id)) ++ Option.when(t.nonEmpty)(P.ReasoningDelta(id, t))
-            case ContentBlock.RedactedThinking(d) =>
+            case ContentBlock.RedactedThinking(d, _) =>
               Seq(P.ReasoningStart(id), P.ReasoningEnd(id, redactedData = Some(d)))
-            case ContentBlock.ToolUse(toolId, name, input, _) =>
+            case ContentBlock.ToolUse(toolId, name, input, _, _) =>
               open(i) = (Block.Tool, toolId)
               Seq(P.ToolInputStart(toolId, name)) ++
                 Option.when(input != JSONObject.empty)(P.ToolInputDelta(toolId, input.toJSON))
@@ -487,6 +502,16 @@ object AnthropicConverter:
               Seq(P.ToolInputDelta(id, p))
             case (Some((Block.Raw, _)), Delta.InputJsonDelta(p)) =>
               rawBlocks.get(i).foreach(_._2.append(p))
+              Nil
+            case (Some((Block.Raw, _)), Delta.Unknown(delta)) =>
+              rawBlocks
+                .get(i)
+                .foreach {
+                  case (ContentBlock.Unknown(raw), json) =>
+                    rawBlocks(i) =
+                      (ContentBlock.Unknown(AnthropicJson.applyDelta(raw, delta)), json)
+                  case _ =>
+                }
               Nil
             case _ =>
               Nil
@@ -513,31 +538,14 @@ object AnthropicConverter:
                 .toSeq
             case None =>
               Nil
-        case StreamEvent.MessageDelta(reason, _, u, _) =>
-          stop = reason.orElse(stop)
-          val next = toLlmUsage(u)
-          usage = LlmUsage(
-            inputTokens =
-              if u.inputTokens > 0 then
-                next.inputTokens
-              else
-                usage.inputTokens
-            ,
-            outputTokens = u.outputTokens,
-            cacheReadTokens = u
-              .cacheReadInputTokens
-              .map(_ => next.cacheReadTokens)
-              .getOrElse(usage.cacheReadTokens),
-            cacheWriteTokens = u
-              .cacheCreationInputTokens
-              .map(_ => next.cacheWriteTokens)
-              .getOrElse(usage.cacheWriteTokens)
-          )
+        case d: StreamEvent.MessageDelta =>
+          stop = d.stopReason.orElse(stop)
+          usage = usage.updatedWith(d.usage)
           Nil
         case StreamEvent.MessageStop =>
           finished = true
-          Seq(P.Finish(toFinishReason(stop), usage))
-        case StreamEvent.Error(err) =>
+          Seq(P.Finish(toFinishReason(stop), toLlmUsage(usage)))
+        case StreamEvent.Error(err, _) =>
           Seq(P.Error(err.message, Some(err.`type`)))
         case _ =>
           Nil
@@ -551,7 +559,7 @@ object AnthropicConverter:
         Nil
       else
         finished = true
-        Seq(LlmStreamPart.Finish(FinishReason(FinishReason.Kind.Interrupted), usage))
+        Seq(LlmStreamPart.Finish(FinishReason(FinishReason.Kind.Interrupted), toLlmUsage(usage)))
 
   end StreamDecoder
 

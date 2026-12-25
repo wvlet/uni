@@ -87,12 +87,20 @@ object StreamEvent:
   case class ContentBlockStop(index: Int) extends StreamEvent:
     def eventType = "content_block_stop"
 
-  /** Final stop reason and the cumulative usage */
+  /**
+    * Final stop reason and the cumulative usage.
+    *
+    * @param extra
+    *   other fields of the event's `delta`, such as `stop_details` and `container`
+    * @param eventExtra
+    *   other fields beside `delta` and `usage`, such as `context_management`
+    */
   case class MessageDelta(
       stopReason: Option[String],
       stopSequence: Option[String] = None,
       usage: Usage = Usage(),
-      extra: Map[String, JSONValue] = Map.empty
+      extra: Map[String, JSONValue] = Map.empty,
+      eventExtra: Map[String, JSONValue] = Map.empty
   ) extends StreamEvent:
     def eventType = "message_delta"
 
@@ -102,7 +110,7 @@ object StreamEvent:
   case object Ping extends StreamEvent:
     def eventType = "ping"
 
-  case class Error(error: ErrorDetail) extends StreamEvent:
+  case class Error(error: ErrorDetail, requestId: Option[String] = None) extends StreamEvent:
     def eventType = "error"
 
   case class Unknown(raw: JSONObject) extends StreamEvent:
@@ -128,26 +136,29 @@ object StreamEvent:
         typed("content_block_delta", Json.field("index", i), Json.field("delta", d))
       case ContentBlockStop(i) =>
         typed("content_block_stop", Json.field("index", i))
-      case MessageDelta(reason, seq, usage, extra) =>
+      case MessageDelta(reason, seq, usage, extra, eventExtra) =>
+        val delta = Json.obj(
+          (
+            Seq("stop_reason" -> nullable(reason), "stop_sequence" -> nullable(seq)) ++
+              Json.extra(extra)
+          )*
+        )
+        // Older replies count input tokens only in message_start; a zero here would replace them
+        val usageJson = JSONObject(
+          JsonObj(JsonCodec[Usage].encode(usage))
+            .fields
+            .filterNot((k, _) => k == "input_tokens" && usage.inputTokens == 0)
+        )
         typed(
           "message_delta",
-          "delta" ->
-            Some(
-              Json.obj(
-                (
-                  Seq("stop_reason" -> nullable(reason), "stop_sequence" -> nullable(seq)) ++
-                    Json.extra(extra)
-                )*
-              )
-            ),
-          Json.field("usage", usage)
+          (Seq("delta" -> Some(delta), "usage" -> Some(usageJson)) ++ Json.extra(eventExtra))*
         )
       case MessageStop =>
         typed("message_stop")
       case Ping =>
         typed("ping")
-      case Error(err) =>
-        typed("error", Json.field("error", err))
+      case Error(err, requestId) =>
+        typed("error", Json.field("error", err), Json.opt("request_id", requestId))
       case Unknown(raw) =>
         raw
 
@@ -168,14 +179,15 @@ object StreamEvent:
           d.flatMap(_.strOpt("stop_reason")),
           d.flatMap(_.strOpt("stop_sequence")),
           o.getOrElse[Usage]("usage", Usage()),
-          d.map(_.extra(Set("stop_reason", "stop_sequence"))).getOrElse(Map.empty)
+          d.map(_.extra(Set("stop_reason", "stop_sequence"))).getOrElse(Map.empty),
+          o.extra(Set("type", "delta", "usage"))
         )
       case "message_stop" =>
         MessageStop
       case "ping" =>
         Ping
       case "error" =>
-        Error(o.get[ErrorDetail]("error"))
+        Error(o.get[ErrorDetail]("error"), o.strOpt("request_id"))
       case _ =>
         Unknown(o.value)
 
@@ -195,6 +207,7 @@ class MessageAccumulator:
   private var stopReason: Option[String]      = None
   private var stopSequence: Option[String]    = None
   private var usage: Option[Usage]            = None
+  private var extra                           = Map.empty[String, JSONValue]
 
   def add(e: StreamEvent): Unit =
     import StreamEvent.*
@@ -202,6 +215,7 @@ class MessageAccumulator:
       case MessageStart(m) =>
         start = Some(m)
         usage = Some(m.usage)
+        extra = m.extra
       case ContentBlockStart(i, b) =>
         blocks(i) = b
       case ContentBlockDelta(i, d) =>
@@ -214,6 +228,8 @@ class MessageAccumulator:
             blocks(i) = t.copy(thinking = t.thinking + s)
           case (Some(t: ContentBlock.Thinking), Delta.SignatureDelta(s)) =>
             blocks(i) = t.copy(signature = t.signature + s)
+          case (Some(ContentBlock.Unknown(raw)), Delta.Unknown(delta)) =>
+            blocks(i) = ContentBlock.Unknown(AnthropicJson.applyDelta(raw, delta))
           case (_, Delta.InputJsonDelta(p)) =>
             partialJson.getOrElseUpdate(i, StringBuilder()).append(p)
           case _ =>
@@ -234,28 +250,15 @@ class MessageAccumulator:
                 blocks(i) = t.copy(input = input)
               case _ =>
           }
-      case MessageDelta(reason, seq, u, _) =>
+      case MessageDelta(reason, seq, u, deltaExtra, eventExtra) =>
         stopReason = reason.orElse(stopReason)
         stopSequence = seq.orElse(stopSequence)
-        usage = Some(mergeUsage(usage.getOrElse(Usage()), u))
+        usage = Some(usage.getOrElse(Usage()).updatedWith(u))
+        extra = Json.updated(Json.updated(extra, deltaExtra), eventExtra)
       case _ =>
     end match
 
   end add
-
-  // message_delta usage is cumulative; keep the start's input counts when it leaves them out
-  private def mergeUsage(base: Usage, u: Usage): Usage = Usage(
-    inputTokens =
-      if u.inputTokens > 0 then
-        u.inputTokens
-      else
-        base.inputTokens
-    ,
-    outputTokens = u.outputTokens,
-    cacheCreationInputTokens = u.cacheCreationInputTokens.orElse(base.cacheCreationInputTokens),
-    cacheReadInputTokens = u.cacheReadInputTokens.orElse(base.cacheReadInputTokens),
-    extra = base.extra ++ u.extra
-  )
 
   def result: MessagesResponse =
     val base = start.getOrElse(MessagesResponse(id = "", model = "", content = Nil))
@@ -263,7 +266,8 @@ class MessageAccumulator:
       content = blocks.values.toSeq,
       stopReason = stopReason,
       stopSequence = stopSequence,
-      usage = usage.getOrElse(base.usage)
+      usage = usage.getOrElse(base.usage),
+      extra = extra
     )
 
 end MessageAccumulator
