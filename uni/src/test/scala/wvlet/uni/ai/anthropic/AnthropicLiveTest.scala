@@ -27,9 +27,7 @@ class AnthropicLiveTest extends UniTest:
   private val env     = LiveTestEnv("UNI_ANTHROPIC_TEST")
   private val baseUrl = env.get("BASE_URL").getOrElse("https://api.anthropic.com")
   private val claude  = env.get("MODEL").getOrElse("claude-haiku-5-5")
-  private val models  =
-    claude +:
-      env.get("OTHER_MODELS").toSeq.flatMap(_.split(',').map(_.trim).filter(_.nonEmpty).toSeq)
+  private val models  = claude +: env.list("OTHER_MODELS")
 
   private lazy val http = LlmHttp.newClient
 

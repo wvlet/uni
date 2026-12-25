@@ -48,7 +48,8 @@ object ChatCompletionsConverter:
             add(LlmRole.User, contentParts(m.content))
       }
 
-    val extra = r.extra ++ r.user.map(u => "user" -> JSONString(u))
+    val (outputSchema, ownExtra) = OutputFormat.takeFromResponseFormat(r.extra)
+    val extra                    = ownExtra ++ r.user.map(u => "user" -> JSONString(u))
     LlmRequest(
       model = r.model,
       messages = messages.toSeq,
@@ -59,7 +60,13 @@ object ChatCompletionsConverter:
           LlmTool.Function(
             t.name,
             t.parameters.getOrElse(Json.obj(Json.field("type", "object"))),
-            t.description
+            t.description,
+            // Without strict, a tool is not strict here, unlike in the Responses API
+            t.strict
+              .map(s =>
+                ProviderMetadata.of(vendor, "tool" -> Some(Json.obj(Json.field("strict", s))))
+              )
+              .getOrElse(ProviderMetadata.empty)
           )
         ),
       toolChoice = r.toolChoice.flatMap(ResponsesConverter.toLlmToolChoice),
@@ -70,7 +77,8 @@ object ChatCompletionsConverter:
       stopSequences = r.stop,
       reasoning = r.reasoningEffort.map(e => ReasoningOptions(effort = Some(e))),
       stream = r.stream.contains(true),
-      providerOptions = LlmConvert.providerOptionsOf(vendor, extra)
+      providerOptions = LlmConvert.providerOptionsOf(vendor, extra),
+      outputSchema = outputSchema
     )
 
   end toLlmRequest
@@ -116,7 +124,7 @@ object ChatCompletionsConverter:
             val calls = m
               .parts
               .collect { case LlmPart.ToolCall(id, name, input, false, _) =>
-                ChatToolCall(id, name, LlmConvert.toolInputString(input))
+                ChatToolCall(LlmConvert.openAIToolId(id), name, LlmConvert.toolInputString(input))
               }
             msgs +=
               ChatMessage(
@@ -129,7 +137,11 @@ object ChatCompletionsConverter:
           case LlmRole.Tool =>
             m.parts
               .collect { case t: LlmPart.ToolResult =>
-                msgs += ChatMessage.tool(t.id, LlmConvert.toolOutputText(t.output))
+                msgs +=
+                  ChatMessage.tool(
+                    LlmConvert.openAIToolId(t.id),
+                    LlmConvert.toolOutputText(t.output)
+                  )
               }
             val rest = m.parts.filterNot(_.isInstanceOf[LlmPart.ToolResult])
             if rest.nonEmpty then
@@ -138,7 +150,11 @@ object ChatCompletionsConverter:
             // Tool results given in a user turn still become tool messages
             m.parts
               .collect { case t: LlmPart.ToolResult =>
-                msgs += ChatMessage.tool(t.id, LlmConvert.toolOutputText(t.output))
+                msgs +=
+                  ChatMessage.tool(
+                    LlmConvert.openAIToolId(t.id),
+                    LlmConvert.toolOutputText(t.output)
+                  )
               }
             val rest = m.parts.filterNot(_.isInstanceOf[LlmPart.ToolResult])
             if rest.nonEmpty then
@@ -149,8 +165,9 @@ object ChatCompletionsConverter:
       messages = msgs.result(),
       tools = r
         .tools
-        .collect { case LlmTool.Function(name, schema, desc, _) =>
-          ChatTool(name, Some(schema), desc)
+        .collect { case LlmTool.Function(name, schema, desc, md) =>
+          val own = md.field(vendor, "tool").flatMap(JsonObj.unapply)
+          ChatTool(name, Some(schema), desc, own.flatMap(_.opt[Boolean]("strict")))
         },
       toolChoice = r.toolChoice.map(ResponsesConverter.fromLlmToolChoice),
       parallelToolCalls = r.parallelToolCalls.filter(_ => r.tools.nonEmpty),
@@ -158,7 +175,11 @@ object ChatCompletionsConverter:
       temperature = r.temperature,
       topP = r.topP,
       stop = r.stopSequences,
-      reasoningEffort = r.reasoning.map(_.effortLevel).filter(_ != "none")
+      reasoningEffort = r
+        .reasoning
+        .filter(o => o.effort.isDefined || o.effortLevel != "none")
+        .map(_.effortLevel),
+      extra = r.outputSchema.map(s => "response_format" -> OutputFormat.responseFormat(s)).toMap
     ).withStream(r.stream)
     LlmConvert.withProviderOptions(req, r.providerOptions, vendor)
 

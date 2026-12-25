@@ -166,8 +166,12 @@ case class ReasoningOptions(
     budgetTokens: Option[Int] = None,
     includeThoughts: Boolean = true
 ):
-  def effortLevel: String = effort.getOrElse(ReasoningOptions.effortOf(budgetTokens.getOrElse(0)))
-  def budget: Int         = budgetTokens.getOrElse(ReasoningOptions.budgetOf(effortLevel))
+  /** In lower case, since Gemini clients also send `HIGH` */
+  def effortLevel: String = effort
+    .map(_.toLowerCase)
+    .getOrElse(ReasoningOptions.effortOf(budgetTokens.getOrElse(0)))
+
+  def budget: Int = budgetTokens.getOrElse(ReasoningOptions.budgetOf(effortLevel))
 
 object ReasoningOptions:
   /** Token budget to effort, with the buckets claude-code-router uses */
@@ -199,8 +203,29 @@ object ReasoningOptions:
 end ReasoningOptions
 
 /**
+  * A JSON Schema that the reply text must follow.
+  *
+  * Vendors accept different subsets of JSON Schema. For one that works with all of them, list every
+  * property in `required` and set `additionalProperties` to false in each object.
+  *
+  * @param name
+  *   a name for the schema, which OpenAI requires; `output` when not given
+  * @param strict
+  *   OpenAI's `strict`; Claude always enforces the schema
+  */
+case class LlmOutputSchema(
+    schema: JSONValue,
+    name: Option[String] = None,
+    description: Option[String] = None,
+    strict: Option[Boolean] = None
+)
+
+/**
   * A vendor-neutral request.
   *
+  * @param outputSchema
+  *   the JSON Schema of the reply; sent to Claude and OpenAI models, and ignored by the Gemini
+  *   converter
   * @param providerOptions
   *   request fields for one vendor, keyed by vendor name; a converter merges the target vendor's
   *   entry into the request body and ignores the others
@@ -219,23 +244,26 @@ case class LlmRequest(
     stopSequences: Seq[String] = Nil,
     reasoning: Option[ReasoningOptions] = None,
     stream: Boolean = false,
-    providerOptions: ProviderMetadata = ProviderMetadata.empty
+    providerOptions: ProviderMetadata = ProviderMetadata.empty,
+    outputSchema: Option[LlmOutputSchema] = None
 ):
   def systemText: String = system.map(_.text).mkString("\n\n")
 
-  def withModel(m: String): LlmRequest               = copy(model = m)
-  def withMessages(m: Seq[LlmMessage]): LlmRequest   = copy(messages = m)
-  def withSystem(text: String): LlmRequest           = copy(system = Seq(LlmPart.Text(text)))
-  def withTools(t: Seq[LlmTool]): LlmRequest         = copy(tools = t)
-  def withToolChoice(c: LlmToolChoice): LlmRequest   = copy(toolChoice = Some(c))
-  def noToolChoice(): LlmRequest                     = copy(toolChoice = None)
-  def withMaxOutputTokens(n: Int): LlmRequest        = copy(maxOutputTokens = Some(n))
-  def noMaxOutputTokens(): LlmRequest                = copy(maxOutputTokens = None)
-  def withTemperature(t: Double): LlmRequest         = copy(temperature = Some(t))
-  def noTemperature(): LlmRequest                    = copy(temperature = None)
-  def withReasoning(r: ReasoningOptions): LlmRequest = copy(reasoning = Some(r))
-  def noReasoning(): LlmRequest                      = copy(reasoning = None)
-  def withStream(enabled: Boolean): LlmRequest       = copy(stream = enabled)
+  def withModel(m: String): LlmRequest                 = copy(model = m)
+  def withMessages(m: Seq[LlmMessage]): LlmRequest     = copy(messages = m)
+  def withSystem(text: String): LlmRequest             = copy(system = Seq(LlmPart.Text(text)))
+  def withTools(t: Seq[LlmTool]): LlmRequest           = copy(tools = t)
+  def withToolChoice(c: LlmToolChoice): LlmRequest     = copy(toolChoice = Some(c))
+  def noToolChoice(): LlmRequest                       = copy(toolChoice = None)
+  def withMaxOutputTokens(n: Int): LlmRequest          = copy(maxOutputTokens = Some(n))
+  def noMaxOutputTokens(): LlmRequest                  = copy(maxOutputTokens = None)
+  def withTemperature(t: Double): LlmRequest           = copy(temperature = Some(t))
+  def noTemperature(): LlmRequest                      = copy(temperature = None)
+  def withReasoning(r: ReasoningOptions): LlmRequest   = copy(reasoning = Some(r))
+  def noReasoning(): LlmRequest                        = copy(reasoning = None)
+  def withStream(enabled: Boolean): LlmRequest         = copy(stream = enabled)
+  def withOutputSchema(s: LlmOutputSchema): LlmRequest = copy(outputSchema = Some(s))
+  def noOutputSchema(): LlmRequest                     = copy(outputSchema = None)
 
 end LlmRequest
 

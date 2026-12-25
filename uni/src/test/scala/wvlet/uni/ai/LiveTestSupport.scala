@@ -19,6 +19,11 @@ class LiveTestEnv(prefix: String):
     .map(_.trim)
     .filter(_.nonEmpty)
 
+  /** A comma-separated list */
+  def list(name: String): Seq[String] = get(name)
+    .toSeq
+    .flatMap(_.split(',').map(_.trim).filter(_.nonEmpty).toSeq)
+
   /**
     * `_API_KEY`, or the content of the file `_API_KEY_FILE`, read now since such a key may rotate
     */

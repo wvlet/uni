@@ -254,6 +254,52 @@ class LlmClientJvmTest extends UniTest:
     }
   }
 
+  test("cancelling a stream closes its connection") {
+    val closed = java.util.concurrent.CountDownLatch(1)
+    val server = com
+      .sun
+      .net
+      .httpserver
+      .HttpServer
+      .create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+    val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
+    server.createContext(
+      "/",
+      ex =>
+        ex.getResponseHeaders.add("Content-Type", "text/event-stream")
+        ex.sendResponseHeaders(200, 0)
+        val ping = "event: ping\ndata: {\"type\":\"ping\"}\n\n".getBytes(UTF_8)
+        try
+          while !stopped.get() do
+            ex.getResponseBody.write(ping)
+            ex.getResponseBody.flush()
+            Thread.sleep(10)
+        catch
+          case _: java.io.IOException =>
+            closed.countDown()
+        finally
+          ex.close()
+    )
+    server.start()
+    try
+      val client = an.AnthropicClient(
+        an.AnthropicConfig(
+          an.AnthropicHost.Direct("k", s"http://127.0.0.1:${server.getAddress.getPort}")
+        )
+      )
+      val first = java.util.concurrent.CountDownLatch(1)
+      val c     = RxRunner.run(client.stream(request))(_ => first.countDown())
+      first.await(10, TimeUnit.SECONDS) shouldBe true
+      closed.getCount shouldBe 1L
+      c.cancel
+      // Before the client itself is closed
+      closed.await(10, TimeUnit.SECONDS) shouldBe true
+      client.close()
+    finally
+      stopped.set(true)
+      server.stop(0)
+  }
+
   test("an error reply without a body has a readable message") {
     val client = an.AnthropicClient(
       an.AnthropicConfig(an.AnthropicHost.Direct("key-1", s"${base}/no-such-path"))

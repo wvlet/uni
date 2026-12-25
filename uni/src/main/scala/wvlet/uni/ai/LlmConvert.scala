@@ -27,12 +27,18 @@ object LlmConvert:
       else
         base.take(maxLength - 9) + "_" + hash
 
-  /** Anthropic tool ids: `^[a-zA-Z0-9_-]+$` */
+  /**
+    * Anthropic tool ids: `^[a-zA-Z0-9_-]+$`, of any length. Some models put a signature in the id,
+    * so a long id must stay whole.
+    */
   def anthropicToolId(id: String): String = sanitizeToolId(
     id,
     c => c.isLetterOrDigit && c < 128 || c == '_' || c == '-',
-    maxLength = 128
+    maxLength = Int.MaxValue
   )
+
+  /** OpenAI tool call ids: at most 64 characters */
+  def openAIToolId(id: String): String = sanitizeToolId(id, _ => true, maxLength = 64)
 
   /** A deterministic id for a tool call that came without one (Gemini before version 3) */
   def generatedToolId(name: String, index: Int): String = f"call_${fnv1a(s"${name}:${index}")}%08x"

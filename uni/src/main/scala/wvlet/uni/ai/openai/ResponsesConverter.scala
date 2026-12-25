@@ -68,8 +68,9 @@ object ResponsesConverter:
           add(LlmRole.Assistant, LlmPart.Raw(vendor, raw))
       }
 
-    val extra =
-      r.extra ++ r.store.map(b => "store" -> JSONBoolean(b)) ++
+    val (outputSchema, ownExtra) = OutputFormat.takeFromText(r.extra)
+    val extra                    =
+      ownExtra ++ r.store.map(b => "store" -> JSONBoolean(b)) ++
         r.previousResponseId.map(x => "previous_response_id" -> JSONString(x)) ++
         Option.when(r.include.nonEmpty)("include" -> JsonCodec[Seq[String]].encode(r.include)) ++
         r.metadata.map("metadata" -> _) ++
@@ -96,15 +97,22 @@ object ResponsesConverter:
           )
         ),
       stream = r.stream.contains(true),
-      providerOptions = LlmConvert.providerOptionsOf(vendor, extra)
+      providerOptions = LlmConvert.providerOptionsOf(vendor, extra),
+      outputSchema = outputSchema
     )
 
   end toLlmRequest
 
   private[openai] def toLlmTool(t: Tool): LlmTool =
     t match
-      case Tool.Function(name, params, desc, _, _) =>
-        LlmTool.Function(name, params.getOrElse(Json.obj(Json.field("type", "object"))), desc)
+      case Tool.Function(name, params, desc, strict, extra) =>
+        val own = Json.obj((Json.opt("strict", strict) +: Json.extra(extra))*)
+        LlmTool.Function(
+          name,
+          params.getOrElse(Json.obj(Json.field("type", "object"))),
+          desc,
+          ProviderMetadata.of(vendor, Json.field[JSONValue]("tool", own))
+        )
       case Tool.Unknown(raw) =>
         LlmTool.Provider(vendor, raw)
 
@@ -202,15 +210,33 @@ object ResponsesConverter:
         items.toSeq
       }
     val hasReasoning = r.reasoning.exists(_.effortLevel != "none")
-    val req          = ResponsesRequest(
+    val options      = r
+      .outputSchema
+      .map { s =>
+        val text = OutputFormat.text(s, r.providerOptions.field(vendor, "text"))
+        r.providerOptions.merge(ProviderMetadata.of(vendor, "text" -> Some(text)))
+      }
+      .getOrElse(r.providerOptions)
+    val req = ResponsesRequest(
       model = r.model,
       input = input,
       instructions = Some(r.systemText).filter(_.nonEmpty),
       tools = r
         .tools
         .collect {
-          case LlmTool.Function(name, schema, desc, _) =>
-            Tool.Function(name, Some(schema), desc)
+          case LlmTool.Function(name, schema, desc, md) =>
+            md.field(vendor, "tool").flatMap(JsonObj.unapply) match
+              case Some(own) =>
+                Tool.Function(
+                  name,
+                  Some(schema),
+                  desc,
+                  own.opt[Boolean]("strict"),
+                  own.extra(Set("strict"))
+                )
+              case None =>
+                // Without this, the Responses API makes every optional parameter required
+                Tool.Function(name, Some(schema), desc, strict = Some(false))
           case LlmTool.Provider(`vendor`, raw: JSONObject) =>
             Tool.Unknown(raw)
         },
@@ -221,9 +247,13 @@ object ResponsesConverter:
       topP = r.topP.filter(_ => !hasReasoning),
       reasoning = r
         .reasoning
-        .filter(_ => hasReasoning)
+        // Models reason by default, so an explicit "none" has to be sent
+        .filter(o => hasReasoning || o.effort.isDefined)
         .map(o =>
-          ReasoningConfig(Some(o.effortLevel), Some("auto").filter(_ => o.includeThoughts))
+          ReasoningConfig(
+            Some(o.effortLevel),
+            Some("auto").filter(_ => hasReasoning && o.includeThoughts)
+          )
         ),
       stream =
         if r.stream then
@@ -235,7 +265,7 @@ object ResponsesConverter:
       store = Some(false),
       include = Seq(EncryptedReasoning).filter(_ => hasReasoning)
     )
-    LlmConvert.withProviderOptions(req, r.providerOptions, vendor)
+    LlmConvert.withProviderOptions(req, options, vendor)
 
   end fromLlmRequest
 
@@ -281,18 +311,31 @@ object ResponsesConverter:
       case LlmPart.ToolCall(id, name, input, _, md) =>
         Some(
           Item.FunctionCall(
-            id,
+            callId(id, toClient),
             name,
             LlmConvert.toolInputString(input),
             md.string(vendor, "itemId")
           )
         )
       case r: LlmPart.ToolResult =>
-        Some(Item.FunctionCallOutput(r.id, JSONString(LlmConvert.toolOutputText(r.output))))
+        Some(Item.FunctionCallOutput(callId(r.id, toClient), toolOutput(r.output)))
       case LlmPart.Raw(`vendor`, raw: JSONObject) if role == LlmRole.Assistant =>
         Some(JsonCodec[Item].decode(raw))
       case other =>
         inputPart(other).map(c => Item.Message("user", Seq(c)))
+
+  /** A client gets the id unchanged, so a signature inside it comes back */
+  private def callId(id: String, toClient: Boolean): String =
+    if toClient then
+      id
+    else
+      LlmConvert.openAIToolId(id)
+
+  private def toolOutput(output: Seq[LlmPart]): JSONValue =
+    if output.exists(_.isInstanceOf[LlmPart.File]) then
+      JsonCodec[Seq[ContentPart]].encode(output.flatMap(inputPart))
+    else
+      JSONString(LlmConvert.toolOutputText(output))
 
   private def fromLlmReasoning(r: LlmPart.Reasoning, toClient: Boolean): Option[Item] =
     val summary = Seq(ReasoningText(r.text)).filter(_.text.nonEmpty)

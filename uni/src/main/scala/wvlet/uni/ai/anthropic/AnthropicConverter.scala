@@ -23,8 +23,19 @@ object AnthropicConverter:
   // ---------------------------------------------------------------- request: Anthropic -> neutral
 
   def toLlmRequest(r: MessagesRequest): LlmRequest =
+    val outputConfig = r.extra.get("output_config").flatMap(JsonObj.unapply)
+    val outputSchema = outputConfig
+      .flatMap(_.opt[JSONValue]("format"))
+      .flatMap(JsonObj.unapply)
+      .filter(_.strOrEmpty("type") == "json_schema")
+      .flatMap(_.opt[JSONValue]("schema"))
+      .map(LlmOutputSchema(_))
+    val ownOutputConfig = outputConfig
+      .map(_.fields.filterNot((k, _) => k == "format" && outputSchema.isDefined))
+      .filter(_.nonEmpty)
     val extra =
-      r.extra ++ r.metadata.map("metadata" -> _) ++
+      (r.extra - "output_config") ++ ownOutputConfig.map("output_config" -> JSONObject(_)) ++
+        r.metadata.map("metadata" -> _) ++
         r.serviceTier.map(t => "service_tier" -> JSONString(t)) ++
         r.thinking.map(t => "thinking" -> JsonCodec[ThinkingConfig].encode(t))
     LlmRequest(
@@ -55,25 +66,39 @@ object AnthropicConverter:
       topP = r.topP,
       topK = r.topK,
       stopSequences = r.stopSequences,
-      reasoning = r.thinking.flatMap(toReasoningOptions),
+      reasoning = toReasoningOptions(r.thinking, outputConfig.flatMap(_.strOpt("effort"))),
       stream = r.stream.contains(true),
       providerOptions =
         if extra.isEmpty then
           ProviderMetadata.empty
         else
           Map(vendor -> JSONObject(extra.toSeq))
+      ,
+      outputSchema = outputSchema
     )
 
   end toLlmRequest
 
-  private def toReasoningOptions(t: ThinkingConfig): Option[ReasoningOptions] =
-    t.`type` match
-      case "enabled" =>
-        Some(ReasoningOptions(budgetTokens = t.budgetTokens))
-      case "adaptive" =>
-        Some(ReasoningOptions(effort = Some("high")))
-      case _ =>
+  private def toReasoningOptions(
+      thinking: Option[ThinkingConfig],
+      effort: Option[String]
+  ): Option[ReasoningOptions] =
+    val visible = !thinking.flatMap(_.display).contains("omitted")
+    thinking.map(_.`type`) match
+      case Some("enabled") =>
+        Some(
+          ReasoningOptions(
+            budgetTokens = thinking.flatMap(_.budgetTokens),
+            includeThoughts = visible
+          )
+        )
+      case Some("adaptive") =>
+        Some(ReasoningOptions(effort = effort.orElse(Some("high")), includeThoughts = visible))
+      case Some(_) =>
         None
+      case None =>
+        // Current models think by default, so an effort alone asks for reasoning
+        effort.map(e => ReasoningOptions(effort = Some(e)))
 
   private def cacheMeta(c: Option[CacheControl]): ProviderMetadata = c
     .map(cc => Map(vendor -> Json.obj(Json.field("cacheControl", cc))))
@@ -85,8 +110,12 @@ object AnthropicConverter:
 
   private def toLlmTool(t: Tool): LlmTool =
     t match
-      case Tool.Custom(name, schema, desc, c, _) =>
-        LlmTool.Function(name, schema, desc, cacheMeta(c))
+      case Tool.Custom(name, schema, desc, c, extra) =>
+        val own = ProviderMetadata.of(
+          vendor,
+          "tool" -> Some(JSONObject(extra.toSeq)).filter(_ => extra.nonEmpty)
+        )
+        LlmTool.Function(name, schema, desc, cacheMeta(c).merge(own))
       case Tool.Unknown(raw) =>
         LlmTool.Provider(vendor, raw)
 
@@ -188,12 +217,34 @@ object AnthropicConverter:
   // ---------------------------------------------------------------- request: neutral -> Anthropic
 
   def fromLlmRequest(r: LlmRequest): MessagesRequest =
-    val opts     = r.providerOptions.get(vendor).map(o => JsonObj(o)).toSeq
-    val extras   = opts.flatMap(_.fields).toMap
+    val opts            = r.providerOptions.get(vendor).map(o => JsonObj(o)).toSeq
+    val extras          = opts.flatMap(_.fields).toMap
+    val claude          = ClaudeModel.of(r.model)
+    val ownOutputConfig = extras.get("output_config").flatMap(JsonObj.unapply)
+    // An Anthropic request that sets an effort without thinking keeps the model's default thinking
+    val reasoning = r
+      .reasoning
+      .filter(_ =>
+        !extras.contains("thinking") && !ownOutputConfig.exists(_.strOpt("effort").isDefined)
+      )
     val thinking = extras
       .get("thinking")
       .map(JsonCodec[ThinkingConfig].decode)
-      .orElse(r.reasoning.flatMap(reasoningConfig(_, r.maxOutputTokens)))
+      .orElse(reasoning.flatMap(thinkingConfig(_, claude, r.maxOutputTokens)))
+    val outputConfig =
+      Seq(
+        "effort" -> reasoning.flatMap(effortOf(_, claude)).map(JSONString(_)),
+        "format" ->
+          r.outputSchema
+            .map(s => Json.obj(Json.field("type", "json_schema"), Json.field("schema", s.schema)))
+      ).collect { case (k, Some(v)) =>
+        k -> v
+      } ++
+        ownOutputConfig
+          .toSeq
+          .flatMap(_.fields)
+          .filterNot((k, _) => k == "format" && r.outputSchema.isDefined)
+    val sampling = !claude.exists(_.rejectsSampling) && !thinking.exists(_.`type` != "disabled")
     MessagesRequest(
       model = r.model,
       maxTokens = r.maxOutputTokens.getOrElse(DefaultMaxTokens),
@@ -205,7 +256,14 @@ object AnthropicConverter:
         .tools
         .collect {
           case LlmTool.Function(name, schema, desc, md) =>
-            Tool.Custom(name, schema, desc, cacheOf(md))
+            val own = md.field(vendor, "tool").flatMap(JsonObj.unapply)
+            Tool.Custom(
+              name,
+              schema,
+              desc,
+              cacheOf(md),
+              own.map(_.fields.toMap).getOrElse(Map.empty)
+            )
           case LlmTool.Provider(`vendor`, raw: JSONObject) =>
             Tool.Unknown(raw)
         },
@@ -228,10 +286,10 @@ object AnthropicConverter:
             .map(_ => ToolChoice.Auto(Some(true)))
         ),
       thinking = thinking,
-      // Anthropic rejects temperature and top_k while thinking is on
-      temperature = r.temperature.filter(_ => !thinking.exists(_.`type` != "disabled")),
-      topP = r.topP,
-      topK = r.topK.filter(_ => !thinking.exists(_.`type` != "disabled")),
+      // Claude rejects temperature and top_k while thinking is on, and from 4.7 all three always
+      temperature = r.temperature.filter(_ => sampling),
+      topP = r.topP.filter(_ => !claude.exists(_.rejectsSampling)),
+      topK = r.topK.filter(_ => sampling),
       stopSequences = r.stopSequences,
       stream =
         if r.stream then
@@ -245,14 +303,31 @@ object AnthropicConverter:
         .collect { case JSONString(s) =>
           s
         },
-      extra = extras -- Set("metadata", "service_tier", "thinking")
+      extra =
+        extras -- Set("metadata", "service_tier", "thinking", "output_config") ++
+          Option.when(outputConfig.nonEmpty)("output_config" -> JSONObject(outputConfig))
     )
 
   end fromLlmRequest
 
-  private def reasoningConfig(o: ReasoningOptions, maxTokens: Option[Int]): Option[ThinkingConfig] =
+  private def thinkingConfig(
+      o: ReasoningOptions,
+      claude: Option[ClaudeModel],
+      maxTokens: Option[Int]
+  ): Option[ThinkingConfig] =
     if o.effortLevel == "none" then
       None
+    else if claude.exists(_.hasAdaptiveThinking) then
+      Some(
+        ThinkingConfig
+          .adaptive
+          .withDisplay(
+            if o.includeThoughts then
+              "summarized"
+            else
+              "omitted"
+          )
+      )
     else
       // budget_tokens must be at least 1024 and below max_tokens
       val max    = maxTokens.getOrElse(DefaultMaxTokens)
@@ -261,6 +336,22 @@ object AnthropicConverter:
         None
       else
         Some(ThinkingConfig.enabled(budget))
+
+  /** `output_config.effort` for the Claude models that take it instead of a token budget */
+  private def effortOf(o: ReasoningOptions, claude: Option[ClaudeModel]): Option[String] = claude
+    .filter(_.hasAdaptiveThinking)
+    .flatMap { m =>
+      o.effortLevel match
+        case "none" =>
+          // Models that always think by default have no "none"
+          Option.when(m.thinksByDefault)("low")
+        case "minimal" =>
+          Some("low")
+        case "xhigh" if !m.hasXhighEffort =>
+          Some("high")
+        case other =>
+          Some(other)
+    }
 
   private def mergeTurns(msgs: Seq[Message]): Seq[Message] =
     msgs.foldLeft(Vector.empty[Message]) { (acc, m) =>
@@ -441,7 +532,6 @@ object AnthropicConverter:
       model = r.model,
       content = r.content.flatMap(fromLlmPart(_, toClient = true)),
       stopReason = Some(stop),
-      stopSequence = r.finishReason.raw.filter(_ => stop == StopReason.StopSequence),
       usage = fromLlmUsage(r.usage)
     )
 
@@ -680,11 +770,7 @@ object AnthropicConverter:
             val stop = fromFinishReason(reason)
             closeBlock() ++
               Seq(
-                StreamEvent.MessageDelta(
-                  Some(stop),
-                  reason.raw.filter(_ => stop == StopReason.StopSequence),
-                  fromLlmUsage(u)
-                ),
+                StreamEvent.MessageDelta(Some(stop), usage = fromLlmUsage(u)),
                 StreamEvent.MessageStop
               )
           case P.Error(msg, tpe) =>
