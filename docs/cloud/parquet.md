@@ -600,10 +600,15 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
 
 val tuned = ParquetWriteOptions.default
   .withCompression(CompressionCodec.LZ4_RAW)
-  .withRowGroupSize(64L * 1024 * 1024) // default 128 MiB
+  .withRowGroupSize(64L * 1024 * 1024) // default 16 MiB
   .withPageSize(512 * 1024)            // default 1 MiB
   .noDictionary()
 ```
+
+The row group size counts the data buffered in memory: finished pages after compression, and the page
+being filled and the dictionary of each column before it. Small row groups let a reader skip more
+data by statistics and give more threads work. Large ones, such as 128 MiB, are better for files that
+one thread reads from an object store, since each row group adds requests.
 
 Compression is SNAPPY by default, with UNCOMPRESSED (`noCompression()`), LZ4_RAW, ZSTD, and GZIP.
 ZSTD gives the smallest files. `withCompression(CompressionCodec.ZSTD, 9)` sets its level, from 1

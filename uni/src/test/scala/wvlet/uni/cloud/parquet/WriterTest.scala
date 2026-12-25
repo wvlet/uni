@@ -221,6 +221,18 @@ class WriterTest extends UniTest:
     }
   }
 
+  test("close a row group at 16 MiB by default, or at the size that is set") {
+    // 20 rows of 1 MiB, uncompressed since the size counts closed pages as stored
+    val rows = (0 until 20).map(i => Simple(i, Some(('a' + i).toChar.toString * (1024 * 1024))))
+    def rowsPerGroup(options: ParquetWriteOptions): Seq[Long] =
+      val f = Parquet.open(Parquet.writeBytes(rows, options))
+      try f.rowGroups.map(_.numRows)
+      finally f.close()
+    val options = ParquetWriteOptions.default.noDictionary().noCompression()
+    rowsPerGroup(options) shouldBe Seq(16L, 4L)
+    rowsPerGroup(options.withRowGroupSize(128L * 1024 * 1024)) shouldBe Seq(20L)
+  }
+
   test("write without dictionary encoding") {
     val bytes = Parquet.writeBytes(orders, ParquetWriteOptions.default.noDictionary())
     val f     = Parquet.open(bytes)
