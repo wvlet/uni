@@ -112,6 +112,12 @@ case class Cardinality(
     pair: Seq[Long]
 ) derives Weaver
 
+case class Drawn(price: Int, profit: Int, item: Long, name: Option[String], row: Int) derives Weaver
+
+case class Priced(price: Int, row: Int) derives Weaver
+
+case class OptPriced(price: Option[Int]) derives Weaver
+
 case class Tagged(id: Int, tags: Seq[String], note: Option[String]) derives Weaver
 
 case class Recursive(id: Int, children: Seq[Recursive]) derives Weaver
@@ -305,6 +311,153 @@ class WriterTest extends UniTest:
       f.close()
     roundTrip[Cardinality](bytes) shouldBe rows
     roundTrip[Cardinality](bytes, ParquetReadOptions.default.withBatchSize(7)) shouldBe rows
+  }
+
+  // Values drawn evenly from a set of the given size
+  private def drawn(size: Int)(i: Int): Int =
+    (scala.util.hashing.MurmurHash3.mix(17, i) & Int.MaxValue) % size
+
+  private case class Chunk(size: Long, numValues: Long, encodings: Seq[Encoding])
+
+  private def chunksOf(rows: Seq[Drawn], options: ParquetWriteOptions): Seq[Map[String, Chunk]] =
+    val bytes = Parquet.writeBytes(rows, options)
+    roundTrip[Drawn](bytes) shouldBe rows
+    val f = Parquet.open(bytes)
+    try f
+        .rowGroups
+        .map(
+          _.columns
+            .map(c => c.path.head -> Chunk(c.totalCompressedSize, c.numValues, c.encodings.toSeq))
+            .toMap
+        )
+    finally f.close()
+
+  test("keep a dictionary that pays off only over more values than the first check sees") {
+    val rows = (0 until 100000).map { i =>
+      Drawn(
+        price = drawn(20000)(i),
+        profit = drawn(130000)(i),
+        // PLAIN compresses to less than the dictionary does, though its raw size is larger
+        item = drawn(60000)(i).toLong,
+        name = Option.when(i % 7 != 0)(s"name-${drawn(20000)(i)}"),
+        row = i
+      )
+    }
+    val snappy                   = ParquetWriteOptions.default
+    val Seq(chunks)              = chunksOf(rows, snappy): @unchecked
+    val Seq(plain)               = chunksOf(rows, snappy.noDictionary()): @unchecked
+    def usesDictionary(c: Chunk) = c.encodings.contains(Encoding.RLE_DICTIONARY)
+    usesDictionary(chunks("price")) shouldBe true
+    usesDictionary(chunks("name")) shouldBe true
+    Seq("profit", "item", "row").foreach(c => usesDictionary(chunks(c)) shouldBe false)
+    chunks.foreach((name, c) => (c.size <= plain(name).size) shouldBe true)
+    (chunks("price").size < plain("price").size * 9 / 10) shouldBe true
+  }
+
+  test("a dictionary on trial doesn't move row groups") {
+    // Two PLAIN columns of 4 bytes fill a row group with 50,000 rows. `price` is on trial then
+    val rows  = (0 until 120000).map(i => Priced(drawn(20000)(i), i))
+    val small = ParquetWriteOptions.default.withRowGroupSize(400000)
+    def groupsOf(o: ParquetWriteOptions): Seq[(Long, Boolean)] =
+      val bytes = Parquet.writeBytes(rows, o)
+      roundTrip[Priced](bytes) shouldBe rows
+      val f = Parquet.open(bytes)
+      try
+        f.rowGroups
+          .map(g => g.numRows -> g.columns.head.encodings.contains(Encoding.RLE_DICTIONARY))
+          .toSeq
+      finally f.close()
+    val plain = groupsOf(small.noDictionary())
+    plain.size shouldBe 3
+    groupsOf(small).map(_._1) shouldBe plain.map(_._1)
+    groupsOf(small).take(2).map(_._2) shouldBe Seq(true, true)
+  }
+
+  test("a dictionary that overflows after it won a page still lets row groups end") {
+    // The first page wins with about 17,500 entries. The second has a few new values, so it wins
+    // too, and overflows the limit of 21,000 entries
+    val options = ParquetWriteOptions
+      .default
+      .withPageSize(256000)
+      .withDictionaryPageSize(84000)
+      .withRowGroupSize(1200000)
+    val rows = (0 until 300000).map(i =>
+      Priced(
+        if i < 64000 || i % 4 != 0 then
+          drawn(18000)(i)
+        else
+          i * 7919
+        ,
+        i
+      )
+    )
+    val bytes = Parquet.writeBytes(rows, options)
+    roundTrip[Priced](bytes) shouldBe rows
+    val f = Parquet.open(bytes)
+    try
+      val g = f.rowGroups.head
+      g.columns.head.encodings shouldContain Encoding.RLE_DICTIONARY
+      (g.numRows < 200000) shouldBe true
+    finally
+      f.close()
+  }
+
+  test("a page of nulls doesn't end a dictionary's trial") {
+    val options = ParquetWriteOptions.default.withPageSize(200000)
+    // Pages with the values 0 until 80000, then only nulls, then the same values again
+    val nulls = 1000000
+    val rows  = (0 until 160000 + nulls).map(i =>
+      OptPriced(
+        if i < 80000 then
+          Some(drawn(15000)(i))
+        else if i < 80000 + nulls then
+          None
+        else
+          Some(drawn(15000)(i - 80000 - nulls))
+      )
+    )
+    def sizeOf(rows: Seq[OptPriced], o: ParquetWriteOptions): Long =
+      val bytes = Parquet.writeBytes(rows, o)
+      roundTrip[OptPriced](bytes) shouldBe rows
+      val f = Parquet.open(bytes)
+      try f.rowGroups.map(_.columns.head.totalCompressedSize).sum
+      finally f.close()
+    val before     = sizeOf(rows.take(80000), options)
+    val both       = sizeOf(rows, options)
+    val plainAfter = sizeOf(rows.drop(80000), options.noDictionary())
+    (both < before + plainAfter * 8 / 10) shouldBe true
+  }
+
+  test("a dictionary that won a page is dropped at a later page that it doesn't pay off for") {
+    // Pages of 64,000 PLAIN values: the first has few distinct ones, the others only new ones
+    val options                = ParquetWriteOptions.default.withPageSize(256000)
+    def priceOf(n: Int): Chunk =
+      val rows = (0 until n).map(i =>
+        Priced(
+          if i < 64000 then
+            drawn(20000)(i)
+          else
+            i * 7919
+          ,
+          i
+        )
+      )
+      val bytes = Parquet.writeBytes(rows, options)
+      roundTrip[Priced](bytes) shouldBe rows
+      roundTrip[Priced](bytes, ParquetReadOptions.default.withBatchSize(1000)) shouldBe rows
+      val f = Parquet.open(bytes)
+      try
+        val c = f.rowGroups.head.columns.head
+        Chunk(c.totalCompressedSize, c.numValues, c.encodings.toSeq)
+      finally
+        f.close()
+    val first = priceOf(64000)
+    val all   = priceOf(160000)
+    first.encodings shouldContain Encoding.RLE_DICTIONARY
+    all.encodings shouldContain Encoding.RLE_DICTIONARY
+    all.numValues shouldBe 160000L
+    // The later pages cost what PLAIN values do, and leave no entries in the dictionary
+    (all.size <= first.size + 96000 * 4 + 200) shouldBe true
   }
 
   test("keep the pages written so far when a dictionary is dropped after one") {

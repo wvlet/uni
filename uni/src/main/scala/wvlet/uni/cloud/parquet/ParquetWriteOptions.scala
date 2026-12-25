@@ -19,8 +19,9 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
   *   a data page is closed once its encoded data reaches this many bytes
   * @param dictionaryEnabled
   *   dictionary-encode columns (except booleans), falling back to PLAIN when the dictionary grows
-  *   past `dictionaryPageSize`, or when it is no smaller than PLAIN after a row group's first
-  *   20,000 values of the column
+  *   past `dictionaryPageSize`, or when it doesn't pay off: it is no smaller than PLAIN after a row
+  *   group's first 20,000 values of the column, and either wouldn't be over about a row group, or
+  *   makes a page larger
   * @param dictionaryPageSize
   *   the largest dictionary, in bytes of PLAIN-encoded values, before a column falls back to PLAIN
   *   for the rest of its row group
