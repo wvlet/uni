@@ -59,7 +59,8 @@ import scala.jdk.CollectionConverters.*
   *     `gpt-6-luna`)
   *
   * Replies vary, so these tests check shapes, and that decoding and encoding each reply loses no
-  * field, not wording. The scenarios run concurrently.
+  * field, not wording. The scenarios run concurrently, and all of them start even when a filter
+  * selects one test.
   */
 class OpenAIResponsesLiveTest extends UniTest:
   import OpenAIResponsesLiveTest.*
@@ -89,7 +90,7 @@ class OpenAIResponsesLiveTest extends UniTest:
 
   override protected def afterAll: Unit =
     if baseUrl.isDefined then
-      executor.shutdown()
+      executor.shutdownNow()
 
   private def scenario(name: String)(body: Recorder => Unit): Unit =
     scenarios += name -> { () =>
@@ -114,10 +115,9 @@ class OpenAIResponsesLiveTest extends UniTest:
     lostFields(http.bodies.last, JsonCodec[Response].toJson(reply)) shouldBe Nil
     reply
 
-  /** Stream the reply, and check the events against the final response they build */
-  private def callStream(http: Recorder, r: ResponsesRequest): Response =
-    val events = readAll(client(http).streamResponses(r))
-    val raw    = http.events
+  /** Check that the decoded events keep every field */
+  private def checkFields(http: Recorder, events: Seq[ResponseStreamEvent]): Unit =
+    val raw = http.events
     raw.size shouldBe events.size
     raw
       .zip(events)
@@ -125,6 +125,11 @@ class OpenAIResponsesLiveTest extends UniTest:
         lostFields(data, JsonCodec[ResponseStreamEvent].toJson(e)).map(p => s"${e.eventType}: ${p}")
       )
       .distinct shouldBe Nil
+
+  /** Stream the reply, and check the events against the final response they build */
+  private def callStream(http: Recorder, r: ResponsesRequest): Response =
+    val events = readAll(client(http).streamResponses(r))
+    checkFields(http, events)
     // A type that Uni doesn't model keeps its JSON, but callers can't read it
     events
       .collect { case u: E.Unknown =>
@@ -406,7 +411,9 @@ class OpenAIResponsesLiveTest extends UniTest:
     def failure(http: Recorder, r: ResponsesRequest): (String, Option[String]) =
       try
         if streaming then
-          readAll(client(http).streamResponses(r))
+          val events = readAll(client(http).streamResponses(r))
+          checkFields(http, events)
+          events
             .collectFirst { case e: E.Error =>
               (e.error.message, e.error.code)
             }

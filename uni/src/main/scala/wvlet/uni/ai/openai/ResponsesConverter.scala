@@ -522,7 +522,7 @@ object ResponsesConverter:
             Seq(P.ReasoningDelta(itemId, d))
           else
             Nil
-        case E.Error(err, _, _) =>
+        case E.Error(err, _, _, _) =>
           Seq(P.Error(err.message, err.code))
         case _ =>
           Nil

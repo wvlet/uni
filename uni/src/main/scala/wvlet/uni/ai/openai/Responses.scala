@@ -845,12 +845,15 @@ object ResponseStreamEvent:
     def eventType = AnnotationAddedType
 
   /**
-    * The stream failed. Decodes the documented flat fields, and the `error` object that some
-    * servers send in their place.
+    * The stream failed
+    *
+    * @param nested
+    *   the event holds an `error` object, as some servers send, not the documented flat fields
     */
   case class Error(
       error: ResponseError,
       sequenceNumber: Long = 0,
+      nested: Boolean = false,
       extra: Map[String, JSONValue] = Map.empty
   ) extends ResponseStreamEvent:
     def eventType = "error"
@@ -1016,9 +1019,9 @@ object ResponseStreamEvent:
           Json.field("annotation_index", ai),
           Json.field("annotation", annotation)
         )
-      case Error(err, _, _) if err.extra.contains("type") =>
+      case Error(err, _, true, _) =>
         ev(Json.field("error", err))
-      case Error(err, _, _) =>
+      case Error(err, _, false, _) =>
         ev(
           Json.opt("code", err.code),
           Json.field("message", err.message),
@@ -1132,11 +1135,12 @@ object ResponseStreamEvent:
     else if t == "error" then
       o.raw("error") match
         case Some(nested: JSONObject) =>
-          Error(JsonCodec[ResponseError].decode(nested), seq, extra("error"))
+          Error(JsonCodec[ResponseError].decode(nested), seq, nested = true, extra("error"))
         case _ =>
           Error(
             ResponseError(o.strOrEmpty("message"), o.strOpt("code"), o.strOpt("param")),
             seq,
+            nested = false,
             extra("message", "code", "param")
           )
     else

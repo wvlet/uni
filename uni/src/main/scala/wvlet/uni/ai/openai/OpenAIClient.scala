@@ -151,7 +151,7 @@ class OpenAIClient(val config: OpenAIConfig, http: HttpAsyncClient = LlmHttp.new
           observeResponse(trace, response)
         case ResponseStreamEvent.Lifecycle(_, response, _, _) =>
           trace.response(response.id, response.model)
-        case ResponseStreamEvent.Error(err, _, _) =>
+        case ResponseStreamEvent.Error(err, _, _, _) =>
           trace.setError(err.code.getOrElse("error"))
         case _ =>
           ()

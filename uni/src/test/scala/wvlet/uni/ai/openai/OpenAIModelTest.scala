@@ -201,17 +201,20 @@ class OpenAIModelTest extends UniTest:
     import ResponseStreamEvent as E
     roundTrip[ResponseStreamEvent](
       """{"type":"error","sequence_number":7,"code":"server_error","message":"boom","x":1}"""
-    ) shouldMatch { case E.Error(err, 7, _) =>
+    ) shouldMatch { case E.Error(err, 7, false, _) =>
       err.message shouldBe "boom"
       err.code shouldBe Some("server_error")
     }
     roundTrip[ResponseStreamEvent](
       """{"type":"error","sequence_number":7,"error":{"type":"invalid_request_error","code":"invalid_value","message":"boom","param":"reasoning"}}"""
-    ) shouldMatch { case E.Error(err, 7, _) =>
+    ) shouldMatch { case E.Error(err, 7, true, _) =>
       err.message shouldBe "boom"
       err.code shouldBe Some("invalid_value")
       err.param shouldBe Some("reasoning")
     }
+    roundTrip[ResponseStreamEvent](
+      """{"type":"error","sequence_number":7,"error":{"code":"x","message":"boom","details":{"a":1}}}"""
+    )
   }
 
   test("Chat Completions request, response, and chunks round-trip") {
