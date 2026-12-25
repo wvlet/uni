@@ -34,7 +34,9 @@ class PureScalaBufferPacker extends BufferPacker:
 
   override def toByteArray: Array[Byte] = buf.toByteArray(0, cursor.lastWrittenBytes)
   // Reset in place: the cursor keeps its scratch arrays (see WriteCursor.stageAscii)
-  override def clear: Unit = cursor.reset()
+  override def clear: Unit =
+    buf.reset()
+    cursor.reset()
 
   /** The bytes written so far as JSON, read in place without copying them out */
   private[uni] def writtenAsJson: String =

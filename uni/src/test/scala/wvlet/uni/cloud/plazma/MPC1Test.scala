@@ -746,6 +746,36 @@ class MPC1Test extends UniTest:
     intercept[MPC1Exception](MPC1.open(bytes)).getMessage shouldContain "TOO_DEEP_NESTING"
   }
 
+  test("keep a sparse column whose values exactly fill the packer's buffer") {
+    // The column turns dense at 101 values, which take 505 bytes plus 1 for each 5-character one,
+    // so 7 of them make 512
+    for longer <- Seq(6, 7, 8) do
+      val values = (0 until 1000).map { i =>
+        if i % 2 == 1 then
+          None
+        else if i / 2 < longer then
+          Some("abcde")
+        else
+          Some("wxyz")
+      }
+      val writer = MPC1.newWriter(MPC1WriteOptions().noCompression())
+      values
+        .zipWithIndex
+        .foreach { (v, i) =>
+          writer.addRow(("id" -> LongValue(i)) +: v.map(s => "s" -> StringValue(s)).toSeq*)
+        }
+      val column = MPC1.open(writer.toByteArray).readStrings("s")
+      column.size shouldBe values.size
+      values
+        .indices
+        .map(i =>
+          if column.isNull(i) then
+            None
+          else
+            Some(column.getString(i))
+        ) shouldBe values
+  }
+
   test("accept no rows after writing") {
     val writer = MPC1.newWriter(MPC1WriteOptions().noCompression())
     writer.toByteArray
