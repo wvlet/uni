@@ -44,8 +44,10 @@ private[parquet] final class CountingOutput(out: java.io.OutputStream):
   * group, a dictionary that is no smaller than PLAIN would be (dictionary page plus bit-packed
   * indices against the raw values) is dropped too, as parquet-java does at its first page: such a
   * column has too many distinct values for the dictionary to pay off, and looking each value up
-  * costs time. A dictionary dropped before any dictionary-encoded page is closed leaves no trace:
-  * the buffered values are rewritten as PLAIN, so the chunk has no dictionary page.
+  * costs time. When the dictionary would pay off over more values, it is on trial instead: the
+  * first page is encoded both ways when it closes, and the smaller result is kept. A dictionary
+  * dropped before any dictionary-encoded page is closed leaves no trace: the buffered values are
+  * rewritten as PLAIN, so the chunk has no dictionary page.
   */
 private[parquet] final class ColumnWriter(
     val field: ParquetField.Primitive,
@@ -92,6 +94,11 @@ private[parquet] final class ColumnWriter(
   private var dictValues  = 0
   private var dictRaw     = 0L
   private var dictChecked = false
+
+  // Whether the open page, the first of the row group, decides between the dictionary and PLAIN when
+  // it closes. Until then its size is that of PLAIN values, so the trial doesn't move the boundaries
+  // of pages and row groups.
+  private var onTrial = false
 
   private def dictionarySize: Int =
     if longDict != null then
@@ -257,7 +264,7 @@ private[parquet] final class ColumnWriter(
   def endRow(): Unit =
     if useDict && (
         dictBytes.size > options.dictionaryPageSize ||
-          (!dictChecked && dictValues >= ColumnWriter.DictCheckValues && !dictionaryPays)
+          (!dictChecked && dictValues >= ColumnWriter.DictCheckValues && !keepsDictionary)
       )
     then
       dropDictionary()
@@ -266,20 +273,26 @@ private[parquet] final class ColumnWriter(
 
   /** Writes the rest of the row group as PLAIN */
   private def dropDictionary(): Unit =
-    if !usedDictPage && physical != PhysicalType.INT96 then
-      // No page went out dictionary-encoded: rewrite the open page's values as PLAIN
+    if canRewriteAsPlain then
       rewriteAsPlain()
-      useDict = false
-      remapFor = null
-      if longDict != null then
-        longDict.clear()
-      else
-        bytesDict.clear()
-      dictBytes.reset()
+      forgetDictionary()
     else
       // Keep the pages written so far
       flushPage()
       useDict = false
+
+  /** Whether no page went out dictionary-encoded, so the open page's values can become PLAIN */
+  private def canRewriteAsPlain: Boolean = !usedDictPage && physical != PhysicalType.INT96
+
+  private def forgetDictionary(): Unit =
+    useDict = false
+    onTrial = false
+    remapFor = null
+    if longDict != null then
+      longDict.clear()
+    else
+      bytesDict.clear()
+    dictBytes.reset()
 
   private def rewriteAsPlain(): Unit =
     val d = dictBytes.array
@@ -307,59 +320,54 @@ private[parquet] final class ColumnWriter(
           i += 1
     dictIndices.reset()
 
-  /**
-    * Whether the dictionary is smaller than PLAIN for the values so far; checked once a row group
-    */
-  private def dictionaryPays: Boolean =
+  /** Checks the dictionary once a row group: keeps it, or puts it on trial, when it can pay off */
+  private def keepsDictionary: Boolean =
     dictChecked = true
-    val bitWidth = math.max(1, BitPacking.bitWidthOf(dictionarySize - 1))
-    dictBytes.size + (dictValues.toLong * bitWidth + 7) / 8 < dictRaw
+    dictionaryPays(dictValues, dictionarySize) || {
+      onTrial =
+        canRewriteAsPlain && {
+          val distinct = ColumnWriter.expectedDistinct(
+            dictValues,
+            dictionarySize,
+            ColumnWriter.DictTrialValues
+          )
+          dictionaryPays(ColumnWriter.DictTrialValues, distinct)
+        }
+      onTrial
+    }
+
+  /** Whether a dictionary of `distinct` values as large as those so far is smaller than PLAIN */
+  private def dictionaryPays(values: Int, distinct: Int): Boolean =
+    val bitWidth  = math.max(1, BitPacking.bitWidthOf(distinct - 1))
+    val dictSize  = dictBytes.size.toDouble / dictionarySize * distinct
+    val plainSize = dictRaw.toDouble / dictValues * values
+    dictSize <= options.dictionaryPageSize && dictSize + values.toDouble * bitWidth / 8 < plainSize
 
   private def currentPageSize: Long =
     val values: Long =
-      if useDict then
+      if onTrial then
+        dictRaw
+      else if useDict then
         dictIndices.size.toLong * 4
       else
         plainValues.size + boolValues.size / 8
     values + (repLevels.size + defLevels.size).toLong / 2
 
   /** Bytes buffered for the current row group */
-  def bufferedSize: Long = pagesSize + currentPageSize + dictBytes.size
+  def bufferedSize: Long =
+    val dictionary =
+      if onTrial then
+        0
+      else
+        dictBytes.size
+    pagesSize + currentPageSize + dictionary
 
   private def flushPage(): Unit =
     if pageValues > 0 then
-      val body = ByteBuf(1024)
-      if maxRep > 0 then
-        writeLevels(repLevels, maxRep, body)
-      if maxDef > 0 then
-        writeLevels(defLevels, maxDef, body)
-      val encoding =
-        if useDict && dictionarySize > 0 then
-          usedDictPage = true
-          val bw = math.max(1, BitPacking.bitWidthOf(dictionarySize - 1))
-          body.writeByte(bw)
-          RleEncoder.encode(dictIndices, bw, body)
-          Encoding.RLE_DICTIONARY
-        else
-          usedPlainPage = true
-          if physical == PhysicalType.BOOLEAN then
-            PlainEncoder.writeBooleans(boolValues, body)
-          else
-            body.write(plainValues)
-          Encoding.PLAIN
-      val compressed = Compressors.compress(codec, body.array, body.size, level)
-      val header     = MetadataEncoder.pageHeader(
-        PageHeader(
-          pageType = PageType.DATA_PAGE,
-          uncompressedSize = body.size,
-          compressedSize = compressed.length,
-          crc = checksum(compressed),
-          dataPage = Some(DataPageHeader(pageValues, encoding, Encoding.RLE, Encoding.RLE)),
-          dataPageV2 = None,
-          dictionaryPage = None
-        )
-      )
-      addPage(header, compressed, body.size)
+      if onTrial then
+        decideTrial()
+      else
+        addDataPage(encodePage())
       chunkValues += pageValues
       pageValues = 0
       repLevels.reset()
@@ -367,6 +375,63 @@ private[parquet] final class ColumnWriter(
       dictIndices.reset()
       plainValues.reset()
       boolValues.reset()
+
+  /** Writes the open page with the dictionary or as PLAIN, whichever is smaller once compressed */
+  private def decideTrial(): Unit =
+    onTrial = false
+    val withDictionary = encodePage()
+    val dictionarySize = Compressors.compress(codec, dictBytes.array, dictBytes.size, level).length
+    rewriteAsPlain()
+    useDict = false
+    val plain = encodePage()
+    if withDictionary.compressed.length.toLong + dictionarySize < plain.compressed.length then
+      useDict = true
+      addDataPage(withDictionary)
+    else
+      forgetDictionary()
+      addDataPage(plain)
+
+  private def encodePage(): ColumnWriter.EncodedPage =
+    val body = ByteBuf(1024)
+    if maxRep > 0 then
+      writeLevels(repLevels, maxRep, body)
+    if maxDef > 0 then
+      writeLevels(defLevels, maxDef, body)
+    val encoding =
+      if useDict && dictionarySize > 0 then
+        val bw = math.max(1, BitPacking.bitWidthOf(dictionarySize - 1))
+        body.writeByte(bw)
+        RleEncoder.encode(dictIndices, bw, body)
+        Encoding.RLE_DICTIONARY
+      else
+        if physical == PhysicalType.BOOLEAN then
+          PlainEncoder.writeBooleans(boolValues, body)
+        else
+          body.write(plainValues)
+        Encoding.PLAIN
+    ColumnWriter.EncodedPage(
+      encoding,
+      body.size,
+      Compressors.compress(codec, body.array, body.size, level)
+    )
+
+  private def addDataPage(page: ColumnWriter.EncodedPage): Unit =
+    if page.encoding == Encoding.PLAIN then
+      usedPlainPage = true
+    else
+      usedDictPage = true
+    val header = MetadataEncoder.pageHeader(
+      PageHeader(
+        pageType = PageType.DATA_PAGE,
+        uncompressedSize = page.rawSize,
+        compressedSize = page.compressed.length,
+        crc = checksum(page.compressed),
+        dataPage = Some(DataPageHeader(pageValues, page.encoding, Encoding.RLE, Encoding.RLE)),
+        dataPageV2 = None,
+        dictionaryPage = None
+      )
+    )
+    addPage(header, page.compressed, page.rawSize)
 
   /** The CRC of a page: of its bytes as stored, which its header is not part of */
   private def checksum(body: Array[Byte]): Option[Int] =
@@ -478,6 +543,7 @@ private[parquet] final class ColumnWriter(
     dictValues = 0
     dictRaw = 0
     dictChecked = false
+    onTrial = false
     // The writer's dictionary is cleared below, so the indices of the reader's entries are stale
     remapFor = null
     if longDict != null then
@@ -492,6 +558,38 @@ end ColumnWriter
 private[parquet] object ColumnWriter:
   /** The values of a row group after which the writer checks that its dictionary pays off */
   val DictCheckValues = 20000
+
+  /** The number of values over which a dictionary on trial has to pay off: about a row group's */
+  val DictTrialValues = 1 << 17
+
+  /** A data page's values as encoded, and compressed */
+  final class EncodedPage(val encoding: Encoding, val rawSize: Int, val compressed: Array[Byte])
+
+  /**
+    * How many distinct values `total` values would have, when the first `values` of them had
+    * `distinct` and all are drawn evenly from one set. An uneven set gives more
+    */
+  private[writer] def expectedDistinct(values: Int, distinct: Int, total: Int): Int =
+    if distinct >= values then
+      total
+    else
+      // A set of `size` values shows size * (1 - e^(-n / size)) of them in n draws. With
+      // x = values / size, find the x where (1 - e^-x) / x, which falls from 1, is the share seen
+      val share = distinct.toDouble / values
+      var low   = 0.0
+      var high  = 1 / share
+      var i     = 0
+      while i < 40 do
+        val x = (low + high) / 2
+        if -math.expm1(-x) / x > share then
+          low = x
+        else
+          high = x
+        i += 1
+      val size = values / high
+      math.min(total.toDouble, math.ceil(-size * math.expm1(-total / size))).toInt
+
+end ColumnWriter
 
 /** PLAIN encoding of booleans */
 private[parquet] object PlainEncoder:
