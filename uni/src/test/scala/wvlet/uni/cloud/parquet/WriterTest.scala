@@ -193,6 +193,19 @@ class WriterTest extends UniTest:
       roundTrip[Order](bytes) shouldBe orders
   }
 
+  test("write GZIP at a compression level") {
+    if FileSystem.isBrowser then
+      skip("Browsers can't write gzip")
+    def write(options: ParquetWriteOptions): Array[Byte] = Parquet.writeBytes(orders, options)
+    val gzip = ParquetWriteOptions.default.withCompression(CompressionCodec.GZIP)
+    for level <- Seq(1, 6, 9) do
+      roundTrip[Order](write(gzip.withCompressionLevel(level))) shouldBe orders
+    write(gzip.withCompressionLevel(6)).toSeq shouldBe write(gzip).toSeq
+    intercept[IllegalArgumentException] {
+      write(gzip.withCompressionLevel(10))
+    }
+  }
+
   test("reject compression levels the codec does not take") {
     intercept[ParquetException] {
       Parquet.writeBytes(

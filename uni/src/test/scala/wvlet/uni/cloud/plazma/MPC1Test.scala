@@ -554,6 +554,38 @@ class MPC1Test extends UniTest:
       file.readColumn("b").toSeq shouldBe Seq(StringValue("x"), NilValue, NilValue, NilValue)
     }
 
+  test("write at a gzip level") {
+    if !canWriteGzip then
+      skip("Browsers can't write gzip")
+    val r    = scala.util.Random(1)
+    val rows = IndexedSeq.fill(5000)(row("a" -> LongValue(r.nextInt(50) * r.nextInt(50))))
+    def write(options: MPC1WriteOptions): Array[Byte] =
+      val w = MPC1.newWriter(options)
+      rows.foreach(w.add)
+      w.toByteArray
+    val files = Seq(1, 6, 9).map { level =>
+      val file = write(MPC1WriteOptions.default.withCompressionLevel(level))
+      MPC1.open(file).readRows().toSeq shouldBe rows
+      file
+    }
+    (files(2).length < files(0).length) shouldBe true
+    write(MPC1WriteOptions.default).toSeq shouldBe files(1).toSeq
+    write(MPC1WriteOptions.default.withCompressionLevel(1).noCompressionLevel()).toSeq shouldBe
+      files(1).toSeq
+  }
+
+  test("reject a gzip level that the compression doesn't take") {
+    Seq(
+      MPC1WriteOptions.default.withCompressionLevel(0),
+      MPC1WriteOptions.default.withCompressionLevel(10),
+      MPC1WriteOptions.default.noCompression().withCompressionLevel(1)
+    ).foreach { options =>
+      intercept[IllegalArgumentException] {
+        MPC1.newWriter(options)
+      }
+    }
+  }
+
   test("read a gzip name block in an uncompressed file") {
     if !canWriteGzip then
       pending("gzip writes are not supported in browsers")

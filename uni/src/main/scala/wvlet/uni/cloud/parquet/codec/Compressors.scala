@@ -22,13 +22,16 @@ private[parquet] object Compressors:
         false
 
   /** True when the codec takes a compression level */
-  def hasLevels(codec: CompressionCodec): Boolean = codec == CompressionCodec.ZSTD
+  def hasLevels(codec: CompressionCodec): Boolean =
+    codec == CompressionCodec.ZSTD || codec == CompressionCodec.GZIP
 
   def check(codec: CompressionCodec, level: Option[Int] = None): Unit =
     level.foreach { l =>
       if !hasLevels(codec) then
         throw ParquetException.unsupported(s"a compression level for the ${codec} codec")
-      if l < ZstdCompressor.MinLevel || l > ZstdCompressor.MaxLevel then
+      if codec == CompressionCodec.GZIP then
+        Gzip.checkLevel(l)
+      else if l < ZstdCompressor.MinLevel || l > ZstdCompressor.MaxLevel then
         throw IllegalArgumentException(
           s"ZSTD level must be ${ZstdCompressor.MinLevel} to ${ZstdCompressor.MaxLevel}: ${l}"
         )
@@ -41,7 +44,7 @@ private[parquet] object Compressors:
           ""
       throw ParquetException.unsupported(s"writing the ${codec} codec${where}")
 
-  /** Compresses `src[0, len)`; `level` is used by ZSTD, with None for its default */
+  /** Compresses `src[0, len)`; `level` is used by ZSTD and GZIP, with None for their defaults */
   def compress(
       codec: CompressionCodec,
       src: Array[Byte],
@@ -65,7 +68,12 @@ private[parquet] object Compressors:
       case CompressionCodec.ZSTD =>
         ZstdCompressor.compress(src, len, level.getOrElse(ZstdCompressor.DefaultLevel))
       case CompressionCodec.GZIP =>
-        Gzip.compress(java.util.Arrays.copyOf(src, len))
+        val data = java.util.Arrays.copyOf(src, len)
+        level match
+          case Some(l) =>
+            Gzip.compress(data, l)
+          case None =>
+            Gzip.compress(data)
       case other =>
         throw ParquetException.unsupported(s"writing the ${other} codec")
 

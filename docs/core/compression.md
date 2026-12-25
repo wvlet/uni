@@ -42,6 +42,7 @@ import wvlet.uni.io.Gzip
 // In-memory compression
 val data = "hello world".getBytes("UTF-8")
 val gzipped = Gzip.compress(data)
+val fast = Gzip.compress(data, level = 1)  // 1 (fastest) to 9 (smallest), 6 by default
 val original = Gzip.decompress(gzipped)
 
 // Files: streamed on the JVM and Native, and read whole on Node.js

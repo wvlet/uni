@@ -42,6 +42,9 @@ Other MPC1 readers always gunzip the column-name block, so keep GZIP for files t
 read. Uni reads both codecs. The writer holds the columns in memory until it writes the file, so
 split large outputs into several files.
 
+A lower gzip level writes faster and makes larger files: `withCompressionLevel(1)` is the fastest,
+9 gives the smallest files, and the default is 6. Every gzip reader reads all levels.
+
 ## Read a file
 
 Opening a file reads only its header and column names:

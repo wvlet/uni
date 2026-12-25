@@ -17,6 +17,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.zip.GZIPOutputStream
 
 /**
@@ -33,7 +34,18 @@ trait GzipCompat extends GzipApi:
 
   override def compress(data: Array[Byte]): Array[Byte] =
     val baos = ByteArrayOutputStream()
-    val gzip = GZIPOutputStream(baos)
+    compress(data, baos, GZIPOutputStream(baos))
+
+  override def compress(data: Array[Byte], level: Int): Array[Byte] =
+    Gzip.checkLevel(level)
+    val baos = ByteArrayOutputStream()
+    compress(data, baos, LeveledGzipOutputStream(baos, level))
+
+  private def compress(
+      data: Array[Byte],
+      baos: ByteArrayOutputStream,
+      gzip: GZIPOutputStream
+  ): Array[Byte] =
     try
       var pos = 0
       while pos < data.length do
@@ -85,3 +97,7 @@ trait GzipCompat extends GzipApi:
       gzip.close()
 
 end GzipCompat
+
+/** GZIPOutputStream takes no level, but leaves its deflater to subclasses */
+private class LeveledGzipOutputStream(out: OutputStream, level: Int) extends GZIPOutputStream(out):
+  `def`.setLevel(level)
