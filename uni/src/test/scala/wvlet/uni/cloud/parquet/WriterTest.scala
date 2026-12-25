@@ -7,6 +7,7 @@ import wvlet.uni.cloud.parquet.ParquetFilter.*
 import wvlet.uni.cloud.parquet.format.CompressionCodec
 import wvlet.uni.cloud.parquet.format.Encoding
 import wvlet.uni.json.JSON
+import wvlet.uni.msgpack.spi.MessagePack
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
@@ -604,6 +605,169 @@ class WriterTest extends UniTest:
         Map("id" -> 3L, "userName" -> null, "addr"    -> null),
         Map("id" -> 5L, "userName" -> "aina", "addr"  -> Map("city" -> "tokyo", "zip" -> null))
       )
+  }
+
+  test("write a record given as Scala values as its packed form") {
+    val schema = ParquetSchema
+      .builder()
+      .optional("flag", ParquetType.BOOLEAN)
+      .optional("i32", ParquetType.INT32)
+      .optional("i64", ParquetType.INT64)
+      .optional("f32", ParquetType.FLOAT)
+      .optional("f64", ParquetType.DOUBLE)
+      .optional("text", ParquetType.STRING)
+      .optional("bin", ParquetType.BINARY)
+      .optional("ts", ParquetType.TIMESTAMP_MICROS)
+      .optional("day", ParquetType.DATE)
+      .optional("price", ParquetType.decimal(18, 2))
+      .optional("tags", ParquetType.list(ParquetType.STRING))
+      .optional("point", ParquetType.struct(ParquetColumn.required("x", ParquetType.DOUBLE)))
+      .build()
+    val values: Seq[Any] = Seq(
+      null,
+      None,
+      Some(7),
+      Some(Some("nested option")),
+      true,
+      7,
+      -7L,
+      7.toShort,
+      7.toByte,
+      Long.MaxValue,
+      BigInt(7),
+      1.5f,
+      0.1f,
+      2.0,
+      2.5,
+      Double.NaN,
+      -0.0,
+      'c',
+      "",
+      "12",
+      "true",
+      "日本語 \ud83d\ude00",
+      "unpaired \ud800",
+      "2026-01-02",
+      "2026-01-02T03:04:05Z",
+      BigDecimal("12.34"),
+      Instant.parse("1969-12-31T23:59:59.999999Z"),
+      Instant.MAX,
+      java.time.LocalDate.of(2026, 1, 2),
+      Array[Byte](1, 2),
+      Seq("a", null, "b"),
+      Seq(1, 2),
+      Map("x"     -> 1),
+      Map("point" -> 1),
+      JSON.parseAny("""{"x": 2.5}"""),
+      Address("kyoto", None)
+    )
+    // The bytes of a file with this row, or the error of the row
+    def write(record: Any, packed: Boolean): Either[String, Seq[Byte]] =
+      val out = java.io.ByteArrayOutputStream()
+      val w   = Parquet.newRecordWriter(out, schema)
+      try
+        w.write(
+          if packed then
+            val p = MessagePack.newPacker()
+            RecordBytes.pack(p, record)
+            MessagePack.newUnpacker(p.toByteArray).unpackValue
+          else
+            record
+        )
+        w.close()
+        Right(out.toByteArray.toSeq)
+      catch
+        case e: ParquetException =>
+          Left(e.getMessage)
+    val names  = schema.fields.map(_.name)
+    var stored = 0
+    names
+      .zipWithIndex
+      .foreach { (name, c) =>
+        values.foreach { v =>
+          val inMap = Map(name -> v)
+          val inSeq = names
+            .indices
+            .map(i =>
+              if i == c then
+                v
+              else
+                null
+            )
+          Seq(inMap, inSeq).foreach { record =>
+            val direct = write(record, packed = false)
+            if direct != write(record, packed = true) then
+              fail(s"${name}: ${v} is written differently in ${record}")
+            if direct.isRight then
+              stored += 1
+          }
+        }
+      }
+    (stored > 200) shouldBe true
+  }
+
+  test("follow rows whose keys change order, come and go, or match loosely") {
+    val schema = ParquetSchema
+      .builder()
+      .optional("a", ParquetType.INT64)
+      .optional("bC", ParquetType.STRING)
+      .optional(
+        "s",
+        ParquetType.struct(
+          ParquetColumn.optional("x", ParquetType.INT64),
+          ParquetColumn.optional("y", ParquetType.INT64)
+        )
+      )
+      .build()
+    val full  = Map("a" -> 1L, "bC" -> "b", "s" -> Map("x" -> 2L, "y" -> 3L))
+    val noBC  = full + ("bC" -> null)
+    val cases = Seq[(Any, Map[String, Any])](
+      """{"s": {"y": 3, "x": 2}, "bC": "b", "a": 1}"""                          -> full,
+      """{"s": {"y": 3, "x": 2}, "bC": "b", "a": 1}"""                          -> full,
+      """{"s": {"x": 2, "y": 3}, "b_c": "b", "a": 1}"""                         -> full,
+      """{"b_c": "loose", "a": 1, "bC": "b", "s": {"y": 3, "x": 2}}"""          -> full,
+      """{"b_c": "loose", "a": 1, "bC": null, "s": {"y": 3, "x": 2}}"""         -> noBC,
+      """{"b_c": "b", "BC": "second", "a": 1, "a": 9, "s": {"Y": 3, "x": 2}}""" -> full,
+      """{"a": 1, "other": {"a": 5}, "s": {"x": 2, "z": [], "y": 3}}"""         -> noBC,
+      scala.collection.immutable.ListMap("s" -> Map("y" -> 3, "x" -> 2), "b_c" -> "b", "a" -> 1) ->
+        full,
+      scala
+        .collection
+        .immutable
+        .ListMap("b_c" -> "loose", "a" -> 1, "s" -> full("s"), "bC" -> "b") -> full,
+      scala
+        .collection
+        .immutable
+        .ListMap("b_c" -> "loose", "a" -> 1, "s" -> full("s"), "bC" -> null) -> noBC,
+      // A key that isn't a String takes the general path, after values were staged
+      scala.collection.immutable.ListMap("a" -> 1, 5 -> 6, Some("s") -> full("s"), 'x' -> 1) ->
+        noBC,
+      Map("a" -> 1, "s" -> Map("x" -> 2, "y" -> 3), "no column" -> Object()) -> noBC
+    )
+    // In both orders, so that each row follows different keys
+    Seq(cases, cases.reverse).foreach { cs =>
+      val out = java.io.ByteArrayOutputStream()
+      val w   = Parquet.newRecordWriter(out, schema)
+      cs.foreach((record, _) => w.write(record))
+      w.close()
+      rows(out.toByteArray) shouldBe cs.map(_._2)
+    }
+  }
+
+  test("fill columns whose names differ only loosely") {
+    val schema = ParquetSchema
+      .builder()
+      .optional("userName", ParquetType.STRING)
+      .optional("user_name", ParquetType.STRING)
+      .build()
+    val out = java.io.ByteArrayOutputStream()
+    val w   = Parquet.newRecordWriter(out, schema)
+    w.write(Map("user_name" -> "b", "userName" -> "a"))
+    w.write("""{"user_name": "b", "userName": "a"}""")
+    w.write("""{"USERNAME": "both"}""")
+    w.close()
+    rows(out.toByteArray).map(r => (r("userName"), r("user_name"))) shouldBe
+      Seq(("a", "b"), ("a", "b"), ("both", "both"))
   }
 
   test("reject a bad row and keep writing") {
