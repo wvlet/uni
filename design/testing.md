@@ -34,6 +34,31 @@ Each suite runs only when its environment variables are set; CI's JVM job starts
 - CI runs it only on dispatch or a pull request labeled `uc-live` (`.github/workflows/unity-catalog-live.yml`, the v0.8.0 image by digest). OSS UC publishes no server tarball; without Docker, build v0.8.0 with `build/sbt server/package cli/package` and run `bin/start-uc-server`.
 - Databricks is not covered; nobody has run the test against a workspace.
 
+## Live LLM API tests
+
+Loopback tests repeat what the vendor's documentation says. These suites call real models, and check that no field of a reply is lost. Run them after a change in `wvlet.uni.ai`, `anthropic`, or `openai`. They skip without their settings, and CI doesn't run them, since every run is billed (a few cents with small models) and replies vary.
+
+| Suite | Covers | Settings |
+| --- | --- | --- |
+| `AnthropicLiveTest` | `AnthropicClient` | `UNI_ANTHROPIC_TEST_*` |
+| `OpenAIResponsesLiveTest` (JVM) | `OpenAIClient`, Responses API | `UNI_OPENAI_TEST_*` |
+| `LlmClientLiveTest` | `LlmClient` agent loops, and one vendor's request served by another | both |
+
+```bash
+export UNI_ANTHROPIC_TEST_API_KEY_FILE=~/keys/anthropic   # or UNI_ANTHROPIC_TEST_API_KEY
+export UNI_ANTHROPIC_TEST_BASE_URL=https://api.anthropic.com
+export UNI_ANTHROPIC_TEST_MODEL=claude-haiku-5-5
+export UNI_ANTHROPIC_TEST_OTHER_MODELS=                   # other vendors' models, if a gateway serves them on /v1/messages
+export UNI_OPENAI_TEST_API_KEY_FILE=~/keys/openai         # or UNI_OPENAI_TEST_API_KEY
+export UNI_OPENAI_TEST_BASE_URL=https://api.openai.com/v1
+export UNI_OPENAI_TEST_MODELS=gpt-6-luna
+./sbt "uniJVM/testOnly *LiveTest"
+```
+
+- With `./sbt --client`, tests see the environment of the running server. Shut it down after changing a setting. A key file is read at each run, so a rotated key needs no restart.
+- Assert shapes and round trips, not wording. A 429, a timeout, or a 5xx is not a library defect.
+- For each defect, add an offline test with a hand-written fixture. Never commit a captured reply: it holds real ids and encrypted reasoning.
+
 ## Browser tests
 
 - `RxElement.onMount` runs from a MutationObserver after insertion. Wait before interacting with anything that `onMount` sets.

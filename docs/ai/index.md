@@ -38,7 +38,7 @@ import wvlet.uni.rx.Rx
 val claude = AnthropicClient(AnthropicConfig.fromEnv) // ANTHROPIC_API_KEY
 
 val request = MessagesRequest(
-  model = "claude-sonnet-4-5",
+  model = "claude-sonnet-5-6",
   maxTokens = 1024,
   messages = Seq(Message.user("Name three Scala build tools"))
 ).withSystem("Answer in one line.")
@@ -71,9 +71,9 @@ import wvlet.uni.ai.openai.*
 
 val openai = OpenAIClient(OpenAIConfig.fromEnv) // OPENAI_API_KEY, OPENAI_BASE_URL
 
-val res = openai.responses(ResponsesRequest("gpt-5.1", Seq(Item.user("Hello"))))
+val res = openai.responses(ResponsesRequest("gpt-6-luna", Seq(Item.user("Hello"))))
 val events: Rx[ResponseStreamEvent] = openai.streamResponses(
-  ResponsesRequest("gpt-5.1", Seq(Item.user("Hello")))
+  ResponsesRequest("gpt-6-luna", Seq(Item.user("Hello")))
 )
 
 // Any OpenAI-compatible server
@@ -88,7 +88,7 @@ import wvlet.uni.ai.gemini.*
 
 val gemini = GeminiClient(GeminiConfig.fromEnv) // GEMINI_API_KEY
 val g      = gemini.generateContent(
-  "gemini-2.5-flash",
+  "gemini-3.5-flash-lite",
   GenerateContentRequest(Seq(Content.user("Hello")))
 )
 
@@ -143,7 +143,7 @@ import wvlet.uni.rx.Rx
 // A Claude Code request, served by an OpenAI model
 def serveWithOpenAI(body: String, openai: OpenAIClient): Rx[StreamEvent] =
   val request = JsonCodec[MessagesRequest].fromJson(body)
-  val neutral = AnthropicConverter.toLlmRequest(request).withModel("gpt-5.1")
+  val neutral = AnthropicConverter.toLlmRequest(request).withModel("gpt-6-luna")
   val encoder = AnthropicConverter.StreamEncoder()
   openai
     .stream(neutral)
@@ -157,8 +157,27 @@ For the other vendors, use `ResponsesConverter`, `ChatCompletionsConverter`, and
 `GeminiConverter`. Each has a `StreamDecoder` and a `StreamEncoder`.
 
 The converters map token usage, stop reasons, reasoning signatures, and tool ids between vendors.
+`ReasoningOptions` becomes an effort or a token budget, whichever the model takes. Claude 4.7 and
+later reject `temperature`, `top_p`, and `top_k`, so these are not sent to them.
 Blocks that only one vendor understands, such as server tool results, pass through as
 `LlmPart.Raw` and `LlmTool.Provider`, and reach only the vendor they came from.
+
+To get JSON that follows a schema from Claude or an OpenAI model, set `outputSchema`:
+
+```scala
+import wvlet.uni.json.JSON
+
+val answer = LlmRequest("claude-opus-5-6", Seq(LlmMessage.user("What is 6 times 7?"))).withOutputSchema(
+  LlmOutputSchema(
+    JSON.parseAny(
+      """{"type": "object", "properties": {"answer": {"type": "integer"}},
+        | "required": ["answer"], "additionalProperties": false}""".stripMargin
+    )
+  )
+)
+```
+
+The Gemini converter ignores `outputSchema`.
 
 Put options that only one vendor understands in `providerOptions`, keyed by vendor name. The
 converter for that vendor merges them into the request body:
@@ -166,7 +185,7 @@ converter for that vendor merges them into the request body:
 ```scala
 import wvlet.uni.json.JSON.JSONObject
 
-val withOptions = LlmRequest("gpt-5.1", Seq(LlmMessage.user("Hi"))).copy(
+val withOptions = LlmRequest("gpt-6-luna", Seq(LlmMessage.user("Hi"))).copy(
   providerOptions = ProviderMetadata.of(ProviderMetadata.OpenAI, Json.field("service_tier", "flex"))
 )
 ```

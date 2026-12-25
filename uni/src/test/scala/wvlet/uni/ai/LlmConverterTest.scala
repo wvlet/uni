@@ -421,13 +421,222 @@ class LlmConverterTest extends UniTest:
       FinishReason.Kind.ToolCalls
   }
 
+  private def toClaude(model: String, o: ReasoningOptions): an.MessagesRequest = an
+    .AnthropicConverter
+    .fromLlmRequest(
+      LlmRequest(model, Seq(LlmMessage.user("q")), topP = Some(0.9), topK = Some(5))
+        .withMaxOutputTokens(4000)
+        .withTemperature(0.5)
+        .withReasoning(o)
+    )
+
+  private def effortOf(r: an.MessagesRequest): Option[String] = r
+    .extra
+    .get("output_config")
+    .flatMap(o => JsonObj(o).strOpt("effort"))
+
+  test("reasoning settings follow what each Claude version accepts") {
+    val high = ReasoningOptions(Some("xhigh"))
+    // Adaptive thinking with an effort, and no sampling settings
+    Seq("claude-haiku-5-5", "us.anthropic.claude-opus-4-8", "claude-fable-5").foreach { m =>
+      val r = toClaude(m, high)
+      r.thinking shouldBe Some(an.ThinkingConfig.adaptive.withDisplay("summarized"))
+      effortOf(r) shouldBe Some("xhigh")
+      (r.temperature, r.topP, r.topK) shouldBe (None, None, None)
+    }
+    // 4.6 has no xhigh
+    val r46 = toClaude("claude-sonnet-4-6", high)
+    r46.thinking.map(_.`type`) shouldBe Some("adaptive")
+    effortOf(r46) shouldBe Some("high")
+    // A token budget below max_tokens
+    Seq(
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-20250514",
+      "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "claude-3-7-sonnet@20250219",
+      "another-model"
+    ).foreach { m =>
+      val r = toClaude(m, high)
+      r.thinking shouldBe Some(an.ThinkingConfig.enabled(3999))
+      effortOf(r) shouldBe None
+      r.topP shouldBe Some(0.9)
+    }
+
+    effortOf(toClaude("claude-haiku-5-5", ReasoningOptions(Some("minimal")))) shouldBe Some("low")
+    effortOf(toClaude("claude-haiku-5-5", ReasoningOptions(budgetTokens = Some(4000)))) shouldBe
+      Some("medium")
+    toClaude("claude-haiku-5-5", ReasoningOptions(Some("low"), includeThoughts = false))
+      .thinking
+      .flatMap(_.display) shouldBe Some("omitted")
+    val none = toClaude("claude-haiku-5-5", ReasoningOptions(Some("none")))
+    none.thinking shouldBe None
+    effortOf(none) shouldBe Some("low")
+    toClaude("claude-sonnet-4-5", ReasoningOptions(Some("none"))).temperature shouldBe Some(0.5)
+  }
+
+  private val schema = JSON.parseAny(
+    """{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}"""
+  )
+
+  private val adaptiveRequest = JsonCodec[an.MessagesRequest].fromJson(
+    s"""{"model":"claude-opus-5-6","max_tokens":4000,
+      |"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]}],
+      |"thinking":{"type":"adaptive","display":"omitted"},
+      |"output_config":{"effort":"low","format":{"type":"json_schema","schema":${schema.toJSON}}},
+      |"tools":[{"name":"f","input_schema":{"type":"object"},"strict":true,"defer_loading":true}]}"""
+      .stripMargin
+  )
+
+  test("effort, output schema, and tool fields of an Anthropic request") {
+    val llm = an.AnthropicConverter.toLlmRequest(adaptiveRequest)
+    llm.reasoning shouldBe Some(ReasoningOptions(Some("low"), includeThoughts = false))
+    llm.outputSchema shouldBe Some(LlmOutputSchema(schema))
+    TestJson.normalize(
+      JsonCodec[an.MessagesRequest].encode(an.AnthropicConverter.fromLlmRequest(llm))
+    ) shouldBe TestJson.normalize(JsonCodec[an.MessagesRequest].encode(adaptiveRequest))
+
+    val r = oa.ResponsesConverter.fromLlmRequest(llm.withModel("gpt"))
+    r.reasoning shouldBe Some(oa.ReasoningConfig(Some("low")))
+    TestJson.normalize(r.extra("text")) shouldBe
+      TestJson.parse(
+        s"""{"format":{"type":"json_schema","name":"output","schema":${schema.toJSON}}}"""
+      )
+    // The Responses API would otherwise make optional parameters required
+    r.tools.head shouldMatch { case oa.Tool.Function("f", _, _, Some(false), extra) =>
+      extra shouldBe Map.empty
+    }
+  }
+
+  test("an effort without thinking keeps the default thinking of the model") {
+    val r = JsonCodec[an.MessagesRequest].fromJson(
+      """{"model":"claude-opus-5-6","max_tokens":100,"messages":[],"output_config":{"effort":"max"}}"""
+    )
+    val llm = an.AnthropicConverter.toLlmRequest(r)
+    llm.reasoning shouldBe Some(ReasoningOptions(Some("max")))
+    an.AnthropicConverter.fromLlmRequest(llm) shouldBe r
+  }
+
+  test("output schema, tool strictness, and no reasoning of an OpenAI request") {
+    val json =
+      s"""{"model":"gpt","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Hi"}]}],
+        |"store":false,"reasoning":{"effort":"none"},
+        |"text":{"verbosity":"low","format":{"type":"json_schema","name":"num","schema":${schema
+          .toJSON},"strict":true}},
+        |"tools":[{"type":"function","name":"f","parameters":{"type":"object"}},
+        | {"type":"function","name":"g","parameters":{"type":"object"},"strict":true}]}"""
+        .stripMargin
+    val llm = oa.ResponsesConverter.toLlmRequest(JsonCodec[oa.ResponsesRequest].fromJson(json))
+    llm.outputSchema shouldBe Some(LlmOutputSchema(schema, Some("num"), strict = Some(true)))
+    TestJson.normalize(
+      JsonCodec[oa.ResponsesRequest].encode(oa.ResponsesConverter.fromLlmRequest(llm))
+    ) shouldBe TestJson.parse(json)
+
+    val claude = an.AnthropicConverter.fromLlmRequest(llm.withModel("claude-opus-5-6"))
+    TestJson.normalize(claude.extra("output_config")) shouldBe
+      TestJson.parse(
+        s"""{"effort":"low","format":{"type":"json_schema","schema":${schema.toJSON}}}"""
+      )
+    claude.extra.contains("text") shouldBe false
+
+    val chat = oa.ChatCompletionsConverter.fromLlmRequest(llm)
+    TestJson.normalize(chat.extra("response_format")) shouldBe
+      TestJson.parse(
+        s"""{"type":"json_schema","json_schema":{"name":"num","schema":${schema
+            .toJSON},"strict":true}}"""
+      )
+    oa.ChatCompletionsConverter.toLlmRequest(chat).outputSchema shouldBe llm.outputSchema
+  }
+
+  test("strictness and no reasoning of a Chat Completions request") {
+    val json =
+      """{"model":"gpt","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"none",
+        |"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"},"strict":true}},
+        | {"type":"function","function":{"name":"g","parameters":{"type":"object"}}}]}"""
+        .stripMargin
+    val request = JsonCodec[oa.ChatCompletionRequest].fromJson(json)
+    val llm     = oa.ChatCompletionsConverter.toLlmRequest(request)
+    val back    = oa.ChatCompletionsConverter.fromLlmRequest(llm)
+    back.tools shouldBe request.tools
+    back.reasoningEffort shouldBe Some("none")
+    oa.ResponsesConverter
+      .fromLlmRequest(llm)
+      .tools
+      .collect { case t: oa.Tool.Function =>
+        t.strict
+      } shouldBe Seq(Some(true), Some(false))
+  }
+
+  test("reasoning settings and output formats from outside do not break a request") {
+    effortOf(toClaude("claude-opus-5-6", ReasoningOptions(Some("HIGH")))) shouldBe Some("high")
+    toClaude("claude-99999999999", ReasoningOptions(Some("low"))).model shouldBe
+      "claude-99999999999"
+    val r = an
+      .AnthropicConverter
+      .fromLlmRequest(
+        LlmRequest(
+          "claude-opus-5-6",
+          Nil,
+          providerOptions = Map(
+            ProviderMetadata.Anthropic ->
+              Json.obj("output_config" -> Some(JSON.parseAny("""{"format":{"type":"text"}}""")))
+          )
+        ).withOutputSchema(LlmOutputSchema(schema))
+      )
+    JsonObj(r.extra("output_config")).fields.map(_._1) shouldBe Seq("format")
+    JsonObj(r.extra("output_config")).obj("format").str("type") shouldBe "json_schema"
+  }
+
+  test("a tool id with a signature stays whole for its own API and is shortened for OpenAI") {
+    val id      = "call_f-" + "aB3_" * 60
+    val request = LlmRequest(
+      "m",
+      Seq(
+        LlmMessage(LlmRole.Assistant, Seq(LlmPart.ToolCall(id, "f", JSONObject.empty))),
+        LlmMessage(
+          LlmRole.Tool,
+          Seq(
+            LlmPart.ToolResult(
+              id,
+              Seq(LlmPart.Text("a"), LlmPart.File("image/png", FileSource.Base64("AAAA")))
+            )
+          )
+        )
+      )
+    )
+    an.AnthropicConverter.fromLlmRequest(request).messages.head.content shouldBe
+      Seq(an.ContentBlock.ToolUse(id, "f"))
+    oa.ResponsesConverter.fromLlmRequest(request).input shouldMatch {
+      case Seq(call: oa.Item.FunctionCall, out: oa.Item.FunctionCallOutput) =>
+        (call.callId.length <= 64) shouldBe true
+        out.callId shouldBe call.callId
+        // An image in a tool result is sent too
+        out.output shouldMatch { case JSONArray(parts) =>
+          parts.map(p => JsonObj(p).str("type")) shouldBe Seq("input_text", "input_image")
+        }
+    }
+    val chat = oa.ChatCompletionsConverter.fromLlmRequest(request).messages
+    chat(1).toolCallId shouldBe chat(0).toolCalls.headOption.map(_.id)
+    // A client gets the whole id, to send it back
+    oa.ResponsesConverter
+      .fromLlmResponse(LlmResponse("r", "m", request.messages.head.parts, FinishReason.toolCalls))
+      .functionCalls
+      .map(_.callId) shouldBe Seq(id)
+  }
+
+  test("a stop sequence that the neutral model does not carry is not made up") {
+    val stopped = an.AnthropicConverter.toFinishReason(Some(an.StopReason.StopSequence))
+    val m       = an.AnthropicConverter.fromLlmResponse(LlmResponse("r", "m", Nil, stopped))
+    m.stopReason shouldBe Some(an.StopReason.StopSequence)
+    m.stopSequence shouldBe None
+  }
+
   test("tool ids are rewritten deterministically for vendors that restrict them") {
     LlmConvert.anthropicToolId("call_abc-1") shouldBe "call_abc-1"
     val rewritten = LlmConvert.anthropicToolId("fc|a.b")
     rewritten shouldBe LlmConvert.anthropicToolId("fc|a.b")
     rewritten.forall(c => c.isLetterOrDigit || c == '_' || c == '-') shouldBe true
     (LlmConvert.anthropicToolId("a|b") != LlmConvert.anthropicToolId("a/b")) shouldBe true
-    (LlmConvert.anthropicToolId("x" * 200).length <= 128) shouldBe true
+    LlmConvert.anthropicToolId("x" * 200) shouldBe "x" * 200
   }
 
 end LlmConverterTest

@@ -33,7 +33,7 @@ import wvlet.uni.ai.anthropic.*
 import wvlet.uni.rx.Rx
 
 val claude  = AnthropicClient(AnthropicConfig.fromEnv) // ANTHROPIC_API_KEY
-val request = MessagesRequest("claude-sonnet-4-5", 1024, Seq(Message.user("Hi")))
+val request = MessagesRequest("claude-sonnet-5-6", 1024, Seq(Message.user("Hi")))
 val reply: Rx[MessagesResponse] = claude.messages(request)
 val text: Rx[String]            = claude.stream(request).flatMap(e => Rx.fromSeq(e.textDelta.toSeq))
 
@@ -47,8 +47,8 @@ val onBedrock = AnthropicClient(AnthropicConfig(AnthropicHost.Bedrock("us-east-1
 import wvlet.uni.ai.openai.*
 
 val openai = OpenAIClient(OpenAIConfig.fromEnv) // OPENAI_API_KEY, OPENAI_BASE_URL
-openai.responses(ResponsesRequest("gpt-5.1", Seq(Item.user("Hi"))))
-openai.streamChatCompletions(ChatCompletionRequest("gpt-4.1", Seq(ChatMessage.user("Hi"))))
+openai.responses(ResponsesRequest("gpt-6-luna", Seq(Item.user("Hi"))))
+openai.streamChatCompletions(ChatCompletionRequest("gpt-6-luna", Seq(ChatMessage.user("Hi"))))
 // vLLM, Ollama, or another OpenAI-compatible server
 val vllm = OpenAIClient(OpenAIConfig(apiKey = None, baseUrl = "http://localhost:8000/v1"))
 // OpenAI models on Amazon Bedrock (Responses and Chat Completions), with Bedrock auth
@@ -59,7 +59,7 @@ val gptOnBedrock = OpenAIClient(OpenAIConfig.bedrock("us-east-1"))
 import wvlet.uni.ai.gemini.*
 
 val gemini = GeminiClient(GeminiConfig.fromEnv) // GEMINI_API_KEY; or GeminiHost.Vertex(project, region)
-gemini.streamGenerateContent("gemini-2.5-flash", GenerateContentRequest(Seq(Content.user("Hi"))))
+gemini.streamGenerateContent("gemini-3.5-flash-lite", GenerateContentRequest(Seq(Content.user("Hi"))))
 ```
 
 ## Tracing
@@ -92,7 +92,7 @@ import wvlet.uni.rx.Rx
 
 // An Anthropic (Claude Code) request served by an OpenAI model, streamed back as Anthropic events
 def proxy(body: String, openai: OpenAIClient): Rx[StreamEvent] =
-  val llm     = AnthropicConverter.toLlmRequest(JsonCodec[MessagesRequest].fromJson(body)).withModel("gpt-5.1")
+  val llm     = AnthropicConverter.toLlmRequest(JsonCodec[MessagesRequest].fromJson(body)).withModel("gpt-6-luna")
   val encoder = AnthropicConverter.StreamEncoder()
   openai.stream(llm).flatMap(p => Rx.fromSeq(encoder.encode(p))).concat(Rx.fromSeq(encoder.finish()))
 
@@ -105,5 +105,7 @@ Completions streams with `ChatCompletionChunk.done`.
 
 What the converters handle, so don't redo it: usage normalization (Anthropic input
 excludes cache tokens; OpenAI and Gemini include them), stop reasons derived from tool calls,
+reasoning as an effort or a token budget by model, sampling settings that newer Claude models
+reject, a JSON Schema reply format (`LlmRequest.outputSchema`; ignored for Gemini),
 usage that arrives after the finish chunk, deterministic tool-id rewrites, and reasoning carried
 across vendors in thinking signatures (`wvlet.uni.ai:` prefix).
