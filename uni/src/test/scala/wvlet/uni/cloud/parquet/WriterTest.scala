@@ -116,6 +116,8 @@ case class Drawn(price: Int, profit: Int, item: Long, name: Option[String], row:
 
 case class Priced(price: Int, row: Int) derives Weaver
 
+case class OptPriced(price: Option[Int]) derives Weaver
+
 case class Tagged(id: Int, tags: Seq[String], note: Option[String]) derives Weaver
 
 case class Recursive(id: Int, children: Seq[Recursive]) derives Weaver
@@ -398,6 +400,32 @@ class WriterTest extends UniTest:
       (g.numRows < 200000) shouldBe true
     finally
       f.close()
+  }
+
+  test("a page of nulls doesn't end a dictionary's trial") {
+    val options = ParquetWriteOptions.default.withPageSize(200000)
+    // Pages with the values 0 until 80000, then only nulls, then the same values again
+    val nulls = 1000000
+    val rows  = (0 until 160000 + nulls).map(i =>
+      OptPriced(
+        if i < 80000 then
+          Some(drawn(15000)(i))
+        else if i < 80000 + nulls then
+          None
+        else
+          Some(drawn(15000)(i - 80000 - nulls))
+      )
+    )
+    def sizeOf(rows: Seq[OptPriced], o: ParquetWriteOptions): Long =
+      val bytes = Parquet.writeBytes(rows, o)
+      roundTrip[OptPriced](bytes) shouldBe rows
+      val f = Parquet.open(bytes)
+      try f.rowGroups.map(_.columns.head.totalCompressedSize).sum
+      finally f.close()
+    val before     = sizeOf(rows.take(80000), options)
+    val both       = sizeOf(rows, options)
+    val plainAfter = sizeOf(rows.drop(80000), options.noDictionary())
+    (both < before + plainAfter * 8 / 10) shouldBe true
   }
 
   test("a dictionary that won a page is dropped at a later page that it doesn't pay off for") {

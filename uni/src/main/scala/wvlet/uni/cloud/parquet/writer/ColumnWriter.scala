@@ -100,12 +100,12 @@ private[parquet] final class ColumnWriter(
   // PLAIN values, so the trial doesn't move the boundaries of pages and row groups.
   private var onTrial = false
 
-  // The dictionary that the closed pages of a trial use: its entries, their bytes, and the length of
-  // its page. `trialRaw` is `dictRaw` when the open page started.
-  private var trialEntries    = 0
-  private var trialBytes      = 0
-  private var trialPageLength = 0
-  private var trialRaw        = 0L
+  // The dictionary that the closed pages of a trial use: its page, entries, and their bytes.
+  // `trialRaw` is `dictRaw` when the open page started.
+  private var trialPage: ColumnWriter.EncodedPage = null
+  private var trialEntries                        = 0
+  private var trialBytes                          = 0
+  private var trialRaw                            = 0L
 
   private def dictionarySize: Int =
     if longDict != null then
@@ -388,27 +388,42 @@ private[parquet] final class ColumnWriter(
 
   /** Writes the open page with the dictionary or as PLAIN, whichever adds less to the chunk */
   private def decideTrial(): Unit =
-    val withDictionary = encodePage()
-    val dictionary     = encodeDictionary(dictBytes.size, dictionarySize)
-    val entries        = dictionarySize
-    rewriteAsPlain()
-    useDict = false
-    val plain = encodePage()
-    if withDictionary.bytes.length.toLong + dictionary.bytes.length - trialPageLength <
-        plain.bytes.length
-    then
+    if dictIndices.size == 0 then
+      // Only nulls: the page says nothing about the dictionary
+      useDict = false
+      addDataPage(encodePage())
       useDict = true
-      trialEntries = entries
-      trialBytes = dictBytes.size
-      trialPageLength = dictionary.bytes.length
-      trialRaw = dictRaw
-      addDataPage(withDictionary)
     else
-      if usedDictPage then
+      val withDictionary = encodePage()
+      val dictionary     = finalDictionary
+      val entries        = dictionarySize
+      val added          =
+        if trialPage == null then
+          dictionary.bytes.length
+        else
+          dictionary.bytes.length - trialPage.bytes.length
+      rewriteAsPlain()
+      useDict = false
+      val plain = encodePage()
+      if withDictionary.bytes.length + added < plain.bytes.length then
+        useDict = true
+        trialPage = dictionary
+        trialEntries = entries
+        trialBytes = dictBytes.size
+        trialRaw = dictRaw
+        addDataPage(withDictionary)
+      else
         // Without the entries that only this page would have used
-        dictPage = encodeDictionary(trialBytes, trialEntries)
-      forgetDictionary()
-      addDataPage(plain)
+        dictPage = trialPage
+        forgetDictionary()
+        addDataPage(plain)
+
+  /** The dictionary page with every entry so far */
+  private def finalDictionary: ColumnWriter.EncodedPage =
+    if trialPage != null && trialEntries == dictionarySize then
+      trialPage
+    else
+      encodeDictionary()
 
   private def encodePage(): ColumnWriter.EncodedPage =
     val body = ByteBuf(1024)
@@ -442,17 +457,16 @@ private[parquet] final class ColumnWriter(
 
   end encodePage
 
-  /** The dictionary page of the first `entries` entries, which take `size` bytes */
-  private def encodeDictionary(size: Int, entries: Int): ColumnWriter.EncodedPage =
-    val compressed = Compressors.compress(codec, dictBytes.array, size, level)
+  private def encodeDictionary(): ColumnWriter.EncodedPage =
+    val compressed = Compressors.compress(codec, dictBytes.array, dictBytes.size, level)
     val header     = PageHeader(
       pageType = PageType.DICTIONARY_PAGE,
-      uncompressedSize = size,
+      uncompressedSize = dictBytes.size,
       compressedSize = compressed.length,
       crc = checksum(compressed),
       dataPage = None,
       dataPageV2 = None,
-      dictionaryPage = Some(DictionaryPageHeader(entries, Encoding.PLAIN))
+      dictionaryPage = Some(DictionaryPageHeader(dictionarySize, Encoding.PLAIN))
     )
     ColumnWriter.EncodedPage(Encoding.PLAIN, header, compressed)
 
@@ -493,7 +507,7 @@ private[parquet] final class ColumnWriter(
       flushPage()
       if usedDictPage then
         if dictPage == null then
-          dictPage = encodeDictionary(dictBytes.size, dictionarySize)
+          dictPage = finalDictionary
         uncompressedSize += dictPage.rawSize
       finished = true
 
@@ -557,7 +571,7 @@ private[parquet] final class ColumnWriter(
     onTrial = false
     trialEntries = 0
     trialBytes = 0
-    trialPageLength = 0
+    trialPage = null
     trialRaw = 0
     // The writer's dictionary is cleared below, so the indices of the reader's entries are stale
     remapFor = null
