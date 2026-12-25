@@ -25,6 +25,7 @@ private[ui] class CodeHover(
     inputOf: () => dom.html.TextArea,
     cardOf: () => dom.HTMLElement,
     languageOf: () => Language,
+    text: () => String,
     geometry: CodeGeometry
 ):
   import CodeHover.*
@@ -67,11 +68,11 @@ private[ui] class CodeHover(
           closeDocCard()
         case Some(offset) =>
           hoverRequest.cancel
-          val v = input.value
+          val v = text()
           hoverRequest = support
             .hover(v, offset)
             .run {
-              case Some(info) if input != null && input.value == v =>
+              case Some(info) if input != null && text() == v =>
                 showDocs(info, offset)
               case _ =>
                 closeDocCard()

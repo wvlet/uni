@@ -20,15 +20,15 @@ import wvlet.uni.text.syntax.SyntaxHighlighter
 import scala.collection.mutable.ArrayBuffer
 
 /**
-  * The colored lines and gutter rows of a [[CodeEditor]]. Long texts have elements only for the
-  * lines near the view, between two spacers. The text area lays out every line by itself, so the
-  * position of a line follows from the height of a row, and with word wrap from the rows each line
-  * takes.
+  * The colored lines and gutter rows of a [[CodeEditor]], for its shown lines. Long texts have
+  * elements only for the lines near the view, between two spacers. The text area lays out every
+  * line by itself, so the position of a line follows from the height of a row, and with word wrap
+  * from the rows each line takes.
   *
   * @param newGutterRow
   *   makes the gutter row of a line
   */
-private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () => dom.HTMLElement):
+private[ui] class CodeRows(doc: CodeFolds, wordWrap: Boolean, newGutterRow: () => dom.HTMLElement):
   import CodeRows.*
 
   private var input: dom.html.TextArea     = null
@@ -110,7 +110,7 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
       else
         0
     var lo = 0
-    var hi = math.max(0, doc.lines.size - 1)
+    var hi = math.max(0, doc.size - 1)
     if wordWrap then
       while lo < hi do
         val mid = (lo + hi + 1) / 2
@@ -130,8 +130,8 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
         rowsAbove = rowCounts.scanLeft(0)(_ + _).toArray
       rowsAbove(line)
 
-  /** Mirror a change of the lines, which already have their new tokens */
-  def change(c: CodeLines.Change): Unit =
+  /** Mirror a change of the shown lines, which already have their new tokens */
+  def change(c: CodeFolds.ShownChange): Unit =
     val end = endLine
     if wordWrap then
       rowCounts.patchInPlace(c.at, Seq.fill(c.added)(1), c.removed)
@@ -152,7 +152,7 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
     if wordWrap then
       // The gutter's new rows, or a scrollbar, may have changed the text's width
       if fitWidth() then
-        measureWraps(0, doc.lines.size)
+        measureWraps(0, doc.size)
         sizeGutterRows(first until endLine)
       else
         measureWraps(c.at, c.at + c.added)
@@ -166,7 +166,7 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
 
   /** Make elements for the lines near the view; true when the lines with elements changed */
   def render(): Boolean =
-    val n          = doc.lines.size
+    val n          = doc.size
     val (from, to) =
       if n <= fullLines then
         (0, n)
@@ -216,16 +216,21 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
       val oldGlyphs    = glyphWidth
       glyphWidth = glyphs.offsetWidth
       if widthChanged || oldHeight != rowHeight || oldGlyphs != glyphWidth then
-        measureWraps(0, doc.lines.size)
+        measureWraps(0, doc.size)
         sizeGutterRows(first until endLine)
     placeSpacers()
 
   private def placeSpacers(): Unit =
-    val n = doc.lines.size
+    val n           = doc.size
+    val firstNumber =
+      if first < n then
+        doc.docLine(first)
+      else
+        first
     above.style.height = s"${rowsBefore(first) * rowHeight}px"
     gutterAbove.style.height = above.style.height
     below.style.height = s"${(rowsBefore(n) - rowsBefore(endLine)) * rowHeight}px"
-    gutterInner.style.setProperty("counter-reset", s"uni-code-line ${first}")
+    gutterInner.style.setProperty("counter-reset", s"uni-code-line ${firstNumber}")
 
   private def insertEls(at: Int, from: Int, until: Int): Unit =
     if from < until then
@@ -253,7 +258,10 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
       gutterEls.remove(from, until - from)
 
   private def paint(el: dom.HTMLElement, line: Int): Unit =
-    el.innerHTML = SyntaxHighlighter.lineHtml(doc.lines(line), doc.tokens(line))
+    el.innerHTML = SyntaxHighlighter.lineHtml(doc.line(line), doc.tokens(line))
+    if doc.isClosedShown(line) then
+      // Without text of its own, so the columns of the line stay the same
+      el.appendChild(newDiv("uni-code-fold-badge"))
 
   private def sizeGutterRows(lines: Range): Unit =
     for i <- math.max(lines.start, first) until math.min(lines.end, endLine) do
@@ -301,7 +309,7 @@ private[ui] class CodeRows(doc: CodeLines, wordWrap: Boolean, newGutterRow: () =
         box.style.width = s"${textWidth}px"
         val els = (i until end).map { k =>
           val el = newDiv("uni-code-line")
-          el.textContent = doc.lines(k)
+          el.textContent = doc.line(k)
           box.appendChild(el)
           el
         }

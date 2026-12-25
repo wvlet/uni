@@ -133,6 +133,39 @@ class DetachedEditorTest extends DetachedWindowSupport:
     }
   }
 
+  test("closed blocks, the selection, and the scroll position move with the panel") {
+    val source = (1 to 100).map(i => s"f${i} {\n  a\n  b\n}").mkString("\n")
+    val text   = Rx.variable(source)
+    val ed     = CodeEditor(text).withLanguage(Language.javascript).withReadOnly(true).withFolding()
+    def badges(w: dom.Window): Int = w.document.querySelectorAll(".uni-code-fold-badge").length
+    var top                        = ""
+    detachedAndBack(div(style := "height: 200px;", ed)) { w =>
+      settle().map { _ =>
+        val ta = editorOf(w)
+        ta.value shouldBe source
+        val arrow = find(w, ".uni-code-fold-slot[data-fold=open]")
+        arrow.dispatchEvent(event(w, "MouseEvent", "click", js.Dynamic.literal(bubbles = true)))
+        ta.value shouldBe source.replaceFirst("  a\n  b\n", "")
+        badges(w) shouldBe 1
+        ed.foldAll()
+        ta.focus()
+        ta.setSelectionRange(0, ta.value.length)
+        ed.selectedText shouldBe source
+        ta.setSelectionRange(0, 7)
+        top = ta.value
+      }
+    } {
+      val w = dom.window
+      editorOf(w).value shouldBe top
+      (badges(w) > 0) shouldBe true
+      ed.selectedText shouldBe source.substring(0, 15)
+      text.get shouldBe source
+      ed.unfoldAll()
+      editorOf(w).value shouldBe source
+      settle()
+    }
+  }
+
   test("edits made in the page can be undone in the detached window") {
     val text  = Rx.variable("")
     val shown = Rx.variable(true)
