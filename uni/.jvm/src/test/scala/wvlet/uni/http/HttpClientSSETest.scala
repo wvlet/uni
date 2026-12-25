@@ -102,7 +102,7 @@ class HttpClientSSETest extends UniTest:
 
   /**
     * Run the stream until it terminates and return the emitted values and the terminal event.
-    * `Rx.toSeq` is not used because it can return before an asynchronous stream completes.
+    * Unlike `Rx.toSeq`, it returns a failure as an event and gives up after five seconds.
     */
   private def runStream[A](
       stream: Rx[A],
