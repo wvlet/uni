@@ -13,17 +13,15 @@
  */
 package wvlet.uni.ai.openai
 
-import wvlet.uni.ai.Json
 import wvlet.uni.ai.JsonCodec
+import wvlet.uni.ai.JsonLoss
 import wvlet.uni.ai.JsonObj
+import wvlet.uni.ai.LiveTestEnv
 import wvlet.uni.ai.LlmApiException
 import wvlet.uni.ai.LlmHttp
+import wvlet.uni.ai.RecordingHttpClient
 import wvlet.uni.ai.TestJson
 import wvlet.uni.http.HttpAsyncClient
-import wvlet.uni.http.HttpClientConfig
-import wvlet.uni.http.HttpRequest
-import wvlet.uni.http.HttpResponse
-import wvlet.uni.http.ServerSentEvent
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
 import wvlet.uni.rx.OnCompletion
@@ -36,8 +34,6 @@ import wvlet.uni.test.UniTest
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
-import java.nio.file.Files
-import java.nio.file.Path
 import java.util.Base64
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
@@ -66,20 +62,12 @@ class OpenAIResponsesLiveTest extends UniTest:
   import OpenAIResponsesLiveTest.*
   import ResponseStreamEvent as E
 
-  private def env(name: String): Option[String] = sys.env.get(name).map(_.trim).filter(_.nonEmpty)
-
-  private val baseUrl = env("UNI_OPENAI_TEST_BASE_URL")
+  private val env     = LiveTestEnv("UNI_OPENAI_TEST")
+  private val baseUrl = env.get("BASE_URL")
   private val models  =
-    env("UNI_OPENAI_TEST_MODELS")
-      .getOrElse("gpt-6-luna")
-      .split(",")
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .toSeq
+    env.get("MODELS").getOrElse("gpt-6-luna").split(",").map(_.trim).filter(_.nonEmpty).toSeq
 
-  private lazy val apiKey: Option[String] = env("UNI_OPENAI_TEST_API_KEY_FILE")
-    .map(f => Files.readString(Path.of(f)).trim)
-    .orElse(env("UNI_OPENAI_TEST_API_KEY"))
+  private lazy val apiKey: Option[String] = env.apiKey
 
   private lazy val executor = Executors.newFixedThreadPool(8)
   private lazy val started  = scenarios.result().map((name, body) => name -> start(body)).toMap
@@ -92,11 +80,11 @@ class OpenAIResponsesLiveTest extends UniTest:
     if baseUrl.isDefined then
       executor.shutdownNow()
 
-  private def scenario(name: String)(body: Recorder => Unit): Unit =
+  private def scenario(name: String)(body: HttpAsyncClient => Unit): Unit =
     scenarios += name -> { () =>
-      val recorder = Recorder(LlmHttp.newClient)
-      try body(recorder)
-      finally recorder.close()
+      val http = LlmHttp.newClient
+      try body(http)
+      finally http.close()
     }
     test(name) {
       if baseUrl.isEmpty then
@@ -104,32 +92,33 @@ class OpenAIResponsesLiveTest extends UniTest:
       Await.result(started(name), 3.minutes)
     }
 
-  private def client(http: Recorder): OpenAIClient = OpenAIClient(
+  private def client(http: HttpAsyncClient): OpenAIClient = OpenAIClient(
     OpenAIConfig(apiKey, baseUrl.get),
     http
   )
 
   /** Send the request, and check that the decoded reply keeps every field */
-  private def call(http: Recorder, r: ResponsesRequest): Response =
-    val reply = client(http).responses(r).await
-    lostFields(http.bodies.last, JsonCodec[Response].toJson(reply)) shouldBe Nil
+  private def call(http: HttpAsyncClient, r: ResponsesRequest): Response =
+    val recorder = RecordingHttpClient(http)
+    val reply    = client(recorder).responses(r).await
+    lostFields(recorder.body, reply) shouldBe Nil
     reply
 
-  /** Check that the decoded events keep every field */
-  private def checkFields(http: Recorder, events: Seq[ResponseStreamEvent]): Unit =
-    val raw = http.events
+  /** Stream the events, and check that they keep every field */
+  private def streamEvents(http: HttpAsyncClient, r: ResponsesRequest): Seq[ResponseStreamEvent] =
+    val recorder = RecordingHttpClient(http)
+    val events   = readAll(client(recorder).streamResponses(r))
+    val raw      = recorder.events.map(_.data).filter(d => d.nonEmpty && d != "[DONE]")
     raw.size shouldBe events.size
     raw
       .zip(events)
-      .flatMap((data, e) =>
-        lostFields(data, JsonCodec[ResponseStreamEvent].toJson(e)).map(p => s"${e.eventType}: ${p}")
-      )
+      .flatMap((data, e) => lostFields(data, e).map(p => s"${e.eventType}: ${p}"))
       .distinct shouldBe Nil
+    events
 
   /** Stream the reply, and check the events against the final response they build */
-  private def callStream(http: Recorder, r: ResponsesRequest): Response =
-    val events = readAll(client(http).streamResponses(r))
-    checkFields(http, events)
+  private def callStream(http: HttpAsyncClient, r: ResponsesRequest): Response =
+    val events = streamEvents(http, r)
     // A type that Uni doesn't model keeps its JSON, but callers can't read it
     events
       .collect { case u: E.Unknown =>
@@ -235,7 +224,7 @@ class OpenAIResponsesLiveTest extends UniTest:
             else
               "at once"
           }"
-      def send(http: Recorder, r: ResponsesRequest): Response =
+      def send(http: HttpAsyncClient, r: ResponsesRequest): Response =
         if streaming then
           callStream(http, r)
         else
@@ -408,12 +397,10 @@ class OpenAIResponsesLiveTest extends UniTest:
       else
         "at once"
     // A server that has started to stream reports the error as an event
-    def failure(http: Recorder, r: ResponsesRequest): (String, Option[String]) =
+    def failure(http: HttpAsyncClient, r: ResponsesRequest): (String, Option[String]) =
       try
         if streaming then
-          val events = readAll(client(http).streamResponses(r))
-          checkFields(http, events)
-          events
+          streamEvents(http, r)
             .collectFirst { case e: E.Error =>
               (e.error.message, e.error.code)
             }
@@ -449,51 +436,6 @@ end OpenAIResponsesLiveTest
 
 object OpenAIResponsesLiveTest:
 
-  /** Keeps the raw replies that pass through a client */
-  class Recorder(http: HttpAsyncClient) extends HttpAsyncClient:
-    private val bodyQueue  = ConcurrentLinkedQueue[String]()
-    private val eventQueue = ConcurrentLinkedQueue[String]()
-
-    def bodies: Seq[String] = bodyQueue.asScala.toSeq
-
-    /** The events of the last streamed reply */
-    def events: Seq[String] = eventQueue.asScala.toSeq
-
-    override def config: HttpClientConfig = http.config
-
-    override def send(request: HttpRequest): Rx[HttpResponse] = http
-      .send(request)
-      .map { r =>
-        bodyQueue.add(r.contentAsString.getOrElse(""))
-        r
-      }
-
-    override def sendStreaming(request: HttpRequest): Rx[Array[Byte]] = http.sendStreaming(request)
-
-    override def sendSSE(request: HttpRequest): Rx[ServerSentEvent] =
-      eventQueue.clear()
-      http
-        .sendSSE(request)
-        .map { e =>
-          if e.data.nonEmpty && e.data != "[DONE]" then
-            eventQueue.add(e.data)
-          e
-        }
-
-    override def close(): Unit = http.close()
-
-    override def withConfig(config: HttpClientConfig): HttpAsyncClient = Recorder(
-      http.withConfig(config)
-    )
-
-    override def withMaxRetry(maxRetries: Int): HttpAsyncClient = Recorder(
-      http.withMaxRetry(maxRetries)
-    )
-
-    override def noRetry: HttpAsyncClient = Recorder(http.noRetry)
-
-  end Recorder
-
   /** Wait for the whole stream, or throw its error */
   def readAll[A](rx: Rx[A]): Seq[A] =
     val values = ConcurrentLinkedQueue[A]()
@@ -511,6 +453,12 @@ object OpenAIResponsesLiveTest:
     finally c.cancel
     values.asScala.toSeq
 
+  /** Paths of the fields of `raw` that the decoded `value` lost */
+  def lostFields[A](raw: String, value: A)(using codec: JsonCodec[A]): Seq[String] = JsonLoss.paths(
+    withoutEmptyFields(JSON.parseAny(raw)),
+    codec.encode(value)
+  )
+
   // Decoded to None and Nil, so encoding leaves them out: the usage of a response in progress, and
   // the content of a reasoning item without reasoning text
   private val emptyFields = Set[(String, JSONValue)](
@@ -518,32 +466,14 @@ object OpenAIResponsesLiveTest:
     "content" -> JSONArray(IndexedSeq.empty)
   )
 
-  /** Paths of the fields of `raw` that `encoded` lacks or changes. */
-  def lostFields(raw: String, encoded: String): Seq[String] =
-    def diff(path: String, a: JSONValue, b: JSONValue): Seq[String] =
-      (a, b) match
-        case (x: JSONObject, y: JSONObject) =>
-          x.v
-            .flatMap { (k, v) =>
-              y.get(k) match
-                case Some(w) =>
-                  diff(s"${path}.${k}", v, w)
-                case None if emptyFields.contains(k -> v) =>
-                  Nil
-                case None =>
-                  Seq(s"${path}.${k} is lost")
-            }
-        case (JSONArray(xs), JSONArray(ys)) if xs.size == ys.size =>
-          xs.zip(ys).flatMap((x, y) => diff(s"${path}[]", x, y))
-        case (JSONLong(x), JSONDouble(y)) if x.toDouble == y =>
-          Nil
-        case (JSONDouble(x), JSONLong(y)) if x == y.toDouble =>
-          Nil
-        case _ if a == b =>
-          Nil
-        case _ =>
-          Seq(s"${path} changed")
-    diff("$", JSON.parseAny(raw), JSON.parseAny(encoded)).distinct
+  private def withoutEmptyFields(v: JSONValue): JSONValue =
+    v match
+      case JSONObject(fields) =>
+        JSONObject(fields.filterNot(emptyFields.contains).map((k, x) => k -> withoutEmptyFields(x)))
+      case JSONArray(xs) =>
+        JSONArray(xs.map(withoutEmptyFields))
+      case other =>
+        other
 
   /** A small PNG image as a `data:` URL */
   private lazy val redSquare: String =
