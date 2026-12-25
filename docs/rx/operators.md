@@ -376,9 +376,10 @@ import wvlet.uni.rx.RxOption
 val last: RxOption[Int] = stream.lastOption
 ```
 
-### toSeq (JVM only)
+### toSeq (JVM and Native)
 
-Collect all values:
+Wait for the end of the stream, and collect all values. The first error is thrown. A stream that
+doesn't end, such as an `Rx.variable`, blocks forever:
 
 ```scala
 val all: Seq[Int] = Rx.fromSeq(1 to 10).toSeq

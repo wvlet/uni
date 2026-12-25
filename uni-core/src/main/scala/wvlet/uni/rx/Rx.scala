@@ -175,7 +175,11 @@ end RxOps
 trait Rx[+A] extends RxOps[A]:
 
   /**
-    * Materialize the stream as Seq[A]. This works only for the finite stream and for Scala JVM.
+    * Wait for the end of the stream and return all of its values, or throw its first error. Values
+    * may arrive on other threads.
+    *
+    * This blocks forever on a stream that doesn't end, such as an [[RxVar]]. It is not available in
+    * Scala.js, which can't block.
     */
   def toSeq: Seq[A] = compat.toSeq(this)
 

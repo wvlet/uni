@@ -15,7 +15,6 @@ package wvlet.uni.rx
 
 import wvlet.uni.util.SchedulerUtil
 import wvlet.uni.util.ThreadUtil
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 import scala.concurrent.duration.Duration
 import scala.concurrent.Await
@@ -71,22 +70,25 @@ object compat:
     RxFrameProvider.fromTime(16L)(using RxTimeProvider.system)
 
   def toSeq[A](rx: Rx[A]): Seq[A] =
-    val ready = new AtomicBoolean(true)
-    val s     = Seq.newBuilder[A]
-    var c     = Cancelable.empty
-    c =
+    val s = Seq.newBuilder[A]
+    // Holds the failure as a value, since a failed Promise wraps an Error in an ExecutionException
+    val end = Promise[Option[Throwable]]()
+    val c   =
       RxRunner.run(rx) {
         case OnNext(v) =>
-          s += v.asInstanceOf[A]
+          s.synchronized {
+            s += v.asInstanceOf[A]
+          }
         case OnFailure(e) =>
-          c.cancel
-          throw e
+          end.trySuccess(Some(e))
         case OnCompletion =>
-          c.cancel
-          ready.set(true)
+          end.trySuccess(None)
       }
-    while !ready.get() do {}
-    s.result()
+    try Await.result(end.future, Duration.Inf).foreach(e => throw e)
+    finally c.cancel
+    s.synchronized {
+      s.result()
+    }
 
   private[rx] def await[A](rx: RxOps[A]): A =
     val p = Promise[A]()
