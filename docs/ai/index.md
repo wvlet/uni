@@ -17,6 +17,8 @@ apps call most:
 The types use Scala names, and their codecs write each vendor's exact JSON, such as `max_tokens`
 and `type: "tool_use"`. Unknown block, item, and event types decode to an `Unknown` case that keeps
 the raw JSON. Put request fields that the types don't model in `extra`.
+The OpenAI Responses types also keep the unmodeled fields of a reply in `extra`, so you can send its
+output items back unchanged in the next turn.
 
 Streams of the OpenAI Responses API include the progress and input of built-in tools
 (`ToolCallProgress`, `PartialImage`, and `TextDelta` for code, MCP, and custom tool inputs). With
