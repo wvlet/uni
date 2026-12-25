@@ -91,7 +91,8 @@ object HostileInput:
       chunk: Array[Byte],
       dictionary: Boolean = false,
       length: Option[Long] = None,
-      numValues: Option[Long] = None
+      numValues: Option[Long] = None,
+      codec: CompressionCodec = CompressionCodec.UNCOMPRESSED
   ): Array[Byte] =
     val meta = Parquet.open(template).metadata
     val rg   = meta.rowGroups.head
@@ -99,7 +100,7 @@ object HostileInput:
       .columns
       .head
       .copy(
-        codec = CompressionCodec.UNCOMPRESSED,
+        codec = codec,
         numValues = numValues.getOrElse(numRows),
         dataPageOffset = 4,
         dictionaryPageOffset = Option.when(dictionary)(4L),

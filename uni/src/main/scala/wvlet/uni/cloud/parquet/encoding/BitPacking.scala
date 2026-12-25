@@ -396,6 +396,65 @@ private[parquet] final class RleBitPackedDecoder(
   end readLevels
 
   /**
+    * Moves past the next `n` values, and returns how many of them are 0. Throws when the data ends
+    * first.
+    */
+  def countZeros(n: Int): Int =
+    var zeros = 0
+    var i     = 0
+    while i < n do
+      if rleRemaining > 0 then
+        val k = math.min(rleRemaining, n - i)
+        if rleValue == 0 then
+          zeros += k
+        rleRemaining -= k
+        i += k
+      else if bitRemaining > 0 then
+        val k = math.min(bitRemaining, n - i)
+        if bitWidth == 1 then
+          zeros += k - countOnes(k)
+          bitIndex += k
+          bitRemaining -= k
+          i += k
+        else
+          if scratch == null then
+            scratch = new Array[Int](ValueDecoder.DictionaryBlock)
+          val m = math.min(k, scratch.length)
+          unpack(scratch, 0, m)
+          var q = 0
+          while q < m do
+            if scratch(q) == 0 then
+              zeros += 1
+            q += 1
+          i += m
+      else if pos >= end then
+        throw ParquetException.corrupt(s"RLE data ends after ${i} of ${n} values")
+      else
+        nextRun()
+    end while
+    zeros
+
+  end countZeros
+
+  /** How many of the next `k` bits of the 1-bit run are 1; missing bytes at the end read as 0 */
+  private def countOnes(k: Int): Int =
+    var count = 0
+    var t     = 0
+    while t < k do
+      val bi = bitIndex + t
+      val p  = bitStart + (bi >>> 3)
+      val b  =
+        if p < end then
+          buf(p) & 0xff
+        else
+          0
+      // The bits of this byte from bi on, at most those left
+      val m = math.min(8 - (bi & 7), k - t)
+      count += Integer.bitCount((b >>> (bi & 7)) & ((1 << m) - 1))
+      t += m
+    count
+
+  /**
     * Reads `n` 1-bit definition levels as nulls: for each 0 level, entry `offset + i` of
     * `mask.array` becomes true and is added to `mask`'s null positions. Returns how many levels are
     * 1 (rows with a value). Entries with a value are not written, so the mask must be false there

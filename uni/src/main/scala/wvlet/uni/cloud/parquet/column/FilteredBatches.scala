@@ -67,16 +67,16 @@ private[parquet] object RowChoice:
   * materialization).
   *
   * Each batch decodes the `eager` fields for every row with [[ColumnChunkCursor]]s, as
-  * [[RowGroupBatches]] does: the first step's fields, and those a [[SelectiveCursor]] can't read.
-  * The steps then run in order, each decoding its fields for the rows still selected, and dropping
-  * the rows its test rejects. A step tests the decoded columns in place, through a selection
-  * vector, rather than gathering them for the rows that remain: each column is gathered once, for
-  * the output. The `payload` fields are decoded last, for the rows that pass every step; when none
-  * does, later fields read no values. When one batch holds the whole row group and its selected
-  * rows are dense, a column has little to skip: `bulk` then gives the cursor that decodes every row
-  * of it as an unfiltered read does, if the column fits in one batch. Rows that `choice` leaves out
-  * are dropped before the first step. Batches come with the `output` fields only, in their order,
-  * and may have no rows.
+  * [[RowGroupBatches]] does: the first step's fields, and those too large for a
+  * [[SelectiveCursor]]. The steps then run in order, each decoding its fields for the rows still
+  * selected, and dropping the rows its test rejects. A step tests the decoded columns in place,
+  * through a selection vector, rather than gathering them for the rows that remain: each column is
+  * gathered once, for the output. The `payload` fields are decoded last, for the rows that pass
+  * every step; when none does, later fields read no values. When one batch holds the whole row
+  * group and its selected rows are dense, a column has little to skip: `bulk` then gives the cursor
+  * that decodes every row of it as an unfiltered read does, if the column fits in one batch. Rows
+  * that `choice` leaves out are dropped before the first step. Batches come with the `output`
+  * fields only, in their order, and may have no rows.
   */
 private[parquet] final class FilteredBatches(
     output: IndexedSeq[ParquetField],
@@ -261,7 +261,7 @@ private[parquet] object FilteredBatches:
   private final val DensePercent = 35
 
   // A gap of this many rows may hold whole pages, which a selective read skips
-  private final val PageGap = 1024
+  private[parquet] final val PageGap = 1024
 
   /**
     * Whether so many of the rows are selected (null: all of them), and so evenly spread, that a
@@ -275,8 +275,16 @@ private[parquet] object FilteredBatches:
     else
       rowsInGaps(selected, n, rows) <= rows / 16
 
-  /** How many of the rows are in gaps between selected rows long enough to hold whole pages */
-  private[parquet] def rowsInGaps(selected: Array[Int], n: Int, rows: Int): Int =
+  /**
+    * How many of the rows are in gaps between selected rows long enough to hold whole pages: `gap`
+    * rows or more
+    */
+  private[parquet] def rowsInGaps(
+      selected: Array[Int],
+      n: Int,
+      rows: Int,
+      gap: Int = PageGap
+  ): Int =
     var skippable = 0
     var next      = 0
     var i         = 0
@@ -286,7 +294,7 @@ private[parquet] object FilteredBatches:
           selected(i)
         else
           rows
-      if r - next >= PageGap then
+      if r - next >= gap then
         skippable += r - next
       next = r + 1
       i += 1
