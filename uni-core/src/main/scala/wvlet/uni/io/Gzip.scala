@@ -13,6 +13,8 @@
  */
 package wvlet.uni.io
 
+import java.io.InputStream
+
 /**
   * Cross-platform gzip compression utilities.
   *
@@ -94,6 +96,56 @@ trait GzipApi:
     IOPath.parse(source),
     IOPath.parse(target)
   )
+
+  /**
+    * Reads what `in` decodes from the gzip bytes `data`, into an array sized by the length in the
+    * trailer. That length is untrusted, and with several members it is only the last one's, so the
+    * array starts at 4 times the input or 1 MiB at most, and grows as bytes decode.
+    */
+  private[io] def readDecoded(in: InputStream, data: Array[Byte], maxSize: Int): Array[Byte] =
+    val limit = math.max(0, math.min(maxSize, Int.MaxValue - 8))
+    val size  =
+      if data.length < 4 then
+        0L
+      else
+        val p = data.length - 4
+        (data(p) & 0xffL) |
+          ((data(p + 1) & 0xffL) << 8) |
+          ((data(p + 2) & 0xffL) << 16) |
+          ((data(p + 3) & 0xffL) << 24)
+    val expected = math.min(size, limit.toLong)
+    var out      = new Array[Byte](math.min(expected, math.max(1L << 20, data.length * 4L)).toInt)
+    var pos      = 0
+    var eos      = false
+    while !eos do
+      if pos < out.length then
+        val n = in.read(out, pos, out.length - pos)
+        if n <= 0 then
+          eos = true
+        else
+          pos += n
+      else
+        // Full, which is the usual end: grow only when one more byte decodes
+        val b = in.read()
+        if b < 0 then
+          eos = true
+        else if pos >= limit then
+          throw java.io.IOException(s"gzip data decompresses to more than ${maxSize} bytes")
+        else
+          val newSize =
+            if expected > pos then
+              math.min(expected, pos * 4L)
+            else
+              math.min(limit.toLong, math.max(pos * 2L, 1024L))
+          out = java.util.Arrays.copyOf(out, newSize.toInt)
+          out(pos) = b.toByte
+          pos += 1
+    if pos == out.length then
+      out
+    else
+      java.util.Arrays.copyOf(out, pos)
+
+  end readDecoded
 
   /** Opening the target empties it, so call this first */
   private[io] def checkTarget(source: IOPath, target: IOPath): Unit =

@@ -64,6 +64,34 @@ class GzipTest extends UniTest:
     Gzip.decompress(Gzip.compress(a) ++ Gzip.compress(b)) shouldBe (a ++ b)
   }
 
+  test("decompress whatever the length in the trailer suggests about the size") {
+    val r      = scala.util.Random(5)
+    val random = Array.fill(100000)(r.nextInt().toByte)
+    // Over 4 times the input and 1 MiB, so the output array grows on the way to the trailer's length
+    val repeated = Array.fill(6000000)('a'.toByte)
+    val empty    = Array.emptyByteArray
+    val short    = Array[Byte](1, 2, 3)
+    // The trailer at the end has the length of the last member only
+    Seq(
+      Seq(random),
+      Seq(repeated),
+      Seq(random, short),
+      Seq(repeated, short),
+      Seq(random, empty),
+      Seq(short, repeated),
+      Seq(empty, empty)
+    ).foreach { members =>
+      val expected = members.flatten.toArray
+      val gz       = members.flatMap(Gzip.compress(_)).toArray
+      java.util.Arrays.equals(Gzip.decompress(gz), expected) shouldBe true
+      java.util.Arrays.equals(Gzip.decompress(gz, expected.length), expected) shouldBe true
+      if expected.nonEmpty then
+        intercept[java.io.IOException] {
+          Gzip.decompress(gz, expected.length - 1)
+        }
+    }
+  }
+
   test("reject corrupt data with IOException on every platform") {
     val bad = Gzip.compress("hello".getBytes("UTF-8")).clone()
     bad(0) = 0
