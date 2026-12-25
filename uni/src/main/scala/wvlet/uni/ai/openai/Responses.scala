@@ -3,6 +3,7 @@ package wvlet.uni.ai.openai
 import wvlet.uni.ai.Json
 import wvlet.uni.ai.JsonCodec
 import wvlet.uni.ai.JsonCodecException
+import wvlet.uni.ai.JsonField
 import wvlet.uni.ai.JsonObj
 import wvlet.uni.http.ServerSentEvent
 import wvlet.uni.json.JSON
@@ -13,58 +14,72 @@ import wvlet.uni.json.JSON.*
   * https://platform.openai.com/docs/api-reference/responses
   *
   * Item, content, tool, and event types this version does not model decode to an `Unknown` case
-  * that keeps the raw JSON.
+  * that keeps the raw JSON. Fields it does not model are kept in `extra`, and encoded again.
   */
 sealed trait ContentPart
 
 object ContentPart:
-  case class InputText(text: String) extends ContentPart
+  case class InputText(text: String, extra: Map[String, JSONValue] = Map.empty) extends ContentPart
 
   /** An image by URL (http(s) or `data:` URL) or uploaded file id */
   case class InputImage(
       imageUrl: Option[String] = None,
       fileId: Option[String] = None,
-      detail: Option[String] = None
+      detail: Option[String] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ContentPart
 
   case class InputFile(
       fileId: Option[String] = None,
       fileData: Option[String] = None,
       filename: Option[String] = None,
-      fileUrl: Option[String] = None
+      fileUrl: Option[String] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ContentPart
 
-  case class OutputText(text: String, annotations: Seq[JSONValue] = Nil) extends ContentPart
-  case class Refusal(refusal: String)                                    extends ContentPart
-  case class Unknown(raw: JSONObject)                                    extends ContentPart
+  /**
+    * @param extra
+    *   fields this version does not model, such as `logprobs`
+    */
+  case class OutputText(
+      text: String,
+      annotations: Seq[JSONValue] = Nil,
+      extra: Map[String, JSONValue] = Map.empty
+  ) extends ContentPart
+
+  case class Refusal(refusal: String, extra: Map[String, JSONValue] = Map.empty) extends ContentPart
+  case class Unknown(raw: JSONObject)                                            extends ContentPart
+
+  private val textKeys       = Set("type", "text")
+  private val imageKeys      = Set("type", "image_url", "file_id", "detail")
+  private val fileKeys       = Set("type", "file_id", "file_data", "filename", "file_url")
+  private val outputTextKeys = Set("type", "text", "annotations")
+  private val refusalKeys    = Set("type", "refusal")
+
+  private def part(tpe: String, extra: Map[String, JSONValue])(fields: JsonField*): JSONValue = Json
+    .obj(((Json.field("type", tpe) +: fields) ++ Json.extra(extra))*)
 
   given JsonCodec[ContentPart] = JsonCodec.of(
     {
-      case InputText(t) =>
-        Json.obj(Json.field("type", "input_text"), Json.field("text", t))
-      case InputImage(url, fid, detail) =>
-        Json.obj(
-          Json.field("type", "input_image"),
+      case InputText(t, extra) =>
+        part("input_text", extra)(Json.field("text", t))
+      case InputImage(url, fid, detail, extra) =>
+        part("input_image", extra)(
           Json.opt("image_url", url),
           Json.opt("file_id", fid),
           Json.opt("detail", detail)
         )
-      case InputFile(fid, data, name, url) =>
-        Json.obj(
-          Json.field("type", "input_file"),
+      case InputFile(fid, data, name, url, extra) =>
+        part("input_file", extra)(
           Json.opt("file_id", fid),
           Json.opt("file_data", data),
           Json.opt("filename", name),
           Json.opt("file_url", url)
         )
-      case OutputText(t, ann) =>
-        Json.obj(
-          Json.field("type", "output_text"),
-          Json.field("text", t),
-          Json.field("annotations", ann)
-        )
-      case Refusal(r) =>
-        Json.obj(Json.field("type", "refusal"), Json.field("refusal", r))
+      case OutputText(t, ann, extra) =>
+        part("output_text", extra)(Json.field("text", t), Json.field("annotations", ann))
+      case Refusal(r, extra) =>
+        part("refusal", extra)(Json.field("refusal", r))
       case Unknown(raw) =>
         raw
     },
@@ -72,20 +87,26 @@ object ContentPart:
       val o = JsonObj(v)
       o.strOrEmpty("type") match
         case "input_text" =>
-          InputText(o.str("text"))
+          InputText(o.str("text"), o.extra(textKeys))
         case "input_image" =>
-          InputImage(o.strOpt("image_url"), o.strOpt("file_id"), o.strOpt("detail"))
+          InputImage(
+            o.strOpt("image_url"),
+            o.strOpt("file_id"),
+            o.strOpt("detail"),
+            o.extra(imageKeys)
+          )
         case "input_file" =>
           InputFile(
             o.strOpt("file_id"),
             o.strOpt("file_data"),
             o.strOpt("filename"),
-            o.strOpt("file_url")
+            o.strOpt("file_url"),
+            o.extra(fileKeys)
           )
         case "output_text" =>
-          OutputText(o.str("text"), o.seq[JSONValue]("annotations"))
+          OutputText(o.str("text"), o.seq[JSONValue]("annotations"), o.extra(outputTextKeys))
         case "refusal" =>
-          Refusal(o.str("refusal"))
+          Refusal(o.str("refusal"), o.extra(refusalKeys))
         case _ =>
           Unknown(o.value)
   )
@@ -108,12 +129,21 @@ object ContentPart:
 end ContentPart
 
 /** A reasoning summary or reasoning text part, `{"type": "summary_text", "text": ...}` */
-case class ReasoningText(text: String, `type`: String = "summary_text")
+case class ReasoningText(
+    text: String,
+    `type`: String = "summary_text",
+    extra: Map[String, JSONValue] = Map.empty
+)
 
 object ReasoningText:
   given JsonCodec[ReasoningText] = JsonCodec.obj(
-    r => Seq(Json.field("type", r.`type`), Json.field("text", r.text)),
-    o => ReasoningText(o.strOrEmpty("text"), o.getOrElse("type", "summary_text"))
+    r => Seq(Json.field("type", r.`type`), Json.field("text", r.text)) ++ Json.extra(r.extra),
+    o =>
+      ReasoningText(
+        o.strOrEmpty("text"),
+        o.getOrElse("type", "summary_text"),
+        o.extra(Set("type", "text"))
+      )
   )
 
 /**
@@ -127,19 +157,25 @@ object Item:
   /**
     * A message. Roles: `user`, `assistant`, `system`, `developer`. Input messages hold `input_*`
     * parts; assistant output holds `output_text` and `refusal`.
+    *
+    * @param phase
+    *   whether an assistant message is `commentary` or the `final_answer`. Send it back with the
+    *   message: a model can answer worse without it.
     */
   case class Message(
       role: String,
       content: Seq[ContentPart],
       id: Option[String] = None,
-      status: Option[String] = None
+      status: Option[String] = None,
+      phase: Option[String] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends Item:
     def text: String =
       content
         .collect {
-          case ContentPart.OutputText(t, _) =>
+          case ContentPart.OutputText(t, _, _) =>
             t
-          case ContentPart.InputText(t) =>
+          case ContentPart.InputText(t, _) =>
             t
         }
         .mkString
@@ -149,7 +185,8 @@ object Item:
       name: String,
       arguments: String,
       id: Option[String] = None,
-      status: Option[String] = None
+      status: Option[String] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends Item
 
   /** The output of a function call: a string, or an array of input parts */
@@ -157,7 +194,8 @@ object Item:
       callId: String,
       output: JSONValue,
       id: Option[String] = None,
-      status: Option[String] = None
+      status: Option[String] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends Item
 
   /**
@@ -170,7 +208,8 @@ object Item:
       summary: Seq[ReasoningText] = Nil,
       content: Seq[ReasoningText] = Nil,
       encryptedContent: Option[String] = None,
-      status: Option[String] = None
+      status: Option[String] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends Item
 
   case class Unknown(raw: JSONObject) extends Item
@@ -179,44 +218,52 @@ object Item:
 
   given codec: JsonCodec[Item] = JsonCodec.of(encode, decode)
 
+  private val messageKeys   = Set("type", "id", "role", "content", "status", "phase")
+  private val callKeys      = Set("type", "id", "call_id", "name", "arguments", "status")
+  private val outputKeys    = Set("type", "id", "call_id", "output", "status")
+  private val reasoningKeys = Set("type", "id", "summary", "content", "encrypted_content", "status")
+
   private def encode(i: Item): JSONValue =
+    def item(tpe: String, extra: Map[String, JSONValue])(fields: JsonField*): JSONValue = Json.obj(
+      ((Json.field("type", tpe) +: fields) ++ Json.extra(extra))*
+    )
     i match
-      case Message(role, content, id, status) =>
-        Json.obj(
-          Json.field("type", "message"),
-          Json.opt("id", id),
-          Json.field("role", role),
-          Json.field("content", content),
-          Json.opt("status", status)
+      case m: Message =>
+        item("message", m.extra)(
+          Json.opt("id", m.id),
+          Json.field("role", m.role),
+          Json.field("content", m.content),
+          Json.opt("status", m.status),
+          Json.opt("phase", m.phase)
         )
-      case FunctionCall(callId, name, args, id, status) =>
-        Json.obj(
-          Json.field("type", "function_call"),
-          Json.opt("id", id),
-          Json.field("call_id", callId),
-          Json.field("name", name),
-          Json.field("arguments", args),
-          Json.opt("status", status)
+      case f: FunctionCall =>
+        item("function_call", f.extra)(
+          Json.opt("id", f.id),
+          Json.field("call_id", f.callId),
+          Json.field("name", f.name),
+          Json.field("arguments", f.arguments),
+          Json.opt("status", f.status)
         )
-      case FunctionCallOutput(callId, output, id, status) =>
-        Json.obj(
-          Json.field("type", "function_call_output"),
-          Json.opt("id", id),
-          Json.field("call_id", callId),
-          Json.field("output", output),
-          Json.opt("status", status)
+      case f: FunctionCallOutput =>
+        item("function_call_output", f.extra)(
+          Json.opt("id", f.id),
+          Json.field("call_id", f.callId),
+          Json.field("output", f.output),
+          Json.opt("status", f.status)
         )
-      case Reasoning(id, summary, content, enc, status) =>
-        Json.obj(
-          Json.field("type", "reasoning"),
-          Json.field("id", id),
-          Json.field("summary", summary),
-          Json.nonEmpty("content", content),
-          Json.opt("encrypted_content", enc),
-          Json.opt("status", status)
+      case r: Reasoning =>
+        item("reasoning", r.extra)(
+          Json.field("id", r.id),
+          Json.field("summary", r.summary),
+          Json.nonEmpty("content", r.content),
+          Json.opt("encrypted_content", r.encryptedContent),
+          Json.opt("status", r.status)
         )
       case Unknown(raw) =>
         raw
+    end match
+
+  end encode
 
   private def decode(v: JSONValue): Item =
     val o = JsonObj(v)
@@ -234,7 +281,9 @@ object Item:
                 ContentPart.InputText(t)
           ),
           o.strOpt("id"),
-          o.strOpt("status")
+          o.strOpt("status"),
+          o.strOpt("phase"),
+          o.extra(messageKeys)
         )
       case Some("function_call") =>
         FunctionCall(
@@ -242,14 +291,16 @@ object Item:
           o.str("name"),
           o.strOrEmpty("arguments"),
           o.strOpt("id"),
-          o.strOpt("status")
+          o.strOpt("status"),
+          o.extra(callKeys)
         )
       case Some("function_call_output") =>
         FunctionCallOutput(
           o.str("call_id"),
           o.getOrElse[JSONValue]("output", JSONString("")),
           o.strOpt("id"),
-          o.strOpt("status")
+          o.strOpt("status"),
+          o.extra(outputKeys)
         )
       case Some("reasoning") =>
         Reasoning(
@@ -257,7 +308,8 @@ object Item:
           o.seq[ReasoningText]("summary"),
           o.seq[ReasoningText]("content"),
           o.strOpt("encrypted_content"),
-          o.strOpt("status")
+          o.strOpt("status"),
+          o.extra(reasoningKeys)
         )
       case _ =>
         Unknown(o.value)
@@ -275,20 +327,27 @@ object Tool:
       name: String,
       parameters: Option[JSONValue] = None,
       description: Option[String] = None,
-      strict: Option[Boolean] = None
+      strict: Option[Boolean] = None,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends Tool
 
   case class Unknown(raw: JSONObject) extends Tool
 
+  private val functionKeys = Set("type", "name", "description", "parameters", "strict")
+
   given JsonCodec[Tool] = JsonCodec.of(
     {
-      case Function(name, params, desc, strict) =>
+      case f: Function =>
         Json.obj(
-          Json.field("type", "function"),
-          Json.field("name", name),
-          Json.opt("description", desc),
-          Json.opt("parameters", params),
-          Json.opt("strict", strict)
+          (
+            Seq(
+              Json.field("type", "function"),
+              Json.field("name", f.name),
+              Json.opt("description", f.description),
+              Json.opt("parameters", f.parameters),
+              Json.opt("strict", f.strict)
+            ) ++ Json.extra(f.extra)
+          )*
         )
       case Unknown(raw) =>
         raw
@@ -301,7 +360,8 @@ object Tool:
             o.str("name"),
             o.opt[JSONValue]("parameters"),
             o.strOpt("description"),
-            o.opt[Boolean]("strict")
+            o.opt[Boolean]("strict"),
+            o.extra(functionKeys)
           )
         case _ =>
           Unknown(o.value)
@@ -348,13 +408,23 @@ object ToolChoice:
 
 end ToolChoice
 
-/** `reasoning`: effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`) and summary mode */
-case class ReasoningConfig(effort: Option[String] = None, summary: Option[String] = None)
+/**
+  * `reasoning`: effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) and summary
+  * mode
+  *
+  * @param extra
+  *   settings this version does not model (`context`, `mode`, ...)
+  */
+case class ReasoningConfig(
+    effort: Option[String] = None,
+    summary: Option[String] = None,
+    extra: Map[String, JSONValue] = Map.empty
+)
 
 object ReasoningConfig:
   given JsonCodec[ReasoningConfig] = JsonCodec.obj(
-    r => Seq(Json.opt("effort", r.effort), Json.opt("summary", r.summary)),
-    o => ReasoningConfig(o.strOpt("effort"), o.strOpt("summary"))
+    r => Seq(Json.opt("effort", r.effort), Json.opt("summary", r.summary)) ++ Json.extra(r.extra),
+    o => ReasoningConfig(o.strOpt("effort"), o.strOpt("summary"), o.extra(Set("effort", "summary")))
   )
 
 /**
@@ -472,34 +542,66 @@ object ResponsesRequest:
 
 end ResponsesRequest
 
-/** Token usage of a response */
+/**
+  * Token usage of a response
+  *
+  * @param inputDetails
+  *   entries of `input_tokens_details` this version does not model
+  * @param outputDetails
+  *   entries of `output_tokens_details` this version does not model
+  */
 case class ResponseUsage(
     inputTokens: Long = 0,
     outputTokens: Long = 0,
     totalTokens: Long = 0,
     cachedTokens: Option[Long] = None,
-    reasoningTokens: Option[Long] = None
+    reasoningTokens: Option[Long] = None,
+    cacheWriteTokens: Option[Long] = None,
+    inputDetails: Map[String, JSONValue] = Map.empty,
+    outputDetails: Map[String, JSONValue] = Map.empty,
+    extra: Map[String, JSONValue] = Map.empty
 )
 
 object ResponseUsage:
+  private val known = Set(
+    "input_tokens",
+    "input_tokens_details",
+    "output_tokens",
+    "output_tokens_details",
+    "total_tokens"
+  )
+
   given JsonCodec[ResponseUsage] = JsonCodec.obj(
     u =>
+      val input =
+        Seq(
+          Json.field("cached_tokens", u.cachedTokens.getOrElse(0L)),
+          Json.opt("cache_write_tokens", u.cacheWriteTokens)
+        ) ++ Json.extra(u.inputDetails)
+      val output =
+        Json.field("reasoning_tokens", u.reasoningTokens.getOrElse(0L)) +:
+          Json.extra(u.outputDetails)
       Seq(
         Json.field("input_tokens", u.inputTokens),
-        "input_tokens_details" ->
-          Some(Json.obj(Json.field("cached_tokens", u.cachedTokens.getOrElse(0L)))),
+        "input_tokens_details" -> Some(Json.obj(input*)),
         Json.field("output_tokens", u.outputTokens),
-        "output_tokens_details" ->
-          Some(Json.obj(Json.field("reasoning_tokens", u.reasoningTokens.getOrElse(0L)))),
+        "output_tokens_details" -> Some(Json.obj(output*)),
         Json.field("total_tokens", u.totalTokens)
-      ),
+      ) ++ Json.extra(u.extra)
+    ,
     o =>
+      val input  = o.objOpt("input_tokens_details")
+      val output = o.objOpt("output_tokens_details")
       ResponseUsage(
         o.getOrElse[Long]("input_tokens", 0L),
         o.getOrElse[Long]("output_tokens", 0L),
         o.getOrElse[Long]("total_tokens", 0L),
-        o.objOpt("input_tokens_details").flatMap(_.opt[Long]("cached_tokens")),
-        o.objOpt("output_tokens_details").flatMap(_.opt[Long]("reasoning_tokens"))
+        input.flatMap(_.opt[Long]("cached_tokens")),
+        output.flatMap(_.opt[Long]("reasoning_tokens")),
+        input.flatMap(_.opt[Long]("cache_write_tokens")),
+        input.map(_.extra(Set("cached_tokens", "cache_write_tokens"))).getOrElse(Map.empty),
+        output.map(_.extra(Set("reasoning_tokens"))).getOrElse(Map.empty),
+        o.extra(known)
       )
   )
 
@@ -583,18 +685,28 @@ object Response:
 
 end Response
 
-/** An error object, also the body of the `error` stream event */
-case class ResponseError(message: String, code: Option[String] = None, param: Option[String] = None)
+/**
+  * An error object, also the body of the `error` stream event. `code` is the error's `type` when it
+  * has no code.
+  */
+case class ResponseError(
+    message: String,
+    code: Option[String] = None,
+    param: Option[String] = None,
+    extra: Map[String, JSONValue] = Map.empty
+)
 
 object ResponseError:
   given JsonCodec[ResponseError] = JsonCodec.obj(
     e =>
-      Seq(Json.opt("code", e.code), Json.field("message", e.message), Json.opt("param", e.param)),
+      Seq(Json.opt("code", e.code), Json.field("message", e.message), Json.opt("param", e.param)) ++
+        Json.extra(e.extra),
     o =>
       ResponseError(
         o.strOrEmpty("message"),
         o.strOpt("code").orElse(o.strOpt("type")),
-        o.strOpt("param")
+        o.strOpt("param"),
+        o.extra(Set("code", "message", "param"))
       )
   )
 
@@ -604,6 +716,9 @@ object ResponseError:
 sealed trait ResponseStreamEvent:
   def eventType: String
   def sequenceNumber: Long
+
+  /** Fields this version does not model, such as `logprobs` and `obfuscation` of a text delta */
+  def extra: Map[String, JSONValue]
 
   def toServerSentEvent: ServerSentEvent = ServerSentEvent(
     event = Some(eventType),
@@ -615,12 +730,21 @@ object ResponseStreamEvent:
     * `response.created`, `response.in_progress`, `response.completed`, `response.incomplete`,
     * `response.failed`, or `response.queued`
     */
-  case class Lifecycle(eventType: String, response: Response, sequenceNumber: Long = 0)
-      extends ResponseStreamEvent
+  case class Lifecycle(
+      eventType: String,
+      response: Response,
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
+  ) extends ResponseStreamEvent
 
   /** `response.output_item.added` or `response.output_item.done` */
-  case class OutputItem(eventType: String, outputIndex: Int, item: Item, sequenceNumber: Long = 0)
-      extends ResponseStreamEvent
+  case class OutputItem(
+      eventType: String,
+      outputIndex: Int,
+      item: Item,
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
+  ) extends ResponseStreamEvent
 
   /** `response.content_part.added` or `response.content_part.done` */
   case class ContentPartEvent(
@@ -629,7 +753,8 @@ object ResponseStreamEvent:
       outputIndex: Int,
       contentIndex: Int,
       part: ContentPart,
-      sequenceNumber: Long = 0
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ResponseStreamEvent
 
   /**
@@ -646,7 +771,8 @@ object ResponseStreamEvent:
       outputIndex: Int,
       index: Int,
       delta: String,
-      sequenceNumber: Long = 0
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ResponseStreamEvent
 
   /** The `.done` counterpart of [[TextDelta]], carrying the full text (or arguments) */
@@ -656,7 +782,8 @@ object ResponseStreamEvent:
       outputIndex: Int,
       index: Int,
       text: String,
-      sequenceNumber: Long = 0
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ResponseStreamEvent
 
   /** `response.reasoning_summary_part.added` or `.done` */
@@ -666,7 +793,8 @@ object ResponseStreamEvent:
       outputIndex: Int,
       summaryIndex: Int,
       part: ReasoningText,
-      sequenceNumber: Long = 0
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ResponseStreamEvent
 
   /**
@@ -677,7 +805,8 @@ object ResponseStreamEvent:
       eventType: String,
       itemId: String,
       outputIndex: Int,
-      sequenceNumber: Long = 0
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ResponseStreamEvent:
     /**
       * `web_search_call`, `file_search_call`, `code_interpreter_call`, `image_generation_call`,
@@ -698,7 +827,8 @@ object ResponseStreamEvent:
       quality: Option[String] = None,
       background: Option[String] = None,
       outputFormat: Option[String] = None,
-      sequenceNumber: Long = 0
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ResponseStreamEvent:
     def eventType = PartialImageType
 
@@ -709,16 +839,29 @@ object ResponseStreamEvent:
       contentIndex: Int,
       annotationIndex: Int,
       annotation: JSONValue,
-      sequenceNumber: Long = 0
+      sequenceNumber: Long = 0,
+      extra: Map[String, JSONValue] = Map.empty
   ) extends ResponseStreamEvent:
     def eventType = AnnotationAddedType
 
-  case class Error(error: ResponseError, sequenceNumber: Long = 0) extends ResponseStreamEvent:
+  /**
+    * The stream failed
+    *
+    * @param nested
+    *   the event holds an `error` object, as some servers send, not the documented flat fields
+    */
+  case class Error(
+      error: ResponseError,
+      sequenceNumber: Long = 0,
+      nested: Boolean = false,
+      extra: Map[String, JSONValue] = Map.empty
+  ) extends ResponseStreamEvent:
     def eventType = "error"
 
   case class Unknown(raw: JSONObject) extends ResponseStreamEvent:
     def eventType      = JsonObj(raw).strOrEmpty("type")
     def sequenceNumber = JsonObj(raw).getOrElse[Long]("sequence_number", 0L)
+    def extra          = Map.empty
 
   val OutputTextDelta: String        = "response.output_text.delta"
   val OutputTextDone: String         = "response.output_text.done"
@@ -820,42 +963,42 @@ object ResponseStreamEvent:
       (
         (Json.field("type", e.eventType) +: fields) :+
           Json.field("sequence_number", e.sequenceNumber)
-      )*
+      ) ++ Json.extra(e.extra)*
     )
     e match
-      case Lifecycle(_, r, _) =>
+      case Lifecycle(_, r, _, _) =>
         ev(Json.field("response", r))
-      case OutputItem(_, idx, item, _) =>
+      case OutputItem(_, idx, item, _, _) =>
         ev(Json.field("output_index", idx), Json.field("item", item))
-      case ContentPartEvent(_, id, oi, ci, part, _) =>
+      case ContentPartEvent(_, id, oi, ci, part, _, _) =>
         ev(
           Json.field("item_id", id),
           Json.field("output_index", oi),
           Json.field("content_index", ci),
           Json.field("part", part)
         )
-      case TextDelta(t, id, oi, i, d, _) =>
+      case TextDelta(t, id, oi, i, d, _, _) =>
         ev(
           (
             Seq(Json.field("item_id", id), Json.field("output_index", oi)) ++
               indexKey(t).map(k => Json.field(k, i)) :+ Json.field("delta", d)
           )*
         )
-      case TextDone(t, id, oi, i, text, _) =>
+      case TextDone(t, id, oi, i, text, _, _) =>
         ev(
           (
             Seq(Json.field("item_id", id), Json.field("output_index", oi)) ++
               indexKey(t).map(k => Json.field(k, i)) :+ Json.field(doneKey(t), text)
           )*
         )
-      case ReasoningSummaryPart(_, id, oi, si, part, _) =>
+      case ReasoningSummaryPart(_, id, oi, si, part, _, _) =>
         ev(
           Json.field("item_id", id),
           Json.field("output_index", oi),
           Json.field("summary_index", si),
           Json.field("part", part)
         )
-      case ToolCallProgress(_, id, oi, _) =>
+      case ToolCallProgress(_, id, oi, _, _) =>
         ev(Json.field("item_id", id), Json.field("output_index", oi))
       case i: PartialImage =>
         ev(
@@ -868,7 +1011,7 @@ object ResponseStreamEvent:
           Json.opt("background", i.background),
           Json.opt("output_format", i.outputFormat)
         )
-      case AnnotationAdded(id, oi, ci, ai, annotation, _) =>
+      case AnnotationAdded(id, oi, ci, ai, annotation, _, _) =>
         ev(
           Json.field("item_id", id),
           Json.field("output_index", oi),
@@ -876,7 +1019,9 @@ object ResponseStreamEvent:
           Json.field("annotation_index", ai),
           Json.field("annotation", annotation)
         )
-      case Error(err, _) =>
+      case Error(err, _, true, _) =>
+        ev(Json.field("error", err))
+      case Error(err, _, false, _) =>
         ev(
           Json.opt("code", err.code),
           Json.field("message", err.message),
@@ -892,11 +1037,19 @@ object ResponseStreamEvent:
     val o   = JsonObj(v)
     val t   = o.strOrEmpty("type")
     val seq = o.getOrElse[Long]("sequence_number", 0L)
-    def idx = indexKey(t).flatMap(k => o.opt[Int](k)).getOrElse(0)
+    // Fields other than those that every event of this type has
+    def extra(keys: String*) = o.extra(Set("type", "sequence_number") ++ keys)
+    def idx                  = indexKey(t).flatMap(k => o.opt[Int](k)).getOrElse(0)
     if lifecycleTypes.contains(t) then
-      Lifecycle(t, o.get[Response]("response"), seq)
+      Lifecycle(t, o.get[Response]("response"), seq, extra("response"))
     else if t == "response.output_item.added" || t == "response.output_item.done" then
-      OutputItem(t, o.get[Int]("output_index"), o.get[Item]("item"), seq)
+      OutputItem(
+        t,
+        o.get[Int]("output_index"),
+        o.get[Item]("item"),
+        seq,
+        extra("output_index", "item")
+      )
     else if t == "response.content_part.added" || t == "response.content_part.done" then
       ContentPartEvent(
         t,
@@ -904,7 +1057,8 @@ object ResponseStreamEvent:
         o.get[Int]("output_index"),
         o.getOrElse[Int]("content_index", 0),
         o.get[ContentPart]("part"),
-        seq
+        seq,
+        extra("item_id", "output_index", "content_index", "part")
       )
     else if deltaTypes.contains(t) then
       TextDelta(
@@ -913,7 +1067,8 @@ object ResponseStreamEvent:
         o.getOrElse[Int]("output_index", 0),
         idx,
         o.strOrEmpty("delta"),
-        seq
+        seq,
+        extra((Seq("item_id", "output_index", "delta") ++ indexKey(t))*)
       )
     else if doneTypes.contains(t) then
       TextDone(
@@ -922,7 +1077,8 @@ object ResponseStreamEvent:
         o.getOrElse[Int]("output_index", 0),
         idx,
         o.strOrEmpty(doneKey(t)),
-        seq
+        seq,
+        extra((Seq("item_id", "output_index", doneKey(t)) ++ indexKey(t))*)
       )
     else if t == "response.reasoning_summary_part.added" ||
       t == "response.reasoning_summary_part.done"
@@ -933,10 +1089,17 @@ object ResponseStreamEvent:
         o.getOrElse[Int]("output_index", 0),
         o.getOrElse[Int]("summary_index", 0),
         o.get[ReasoningText]("part"),
-        seq
+        seq,
+        extra("item_id", "output_index", "summary_index", "part")
       )
     else if progressTypes.contains(t) then
-      ToolCallProgress(t, o.strOrEmpty("item_id"), o.getOrElse[Int]("output_index", 0), seq)
+      ToolCallProgress(
+        t,
+        o.strOrEmpty("item_id"),
+        o.getOrElse[Int]("output_index", 0),
+        seq,
+        extra("item_id", "output_index")
+      )
     else if t == PartialImageType then
       PartialImage(
         o.strOrEmpty("item_id"),
@@ -947,7 +1110,17 @@ object ResponseStreamEvent:
         o.strOpt("quality"),
         o.strOpt("background"),
         o.strOpt("output_format"),
-        seq
+        seq,
+        extra(
+          "item_id",
+          "output_index",
+          "partial_image_index",
+          "partial_image_b64",
+          "size",
+          "quality",
+          "background",
+          "output_format"
+        )
       )
     else if t == AnnotationAddedType then
       AnnotationAdded(
@@ -956,10 +1129,20 @@ object ResponseStreamEvent:
         o.getOrElse[Int]("content_index", 0),
         o.getOrElse[Int]("annotation_index", 0),
         o.getOrElse[JSONValue]("annotation", JSONObject.empty),
-        seq
+        seq,
+        extra("item_id", "output_index", "content_index", "annotation_index", "annotation")
       )
     else if t == "error" then
-      Error(ResponseError(o.strOrEmpty("message"), o.strOpt("code"), o.strOpt("param")), seq)
+      o.raw("error") match
+        case Some(nested: JSONObject) =>
+          Error(JsonCodec[ResponseError].decode(nested), seq, nested = true, extra("error"))
+        case _ =>
+          Error(
+            ResponseError(o.strOrEmpty("message"), o.strOpt("code"), o.strOpt("param")),
+            seq,
+            nested = false,
+            extra("message", "code", "param")
+          )
     else
       Unknown(o.value)
     end if

@@ -146,12 +146,12 @@ class OpenAIClient(val config: OpenAIConfig, http: HttpAsyncClient = LlmHttp.new
         .map(ResponseStreamEvent.fromServerSentEvent)
     } { (trace, event) =>
       event match
-        case ResponseStreamEvent.Lifecycle(t, response, _)
+        case ResponseStreamEvent.Lifecycle(t, response, _, _)
             if OpenAIClient.TerminalEvents.contains(t) =>
           observeResponse(trace, response)
-        case ResponseStreamEvent.Lifecycle(_, response, _) =>
+        case ResponseStreamEvent.Lifecycle(_, response, _, _) =>
           trace.response(response.id, response.model)
-        case ResponseStreamEvent.Error(err, _) =>
+        case ResponseStreamEvent.Error(err, _, _, _) =>
           trace.setError(err.code.getOrElse("error"))
         case _ =>
           ()

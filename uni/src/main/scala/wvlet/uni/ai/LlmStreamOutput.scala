@@ -71,7 +71,7 @@ private[ai] object LlmStreamOutput:
     event match
       case d: ResponseStreamEvent.TextDelta =>
         d.delta.nonEmpty
-      case ResponseStreamEvent.OutputItem(_, _, item, _) =>
+      case ResponseStreamEvent.OutputItem(_, _, item, _, _) =>
         item match
           case f: Item.FunctionCall =>
             f.name.nonEmpty

@@ -125,6 +125,98 @@ class OpenAIModelTest extends UniTest:
     }
   }
 
+  test("fields of a Responses reply that Uni does not model survive a round trip") {
+    val res = roundTrip[Response]("""{"id":"resp_1","object":"response","created_at":1,"completed_at":2,"status":"completed","model":"gpt-6-luna",
+        |"output":[
+        | {"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"s","x":1}],"content":[{"type":"reasoning_text","text":"r"}],"encrypted_content":"enc-1","x":1},
+        | {"type":"message","id":"msg_1","role":"assistant","status":"completed","phase":"commentary","x":1,"content":[
+        |  {"type":"output_text","text":"Hi","annotations":[],"logprobs":[{"token":"Hi","logprob":-0.5,"bytes":[72,105],"top_logprobs":[]}]},
+        |  {"type":"refusal","refusal":"no","x":1}]},
+        | {"type":"function_call","id":"fc_1","call_id":"call_1","name":"f","arguments":"{}","status":"completed","namespace":"n","caller":{"type":"direct"}}
+        |],
+        |"reasoning":{"context":"all_turns","effort":"medium","mode":"standard","summary":null},
+        |"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":4,"cache_write_tokens":3,"cache_write_tokens_details":{"ttl_30m_tokens":3}},
+        | "output_tokens":20,"output_tokens_details":{"reasoning_tokens":12,"x":1},"total_tokens":30,"x":1},
+        |"incomplete_details":null,"error":null}""".stripMargin)
+    res
+      .output
+      .collect { case m: Item.Message =>
+        m.phase
+      } shouldBe Seq(Some("commentary"))
+    res.usage.flatMap(_.cacheWriteTokens) shouldBe Some(3L)
+    ResponsesConverter.toLlmUsage(res.usage.get).cacheWriteTokens shouldBe 3L
+
+    // The output goes back as the input of the next turn
+    val next = JsonCodec[ResponsesRequest].toJson(ResponsesRequest("m", res.output))
+    JsonCodec[ResponsesRequest].fromJson(next).input shouldBe res.output
+    next shouldContain "\"phase\":\"commentary\""
+  }
+
+  test("fields of a Responses request that Uni does not model survive a round trip") {
+    val req = roundTrip[ResponsesRequest]("""{"model":"gpt-6-luna","input":[
+        | {"type":"message","role":"user","content":[
+        |  {"type":"input_text","text":"hi","prompt_cache_breakpoint":{"mode":"explicit"}},
+        |  {"type":"input_image","file_id":"file_1","prompt_cache_breakpoint":{"mode":"explicit"}},
+        |  {"type":"input_file","file_id":"file_2","detail":"low"}]},
+        | {"type":"function_call_output","call_id":"call_1","output":"ok","caller":{"type":"direct"}}
+        |],
+        |"tools":[{"type":"function","name":"f","parameters":{"type":"object"},"strict":true,"output_schema":null,"defer_loading":true}],
+        |"reasoning":{"effort":"medium","context":"all_turns","mode":"pro"}}""".stripMargin)
+    req.reasoning.map(_.extra.keySet) shouldBe Some(Set("context", "mode"))
+  }
+
+  test("fields of Responses stream events that Uni does not model survive a round trip") {
+    def event(json: String): ResponseStreamEvent = roundTrip[ResponseStreamEvent](json)
+    event(
+      """{"type":"response.output_text.delta","sequence_number":4,"item_id":"m1","output_index":1,"content_index":2,"delta":"Hi","logprobs":[],"obfuscation":"abc"}"""
+    ).extra.keySet shouldBe Set("logprobs", "obfuscation")
+    event(
+      """{"type":"response.function_call_arguments.delta","sequence_number":4,"item_id":"f1","output_index":1,"delta":"{}","obfuscation":"abc"}"""
+    )
+    event(
+      """{"type":"response.output_text.done","sequence_number":4,"item_id":"m1","output_index":1,"content_index":2,"text":"Hi","logprobs":[]}"""
+    )
+    event(
+      """{"type":"response.reasoning_summary_part.done","sequence_number":4,"item_id":"r1","output_index":1,"summary_index":2,"part":{"type":"summary_text","text":"s"},"status":"incomplete"}"""
+    )
+    for (tpe, fields) <- Seq(
+        "response.output_item.done" ->
+          """"output_index":0,"item":{"type":"item_reference","id":"x"}""",
+        "response.content_part.done" ->
+          """"item_id":"m1","output_index":0,"content_index":0,"part":{"type":"refusal","refusal":"no"}""",
+        "response.web_search_call.searching"           -> """"item_id":"w1","output_index":0""",
+        "response.image_generation_call.partial_image" ->
+          """"item_id":"i1","output_index":0,"partial_image_index":0,"partial_image_b64":"aGk=","size":"s","quality":"q","background":"b","output_format":"png"""",
+        "response.output_text.annotation.added" ->
+          """"item_id":"m1","output_index":0,"content_index":0,"annotation_index":0,"annotation":{}""",
+        "response.completed" ->
+          """"response":{"id":"r","object":"response","created_at":1,"status":"completed","model":"m","output":[],"incomplete_details":null,"error":null}"""
+      )
+    do
+      event(s"""{"type":"${tpe}","sequence_number":3,${fields},"x":1}""").extra.keySet shouldBe
+        Set("x")
+  }
+
+  test("an error event with flat fields or an error object") {
+    import ResponseStreamEvent as E
+    roundTrip[ResponseStreamEvent](
+      """{"type":"error","sequence_number":7,"code":"server_error","message":"boom","x":1}"""
+    ) shouldMatch { case E.Error(err, 7, false, _) =>
+      err.message shouldBe "boom"
+      err.code shouldBe Some("server_error")
+    }
+    roundTrip[ResponseStreamEvent](
+      """{"type":"error","sequence_number":7,"error":{"type":"invalid_request_error","code":"invalid_value","message":"boom","param":"reasoning"}}"""
+    ) shouldMatch { case E.Error(err, 7, true, _) =>
+      err.message shouldBe "boom"
+      err.code shouldBe Some("invalid_value")
+      err.param shouldBe Some("reasoning")
+    }
+    roundTrip[ResponseStreamEvent](
+      """{"type":"error","sequence_number":7,"error":{"code":"x","message":"boom","details":{"a":1}}}"""
+    )
+  }
+
   test("Chat Completions request, response, and chunks round-trip") {
     val req = roundTrip[ChatCompletionRequest](
       """{"model":"gpt-4.1","messages":[

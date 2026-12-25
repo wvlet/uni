@@ -34,23 +34,23 @@ object ResponsesConverter:
 
     r.input
       .foreach {
-        case Item.Message(role @ ("system" | "developer"), content, _, _) =>
+        case Item.Message(role @ ("system" | "developer"), content, _, _, _, _) =>
           system +=
             LlmPart.Text(
               content
-                .collect { case ContentPart.InputText(t) =>
+                .collect { case ContentPart.InputText(t, _) =>
                   t
                 }
                 .mkString
             )
-        case Item.Message(role, content, _, _) =>
+        case Item.Message(role, content, _, _, _, _) =>
           val r =
             if role == "assistant" then
               LlmRole.Assistant
             else
               LlmRole.User
           content.flatMap(toLlmPart).foreach(add(r, _))
-        case Item.FunctionCall(callId, name, args, id, _) =>
+        case Item.FunctionCall(callId, name, args, id, _, _) =>
           add(
             LlmRole.Assistant,
             LlmPart.ToolCall(
@@ -60,7 +60,7 @@ object ResponsesConverter:
               providerMetadata = ProviderMetadata.of(vendor, Json.opt("itemId", id))
             )
           )
-        case Item.FunctionCallOutput(callId, output, _, _) =>
+        case Item.FunctionCallOutput(callId, output, _, _, _) =>
           add(LlmRole.Tool, LlmPart.ToolResult(callId, outputParts(output)))
         case r: Item.Reasoning =>
           add(LlmRole.Assistant, toLlmReasoning(r))
@@ -103,7 +103,7 @@ object ResponsesConverter:
 
   private[openai] def toLlmTool(t: Tool): LlmTool =
     t match
-      case Tool.Function(name, params, desc, _) =>
+      case Tool.Function(name, params, desc, _, _) =>
         LlmTool.Function(name, params.getOrElse(Json.obj(Json.field("type", "object"))), desc)
       case Tool.Unknown(raw) =>
         LlmTool.Provider(vendor, raw)
@@ -134,17 +134,17 @@ object ResponsesConverter:
 
   private def toLlmPart(p: ContentPart): Option[LlmPart] =
     p match
-      case ContentPart.InputText(t) =>
+      case ContentPart.InputText(t, _) =>
         Some(LlmPart.Text(t))
-      case ContentPart.OutputText(t, _) =>
+      case ContentPart.OutputText(t, _, _) =>
         Some(LlmPart.Text(t))
-      case ContentPart.Refusal(t) =>
+      case ContentPart.Refusal(t, _) =>
         Some(LlmPart.Text(t))
-      case ContentPart.InputImage(url, fileId, _) =>
+      case ContentPart.InputImage(url, fileId, _, _) =>
         url
           .map(u => LlmConvert.fileFromUrl(u, "image/jpeg"))
           .orElse(fileId.map(id => LlmPart.File("image/jpeg", FileSource.FileId(id))))
-      case ContentPart.InputFile(fileId, data, name, url) =>
+      case ContentPart.InputFile(fileId, data, name, url, _) =>
         data
           .map(d =>
             LlmConvert
@@ -353,6 +353,7 @@ object ResponsesConverter:
     inputTokens = u.inputTokens,
     outputTokens = u.outputTokens,
     cacheReadTokens = u.cachedTokens.getOrElse(0L),
+    cacheWriteTokens = u.cacheWriteTokens.getOrElse(0L),
     reasoningTokens = u.reasoningTokens.getOrElse(0L)
   )
 
@@ -361,7 +362,8 @@ object ResponsesConverter:
     outputTokens = u.outputTokens,
     totalTokens = u.totalTokens,
     cachedTokens = Some(u.cacheReadTokens),
-    reasoningTokens = Some(u.reasoningTokens)
+    reasoningTokens = Some(u.reasoningTokens),
+    cacheWriteTokens = Some(u.cacheWriteTokens)
   )
 
   def toLlmResponse(r: Response): LlmResponse = LlmResponse(
@@ -370,9 +372,9 @@ object ResponsesConverter:
     content = r
       .output
       .flatMap {
-        case Item.Message(_, content, _, _) =>
+        case Item.Message(_, content, _, _, _, _) =>
           content.flatMap(toLlmPart)
-        case Item.FunctionCall(callId, name, args, id, _) =>
+        case Item.FunctionCall(callId, name, args, id, _, _) =>
           Seq(
             LlmPart.ToolCall(
               callId,
@@ -449,13 +451,13 @@ object ResponsesConverter:
 
     def decode(e: ResponseStreamEvent): Seq[LlmStreamPart] =
       e match
-        case E.Lifecycle("response.created", r, _) =>
+        case E.Lifecycle("response.created", r, _, _) =>
           Seq(P.Start(r.id, r.model))
-        case E.Lifecycle(t, r, _)
+        case E.Lifecycle(t, r, _, _)
             if t == "response.completed" || t == "response.incomplete" || t == "response.failed" =>
           finished = true
           Seq(P.Finish(toFinishReason(r), r.usage.map(toLlmUsage).getOrElse(LlmUsage())))
-        case E.OutputItem("response.output_item.added", _, item, _) =>
+        case E.OutputItem("response.output_item.added", _, item, _, _) =>
           item match
             case f: Item.FunctionCall =>
               val itemId = f.id.getOrElse(f.callId)
@@ -471,7 +473,7 @@ object ResponsesConverter:
               Seq(P.ReasoningStart(r.id))
             case _ =>
               Nil
-        case E.OutputItem("response.output_item.done", _, item, _) =>
+        case E.OutputItem("response.output_item.done", _, item, _, _) =>
           item match
             case f: Item.FunctionCall =>
               val itemId = f.id.getOrElse(f.callId)
@@ -488,19 +490,19 @@ object ResponsesConverter:
               Nil
             case other =>
               Seq(P.Raw(vendor, JsonCodec[Item].encode(other)))
-        case E.ContentPartEvent("response.content_part.added", itemId, _, ci, part, _) =>
+        case E.ContentPartEvent("response.content_part.added", itemId, _, ci, part, _, _) =>
           part match
             case _: ContentPart.OutputText | _: ContentPart.Refusal =>
               Seq(P.TextStart(s"${itemId}:${ci}"))
             case _ =>
               Nil
-        case E.ContentPartEvent("response.content_part.done", itemId, _, ci, part, _) =>
+        case E.ContentPartEvent("response.content_part.done", itemId, _, ci, part, _, _) =>
           part match
             case _: ContentPart.OutputText | _: ContentPart.Refusal =>
               Seq(P.TextEnd(s"${itemId}:${ci}"))
             case _ =>
               Nil
-        case E.TextDelta(t, itemId, _, i, d, _) =>
+        case E.TextDelta(t, itemId, _, i, d, _, _) =>
           if t == E.OutputTextDelta || t == E.RefusalDelta then
             Seq(P.TextDelta(s"${itemId}:${i}", d))
           else if t == E.FunctionArgumentsDelta then
@@ -520,7 +522,7 @@ object ResponsesConverter:
             Seq(P.ReasoningDelta(itemId, d))
           else
             Nil
-        case E.Error(err, _) =>
+        case E.Error(err, _, _, _) =>
           Seq(P.Error(err.message, err.code))
         case _ =>
           Nil
