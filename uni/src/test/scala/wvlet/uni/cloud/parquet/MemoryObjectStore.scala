@@ -115,6 +115,9 @@ class MemoryObjectStore(var failPuts: Option[Int] = None) extends ObjectStore:
   /** Called before each `putIfAbsentAsync`, so a test can commit a racing version first */
   var beforeCreate: ObjectUri => Unit = _ => ()
 
+  /** Called after each `putIfAbsentAsync` that created its object */
+  var afterCreate: ObjectUri => Unit = _ => ()
+
   override def putIfAbsentAsync(
       uri: ObjectUri,
       content: Array[Byte],
@@ -127,13 +130,23 @@ class MemoryObjectStore(var failPuts: Option[Int] = None) extends ObjectStore:
       else
         Some(store(uri.toString, content))
     }
+    if created.isDefined then
+      afterCreate(uri)
     if created.isDefined && loseCreateResponse then
       throw java.io.IOException(s"connection reset after creating ${uri}")
-    created
+    if refuseRetriedCreate then
+      None
+    else
+      created
   }
 
   /** Makes a create that succeeded fail on the client, as when its response is lost */
   var loseCreateResponse: Boolean = false
+
+  /**
+    * Answers that the object exists, as when a client sends a create again whose response is lost
+    */
+  var refuseRetriedCreate: Boolean = false
 
   def putObject(key: String, content: Array[Byte]): Unit = synchronized {
     objects(key) = content.clone()
@@ -147,12 +160,12 @@ class MemoryObjectStore(var failPuts: Option[Int] = None) extends ObjectStore:
     )
   )
 
-  override def deleteAsync(uri: ObjectUri): Rx[Unit] = Rx.single(
-    synchronized {
-      objects.remove(uri.toString)
-      versions.remove(uri.toString)
-      ()
-    }
-  )
+  def removeObject(key: String): Unit = synchronized {
+    objects.remove(key)
+    versions.remove(key)
+    ()
+  }
+
+  override def deleteAsync(uri: ObjectUri): Rx[Unit] = Rx.single(removeObject(uri.toString))
 
 end MemoryObjectStore

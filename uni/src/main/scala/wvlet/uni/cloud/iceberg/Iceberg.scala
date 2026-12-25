@@ -519,17 +519,11 @@ object Iceberg extends LogSupport:
               try
                 DatasetWriterCore.runStepsSync(target, verify)
               catch
-                case u: IcebergCatalogTable.CommitStateUnknown =>
-                  // The catalog may still apply the commit: its files must stay
-                  if u ne e then
-                    e.addSuppressed(u)
+                case NonFatal(v) =>
+                  // The commit may have landed, or may still land: its files must stay
+                  if v ne e then
+                    e.addSuppressed(v)
                   throw e
-                case NonFatal(v) if e.isInstanceOf[IcebergCatalogTable.CommitStateUnknown] =>
-                  // The check failed too, so whether the commit landed is still unknown
-                  e.addSuppressed(v)
-                  throw e
-                case NonFatal(_) =>
-                  None
             else
               None
           if verified.isEmpty then

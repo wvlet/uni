@@ -378,6 +378,8 @@ Iceberg.dropTable(visitsRoot)
   an identifier field can be dropped.
 - `Iceberg.expireSnapshots` keeps the newest `retainLast` snapshots, the current one, and those
   that a branch or tag references. It then deletes the files that only the expired snapshots use.
+  Other writers can go on during it: one that started before retries on the newest version. In the
+  rare case that it can't tell whether its own commit landed, it fails and keeps its files.
 - `Iceberg.renameTable` moves a local table and keeps only its current snapshot. It refuses object
   stores and tables with branches or tags other than `main`.
 - `Iceberg.dropTable` deletes the table's metadata, then every file under the root.

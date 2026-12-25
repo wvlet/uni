@@ -1924,11 +1924,20 @@ private[cloud] object IcebergWrite:
     def run(): Step[Committed] =
       writeAddedManifests(0) {
         if files.isEmpty && (!deletes.isEmpty || rewrite.isDefined) then
-          attempt(1, plan.base, "", 0L)
+          firstAttempt("", 0L)
         else
           val manifestPath = layout.metadata(s"${commitId}-m0.avro")
           val manifest     = manifestBytes()
-          put(manifestPath, manifest)(attempt(1, plan.base, manifestPath, manifest.length.toLong))
+          put(manifestPath, manifest)(firstAttempt(manifestPath, manifest.length.toLong))
+      }
+
+    // Writing the data may have taken long, so the table's files that the plan read may be gone
+    private def firstAttempt(manifestPath: String, manifestLength: Long): Step[Committed] =
+      hasNewerVersion(layout, plan.base.map(_.version).getOrElse(0)) { newer =>
+        if newer then
+          lostRace(1, Nil, manifestPath, manifestLength)
+        else
+          attempt(1, plan.base, manifestPath, manifestLength)
       }
 
     /** The manifest list entries of the delete manifests this commit adds */
@@ -2539,56 +2548,71 @@ private[cloud] object IcebergWrite:
               removed,
               lineage
             )
-            createAttempted = true
-            val commit =
-              commitMetadata(layout, base, path, json, e => unknown = Some(e)) {
-                case Some(committed) =>
-                  Step.Done(Committed(snapshotId, version, committed))
-                case None =>
-                  // Another writer committed this version first: rebase on it, unless it is our
-                  // own commit whose response was lost and retried
-                  flatMap(load(layout)) {
-                    case Some(t) if hasSnapshot(t, snapshotId) =>
-                      Step.Done(Committed(snapshotId, t.version, t.path))
-                    case t if snapshotConflict(layout, plan.expectedSnapshot, t).isDefined =>
-                      throw snapshotConflict(layout, plan.expectedSnapshot, t).get
-                    case Some(t) if rewrite.isDefined =>
-                      // A compaction rebases only when no newer commit touched what it rewrote
-                      // or removed; otherwise it plans again from the newer snapshot
-                      if n >= MaxAttempts then
-                        throw ParquetException(
-                          s"Another writer kept committing to ${layout
-                              .root} first; gave up after ${n} attempts"
-                        )
-                      flatMap(rewrite.get.canRebase(t)) { ok =>
-                        if !ok then
-                          throw LostRace(layout.root)
-                        deleteAll(listPath :: rewritten)(
-                          attempt(n + 1, Some(t), manifestPath, manifestLength)
-                        )
-                      }
-                    case Some(_) if !deletes.isEmpty =>
-                      // The other commit may have deleted rows of the same files: find the
-                      // positions again rather than rebase these deletes
-                      throw LostRace(layout.root)
-                    case Some(t) if n < MaxAttempts =>
-                      checkRebase(t)
-                      deleteAll(listPath :: rewritten)(
-                        attempt(n + 1, Some(t), manifestPath, manifestLength)
-                      )
-                    case _ =>
-                      throw ParquetException(
-                        s"Another writer kept committing to ${layout
-                            .root} first; gave up after ${n} attempts"
-                      )
-                  }
-              }
-            commit
+            creation = Some(creationOf(version, json))
+            commitMetadata(
+              layout,
+              base,
+              path,
+              json,
+              snapshotId = Some(snapshotId),
+              onUnknown = e => unknown = Some(e)
+            ) {
+              case Some(committed) =>
+                Step.Done(Committed(snapshotId, version, committed))
+              case None =>
+                lostRace(n, listPath :: rewritten, manifestPath, manifestLength)
+            }
           }
         }
       }
 
     end attempt
+
+    /**
+      * Another writer committed first: rebases on its version, unless that is our own commit whose
+      * response was lost and retried. `obsolete` are the files that only the lost attempt needs
+      */
+    private def lostRace(
+        n: Int,
+        obsolete: List[String],
+        manifestPath: String,
+        manifestLength: Long
+    ): Step[Committed] =
+      def gaveUp = ParquetException(
+        s"Another writer kept committing to ${layout.root} first; gave up after ${n} attempts"
+      )
+      def rebase(t: Table): Step[Committed] =
+        creation = None
+        deleteAll(obsolete)(attempt(n + 1, Some(t), manifestPath, manifestLength))
+      flatMap(load(layout)) {
+        case Some(t) if hasSnapshot(t.metadata, snapshotId) =>
+          Step.Done(Committed(snapshotId, t.version, t.path))
+        case Some(t) if creation.exists(landed(t, _, Some(snapshotId)).isEmpty) =>
+          throw unknownCommit(layout, creation.get)
+        case t if snapshotConflict(layout, plan.expectedSnapshot, t).isDefined =>
+          throw snapshotConflict(layout, plan.expectedSnapshot, t).get
+        case Some(t) if rewrite.isDefined =>
+          // A compaction rebases only when no newer commit touched what it rewrote or removed;
+          // otherwise it plans again from the newer snapshot
+          if n >= MaxAttempts then
+            throw gaveUp
+          flatMap(rewrite.get.canRebase(t)) { ok =>
+            if !ok then
+              throw LostRace(layout.root)
+            rebase(t)
+          }
+        case Some(_) if !deletes.isEmpty =>
+          // The other commit may have deleted rows of the same files: find the positions again
+          // rather than rebase these deletes
+          throw LostRace(layout.root)
+        case Some(t) if n < MaxAttempts =>
+          checkRebase(t)
+          rebase(t)
+        case _ =>
+          throw gaveUp
+      }
+
+    end lostRace
 
     private def checkRebase(t: Table): Unit =
       val m = t.metadata
@@ -2613,9 +2637,10 @@ private[cloud] object IcebergWrite:
       * Whether a metadata create ran, so a failure may still have committed: a request can land on
       * the server and then fail on the client
       */
-    def mayHaveCommitted: Boolean = createAttempted
+    def mayHaveCommitted: Boolean = creation.isDefined
 
-    private var createAttempted = false
+    /** The last create that ran, unless it lost the race */
+    private var creation = Option.empty[Creation]
 
     /** A catalog commit whose outcome the catalog didn't report */
     private var unknown = Option.empty[Throwable]
@@ -2627,21 +2652,20 @@ private[cloud] object IcebergWrite:
       */
     def verify(): Step[Option[Committed]] =
       flatMap(load(layout)) {
-        case Some(t) if hasSnapshot(t, snapshotId) =>
+        case Some(t) if hasSnapshot(t.metadata, snapshotId) =>
           Step.Done(Some(Committed(snapshotId, t.version, t.path)))
-        case _ =>
+        case t =>
           unknown.foreach { e =>
             throw IcebergCatalogTable.CommitStateUnknown(e.getMessage, e)
           }
+          for
+            newest <- t
+            c      <- creation
+            if landed(newest, c, Some(snapshotId)).isEmpty
+          do
+            throw unknownCommit(layout, c)
           Step.Done(None)
       }
-
-    private def hasSnapshot(t: Table, id: Long): Boolean = array(t.metadata, "snapshots").exists {
-      case s: JSONObject =>
-        long(s, "snapshot-id").contains(id)
-      case _ =>
-        false
-    }
 
     private def resolve(t: Table, uri: String): String = resolvePath(layout, t, uri)
 
@@ -4101,6 +4125,96 @@ private[cloud] object IcebergWrite:
       case Step.CommitCatalog(c, b, m, next) =>
         Step.CommitCatalog(c, b, m, o => flatMap(next(o))(f))
 
+  private def hasSnapshot(m: JSONObject, id: Long): Boolean = objects(m, "snapshots").exists(
+    long(_, "snapshot-id").contains(id)
+  )
+
+  /** Whether a Hadoop table has a metadata version after `version` */
+  private def hasNewerVersion[A](layout: Layout, version: Int)(next: Boolean => Step[A]): Step[A] =
+    if layout.catalog.isDefined then
+      next(false)
+    else
+      Step.ListDir(
+        layout.metadataDir,
+        names =>
+          next(
+            names.exists {
+              case HadoopMetadata(v) =>
+                v.toInt > version
+              case _ =>
+                false
+            }
+          )
+      )
+
+  /**
+    * A create of a Hadoop table's metadata version `version`, whose metadata was made `at` this
+    * time
+    */
+  private case class Creation(version: Int, at: Long)
+
+  private def creationOf(version: Int, json: JSONObject): Creation = Creation(
+    version,
+    long(json, "last-updated-ms").getOrElse(-1L)
+  )
+
+  /**
+    * Whether the table's newest version `t` is created by `c`, with the snapshot `snapshotId` if it
+    * made one, or builds on it. None when that can't be known: an expiry removes snapshots and
+    * versions from the metadata, so a commit that landed looks like one that created a version
+    * which was deleted before
+    */
+  private def landed(t: Table, c: Creation, snapshotId: Option[Long]): Option[Boolean] =
+    if snapshotId.exists(hasSnapshot(t.metadata, _)) then
+      Some(true)
+    else if t.version < c.version then
+      Some(false)
+    else if t.version == c.version then
+      Some(snapshotId.isEmpty && long(t.metadata, "last-updated-ms").contains(c.at))
+    else
+      // When the version that the newest one builds on was made
+      objects(t.metadata, "metadata-log")
+        .find(
+          string(_, "metadata-file").exists(f =>
+            f.substring(f.lastIndexOf('/') + 1) match
+              case HadoopMetadata(v) =>
+                v.toInt == c.version
+              case _ =>
+                false
+          )
+        )
+        .flatMap(long(_, "timestamp-ms"))
+        .flatMap { at =>
+          if at != c.at then
+            Some(false)
+          else
+            Option.when(snapshotId.isEmpty)(true)
+        }
+
+  private def unknownCommit(layout: Layout, c: Creation): IcebergCatalogTable.CommitStateUnknown =
+    IcebergCatalogTable.CommitStateUnknown(
+      s"The commit of version ${c.version} to ${layout
+          .root} may have landed or not: an expiry removed that version from the table's history meanwhile. Check the table before writing again"
+    )
+
+  /**
+    * After a successful create: whether it is the table's newest version, or one that the newest
+    * builds on. It isn't when an expiry had deleted that version before the create: nobody reads it
+    * then, and the write lost the race long ago. Throws [[IcebergCatalogTable.CommitStateUnknown]]
+    * when newer versions don't tell which.
+    */
+  private def isCommitted[A](layout: Layout, c: Creation, snapshotId: Option[Long])(
+      next: Boolean => Step[A]
+  ): Step[A] =
+    hasNewerVersion(layout, c.version) { newer =>
+      if !newer then
+        next(true)
+      else
+        flatMap(load(layout))(t =>
+          next(t.flatMap(landed(_, c, snapshotId)).getOrElse(throw unknownCommit(layout, c)))
+        )
+    }
+
   /**
     * Commits new metadata: on a Hadoop table, creates `path` only if absent; on a catalog table,
     * commits it over `base` through the catalog. Continues with the new metadata path, or none when
@@ -4112,6 +4226,7 @@ private[cloud] object IcebergWrite:
       base: Option[Table],
       path: String,
       json: JSONObject,
+      snapshotId: Option[Long] = None,
       onUnknown: Throwable => Unit = _ => ()
   )(next: Option[String] => Step[A]): Step[A] =
     layout.catalog match
@@ -4134,7 +4249,15 @@ private[cloud] object IcebergWrite:
         Step.Create(
           path,
           json.toJSON.getBytes(StandardCharsets.UTF_8),
-          created => next(Option.when(created)(path))
+          created =>
+            if created then
+              isCommitted(
+                layout,
+                creationOf(base.map(_.version).getOrElse(0) + 1, json),
+                snapshotId
+              )(ok => next(Option.when(ok)(path)))
+            else
+              next(None)
         )
 
   /**
@@ -4493,7 +4616,6 @@ private[cloud] object IcebergWrite:
     )
     val json   = JSONObject(m.v.filterNot((k, _) => replaced.contains(k)) ++ replaced.toSeq)
     val path   = layout.metadata(s"v${t.version + 1}.metadata.json")
-    val bytes  = json.toJSON.getBytes(StandardCharsets.UTF_8)
     val result = Some(Expired(t.version + 1, path, expired.size, deleted))
     // Another writer committed first: reload and choose the snapshots again
     if layout.catalog.isDefined then
@@ -4508,7 +4630,7 @@ private[cloud] object IcebergWrite:
           )
       }
     else
-      createMetadata(n, layout, path, bytes, result)(retry, () => Step.Done(()))
+      createMetadata(n, layout, t.version + 1, json, result)(retry, () => Step.Done(()))
 
   end commitExpiry
 
@@ -4826,10 +4948,9 @@ private[cloud] object IcebergWrite:
     )
     val json   = JSONObject(m.v.filterNot((k, _) => replaced.contains(k)) ++ replaced.toSeq)
     val path   = layout.metadata(s"v${t.version + 1}.metadata.json")
-    val bytes  = json.toJSON.getBytes(StandardCharsets.UTF_8)
     val result = Expired(t.version + 1, path, snapshots.size - current.size, unreferenced)
     // The files this attempt wrote are replaced by the next attempt's, or unused on giving up
-    createMetadata(n, layout, path, bytes, result)(
+    createMetadata(n, layout, t.version + 1, json, result)(
       () => deleteFiles(written)(retry),
       () => deleteFiles(written)(() => Step.Done(()))
     )
@@ -4837,39 +4958,50 @@ private[cloud] object IcebergWrite:
   end commitRelocation
 
   /**
-    * Creates metadata version `path` and continues with `result`. Another writer's version at that
-    * path continues with `retry`, up to [[MaxAttempts]], or fails after `cleanup`; a create whose
+    * Creates metadata version `version` and continues with `result`. Another writer's version there
+    * continues with `retry`, up to [[MaxAttempts]], or fails after `cleanup`; a create whose
     * response was lost but landed (the same bytes) counts as created
     */
-  private def createMetadata[A](
-      n: Int,
-      layout: Layout,
-      path: String,
-      bytes: Array[Byte],
-      result: A
-  )(retry: () => Step[A], cleanup: () => Step[Unit]): Step[A] = Step.Create(
-    path,
-    bytes,
-    created =>
-      if created then
-        Step.Done(result)
+  private def createMetadata[A](n: Int, layout: Layout, version: Int, json: JSONObject, result: A)(
+      retry: () => Step[A],
+      cleanup: () => Step[Unit]
+  ): Step[A] =
+    val path          = layout.metadata(s"v${version}.metadata.json")
+    val bytes         = json.toJSON.getBytes(StandardCharsets.UTF_8)
+    def lost: Step[A] =
+      if n < MaxAttempts then
+        retry()
       else
-        Step.Fetch(
-          path,
-          existing =>
-            if java.util.Arrays.equals(existing, bytes) then
-              Step.Done(result)
-            else if n < MaxAttempts then
-              retry()
-            else
-              flatMap(cleanup()) { _ =>
-                throw ParquetException(
-                  s"Another writer kept committing to ${layout
-                      .root} first; gave up after ${n} attempts"
-                )
-              }
-        )
-  )
+        flatMap(cleanup()) { _ =>
+          throw ParquetException(
+            s"Another writer kept committing to ${layout.root} first; gave up after ${n} attempts"
+          )
+        }
+    def written: Step[A] =
+      isCommitted(layout, creationOf(version, json), None) { ok =>
+        if ok then
+          Step.Done(result)
+        else
+          lost
+      }
+    Step.Create(
+      path,
+      bytes,
+      created =>
+        if created then
+          written
+        else
+          Step.Fetch(
+            path,
+            existing =>
+              if java.util.Arrays.equals(existing, bytes) then
+                written
+              else
+                lost
+          )
+    )
+
+  end createMetadata
 
   private def deleteFiles[A](paths: Seq[String])(next: () => Step[A]): Step[A] =
     paths match
