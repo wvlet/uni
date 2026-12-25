@@ -85,6 +85,9 @@ object SourceTag:
 
     val found = mutable.ListBuffer.empty[(String, Int, Int)]
 
+    // The components that the story's code keeps in a `val`, by its symbol
+    val inVals = mutable.Map.empty[Symbol, Term]
+
     val rxElement = TypeRepr.of[RxElement]
     val tagObject = Symbol.requiredModule("example.gallery.SourceTag")
     val tagMethod = tagObject.moduleClass.declaredMethod("tag").head
@@ -106,13 +109,18 @@ object SourceTag:
         case other =>
           other
 
+    // The expression that creates a component: for a `val`, the one it was defined with
+    def creation(t: Term): Term =
+      val c = core(t)
+      inVals.getOrElse(c.symbol, c)
+
     def isComponent(t: Term): Boolean =
-      val c   = core(t)
+      val c   = creation(t)
       val tpe = c.tpe.widen
       tpe <:< rxElement && tpe.typeSymbol.fullName.startsWith("wvlet.uni.ui.") && (
         c match
           case _: Ident =>
-            false // a reference to a component built elsewhere, such as a val
+            false // a reference to a component built elsewhere, such as a parameter
           case _ =>
             true
       )
@@ -126,7 +134,7 @@ object SourceTag:
           rxElement <:< p
 
     def wrap(t: Term): Term =
-      val c    = core(t)
+      val c    = creation(t)
       val kind = c.tpe.widen.typeSymbol.name
       val line = c.pos.startLine + 1
       found += ((kind, line, c.pos.startColumn))
@@ -181,6 +189,12 @@ object SourceTag:
       // A lambda whose result is a component, such as `(p: ButtonProps) => buttonProps(p)`
       override def transformStatement(tree: Statement)(owner: Symbol): Statement =
         tree match
+          case vd @ ValDef(_, _, Some(rhs)) if !vd.symbol.flags.is(Flags.Mutable) =>
+            val result = super.transformStatement(vd)(owner)
+            if isComponent(rhs) then
+              // Tagged where it is put into the page: the `val` keeps the component's own type
+              inVals(vd.symbol) = creation(rhs)
+            result
           case dd @ DefDef(name, params, tpt, Some(rhs)) if name == "$anonfun" =>
             val body = transformTerm(rhs)(dd.symbol)
             DefDef.copy(dd)(

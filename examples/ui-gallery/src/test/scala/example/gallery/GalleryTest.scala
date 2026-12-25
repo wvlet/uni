@@ -259,6 +259,26 @@ class GalleryTest extends DomTestSupport:
     story("menu/basic").kinds.toSet shouldBe Set("Menu", "Button")
   }
 
+  test("a component that the story keeps in a val is listed with the line that creates it") {
+    val s     = story("code-editor/folding")
+    val src   = s.source.get
+    val lines = src.code.split("\n").toSeq
+    s.kinds shouldBe Seq("CodeEditor", "Button")
+    val editor = s.tags.filter(_.kind == "CodeEditor")
+    editor.map(t => lines(t.line - src.startLine).trim) shouldBe
+      Seq("val editor = CodeEditor(source)")
+    val m = mount(s.render())
+    settle().map { _ =>
+      val tagged = m.queryAll("[data-src-kind=CodeEditor]")
+      tagged.map(_.getAttribute("data-src-line")) shouldBe editor.map(_.line.toString)
+      // The buttons work on the editor that is shown
+      m.queryAll("[data-src-kind=Button]").head.asInstanceOf[dom.html.Button].click()
+      m.get("textarea").asInstanceOf[dom.html.TextArea].value shouldNotContain "retries: 3"
+      m.queryAll("[data-src-kind=Button]")(1).asInstanceOf[dom.html.Button].click()
+      m.get("textarea").asInstanceOf[dom.html.TextArea].value shouldContain "retries: 3"
+    }
+  }
+
   test("tagged components carry their kind and line in the DOM") {
     val s = story("button/variants")
     val m = mount(s.render())
@@ -454,7 +474,7 @@ class GalleryTest extends DomTestSupport:
 
   test("the accessibility check runs checkPattern on the live components") {
     val m = mount(PageView(page("tabs"), None, ViewMode.Preview))
-    waitMs(700).map { _ =>
+    waitFor(5000)(m.queryAll(".a11y-row").nonEmpty).map { _ =>
       val rows = m.queryAll(".a11y-row")
       (rows.size > 0) shouldBe true
       rows.forall(_.classList.contains("a11y-row--pass")) shouldBe true
