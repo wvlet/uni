@@ -24,6 +24,7 @@ import scala.scalajs.js.typedarray.Uint8Array
 @JSImport("zlib", JSImport.Namespace)
 private[io] object NodeZlibModule extends js.Object:
   def gzipSync(buffer: Uint8Array): Uint8Array                       = js.native
+  def gzipSync(buffer: Uint8Array, options: js.Object): Uint8Array   = js.native
   def gunzipSync(buffer: Uint8Array): Uint8Array                     = js.native
   def gunzipSync(buffer: Uint8Array, options: js.Object): Uint8Array = js.native
 
@@ -35,13 +36,19 @@ private[io] object NodeZlibModule extends js.Object:
   */
 trait GzipCompat extends GzipApi:
 
-  override def compress(data: Array[Byte]): Array[Byte] =
+  override def compress(data: Array[Byte]): Array[Byte] = gzip(data, js.Dynamic.literal())
+
+  override def compress(data: Array[Byte], level: Int): Array[Byte] =
+    Gzip.checkLevel(level)
+    gzip(data, js.Dynamic.literal(level = level))
+
+  private def gzip(data: Array[Byte], options: js.Object): Array[Byte] =
     if FileSystem.isBrowser then
       throw UnsupportedOperationException(
         "Gzip compression is not supported in browser environments"
       )
     val input      = byteArrayToUint8Array(data)
-    val compressed = NodeZlibModule.gzipSync(input)
+    val compressed = NodeZlibModule.gzipSync(input, options)
     uint8ArrayToByteArray(compressed)
 
   override def decompress(data: Array[Byte]): Array[Byte] = gunzip(data, None)

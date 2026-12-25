@@ -1,6 +1,7 @@
 package wvlet.uni.cloud.plazma
 
 import wvlet.uni.io.FileSystem
+import wvlet.uni.io.Gzip
 import wvlet.uni.io.IOPath
 import wvlet.uni.msgpack.impl.PureScalaBufferPacker
 import wvlet.uni.msgpack.spi.Value
@@ -23,15 +24,23 @@ import scala.collection.mutable
   *   whatever the codec, so they can read only gzip files
   * @param metadata
   *   application metadata stored in the header; written as an empty array when not set
+  * @param compressionLevel
+  *   the gzip level, 1 (fastest) to 9 (smallest), or None for the default, which is 6. NONE takes
+  *   no level
   */
 case class MPC1WriteOptions(
     compression: MPC1Compression = MPC1Compression.GZIP,
-    metadata: Option[Value] = None
+    metadata: Option[Value] = None,
+    compressionLevel: Option[Int] = None
 ):
   def withCompression(c: MPC1Compression): MPC1WriteOptions = copy(compression = c)
   def noCompression(): MPC1WriteOptions        = copy(compression = MPC1Compression.NONE)
   def withMetadata(m: Value): MPC1WriteOptions = copy(metadata = Some(m))
   def noMetadata(): MPC1WriteOptions           = copy(metadata = None)
+
+  /** Sets the gzip level, 1 to 9. Creating a writer fails when the compression is NONE. */
+  def withCompressionLevel(level: Int): MPC1WriteOptions = copy(compressionLevel = Some(level))
+  def noCompressionLevel(): MPC1WriteOptions             = copy(compressionLevel = None)
 
 object MPC1WriteOptions:
   val default: MPC1WriteOptions = MPC1WriteOptions()
@@ -52,6 +61,16 @@ object MPC1WriteOptions:
   */
 class MPC1Writer(options: MPC1WriteOptions = MPC1WriteOptions.default):
   import MPC1Writer.*
+
+  options
+    .compressionLevel
+    .foreach { level =>
+      if options.compression != MPC1Compression.GZIP then
+        throw IllegalArgumentException(
+          s"MPC1 compression ${options.compression.code} takes no compression level"
+        )
+      Gzip.checkLevel(level)
+    }
 
   private val columnMap         = mutable.LinkedHashMap.empty[String, ColumnBuffer]
   private var recordCount: Long = 0
@@ -109,12 +128,17 @@ class MPC1Writer(options: MPC1WriteOptions = MPC1WriteOptions.default):
       .toIndexedSeq
       .map { (name, col) =>
         val (data, len) = col.packed(recordCount)
-        name -> MPC1Format.compress(compression, data, len)
+        name -> MPC1Format.compress(compression, data, len, options.compressionLevel)
       }
       .sortBy(_._2.length)
     val names = PureScalaBufferPacker()
     blocks.foreach((name, _) => names.packString(name))
-    val nameBlock  = MPC1Format.compress(compression, names.writtenArray, names.writtenSize)
+    val nameBlock = MPC1Format.compress(
+      compression,
+      names.writtenArray,
+      names.writtenSize,
+      options.compressionLevel
+    )
     val blockSizes = (nameBlock +: blocks.map(_._2)).map(_.length.toLong)
     val header     = MPC1Format.encodeHeader(
       compression,

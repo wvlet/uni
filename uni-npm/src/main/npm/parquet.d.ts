@@ -146,7 +146,10 @@ export interface ColumnSpec {
 export interface WriteOptions {
   /** `"snappy"` (default), `"none"`, `"lz4"`, `"zstd"`, or `"gzip"` (Node.js only) */
   compression?: "snappy" | "none" | "lz4" | "zstd" | "gzip";
-  /** The ZSTD level, 1 (fastest) to 22 (smallest); 3 by default. Other codecs take no level. */
+  /**
+   * The level, from 1 (fastest): up to 22 for ZSTD (3 by default), and up to 9 for GZIP (6 by
+   * default). Other codecs take no level.
+   */
   compressionLevel?: number;
   /** Store a CRC of each page, so that readers can detect damage. True by default. */
   writeChecksums?: boolean;

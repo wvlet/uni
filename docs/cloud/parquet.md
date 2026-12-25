@@ -607,7 +607,8 @@ val tuned = ParquetWriteOptions.default
 
 Compression is SNAPPY by default, with UNCOMPRESSED (`noCompression()`), LZ4_RAW, ZSTD, and GZIP.
 ZSTD gives the smallest files. `withCompression(CompressionCodec.ZSTD, 9)` sets its level, from 1
-to 22. GZIP uses the platform's zlib, so browsers cannot write it.
+to 22. GZIP takes levels 1 to 9, 6 by default: a lower one writes faster and makes larger files. It
+uses the platform's zlib, so browsers cannot write it.
 
 On the JVM and Scala Native, batch writers encode columns on several threads.
 `withParallelism(n)` sets the thread count, and `withParallelism(1)` keeps a write on the calling

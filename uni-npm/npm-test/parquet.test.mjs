@@ -234,6 +234,15 @@ test("writes ZSTD at a compression level", async () => {
   assert.throws(() => writeParquet([], schema.slice(0, 2), { compressionLevel: 3 }), /compression level/);
 });
 
+test("writes GZIP at a compression level", async () => {
+  for (const compressionLevel of [1, 9]) {
+    const b = writeParquet([{ id: 1n, name: "x" }], schema.slice(0, 2), { compression: "gzip", compressionLevel });
+    const [r] = await (await openParquet(b)).readRows();
+    assert.equal(r.name, "x", String(compressionLevel));
+  }
+  assert.throws(() => writeParquet([], schema.slice(0, 2), { compression: "gzip", compressionLevel: 10 }), /1 to 9/);
+});
+
 test("reports errors as JS Errors", async () => {
   await assert.rejects(openParquet(new Uint8Array([1, 2, 3])), (e) => e instanceof Error);
   await assert.rejects(openParquet(42), /openParquet takes/);

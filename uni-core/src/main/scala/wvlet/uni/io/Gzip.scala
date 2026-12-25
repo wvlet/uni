@@ -23,7 +23,17 @@ import java.io.InputStream
   *   - Scala.js (Node.js): Uses Node's zlib module
   *   - Scala Native: Uses java.util.zip (requires linking to zlib)
   */
-object Gzip extends GzipCompat
+object Gzip extends GzipCompat:
+  /** The fastest compression level */
+  final val MinLevel: Int = 1
+
+  /** The compression level with the smallest output */
+  final val MaxLevel: Int = 9
+
+  /** Fails unless `level` is one that [[compress]] takes */
+  private[uni] def checkLevel(level: Int): Unit =
+    if level < MinLevel || level > MaxLevel then
+      throw IllegalArgumentException(s"gzip level must be ${MinLevel} to ${MaxLevel}: ${level}")
 
 /**
   * Base trait for gzip operations. Platform-specific implementations extend this trait.
@@ -38,6 +48,12 @@ trait GzipApi:
     *   The compressed data
     */
   def compress(data: Array[Byte]): Array[Byte]
+
+  /**
+    * Compresses the given data at a level from 1 (fastest) to 9 (smallest). `compress(data)` uses
+    * zlib's default level, which is 6.
+    */
+  def compress(data: Array[Byte], level: Int): Array[Byte]
 
   /**
     * Decompresses the given gzip-compressed data.

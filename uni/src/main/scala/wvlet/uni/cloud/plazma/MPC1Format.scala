@@ -249,7 +249,13 @@ private[plazma] object MPC1Format:
         throw MPC1Exception(s"Corrupt MPC1 data: unreadable column names: ${e.getMessage}", e)
     names.result()
 
-  def compress(compression: MPC1Compression, data: Array[Byte], len: Int): Array[Byte] =
+  /** Compresses `data[0, len)`; `level` is used by GZIP, with None for its default */
+  def compress(
+      compression: MPC1Compression,
+      data: Array[Byte],
+      len: Int,
+      level: Option[Int]
+  ): Array[Byte] =
     compression match
       case MPC1Compression.NONE =>
         java.util.Arrays.copyOf(data, len)
@@ -258,7 +264,12 @@ private[plazma] object MPC1Format:
           throw UnsupportedOperationException(
             "Writing gzip MPC1 files is not supported in browsers"
           )
-        Gzip.compress(java.util.Arrays.copyOf(data, len))
+        val block = java.util.Arrays.copyOf(data, len)
+        level match
+          case Some(l) =>
+            Gzip.compress(block, l)
+          case None =>
+            Gzip.compress(block)
 
   def decompress(compression: MPC1Compression, data: Array[Byte]): Array[Byte] =
     compression match

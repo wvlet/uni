@@ -30,6 +30,23 @@ class GzipTest extends UniTest:
     compressed shouldNotBe original
   }
 
+  test("compress at a level") {
+    val r        = scala.util.Random(2)
+    val original = Array.fill(200000)((r.nextInt(6) * r.nextInt(6)).toByte)
+    val sizes    = (Gzip.MinLevel to Gzip.MaxLevel).map { level =>
+      val gz = Gzip.compress(original, level)
+      java.util.Arrays.equals(Gzip.decompress(gz), original) shouldBe true
+      gz.length
+    }
+    (sizes.last < sizes.head) shouldBe true
+    Gzip.compress(original, 6).toSeq shouldBe Gzip.compress(original).toSeq
+    Seq(0, 10, -1).foreach { level =>
+      intercept[IllegalArgumentException] {
+        Gzip.compress(original, level)
+      }
+    }
+  }
+
   test("compress and decompress empty data") {
     val original     = Array.emptyByteArray
     val compressed   = Gzip.compress(original)

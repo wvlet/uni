@@ -8,8 +8,8 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
   * @param compression
   *   the page codec: SNAPPY (default), UNCOMPRESSED, LZ4_RAW, ZSTD, or GZIP (not in browsers)
   * @param compressionLevel
-  *   the codec's compression level, or None for its default. Only ZSTD takes one: 1 (fastest) to 22
-  *   (smallest), 3 by default
+  *   the codec's compression level, or None for its default. ZSTD takes 1 (fastest) to 22
+  *   (smallest), 3 by default, and GZIP takes 1 to 9, 6 by default. The other codecs take none
   * @param rowGroupSize
   *   a row group is written once its encoded data reaches this many bytes. The writer holds one row
   *   group in memory.
@@ -64,8 +64,8 @@ case class ParquetWriteOptions(
   )
 
   /**
-    * Sets the compression level of the codec; only ZSTD takes one (1 to 22). Writing fails when the
-    * codec does not.
+    * Sets the compression level of the codec: 1 to 22 for ZSTD, 1 to 9 for GZIP. Writing fails when
+    * the codec takes none.
     */
   def withCompressionLevel(level: Int): ParquetWriteOptions = copy(compressionLevel = Some(level))
 
