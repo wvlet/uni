@@ -842,6 +842,67 @@ class IcebergTableTest extends UniTest:
       "only for top-level columns"
   }
 
+  /** The v3 fixture with a decimal column that no file has */
+  private def withDecimalDefault(tpe: String, default: String): String =
+    val newest = metadataFiles("v3").last
+    val s      = """{"id":6,"name":"s","""
+    copyOf("v3")((rel, b) =>
+      if rel == newest then
+        Some(
+          utf8(
+            text(b).replace(
+              s,
+              s"""{"id":40,"name":"dec","required":false,"type":"${tpe}","initial-default":"${default}"},${s}"""
+            )
+          )
+        )
+      else
+        Some(b)
+    )()
+
+  test("decimal defaults that fit their column") {
+    Seq(
+      ("decimal(9, 2)", "9999999.99", "9999999.99"),
+      ("decimal(9, 2)", "-9999999.99", "-9999999.99"),
+      ("decimal(9, 2)", "14.2000", "14.20"),
+      ("decimal(9, 2)", "1e6", "1000000.00"),
+      ("decimal(9, 2)", "0e1000000000", "0.00"),
+      ("decimal(9, 2)", "0e-1000000000", "0.00"),
+      ("decimal(2, 2)", "-0.01", "-0.01"),
+      ("decimal(38, 0)", "9" * 38, "9" * 38)
+    ).foreach { (tpe, default, expected) =>
+      val ds = Parquet.dataset(withDecimalDefault(tpe, default))
+      try ds.readRows().map(r => String.valueOf(r("dec"))).toSet shouldBe Set(expected)
+      finally ds.close()
+    }
+  }
+
+  test("refuse to read a decimal default beyond its column's precision") {
+    Seq("10000000", "-10000000.00", "1e10000000", "-1e1000000000", "7" * 5000).foreach { default =>
+      val ds = Parquet.dataset(withDecimalDefault("decimal(9, 2)", default))
+      try
+        // Reads that don't need the default work
+        ids(ds, ParquetReadOptions.default.withColumns("id")) shouldBe Seq(1L, 2L, 3L, 4L)
+        val message = intercept[ParquetException](ds.readRows().toSeq).getMessage
+        message shouldContain "Column dec of "
+        message shouldContain s"initial-default \"${default.take(90)}"
+        message shouldContain "does not fit its type decimal(9, 2)"
+        (message.length < 1000) shouldBe true
+        intercept[ParquetException](
+          ids(ds, ParquetReadOptions.default.withColumns("id").withFilter(col("dec") > 0))
+        ).getMessage shouldContain "does not fit"
+      finally
+        ds.close()
+    }
+  }
+
+  test("refuse a decimal default with more decimals than its column") {
+    Seq("1.234", "1e-10000000").foreach { default =>
+      intercept[ParquetException](Parquet.dataset(withDecimalDefault("decimal(9, 2)", default)))
+        .getMessage shouldContain s"""initial-default "${default}", which Uni can't read"""
+    }
+  }
+
   test("refuse what changes meaning") {
     intercept[ParquetException](Parquet.dataset(fixture("orc"))).getMessage shouldContain
       "ORC data files"

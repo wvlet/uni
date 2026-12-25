@@ -19,7 +19,7 @@ import java.time.LocalDate
   * string; a UUID from a string or 16 bytes; binary from bytes, a string, or an array of byte
   * values.
   */
-private[parquet] object ValueConverter:
+private[cloud] object ValueConverter:
 
   /** Thrown for a value that does not fit its column; the writer adds the column path */
   final class Mismatch(message: String) extends RuntimeException(message)
@@ -293,29 +293,34 @@ private[parquet] object ValueConverter:
               mismatch(v, s"a decimal of up to ${BigNumberText.MaxDigits} digits")
         case _ =>
           mismatch(v, "a decimal")
-    if d.signum == 0 then
-      BigInt(0)
-    else
-      unscaled(d, scale, precision)
+    if exceedsPrecision(d, scale, precision) then
+      throw Mismatch(s"${d} does not fit DECIMAL(${precision}, ${scale})")
+    unscaled(d, scale)
 
   end decimal
 
-  private def unscaled(d: BigDecimal, scale: Int, precision: Int): BigInt =
-    def tooLarge      = Mismatch(s"${d} does not fit DECIMAL(${precision}, ${scale})")
-    def tooFine       = Mismatch(s"${d} has more than ${scale} digits after the decimal point")
-    val integerDigits = d.precision.toLong - d.scale
-    // Setting the scale of 1e1000000000 would write out its zeros
-    if integerDigits > precision.toLong - scale then
-      throw tooLarge
-    if integerDigits <= -scale.toLong then
+  private def integerDigits(d: BigDecimal): Long = d.precision.toLong - d.scale
+
+  /** True if the value has more integer digits than DECIMAL(precision, scale) holds */
+  def exceedsPrecision(d: BigDecimal, scale: Int, precision: Int): Boolean =
+    d.signum != 0 && integerDigits(d) > precision.toLong - scale
+
+  /**
+    * The unscaled value at this scale, or a Mismatch if the value has more decimals. Check
+    * [[exceedsPrecision]] first: setting the scale of 1e1000000000 writes out its zeros
+    */
+  def unscaled(d: BigDecimal, scale: Int): BigInt =
+    def tooFine = Mismatch(s"${d} has more than ${scale} digits after the decimal point")
+    if d.signum == 0 then
+      BigInt(0)
+    else if integerDigits(d) <= -scale.toLong then
       throw tooFine
-    val scaled =
+    else
       try
-        d.setScale(scale, BigDecimal.RoundingMode.UNNECESSARY)
+        BigInt(d.setScale(scale, BigDecimal.RoundingMode.UNNECESSARY).underlying.unscaledValue)
       catch
         case _: ArithmeticException =>
           throw tooFine
-    BigInt(scaled.underlying.unscaledValue)
 
   /** Sign-extends a big-endian two's complement integer to `len` bytes */
   private def signExtend(b: Array[Byte], len: Int): Array[Byte] =
