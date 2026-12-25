@@ -40,21 +40,10 @@ trait GzipCompat extends GzipApi:
 
   override def decompress(data: Array[Byte], maxSize: Int): Array[Byte] =
     val bais = ByteArrayInputStream(data)
-    val gzip = GZIPInputStream(bais)
-    try
-      val baos   = ByteArrayOutputStream()
-      val buffer = Array.ofDim[Byte](BufferSize)
-      var total  = 0L
-      var len    = gzip.read(buffer)
-      while len > 0 do
-        total += len
-        if total > maxSize then
-          throw java.io.IOException(s"gzip data decompresses to more than ${maxSize} bytes")
-        baos.write(buffer, 0, len)
-        len = gzip.read(buffer)
-      baos.toByteArray
-    finally
-      gzip.close()
+    // The default buffer of 512 bytes takes a zlib call for each 512 bytes of input
+    val gzip = GZIPInputStream(bais, math.min(math.max(data.length, 512), 65536))
+    try readDecoded(gzip, data, maxSize)
+    finally gzip.close()
 
   override def compressFile(source: IOPath, target: IOPath): Unit =
     checkTarget(source, target)
