@@ -324,32 +324,38 @@ class ParquetFile private[parquet] (
     if rows <= 0 || rows > ValueBuffer.MaxArrayLength then
       noPagesToSkip
     else if choice.wanted.isDefined then
-      val selected = choice.select(0, rows.toInt)
-      (p, meta) =>
+      val selected            = choice.select(0, rows.toInt)
+      def skipsMost(gap: Int) =
         selected != null &&
-          FilteredBatches.rowsInGaps(
-            selected,
-            selected.length,
-            rows.toInt,
-            math.min(FilteredBatches.PageGap, rowsPerPage(p, meta, rows))
-          ) > rows / 2
+          FilteredBatches.rowsInGaps(selected, selected.length, rows.toInt, gap) > rows / 2
+      lazy val flat = skipsMost(FilteredBatches.PageGap)
+      (p, meta) =>
+        val gap = pageGap(p, meta, rows)
+        if gap == FilteredBatches.PageGap then
+          flat
+        else
+          skipsMost(gap)
     else
       sel.filter match
         case Some(f) if lateMaterialization =>
           val names = f.steps.flatMap(_._1).toSet
           (p, meta) =>
-            !names.contains(p.path.head) && rowsPerPage(p, meta, rows) < FilteredBatches.PageGap
+            !names.contains(p.path.head) && pageGap(p, meta, rows) < FilteredBatches.PageGap
         case _ =>
           noPagesToSkip
 
   private val noPagesToSkip: (ParquetField.Primitive, ColumnChunkMeta) => Boolean = (_, _) => false
 
-  /** An estimate of the rows in a page of a list column, for pages of 1 MiB; no limit for others */
-  private def rowsPerPage(p: ParquetField.Primitive, meta: ColumnChunkMeta, rows: Long): Int =
+  /**
+    * A gap of this many rows between selected ones may hold whole pages: for a list column, about
+    * the rows of a page of 1 MiB
+    */
+  private def pageGap(p: ParquetField.Primitive, meta: ColumnChunkMeta, rows: Long): Int =
     if p.maxRepetitionLevel == 0 then
-      Int.MaxValue
+      FilteredBatches.PageGap
     else
-      (rows.toDouble * (1 << 20) / math.max(1L, meta.totalUncompressedSize)).toInt
+      val perPage = rows.toDouble * (1 << 20) / math.max(1L, meta.totalUncompressedSize)
+      math.max(1.0, math.min(FilteredBatches.PageGap.toDouble, perPage)).toInt
 
   private def compileFilter(options: ParquetReadOptions): Option[Filtering] = options
     .filter
@@ -807,7 +813,12 @@ class ParquetFile private[parquet] (
         maxDecodedBytes = options.maxDecodedBytes
       )
       selective(p.columnIndex) = s
-      val limit = math.min(soft, batchSoftLimit)
+      // The bound of a list column covers all it allocates, which maxDecodedBytes limits
+      val limit =
+        if p.maxRepetitionLevel == 0 then
+          math.min(soft, batchSoftLimit)
+        else
+          math.min(math.min(soft, batchSoftLimit), options.maxDecodedBytes)
       if s.decodedBound(plan.rowGroup.numRows) <=
           math.min(limit, options.maxDecodedBytes / 2) - 32L * plan.rowGroup.numRows
       then
@@ -845,6 +856,7 @@ class ParquetFile private[parquet] (
       payload,
       selective.toMap.filterNot((i, _) => eagerLeaves.contains(i)),
       i => Option.when(inBulk.contains(i))(cursor(chunks(i), selective(i).decodedDictionary)),
+      i => pageGap(chunks(i).field, chunks(i).meta, plan.rowGroup.numRows),
       plan.rowGroup.numRows,
       batchSize,
       options.binaryAsString,

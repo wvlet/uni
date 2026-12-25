@@ -170,6 +170,35 @@ class ListPagesTest extends UniTest:
     withFile(bytes)(_.readAs[Embedding](all.withRowPositions(Seq(10L, 2100L))).toSeq) shouldBe few
   }
 
+  test("hold list columns to maxDecodedBytes when rows are selected") {
+    // Four rows of 2^20 null elements each, in a few bytes
+    val n     = 1 << 20
+    val pages =
+      Array.fill(4) {
+        val reps = HostileInput.rleRun(1, 0) ++ HostileInput.rleRun(n - 1, 1)
+        HostileInput.dataPage(
+          n,
+          Encoding.PLAIN,
+          HostileInput.levels(reps) ++ HostileInput.levels(HostileInput.rleRun(n, 1))
+        )
+      }
+    def file(numValues: Long) = HostileInput.withChunk(
+      HostileInput.listFile,
+      4,
+      pages.flatten,
+      numValues = Some(numValues)
+    )
+    val few = all.withRowPositions(Seq(1L, 2L))
+    withFile(file(4L * n)) { f =>
+      intercept[ParquetException](f.readRowGroup(0, few.withMaxDecodedBytes(20 * 1024 * 1024)))
+        .getMessage shouldContain "maxDecodedBytes"
+      f.readRowGroup(0, few).numRows shouldBe 2
+    }
+    // A value count that would overflow the bound: the chunk is decoded page by page instead
+    for bad <- Seq(1L << 43, 1L << 61, Long.MaxValue) do
+      withFile(file(bad))(_.readRowGroup(0, few).numRows shouldBe 2)
+  }
+
 end ListPagesTest
 
 object ListPagesTest:

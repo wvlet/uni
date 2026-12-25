@@ -86,6 +86,7 @@ private[parquet] final class FilteredBatches(
     payload: IndexedSeq[ParquetField],
     selective: Map[Int, SelectiveCursor],
     bulk: Int => Option[ColumnChunkCursor],
+    pageGap: Int => Int,
     numRows: Long,
     batchSize: Int,
     binaryAsString: Boolean,
@@ -156,8 +157,13 @@ private[parquet] final class FilteredBatches(
     // Decodes fields for the selected rows, or for every row when few of them are dropped
     def read(fields: IndexedSeq[ParquetField]): Unit =
       val inBulk =
-        if fields.nonEmpty && rows == numRows && FilteredBatches.isDense(selected, n, rows) then
-          fields.flatMap(f => readBulk(f, rows).map(f -> _))
+        if rows == numRows then
+          fields
+            .filter { f =>
+              val gap = FilteredBatches.leaves(f).map(p => pageGap(p.columnIndex)).min
+              FilteredBatches.isDense(selected, n, rows, gap)
+            }
+            .flatMap(f => readBulk(f, rows).map(f -> _))
         else
           IndexedSeq.empty
       if inBulk.nonEmpty then
@@ -265,15 +271,20 @@ private[parquet] object FilteredBatches:
 
   /**
     * Whether so many of the rows are selected (null: all of them), and so evenly spread, that a
-    * selective read has little to skip
+    * selective read has little to skip. A gap of `gap` rows may hold whole pages.
     */
-  private[parquet] def isDense(selected: Array[Int], n: Int, rows: Int): Boolean =
+  private[parquet] def isDense(
+      selected: Array[Int],
+      n: Int,
+      rows: Int,
+      gap: Int = PageGap
+  ): Boolean =
     if selected == null then
       true
     else if n.toLong * 100 < rows.toLong * DensePercent then
       false
     else
-      rowsInGaps(selected, n, rows) <= rows / 16
+      rowsInGaps(selected, n, rows, gap) <= rows / 16
 
   /**
     * How many of the rows are in gaps between selected rows long enough to hold whole pages: `gap`

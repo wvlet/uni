@@ -106,6 +106,10 @@ private[parquet] final class SelectiveCursor(
   private var aheadContinues          = false
   private var aheadBytes: Array[Byte] = null
   private var aheadOffset             = 0
+  private var aheadVerified           = false
+  // The rows of the batches before, and those seekRow passed
+  private var rowsBefore = 0L
+  private var rowsPassed = 0
   // The decompressed start of a page
   private var prefix: Array[Byte] = null
 
@@ -203,12 +207,12 @@ private[parquet] final class SelectiveCursor(
     while !done do
       if pageLeft == 0 then
         if !findPage() then
-          if cur < rows - 1 || levelsRead < total then
+          if cur < rows - 1 then
             throw ParquetException.corrupt(
               s"column ${field.pathString} ends after ${levelsRead} of ${total} values"
             )
           done = true
-        else if cur < rows - 1 && j < n && selected(j) == cur + 1 then
+        else if j < n && cur < rows - 1 && likelyAhead(selected(j) - cur, cur) then
           loadAhead()
         else
           countRows()
@@ -230,48 +234,63 @@ private[parquet] final class SelectiveCursor(
         // The selected rows' values in this page are gathered in one call
         var c   = 0
         val end = entry + pageLeft
-        while pageLeft > 0 && !done do
-          val e = entry
-          if pageReps(e) == 0 && cur == rows - 1 then
-            done = true
-          else
-            if pageReps(e) == 0 then
-              cur += 1
-              taking = j < n && selected(j) == cur
-              if taking then
+        if cur < 0 && pageReps(entry) != 0 then
+          startsInRow()
+        while entry < end && !done do
+          if !taking || pageReps(entry) == 0 then
+            // Pass the rows before the next selected one, or to the batch's end
+            val next =
+              if j < n then
+                selected(j)
+              else
+                rows
+            entry = seekRow(entry, end, next - cur)
+            cur += rowsPassed
+            taking = false
+            if entry < end then
+              if next == rows then
+                done = true
+              else
+                cur = next
                 j += 1
-            else if cur < 0 then
-              startsInRow()
-            val until = nextRowStart(pageReps, e + 1, end)
+                taking = true
+          if taking && entry < end then
+            // Take the row, or what this page has left of it, with the selected rows right after it
+            var run = 1
+            while j + run - 1 < n && selected(j + run - 1) == cur + run do
+              run += 1
+            val e     = entry
+            val until = seekRow(e + 1, end, run)
             val m     = until - e
-            if taking then
-              if reps.length - o < m then
-                reps = grown(reps, o, m)
-              if defs.length - o < m then
-                defs = grown(defs, o, m)
-              System.arraycopy(pageReps, e, reps, o, m)
-              System.arraycopy(pageDefs, e, defs, o, m)
-              o += m
-              if positions == null || positions.length - c < m then
-                positions = grownInts(positions, c, m)
-              var v =
-                if allValid then
-                  e
-                else
-                  ordinalAt(e)
-              var i = e
-              while i < until do
-                if allValid || pageDefs(i) == maxDef then
-                  positions(c) = v
-                  c += 1
-                  v += 1
-                else
-                  anyNull = true
-                i += 1
+            cur += rowsPassed
+            j += rowsPassed
+            if reps.length - o < m then
+              reps = grown(reps, o, m)
+            if defs.length - o < m then
+              defs = grown(defs, o, m)
+            System.arraycopy(pageReps, e, reps, o, m)
+            System.arraycopy(pageDefs, e, defs, o, m)
+            o += m
+            if positions == null || positions.length - c < m then
+              positions = grownInts(positions, c, m)
+            var v =
+              if allValid then
+                e
+              else
+                ordinalAt(e)
+            var i = e
+            while i < until do
+              if allValid || pageDefs(i) == maxDef then
+                positions(c) = v
+                c += 1
+                v += 1
+              else
+                anyNull = true
+              i += 1
             entry = until
-            pageLeft -= m
           end if
         end while
+        pageLeft = end - entry
         if c > 0 then
           values.gather(positions, c, out)
         if pageLeft == 0 then
@@ -282,9 +301,50 @@ private[parquet] final class SelectiveCursor(
     if !anyNull then
       LevelBuffers.bytes.release(defs)
       defs = null
+    rowsBefore += rows
     ColumnData(field, out, defs, reps, o)
 
   end selectLists
+
+  /**
+    * Whether the `k`-th row to start after row `cur` probably starts in the first half of the page
+    * `ahead`, judging by the pages before it. Then counting the page's rows first is wasted work.
+    */
+  private def likelyAhead(k: Int, cur: Int): Boolean =
+    k == 1 || {
+      val entries = pageValues(ahead)
+      val before  = levelsRead - entries
+      before > 0 && k.toDouble * before * 2 <= (rowsBefore + cur + 1).toDouble * entries
+    }
+
+  /**
+    * The entry in [from, end) where the `k`-th row to start there starts, or `end`. Sets
+    * [[rowsPassed]] to the rows that start before it.
+    */
+  private def seekRow(from: Int, end: Int, k: Int): Int =
+    var i      = from
+    var passed = 0
+    // Eight entries at a time, while the row isn't among them
+    var more = true
+    while more && i + 8 <= end do
+      val starts = 8 - nonZeroLevels(Bytes.wordLE(pageReps, i))
+      if passed + starts < k then
+        passed += starts
+        i += 8
+      else
+        more = false
+    more = true
+    while more && i < end do
+      if pageReps(i) == 0 then
+        if passed + 1 == k then
+          more = false
+        else
+          passed += 1
+          i += 1
+      else
+        i += 1
+    rowsPassed = passed
+    i
 
   /** `a` with room for `m` more entries after its first `n`; `a` goes back to the pool */
   private def grown(a: Array[Byte], n: Int, m: Int): Array[Byte] =
@@ -316,6 +376,7 @@ private[parquet] final class SelectiveCursor(
     ahead = null
     aheadStarts = -1
     aheadBytes = null
+    aheadVerified = false
 
   private def loadAhead(): Unit =
     load(ahead, pageValues(ahead))
@@ -334,6 +395,7 @@ private[parquet] final class SelectiveCursor(
       if verifyChecksums then
         val chunk = input.bytes(pos, size)
         PageChecksum.verify(field, ahead, chunk, input.offset)
+        aheadVerified = true
       val decoder =
         ahead.pageType match
           case PageType.DATA_PAGE =>
@@ -446,6 +508,11 @@ private[parquet] final class SelectiveCursor(
       // Selected rows can be far apart, so this pass covers most of the page's entries.
       while i + 8 <= e do
         c += java.lang.Long.bitCount(Bytes.wordLE(pageDefs, i))
+        i += 8
+    else
+      val max = maxDef * 0x0101010101010101L
+      while i + 8 <= e do
+        c += 8 - nonZeroLevels(Bytes.wordLE(pageDefs, i) ^ max)
         i += 8
     while i < e do
       if pageDefs(i) == maxDef then
@@ -587,12 +654,7 @@ private[parquet] final class SelectiveCursor(
     if maxRep == 0 then
       valuesBound(rows)
     else
-      val bytes = valuesBound(total)
-      val rest  = total.toDouble * listEntryBytes(field)
-      if bytes + rest >= Long.MaxValue.toDouble then
-        Long.MaxValue
-      else
-        bytes + rest.toLong
+      sumOfProduct(valuesBound(total), listEntryBytes(field), total)
 
   /** The bound for `rows` entries, which are rows in a flat column */
   private def valuesBound(rows: Long): Long =
@@ -603,7 +665,7 @@ private[parquet] final class SelectiveCursor(
           Long.MaxValue
         else
           // PLAIN values take no more than their pages, plus an offset each
-          val plain = meta.totalUncompressedSize + 4L * total
+          val plain = sumOfProduct(meta.totalUncompressedSize, 4, total)
           if meta
               .encodings
               .exists(e => e == Encoding.PLAIN_DICTIONARY || e == Encoding.RLE_DICTIONARY)
@@ -626,14 +688,14 @@ private[parquet] final class SelectiveCursor(
             else
               dictionaryValues() match
                 case d: BinaryBuffer =>
-                  plain + rows * d.maxLength
+                  sumOfProduct(plain, d.maxLength, rows)
                 case _ =>
                   plain
           else
             plain
       case _ =>
         // Fixed-size values, or bits for booleans
-        rows * math.max(width, 1)
+        sumOfProduct(0L, math.max(width, 1), rows)
     end match
 
   end valuesBound
@@ -696,7 +758,7 @@ private[parquet] final class SelectiveCursor(
     val chunk     = input.bytes(pos, size)
     val pageStart = input.offset
     pos += size
-    if verifyChecksums then
+    if verifyChecksums && !aheadVerified then
       PageChecksum.verify(field, header, chunk, pageStart)
     if maxDef > 0 then
       ensurePageLevels(k)
@@ -953,17 +1015,18 @@ private[parquet] object SelectiveCursor:
         field.maxRepetitionLevel
       )
 
-  /** The index of the next 0 level in [from, end), or `end` */
-  private def nextRowStart(levels: Array[Byte], from: Int, end: Int): Int =
-    var i = from
-    // Eight levels at a time while none is 0. Levels are at most 127, so no byte has its top bit set
-    while i + 8 <= end &&
-      ((Bytes.wordLE(levels, i) + 0x7f7f7f7f7f7f7f7fL) & 0x8080808080808080L) == 0x8080808080808080L
-    do
-      i += 8
-    while i < end && levels(i) != 0 do
-      i += 1
-    i
+  /** base + a * b for a >= 0, or Long.MaxValue when that overflows: counts come from the file */
+  private def sumOfProduct(base: Long, a: Int, b: Long): Long =
+    if base < 0 || b < 0 || base.toDouble + a.toDouble * b >= Long.MaxValue.toDouble then
+      Long.MaxValue
+    else
+      base + a * b
+
+  /** How many of the eight levels in `w` aren't 0. Levels are at most 127, so no byte carries. */
+  private inline def nonZeroLevels(w: Long): Int = java
+    .lang
+    .Long
+    .bitCount((w + 0x7f7f7f7f7f7f7f7fL) & 0x8080808080808080L)
 
   /**
     * The non-null values of a page. [[gather]] appends the values at the given ordinals, which
