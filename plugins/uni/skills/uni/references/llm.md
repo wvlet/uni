@@ -106,6 +106,6 @@ Completions streams with `ChatCompletionChunk.done`.
 What the converters handle, so don't redo it: usage normalization (Anthropic input
 excludes cache tokens; OpenAI and Gemini include them), stop reasons derived from tool calls,
 reasoning as an effort or a token budget by model, sampling settings that newer Claude models
-reject, a JSON Schema reply format (`LlmRequest.outputSchema`; ignored for Gemini),
+reject, a JSON Schema reply format (`LlmRequest.outputSchema`),
 usage that arrives after the finish chunk, deterministic tool-id rewrites, and reasoning carried
 across vendors in thinking signatures (`wvlet.uni.ai:` prefix).

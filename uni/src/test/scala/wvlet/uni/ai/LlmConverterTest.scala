@@ -547,6 +547,54 @@ class LlmConverterTest extends UniTest:
     oa.ChatCompletionsConverter.toLlmRequest(chat).outputSchema shouldBe llm.outputSchema
   }
 
+  test("output schema of a Gemini request") {
+    val json =
+      s"""{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],
+        |"generationConfig":{"maxOutputTokens":100,"seed":7,
+        | "responseMimeType":"application/json","responseJsonSchema":${schema.toJSON}}}"""
+        .stripMargin
+    val llm = gm.GeminiConverter.toLlmRequest(JsonCodec[gm.GenerateContentRequest].fromJson(json))
+    llm.outputSchema shouldBe Some(LlmOutputSchema(schema))
+    TestJson.normalize(
+      JsonCodec[gm.GenerateContentRequest].encode(gm.GeminiConverter.fromLlmRequest(llm))
+    ) shouldBe TestJson.parse(json)
+
+    val claude = an.AnthropicConverter.fromLlmRequest(llm.withModel("claude-opus-5-6"))
+    JsonObj(claude.extra("output_config")).obj("format").str("type") shouldBe "json_schema"
+
+    val fromClaude = gm
+      .GeminiConverter
+      .fromLlmRequest(an.AnthropicConverter.toLlmRequest(adaptiveRequest))
+    fromClaude.generationConfig.get.extra shouldBe
+      Map("responseMimeType" -> JSONString("application/json"), "responseJsonSchema" -> schema)
+  }
+
+  test("an output schema replaces the output format in the Gemini options") {
+    val options = Json.obj(
+      "generationConfig" ->
+        Some(
+          JSON.parseAny(
+            """{"seed":7,"responseMimeType":"text/x.enum","responseSchema":{"type":"STRING"}}"""
+          )
+        )
+    )
+    val request = LlmRequest(
+      "gemini",
+      Seq(LlmMessage.user("Hi")),
+      providerOptions = Map(ProviderMetadata.Gemini -> options)
+    )
+    def fields(r: LlmRequest) =
+      gm.GeminiConverter.fromLlmRequest(r).generationConfig.get.extra.keySet
+    fields(request) shouldBe Set("seed", "responseMimeType", "responseSchema")
+    fields(request.withOutputSchema(LlmOutputSchema(schema))) shouldBe
+      Set("seed", "responseMimeType", "responseJsonSchema")
+
+    // Gemini's own schema dialect is not a JSON Schema, so it stays a Gemini option
+    gm.GeminiConverter
+      .toLlmRequest(gm.GeminiConverter.fromLlmRequest(request))
+      .outputSchema shouldBe None
+  }
+
   test("strictness and no reasoning of a Chat Completions request") {
     val json =
       """{"model":"gpt","messages":[{"role":"user","content":"Hi"}],"reasoning_effort":"none",

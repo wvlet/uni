@@ -211,7 +211,7 @@ end ReasoningOptions
   * @param name
   *   a name for the schema, which OpenAI requires; `output` when not given
   * @param strict
-  *   OpenAI's `strict`; Claude always enforces the schema
+  *   OpenAI's `strict`; Claude and Gemini always enforce the schema
   */
 case class LlmOutputSchema(
     schema: JSONValue,
@@ -224,8 +224,7 @@ case class LlmOutputSchema(
   * A vendor-neutral request.
   *
   * @param outputSchema
-  *   the JSON Schema of the reply; sent to Claude and OpenAI models, and ignored by the Gemini
-  *   converter
+  *   the JSON Schema of the reply
   * @param providerOptions
   *   request fields for one vendor, keyed by vendor name; a converter merges the target vendor's
   *   entry into the request body and ignores the others
