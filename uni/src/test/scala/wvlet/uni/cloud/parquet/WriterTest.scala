@@ -372,7 +372,7 @@ class WriterTest extends UniTest:
   }
 
   test("a dictionary that overflows after it won a page still lets row groups end") {
-    // The first page wins with about 19,000 entries. The second has a few new values, so it wins
+    // The first page wins with about 17,500 entries. The second has a few new values, so it wins
     // too, and overflows the limit of 21,000 entries
     val options = ParquetWriteOptions
       .default
@@ -382,7 +382,7 @@ class WriterTest extends UniTest:
     val rows = (0 until 300000).map(i =>
       Priced(
         if i < 64000 || i % 4 != 0 then
-          drawn(20000)(i)
+          drawn(18000)(i)
         else
           i * 7919
         ,
