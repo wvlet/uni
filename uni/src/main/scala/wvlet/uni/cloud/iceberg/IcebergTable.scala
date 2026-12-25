@@ -92,7 +92,9 @@ private[cloud] object IcebergTable:
       /** The equality deletes that apply to each data file */
       equalityDeletes: IcebergDeletes.Equalities = Map.empty,
       /** Source columns that every spec of the files buckets with the same count, by count */
-      bucketCounts: Map[String, Int] = Map.empty
+      bucketCounts: Map[String, Int] = Map.empty,
+      /** The snapshot read; none for a table without one */
+      snapshotId: Option[Long] = None
   )
 
   /**
@@ -432,7 +434,7 @@ private[cloud] object IcebergTable:
               files.map(_._1).toIndexedSeq,
               source,
               idsOf(fields)
-            ).copy(properties = properties)
+            ).copy(properties = properties, snapshotId = Some(id))
             if deletes.isEmpty then
               Step.Done(table)
             else

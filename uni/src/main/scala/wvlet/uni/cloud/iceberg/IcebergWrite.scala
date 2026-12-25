@@ -316,7 +316,12 @@ private[cloud] object IcebergWrite:
       /** Table properties the commit sets */
       properties: Map[String, String] = Map.empty,
       /** The table's format version after the commit: 2, or 3 with row lineage */
-      formatVersion: Int = 2
+      formatVersion: Int = 2,
+      /**
+        * The current snapshot that the commit requires, if any; as
+        * [[ParquetDatasetWriteOptions.withExpectedSnapshot]] sets it
+        */
+      expectedSnapshot: Option[Option[Long]] = None
   ):
     /**
       * Sets table properties. `format-version` isn't kept as a property: it picks the version of a
@@ -399,7 +404,8 @@ private[cloud] object IcebergWrite:
       mode: ParquetWriteMode,
       replacedFiles: Seq[String] = Seq.empty,
       transforms: Seq[(String, IcebergTransform)] = Seq.empty,
-      overwriteSchema: Boolean = false
+      overwriteSchema: Boolean = false,
+      expectedSnapshot: Option[Option[Long]] = None
   ): Plan =
     val requested: IndexedSeq[Requested] =
       partitionBy.toIndexedSeq.map(_ -> IcebergTransform.Identity) ++ transforms
@@ -417,28 +423,40 @@ private[cloud] object IcebergWrite:
       throw IllegalArgumentException(
         "withOverwriteSchema needs ParquetWriteMode.Overwrite of the whole table, without withReplacedFiles"
       )
-    base match
-      case Some(t) =>
-        mode match
-          case ParquetWriteMode.ErrorIfExists =>
+    snapshotConflict(layout, expectedSnapshot, base).foreach(e => throw e)
+    val planned =
+      base match
+        case Some(t) =>
+          mode match
+            case ParquetWriteMode.ErrorIfExists =>
+              throw ParquetException(
+                s"${layout.root} is already an Iceberg table (${t
+                    .path}). Write withMode(ParquetWriteMode.Append) to add a snapshot"
+              )
+            case ParquetWriteMode.Overwrite if replacedFiles.nonEmpty =>
+              planAppend(layout, t, schema, requested, Removal.Files(replacedFiles.toSet))
+            case ParquetWriteMode.Overwrite =>
+              planReplace(layout, t, schema, requested, overwriteSchema)
+            case _ =>
+              planAppend(layout, t, schema, requested, Removal.Keep)
+        case None =>
+          if replacedFiles.nonEmpty then
             throw ParquetException(
-              s"${layout.root} is already an Iceberg table (${t
-                  .path}). Write withMode(ParquetWriteMode.Append) to add a snapshot"
+              s"${layout.root} has no Iceberg table, so it has no data files to replace"
             )
-          case ParquetWriteMode.Overwrite if replacedFiles.nonEmpty =>
-            planAppend(layout, t, schema, requested, Removal.Files(replacedFiles.toSet))
-          case ParquetWriteMode.Overwrite =>
-            planReplace(layout, t, schema, requested, overwriteSchema)
-          case _ =>
-            planAppend(layout, t, schema, requested, Removal.Keep)
-      case None =>
-        if replacedFiles.nonEmpty then
-          throw ParquetException(
-            s"${layout.root} has no Iceberg table, so it has no data files to replace"
-          )
-        planCreate(layout, schema, requested)
+          planCreate(layout, schema, requested)
+    planned.copy(expectedSnapshot = expectedSnapshot)
 
   end plan
+
+  /** The error of a write that expects another current snapshot than that of `t`, if it does */
+  private def snapshotConflict(
+      layout: Layout,
+      expected: Option[Option[Long]],
+      t: Option[Table]
+  ): Option[IcebergSnapshotConflict] =
+    val current = t.flatMap(currentSnapshotId)
+    expected.filter(_ != current).map(IcebergSnapshotConflict(layout.root, _, current))
 
   /**
     * The schema (with `schema-id` 0), partition spec (`spec-id` 0), properties, and format version
@@ -2532,6 +2550,8 @@ private[cloud] object IcebergWrite:
                   flatMap(load(layout)) {
                     case Some(t) if hasSnapshot(t, snapshotId) =>
                       Step.Done(Committed(snapshotId, t.version, t.path))
+                    case t if snapshotConflict(layout, plan.expectedSnapshot, t).isDefined =>
+                      throw snapshotConflict(layout, plan.expectedSnapshot, t).get
                     case Some(t) if rewrite.isDefined =>
                       // A compaction rebases only when no newer commit touched what it rewrote
                       // or removed; otherwise it plans again from the newer snapshot

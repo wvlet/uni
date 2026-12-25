@@ -153,6 +153,22 @@ class IcebergFileCommitTest extends UniTest:
     ids(root) shouldBe Seq(1L, 2L, 3L)
   }
 
+  test("fail when the table has another snapshot than expected, and keep the files") {
+    val root = newRoot()
+    val read = commit(root, create)("a" -> Seq(1))
+    using(Iceberg.newFileCommit(root, schema, overwrite.withExpectedSnapshot(read))) { c =>
+      val f     = write(c, "b", 2)
+      val other = commit(root, append)("other" -> Seq(3))
+      // Trying again finds the same conflict
+      (1 to 2).foreach { _ =>
+        intercept[IcebergSnapshotConflict](c.commit(Seq(f))).current shouldBe other
+      }
+      c.landed() shouldBe None
+    }
+    ids(root) shouldBe Seq(1L, 3L)
+    exists(root, "b") shouldBe true
+  }
+
   test("fail when another writer changes the schema or creates the table, and keep the files") {
     val root = newRoot()
     using(Iceberg.newFileCommit(root, schema, create)) { c =>

@@ -522,6 +522,161 @@ class IcebergWriteTest extends UniTest:
       .map(_ shouldBe first ++ second)
   }
 
+  // An overwrite that changes the columns, so it replaces every file of the table
+  private val wide        = first.map(s => IcebergWide(s.id, s.item, s.dt, s.country, 0))
+  private val replacement = ParquetDatasetWriteOptions
+    .default
+    .withMode(ParquetWriteMode.Overwrite)
+    .withOverwriteSchema(true)
+
+  private def snapshotOf(
+      root: String,
+      options: ParquetDatasetOptions = ParquetDatasetOptions.default
+  ): Option[Long] =
+    val ds = Parquet.dataset(root, options)
+    try ds.snapshotId
+    finally ds.close()
+
+  private def filesUnder(root: String): Set[String] =
+    def walk(p: IOPath): Seq[IOPath] = FileSystem
+      .list(p)
+      .flatMap(c =>
+        if FileSystem.isDirectory(c) then
+          walk(c)
+        else
+          Seq(c)
+      )
+    walk(IOPath.parse(root)).map(_.path).toSet
+
+  test("a dataset tells the snapshot that it reads") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg)
+    Parquet.writeDataset(root, second, append)
+    val Seq(a, b) = snapshotIds(metadata(root, 2)): @unchecked
+    snapshotOf(root) shouldBe Some(b)
+    snapshotOf(root, ParquetDatasetOptions.default.withSnapshotId(a)) shouldBe Some(a)
+    val ds = Parquet.dataset(root)
+    try ds.withFiles(ds.files.take(1)).snapshotId shouldBe Some(b)
+    finally ds.close()
+
+    val plain = newRoot()
+    Parquet.writeDataset(plain, first, ParquetDatasetWriteOptions.default)
+    snapshotOf(plain) shouldBe None
+  }
+
+  test("a write that expects another snapshot fails when it opens and writes nothing") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg)
+    val read = snapshotOf(root)
+    Parquet.writeDataset(root, second, append)
+    val before = filesUnder(root)
+    Seq(replacement.withExpectedSnapshot(read), append.withExpectedSnapshot(None)).foreach { o =>
+      val e = intercept[IcebergSnapshotConflict](Parquet.writeDataset(root, first, o))
+      e.expected shouldBe o.expectedSnapshot.get
+      e.current shouldBe snapshotOf(root)
+    }
+    filesUnder(root) shouldBe before
+    Parquet.writeDataset(root, wide, replacement.withExpectedSnapshot(snapshotOf(root)))
+    readSales(root) shouldBe first
+  }
+
+  test("an overwrite that loses the race conflicts instead of dropping the other rows") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg)
+    val w = Parquet.newDatasetWriter[IcebergWide](
+      root,
+      replacement.withExpectedSnapshot(snapshotOf(root))
+    )
+    w.writeAll(wide)
+    // After the writer loaded the table, and before its commit
+    Parquet.writeDataset(root, second, append)
+    val before = filesUnder(root)
+    intercept[IcebergSnapshotConflict](w.close()).current shouldBe snapshotOf(root)
+    readSales(root) shouldBe first ++ second
+    (filesUnder(root) -- before) shouldBe Set.empty
+  }
+
+  test("a commit that keeps the expected snapshot is no conflict") {
+    val root = newRoot()
+    Parquet.writeDataset(root, first, asIceberg)
+    val w = Parquet.newDatasetWriter[IcebergWide](
+      root,
+      replacement.withExpectedSnapshot(snapshotOf(root))
+    )
+    w.writeAll(wide)
+    Iceberg.alterTable(root, IcebergTableChange.SetProperty("owner", "etl"))
+    w.close()
+    readSales(root) shouldBe first
+    val ds = Parquet.dataset(root)
+    try
+      ds.tableProperties.get("owner") shouldBe Some("etl")
+      ds.declaredSchema.get.field("extra").isDefined shouldBe true
+    finally
+      ds.close()
+  }
+
+  test("an asynchronous overwrite conflicts after a lost put-if-absent, but not with itself") {
+    val store                               = MemoryObjectStore()
+    def expecting(ds: ParquetDataset)       = replacement.withExpectedSnapshot(ds.snapshotId)
+    def copyTo(to: MemoryObjectStore): Unit = store
+      .keys(s"${bucketRoot}/")
+      .foreach(k => to.putObject(k, store.getObject(k).get))
+    val other = MemoryObjectStore()
+    Parquet
+      .writeDatasetAsync(store, bucketRoot, first, asIceberg)
+      .flatMap { _ =>
+        copyTo(other)
+        // The other writer's append, which lands in `store` just before this write's commit
+        Parquet.writeDatasetAsync(other, bucketRoot, second, append)
+      }
+      .flatMap(_ => Parquet.datasetAsync(store, bucketRoot))
+      .flatMap { ds =>
+        store.beforeCreate =
+          uri =>
+            if uri.toString.endsWith("/v2.metadata.json") then
+              other.keys(s"${bucketRoot}/").foreach(k => store.putObject(k, other.getObject(k).get))
+        Parquet
+          .writeDatasetAsync(store, bucketRoot, wide, expecting(ds))
+          .map(_ => fail("the commit should fail"))
+          .recover { case e: IcebergSnapshotConflict =>
+            e.expected shouldBe ds.snapshotId
+            store.keys(s"${bucketRoot}/").toSet shouldBe other.keys(s"${bucketRoot}/").toSet
+          }
+      }
+      .flatMap { _ =>
+        store.beforeCreate = _ => ()
+        readAsync(store)
+      }
+      .flatMap { rows =>
+        rows shouldBe first ++ second
+        Parquet.datasetAsync(store, bucketRoot)
+      }
+      .flatMap { ds =>
+        // Its own commit, whose response was lost, is the current snapshot by the time it looks
+        store.loseCreateResponse = true
+        Parquet.writeDatasetAsync(store, bucketRoot, wide, expecting(ds))
+      }
+      .flatMap { _ =>
+        store.loseCreateResponse = false
+        readAsync(store)
+      }
+      .map(_ shouldBe first)
+  }
+
+  test("refuse an expected snapshot where there is no Iceberg table") {
+    intercept[ParquetException](
+      Parquet.writeDataset(
+        newRoot(),
+        first,
+        ParquetDatasetWriteOptions.default.withExpectedSnapshot(None)
+      )
+    ).getMessage shouldContain "needs an Iceberg table"
+    // The table that the caller read is gone
+    intercept[IcebergSnapshotConflict](
+      Parquet.writeDataset(newRoot(), first, append.withExpectedSnapshot(Some(1L)))
+    ).current shouldBe None
+  }
+
   test("refuse an Iceberg table in a folder of plain files") {
     val root = newRoot()
     Parquet.writeDataset(root, first, ParquetDatasetWriteOptions.default.withPartitionBy("dt"))

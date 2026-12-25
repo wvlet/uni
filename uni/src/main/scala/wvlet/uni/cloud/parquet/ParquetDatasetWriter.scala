@@ -1390,6 +1390,10 @@ private[cloud] final class DatasetWriterCore private (
         throw ParquetException(
           s"withOverwriteSchema needs an Iceberg table, but ${rootName} is not one"
         )
+      if options.expectedSnapshot.isDefined then
+        throw ParquetException(
+          s"withExpectedSnapshot needs an Iceberg table, but ${rootName} is not one"
+        )
       if options.tableProperties.nonEmpty && !deltaWrite then
         throw ParquetException(
           s"withTableProperties needs an Iceberg or Delta table, but ${rootName} is not one"
@@ -1436,7 +1440,8 @@ private[cloud] final class DatasetWriterCore private (
           options.mode,
           options.replacedFiles,
           options.partitionTransforms,
-          options.overwriteSchema
+          options.overwriteSchema,
+          options.expectedSnapshot
         )
         .withProperties(options.tableProperties)
       if lineage then
