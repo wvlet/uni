@@ -12,7 +12,9 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
   *   (smallest), 3 by default, and GZIP takes 1 to 9, 6 by default. The other codecs take none
   * @param rowGroupSize
   *   a row group is written once its encoded data reaches this many bytes. The writer holds one row
-  *   group in memory.
+  *   group in memory. The default of 16 MiB suits reads of a range and reads with several threads;
+  *   a larger one, such as 128 MiB, suits reads of an object store with one thread, which send a
+  *   request per row group.
   * @param pageSize
   *   a data page is closed once its encoded data reaches this many bytes
   * @param dictionaryEnabled
@@ -43,7 +45,7 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
 case class ParquetWriteOptions(
     compression: CompressionCodec = CompressionCodec.SNAPPY,
     compressionLevel: Option[Int] = None,
-    rowGroupSize: Long = 128L * 1024 * 1024,
+    rowGroupSize: Long = 16L * 1024 * 1024,
     pageSize: Int = 1024 * 1024,
     dictionaryEnabled: Boolean = true,
     dictionaryPageSize: Int = 1024 * 1024,
