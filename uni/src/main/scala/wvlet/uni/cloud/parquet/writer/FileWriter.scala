@@ -36,7 +36,9 @@ private[cloud] final class FileWriter(
 
   Compressors.check(options.compression, options.compressionLevel)
 
-  private val writers       = schema.columns.map(ColumnWriter(_, options))
+  private val writers = schema.columns.map(ColumnWriter(_, options))
+  // For the loops that visit every column for each row
+  private val writerArray   = writers.toArray
   private lazy val shredder = Shredder(schema)
   private val output        = CountingOutput(openOutput())
   private val rowGroups     = mutable.ArrayBuffer.empty[RowGroupMeta]
@@ -56,13 +58,21 @@ private[cloud] final class FileWriter(
   def write(row: Array[Byte], len: Int): Unit =
     ensureOpen()
     shredder.shred(row, len)
-    io {
-      shredder.commit(writers)
-      groupRows += 1
-      totalRows += 1
-      if bufferedSize >= options.rowGroupSize then
-        flushRowGroup()
-    }
+    commitRow()
+
+  /** Writes a row given as Scala values; see [[Shredder.shredRecord]] */
+  def writeRecord(record: Any): Unit =
+    ensureOpen()
+    shredder.shredRecord(record)
+    commitRow()
+
+  private def commitRow(): Unit = io {
+    shredder.commit(writerArray)
+    groupRows += 1
+    totalRows += 1
+    if bufferedSize >= options.rowGroupSize then
+      flushRowGroup()
+  }
 
   /**
     * Writes `numRows` rows column by column: `writeSlice(writers, from, to)` appends rows [from,
@@ -101,7 +111,10 @@ private[cloud] final class FileWriter(
 
   private[parquet] def bufferedSize: Long =
     var s = 0L
-    writers.foreach(w => s += w.bufferedSize)
+    var i = 0
+    while i < writerArray.length do
+      s += writerArray(i).bufferedSize
+      i += 1
     s
 
   /** Bytes written to the output so far: the whole file once it is closed */

@@ -76,18 +76,12 @@ class ParquetRecordWriter private[parquet] (core: FileWriter) extends AutoClosea
   def schema: ParquetSchema = core.schema
   def numRows: Long         = core.numRows
 
-  // Reused for every non-JSON record; the shredder reads the record in the packer's buffer, as in
-  // ParquetWriter.write
-  private val packer = PureScalaBufferPacker()
-
   def write(record: Any): Unit =
     record match
       case json: String =>
         core.write(RecordBytes.fromJson(json))
       case other =>
-        packer.clear
-        RecordBytes.pack(packer, other)
-        core.write(packer.writtenArray, packer.writtenSize)
+        core.writeRecord(other)
 
   def writeAll(records: IterableOnce[Any]): Unit = records.iterator.foreach(write)
 
