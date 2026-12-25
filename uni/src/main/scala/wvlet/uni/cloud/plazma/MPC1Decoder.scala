@@ -9,6 +9,8 @@ import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.cloud.parquet.format.Repetition
 import wvlet.uni.cloud.parquet.format.TimeUnit
+import wvlet.uni.io.codec.Bytes
+import wvlet.uni.io.codec.WideCopy
 import wvlet.uni.msgpack.impl.ByteArrayBuffer
 import wvlet.uni.msgpack.spi.Code
 import wvlet.uni.msgpack.spi.MessageException
@@ -129,34 +131,87 @@ object MPC1Decoder:
   end columnType
 
   /** Decodes integers as longs */
-  def decodeLongs(name: String, block: Array[Byte], columnIndex: Int = 0): LongColumn =
+  def decodeLongs(name: String, block: Array[Byte], columnIndex: Int = 0): LongColumn = decodeLongs(
+    name,
+    block,
+    columnIndex,
+    0
+  )
+
+  // In the decoders below, `rows` is the expected number of rows, or 0 when it is not known. It
+  // sizes the arrays, and a wrong one costs only memory. The inner loops read the usual formats
+  // from the block, and leave the rest, and the last bytes of the block, to the cursor, which
+  // checks every range.
+
+  private[plazma] def decodeLongs(
+      name: String,
+      block: Array[Byte],
+      columnIndex: Int,
+      rows: Int
+  ): LongColumn =
     corrupt(name):
       val cursor = newCursor(block)
-      val nulls  = Nulls()
-      var values = new Array[Long](capacity(block))
+      val nulls  = Nulls(math.min(rows, block.length))
+      val end    = block.length
+      var values = new Array[Long](capacity(block, rows))
       var n      = 0
-      while cursor.position < block.length do
+      var pos    = 0
+      while pos < end do
         if n == values.length then
-          values = java.util.Arrays.copyOf(values, n * 2)
-        val b = cursor.peekByte
-        if b == Code.NIL then
-          cursor.skipBytes(1)
-          nulls.set(n)
-        else if b == Code.UINT64 then
-          cursor.skipBytes(1)
-          val v = cursor.readLong
-          if v < 0 then
-            // Over Long.MaxValue
-            nulls.set(n)
+          values = java.util.Arrays.copyOf(values, grownCapacity(n, pos, end))
+        // A format byte and the 8 bytes after it are inside the block
+        val last = end - 9
+        val size = values.length
+        var fast = true
+        while fast && pos <= last && n < size do
+          val b = block(pos)
+          if b >= -32 then
+            // A fixint is its own value
+            values(n) = b
+            n += 1
+            pos += 1
           else
-            values(n) = v
-        else if MessageFormat.of(b).valueType == ValueType.INTEGER then
-          values(n) = OffsetUnpacker.unpackLong(cursor)
-        else
-          skip(name, cursor)
-          nulls.set(n)
-        cursor.proceedCursor
-        n += 1
+            // 0 to 3 for UINT8 to UINT64, 4 to 7 for INT8 to INT64
+            val k = b - Code.UINT8
+            if k >= 0 && k < 8 then
+              val width = 1 << (k & 3)
+              val word  = wordBE(block, pos + 1)
+              val shift = 64 - (width << 3)
+              if k >= 4 then
+                values(n) = word >> shift
+              else if k == 3 && word < 0 then
+                // Over Long.MaxValue
+                nulls.set(n)
+              else
+                values(n) = word >>> shift
+              n += 1
+              pos += 1 + width
+            else if b == Code.NIL then
+              nulls.set(n)
+              n += 1
+              pos += 1
+            else
+              fast = false
+        if pos < end && n < values.length then
+          cursor.position = pos
+          val b = cursor.peekByte
+          if b == Code.UINT64 then
+            cursor.skipBytes(1)
+            val v = cursor.readLong
+            if v < 0 then
+              nulls.set(n)
+            else
+              values(n) = v
+          else if MessageFormat.of(b).valueType == ValueType.INTEGER then
+            values(n) = OffsetUnpacker.unpackLong(cursor)
+          else
+            // nil or a value of another type
+            OffsetUnpacker.skipValue(cursor)
+            nulls.set(n)
+          cursor.proceedCursor
+          pos = cursor.position
+          n += 1
+      end while
       LongColumn(
         field(name, PhysicalType.INT64, None, columnIndex),
         trim(values, n),
@@ -174,6 +229,14 @@ object MPC1Decoder:
       block: Array[Byte],
       unit: TimeUnit = TimeUnit.NANOS,
       columnIndex: Int = 0
+  ): LongColumn = decodeTimestamps(name, block, unit, columnIndex, 0)
+
+  private[plazma] def decodeTimestamps(
+      name: String,
+      block: Array[Byte],
+      unit: TimeUnit,
+      columnIndex: Int,
+      rows: Int
   ): LongColumn =
     val perSecond: Long =
       unit match
@@ -187,12 +250,12 @@ object MPC1Decoder:
     val maxSeconds = Long.MaxValue / perSecond
     corrupt(name):
       val cursor = newCursor(block)
-      val nulls  = Nulls()
-      var values = new Array[Long](capacity(block))
+      val nulls  = Nulls(math.min(rows, block.length))
+      var values = new Array[Long](capacity(block, rows))
       var n      = 0
       while cursor.position < block.length do
         if n == values.length then
-          values = java.util.Arrays.copyOf(values, n * 2)
+          values = java.util.Arrays.copyOf(values, grownCapacity(n, cursor.position, block.length))
         if MessageFormat.of(cursor.peekByte).valueType == ValueType.EXTENSION && isTimestamp(cursor)
         then
           // Read without an Instant, whose range is smaller than the format's
@@ -215,7 +278,7 @@ object MPC1Decoder:
           else
             values(n) = seconds * perSecond + nanos / nanosPer
         else
-          skip(name, cursor)
+          OffsetUnpacker.skipValue(cursor)
           nulls.set(n)
         cursor.proceedCursor
         n += 1
@@ -236,30 +299,57 @@ object MPC1Decoder:
 
   /** Decodes floats and integers as doubles */
   def decodeDoubles(name: String, block: Array[Byte], columnIndex: Int = 0): DoubleColumn =
+    decodeDoubles(name, block, columnIndex, 0)
+
+  private[plazma] def decodeDoubles(
+      name: String,
+      block: Array[Byte],
+      columnIndex: Int,
+      rows: Int
+  ): DoubleColumn =
     corrupt(name):
       val cursor = newCursor(block)
-      val nulls  = Nulls()
-      var values = new Array[Double](capacity(block))
+      val nulls  = Nulls(math.min(rows, block.length))
+      val end    = block.length
+      var values = new Array[Double](capacity(block, rows))
       var n      = 0
-      while cursor.position < block.length do
+      var pos    = 0
+      while pos < end do
         if n == values.length then
-          values = java.util.Arrays.copyOf(values, n * 2)
-        val b = cursor.peekByte
-        if b == Code.NIL then
-          cursor.skipBytes(1)
-          nulls.set(n)
-        else if b == Code.FLOAT64 || b == Code.FLOAT32 then
-          values(n) = OffsetUnpacker.unpackDouble(cursor)
-        else if b == Code.UINT64 then
-          cursor.skipBytes(1)
-          values(n) = unsignedToDouble(cursor.readLong)
-        else if MessageFormat.of(b).valueType == ValueType.INTEGER then
-          values(n) = OffsetUnpacker.unpackLong(cursor).toDouble
-        else
-          skip(name, cursor)
-          nulls.set(n)
-        cursor.proceedCursor
-        n += 1
+          values = java.util.Arrays.copyOf(values, grownCapacity(n, pos, end))
+        val last = end - 9
+        val size = values.length
+        var fast = true
+        while fast && pos <= last && n < size do
+          val b = block(pos)
+          if b == Code.FLOAT64 then
+            values(n) = java.lang.Double.longBitsToDouble(wordBE(block, pos + 1))
+            n += 1
+            pos += 9
+          else if b == Code.NIL then
+            nulls.set(n)
+            n += 1
+            pos += 1
+          else
+            fast = false
+        if pos < end && n < values.length then
+          cursor.position = pos
+          val b = cursor.peekByte
+          if b == Code.FLOAT64 || b == Code.FLOAT32 then
+            values(n) = OffsetUnpacker.unpackDouble(cursor)
+          else if b == Code.UINT64 then
+            cursor.skipBytes(1)
+            values(n) = unsignedToDouble(cursor.readLong)
+          else if MessageFormat.of(b).valueType == ValueType.INTEGER then
+            values(n) = OffsetUnpacker.unpackLong(cursor).toDouble
+          else
+            // nil or a value of another type
+            OffsetUnpacker.skipValue(cursor)
+            nulls.set(n)
+          cursor.proceedCursor
+          pos = cursor.position
+          n += 1
+      end while
       DoubleColumn(
         field(name, PhysicalType.DOUBLE, None, columnIndex),
         trim(values, n),
@@ -284,7 +374,7 @@ object MPC1Decoder:
           cursor.skipBytes(1)
         else
           // nil or a value of another type
-          skip(name, cursor)
+          OffsetUnpacker.skipValue(cursor)
           nulls.set(n)
         cursor.proceedCursor
         n += 1
@@ -298,42 +388,87 @@ object MPC1Decoder:
 
   /** Decodes strings into a column of UTF-8 bytes whose `getString` returns each row */
   def decodeStrings(name: String, block: Array[Byte], columnIndex: Int = 0): BinaryColumn =
-    decodeRaw(name, block, acceptBinary = false, columnIndex)
+    decodeRaw(name, block, acceptBinary = false, columnIndex, 0)
 
   /** Decodes binaries, and strings as their UTF-8 bytes */
   def decodeBinaries(name: String, block: Array[Byte], columnIndex: Int = 0): BinaryColumn =
-    decodeRaw(name, block, acceptBinary = true, columnIndex)
+    decodeRaw(name, block, acceptBinary = true, columnIndex, 0)
 
-  private def decodeRaw(
+  private[plazma] def decodeRaw(
       name: String,
       block: Array[Byte],
       acceptBinary: Boolean,
-      columnIndex: Int
+      columnIndex: Int,
+      rows: Int
   ): BinaryColumn =
     corrupt(name):
       val cursor  = newCursor(block)
-      val nulls   = Nulls()
-      var offsets = new Array[Int](capacity(block) + 1)
-      // Payloads are part of the block, so the block size bounds the data size
-      val data = new Array[Byte](block.length)
+      val nulls   = Nulls(math.min(rows, block.length))
+      val end     = block.length
+      var offsets = new Array[Int](capacity(block, rows) + 1)
+      // Payloads are part of the block, and every value has at least one byte besides its payload
+      var data = new Array[Byte](math.max(0, end - rows))
       var size = 0
       var n    = 0
-      while cursor.position < block.length do
+      var pos  = 0
+      while pos < end do
         if n + 1 == offsets.length then
-          offsets = java.util.Arrays.copyOf(offsets, n * 2 + 1)
-        val b  = cursor.peekByte
-        val vt = MessageFormat.of(b).valueType
-        if vt == ValueType.STRING || (acceptBinary && vt == ValueType.BINARY) then
-          val len = OffsetUnpacker.unpackRawStringHeader(cursor)
-          cursor.readBytes(len, data, size)
-          size += len
-        else
-          // nil or a value of another type
-          skip(name, cursor)
-          nulls.set(n)
-        cursor.proceedCursor
-        n += 1
-        offsets(n) = size
+          offsets = java.util.Arrays.copyOf(offsets, grownCapacity(n, pos, end) + 1)
+        val maxRows = offsets.length - 1
+        var fast    = true
+        // The second byte of a value, the length of a STR8, is inside the block
+        while fast && pos < end - 1 && n < maxRows do
+          val b = block(pos)
+          // The bytes of the header, or 0 for another format
+          val header =
+            if (b & 0xe0) == 0xa0 then
+              1
+            else if b == Code.STR8 then
+              2
+            else
+              0
+          if header > 0 then
+            val len =
+              if header == 1 then
+                b & 0x1f
+              else
+                block(pos + 1) & 0xff
+            val from = pos + header
+            if len <= end - from && len <= data.length - size then
+              WideCopy.literal(block, from, data, size, len, data.length)
+              size += len
+              pos = from + len
+              n += 1
+              offsets(n) = size
+            else
+              fast = false
+          else if b == Code.NIL then
+            nulls.set(n)
+            n += 1
+            offsets(n) = size
+            pos += 1
+          else
+            fast = false
+        end while
+        if pos < end && n < maxRows then
+          cursor.position = pos
+          val vt = MessageFormat.of(cursor.peekByte).valueType
+          if vt == ValueType.STRING || (acceptBinary && vt == ValueType.BINARY) then
+            val len = OffsetUnpacker.unpackRawStringHeader(cursor)
+            if len > data.length - size && len <= cursor.remaining then
+              // The column has fewer rows than expected
+              data = java.util.Arrays.copyOf(data, end)
+            cursor.readBytes(len, data, size)
+            size += len
+          else
+            // nil or a value of another type
+            OffsetUnpacker.skipValue(cursor)
+            nulls.set(n)
+          cursor.proceedCursor
+          pos = cursor.position
+          n += 1
+          offsets(n) = size
+      end while
 
       val logicalType =
         if acceptBinary then
@@ -356,7 +491,27 @@ object MPC1Decoder:
   )
 
   // Every value takes at least one byte, so the block size bounds the row count
-  private def capacity(block: Array[Byte]): Int = math.min(block.length, InitialCapacity)
+  private def capacity(block: Array[Byte], rows: Int = 0): Int = math.min(
+    block.length,
+    if rows > 0 then
+      rows
+    else
+      InitialCapacity
+  )
+
+  /**
+    * The capacity for a column whose first `n` rows fill the first `pos` of `end` bytes: what the
+    * rows so far predict and a little more, at most 8 times as many, since the first rows may be
+    * shorter than the rest
+    */
+  private def grownCapacity(n: Int, pos: Int, end: Int): Int =
+    val left      = end - pos
+    val predicted = (n.toDouble * left / pos * 1.05).toLong + 16
+    // Each row left takes at least one byte
+    (n + math.min(math.min(math.max(predicted, n / 2L), n * 7L), left.toLong)).toInt
+
+  /** The big-endian long at `b(i)`; `b(i)` to `b(i + 7)` must be inside the array */
+  private def wordBE(b: Array[Byte], i: Int): Long = java.lang.Long.reverseBytes(Bytes.wordLE(b, i))
 
   private def trim(a: Array[Long], n: Int): Array[Long] =
     if a.length == n then
@@ -418,23 +573,21 @@ object MPC1Decoder:
             s" in column ${name}"
         throw MPC1Exception(s"Corrupt MPC1 data${in}: ${e.getMessage}", e)
 
-  /** Skips a value that is not read; callers run inside [[corrupt]] */
-  private def skip(name: String, cursor: ReadCursor): Unit = OffsetUnpacker.skipValue(cursor)
-
   // Code.UINT64 values over Long.MaxValue are negative as a signed long
   private def unsignedToDouble(v: Long): Double =
     if v >= 0 then
       v.toDouble
     else
-      (v >>> 1).toDouble * 2.0 + (v & 1L).toDouble
+      // The dropped bit stays in the lowest one, since it can decide the rounding
+      ((v >>> 1) | (v & 1L)).toDouble * 2.0
 
-  /** Null flags by row, allocated at the first nil */
-  private class Nulls:
+  /** Null flags by row, allocated at the first nil for the expected number of rows (0: unknown) */
+  private class Nulls(rows: Int = 0):
     private var flags: Array[Boolean] = null
 
     def set(row: Int): Unit =
       if flags == null then
-        flags = new Array[Boolean](math.max(InitialCapacity, row + 1))
+        flags = new Array[Boolean](math.max(math.max(InitialCapacity, rows), row + 1))
       else if row >= flags.length then
         flags = java.util.Arrays.copyOf(flags, math.max(flags.length * 2, row + 1))
       flags(row) = true

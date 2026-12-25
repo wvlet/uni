@@ -1,5 +1,6 @@
 package wvlet.uni.cloud.plazma
 
+import wvlet.uni.cloud.parquet.ColumnVector
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.format.TimeUnit
 import wvlet.uni.io.FileSystem
@@ -247,6 +248,187 @@ class MPC1Test extends UniTest:
     val overflow = Array[Byte](0xcf.toByte) ++ Array.fill[Byte](8)(0xff.toByte)
     MPC1Decoder.decodeLongs("a", overflow).isNull(0) shouldBe true
     MPC1Decoder.decodeDoubles("a", overflow).values(0) shouldBe 18446744073709551615.0
+
+    // 2^63 + 1025 is just over the middle of two doubles, so it rounds up
+    val tie = block(_.packBigInteger(java.math.BigInteger("9223372036854776833")))
+    MPC1Decoder.decodeDoubles("a", tie).values(0) shouldBe 9223372036854777856.0
+  }
+
+  // Every width of integer and string header, both floats, and the other types
+  private def packRandom(pk: PureScalaBufferPacker, r: scala.util.Random, kinds: IndexedSeq[Int]) =
+    kinds(r.nextInt(kinds.size)) match
+      case 0 =>
+        pk.packLong(r.nextLong() >> r.nextInt(64))
+      case 1 =>
+        pk.packDouble(r.nextInt(10000) / 100.0)
+      case 2 =>
+        pk.packString("s" * Seq(0, 1, 7, 8, 9, 31, 32, 255, 256, 65536)(r.nextInt(10)))
+      case 3 =>
+        pk.packNil
+      case 4 =>
+        pk.packFloat(r.nextInt(100) / 4.0f)
+      case 5 =>
+        // An unsigned 64-bit integer, over Long.MaxValue half of the time
+        pk.packBigInteger(java.math.BigInteger(64, r.self))
+      case 6 =>
+        pk.packBoolean(r.nextBoolean())
+      case 7 =>
+        val n = r.nextInt(300)
+        pk.packBinaryHeader(n).writePayload(Array.fill(n)(1.toByte))
+      case 8 =>
+        pk.packTimestamp(Instant.ofEpochSecond(r.nextInt(1000000), r.nextInt(1000)))
+      case _ =>
+        pk.packArrayHeader(2).packLong(1).packString("a")
+
+  test("typed readers agree with the values of random blocks") {
+    val columns = Seq(
+      IndexedSeq(0),
+      IndexedSeq(0, 0, 0, 3),
+      IndexedSeq(0, 5),
+      IndexedSeq(1),
+      IndexedSeq(1, 1, 1, 0, 3, 4),
+      IndexedSeq(2),
+      IndexedSeq(2, 2, 7),
+      0 to 9
+    )
+    for
+      (kinds, i) <- columns.zipWithIndex
+      rows       <- Seq(1, 2, 9, 1500)
+    do
+      val r      = scala.util.Random(i * 10000 + rows)
+      val data   = block(pk => (0 until rows).foreach(_ => packRandom(pk, r, kinds)))
+      val cursor = wvlet.uni.msgpack.spi.ReadCursor(wvlet.uni.msgpack.impl.ByteArrayBuffer(data), 0)
+      val values =
+        IndexedSeq.fill(rows) {
+          val v = wvlet.uni.msgpack.spi.OffsetUnpacker.unpackValue(cursor)
+          cursor.proceedCursor
+          v
+        }
+      val longs    = MPC1Decoder.decodeLongs("a", data)
+      val doubles  = MPC1Decoder.decodeDoubles("a", data)
+      val strings  = MPC1Decoder.decodeStrings("a", data)
+      val binaries = MPC1Decoder.decodeBinaries("a", data)
+      Seq(longs, doubles, strings, binaries).map(_.size) shouldBe Seq.fill(4)(rows)
+      val wrong = values
+        .indices
+        .filterNot { row =>
+          def get(v: ColumnVector): Any =
+            v.getValue(row) match
+              case b: Array[Byte] =>
+                b.toSeq
+              case x =>
+                x
+          val expected: Seq[Any] =
+            values(row) match
+              case LongValue(v) =>
+                Seq(v, v.toDouble, null, null)
+              case BigIntegerValue(v) =>
+                Seq(
+                  if v.bitLength < 64 then
+                    v.longValue
+                  else
+                    null
+                  ,
+                  v.doubleValue,
+                  null,
+                  null
+                )
+              case DoubleValue(v) =>
+                Seq(null, v, null, null)
+              case StringValue(v) =>
+                Seq(null, null, v, v.getBytes("UTF-8").toSeq)
+              case BinaryValue(v) =>
+                Seq(null, null, null, v.toSeq)
+              case _ =>
+                Seq(null, null, null, null)
+          Seq(longs, doubles, strings, binaries).map(get) == expected
+        }
+      (kinds, rows, wrong) shouldBe (kinds, rows, Nil)
+    end for
+  }
+
+  test("a wrong expected number of rows changes no value") {
+    val r     = scala.util.Random(3)
+    val rows  = 3000
+    val ints  = block(pk => (0 until rows).foreach(_ => packRandom(pk, r, IndexedSeq(0, 0, 3))))
+    val reals = block(pk => (0 until rows).foreach(_ => packRandom(pk, r, IndexedSeq(1, 0, 3))))
+    val texts = block(pk => (0 until rows).foreach(_ => packRandom(pk, r, IndexedSeq(2, 7, 3))))
+    val times = block(pk => (0 until rows).foreach(_ => packRandom(pk, r, IndexedSeq(8, 8, 3))))
+    def same(a: ColumnVector, b: ColumnVector): Boolean =
+      a.size == b.size &&
+        (0 until a.size).forall(i => a.isNull(i) == b.isNull(i)) && (
+          (a, b) match
+            case (x: ColumnVector.LongColumn, y: ColumnVector.LongColumn) =>
+              x.values.sameElements(y.values)
+            case (x: ColumnVector.DoubleColumn, y: ColumnVector.DoubleColumn) =>
+              x.values.sameElements(y.values)
+            case (x: ColumnVector.BinaryColumn, y: ColumnVector.BinaryColumn) =>
+              x.offsets.sameElements(y.offsets) && x.data.sameElements(y.data)
+            case _ =>
+              false
+        )
+    Seq(1, rows - 1, rows, rows + 1, rows * 100, Int.MaxValue).foreach { expected =>
+      val results = Seq(
+        same(MPC1Decoder.decodeLongs("a", ints, 0, expected), MPC1Decoder.decodeLongs("a", ints)),
+        same(
+          MPC1Decoder.decodeDoubles("a", reals, 0, expected),
+          MPC1Decoder.decodeDoubles("a", reals)
+        ),
+        same(
+          MPC1Decoder.decodeRaw("a", texts, true, 0, expected),
+          MPC1Decoder.decodeBinaries("a", texts)
+        ),
+        same(
+          MPC1Decoder.decodeTimestamps("a", times, TimeUnit.NANOS, 0, expected),
+          MPC1Decoder.decodeTimestamps("a", times)
+        )
+      )
+      (expected, results) shouldBe (expected, Seq(true, true, true, true))
+    }
+    MPC1Decoder.decodeRaw("a", Array.emptyByteArray, true, 0, 10).size shouldBe 0
+  }
+
+  test("a block cut inside a value fails, wherever it is cut") {
+    val values = Seq[PureScalaBufferPacker => Unit](
+      _.packLong(200),
+      _.packLong(40000),
+      _.packLong(3000000000L),
+      _.packLong(1L << 40),
+      _.packLong(-1L << 40),
+      _.packFloat(0.5f),
+      _.packDouble(0.5),
+      _.packString("abc"),
+      _.packString("x" * 40),
+      _.packString("x" * 300),
+      _.packBinaryHeader(3).writePayload(Array[Byte](1, 2, 3))
+    )
+    values.foreach { pack =>
+      val value  = block(pack)
+      val before = block(pk => (0 until 20).foreach(_ => pack(pk)))
+      (1 until value.length).foreach { n =>
+        val cut = before ++ value.take(n)
+        Seq[Array[Byte] => ColumnVector](
+          MPC1Decoder.decodeLongs("a", _),
+          MPC1Decoder.decodeDoubles("a", _),
+          MPC1Decoder.decodeStrings("a", _),
+          MPC1Decoder.decodeBinaries("a", _)
+        ).foreach { decode =>
+          intercept[MPC1Exception] {
+            decode(cut)
+          }
+        }
+      }
+    }
+  }
+
+  test("a string length over the bytes left fails") {
+    // str32 of Int.MaxValue bytes, and of a negative length
+    Seq(0x7f, 0xff).foreach { b =>
+      val data = Array[Byte](0xdb.toByte, b.toByte, -1, -1, -1, 1, 2, 3)
+      intercept[MPC1Exception] {
+        MPC1Decoder.decodeStrings("a", data)
+      }
+    }
   }
 
   test("fail on a corrupt block") {
