@@ -166,6 +166,82 @@ private[uni] object Snappy:
 
   end decodeInto
 
+  /**
+    * Decodes the first `want` bytes of a stream that decodes to `expectedSize` bytes into `out`, or
+    * fewer when `length`, which may cut the stream short, holds no more. Returns how many bytes are
+    * decoded.
+    */
+  def decodePrefix(
+      src: Array[Byte],
+      offset: Int,
+      length: Int,
+      out: Array[Byte],
+      expectedSize: Int,
+      want: Int
+  ): Int =
+    DecodeBounds.checkRange("Snappy", src.length, offset, length)
+    if want < 0 || want > expectedSize || want > out.length then
+      throw IllegalArgumentException(s"Snappy: can't decode a prefix of ${want} bytes")
+    val end  = offset + length
+    var ip   = checkPreamble(src, offset, end, expectedSize)
+    var op   = 0
+    var more = true
+    while more && op < want do
+      // The bytes after the tag: a literal's length, or a copy's offset
+      val tag =
+        if ip < end then
+          src(ip) & 0xff
+        else
+          0
+      val extra = (tag & 3) match
+        case 0 =>
+          math.max(0, (tag >>> 2) - 59)
+        case 3 =>
+          4
+        case kind =>
+          kind
+      if extra >= end - ip then
+        more = false
+      else
+        var v = 0
+        var i = 0
+        while i < extra do
+          v |= (src(ip + 1 + i) & 0xff) << (8 * i)
+          i += 1
+        ip += 1 + extra
+        val isLiteral = (tag & 3) == 0
+        val len       = (tag & 3) match
+          case 0 if extra > 0 =>
+            v + 1
+          case 1 =>
+            4 + ((tag >>> 2) & 7)
+          case _ =>
+            (tag >>> 2) + 1
+        if len <= 0 || len > expectedSize - op then
+          fail("a literal or copy runs past the end of the output")
+        if isLiteral then
+          val n = math.min(math.min(len, want - op), end - ip)
+          System.arraycopy(src, ip, out, op, n)
+          op += n
+          ip += n
+          more = n == len
+        else
+          val back =
+            if (tag & 3) == 1 then
+              ((tag >>> 5) << 8) | v
+            else
+              v
+          if back <= 0 || back > op then
+            fail(s"copy offset ${back} is out of range")
+          val n = math.min(len, want - op)
+          Lz77.copyMatch(out, op, back, n)
+          op += n
+      end if
+    end while
+    op
+
+  end decodePrefix
+
   private def fail(msg: String): Nothing = throw CodecException.corrupt(s"Snappy: ${msg}")
 
   /**

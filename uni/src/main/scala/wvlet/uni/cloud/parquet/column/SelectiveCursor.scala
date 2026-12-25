@@ -1,6 +1,7 @@
 package wvlet.uni.cloud.parquet.column
 
 import wvlet.uni.io.codec.Bytes
+import wvlet.uni.io.codec.Snappy
 import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.cloud.parquet.ParquetReadOptions
@@ -13,8 +14,8 @@ import wvlet.uni.cloud.parquet.io.ByteReader
 import wvlet.uni.cloud.parquet.thrift.CompactProtocol
 
 /**
-  * Reads a flat column chunk (one without repetition levels) for the selected rows of each batch
-  * only, the columns a row filter does not need (late materialization).
+  * Reads a column chunk for the selected rows of each batch only, the columns a row filter does not
+  * need (late materialization).
   *
   * Each level entry of a flat column is a row, so a page header tells how many rows the page holds.
   * A page with no selected row is skipped without being decompressed. In the others, the values of
@@ -23,8 +24,13 @@ import wvlet.uni.cloud.parquet.thrift.CompactProtocol
   * and look up only the selected ones, and pages of other encodings are decoded once and the
   * selected values copied out. The dictionary page is decoded when a page first needs it.
   *
-  * [[select]] hands out values and definition levels of the selected rows only, as a [[ColumnData]]
-  * whose entry k is the k-th selected row.
+  * In a column with repetition levels (below a list or map) a row has any number of entries, and
+  * may continue into the next page. Each zero repetition level starts a row, so a page's rows are
+  * counted from those levels. They come first in the page, which needs no more than that prefix
+  * decompressed (see [[countRows]]).
+  *
+  * [[select]] hands out values and levels of the selected rows only, as a [[ColumnData]]: entry k
+  * of a flat column is the k-th selected row.
   */
 private[parquet] final class SelectiveCursor(
     val field: ParquetField.Primitive,
@@ -37,11 +43,9 @@ private[parquet] final class SelectiveCursor(
 ):
   import SelectiveCursor.*
 
-  if field.maxRepetitionLevel != 0 then
-    throw IllegalArgumentException(s"column ${field.pathString} is not flat")
-
   private val maxDef = field.maxDefinitionLevel
-  if maxDef > Byte.MaxValue then
+  private val maxRep = field.maxRepetitionLevel
+  if maxDef > Byte.MaxValue || maxRep > Byte.MaxValue then
     throw ParquetException.unsupported(
       s"column ${field.pathString} nested more than ${Byte.MaxValue} levels deep"
     )
@@ -92,6 +96,23 @@ private[parquet] final class SelectiveCursor(
   // The row of the batch being read
   private var row = 0
 
+  // With repetition levels: those of the page being read
+  private var pageReps: Array[Byte] = null
+  // The next data page, whose body starts at pos, once its header is read; and once countRows has
+  // run, the rows that start in it (else -1), whether it continues a row, and its decompressed bytes
+  // if all of them were needed
+  private var ahead: PageHeader       = null
+  private var aheadStarts             = -1
+  private var aheadContinues          = false
+  private var aheadBytes: Array[Byte] = null
+  private var aheadOffset             = 0
+  private var aheadVerified           = false
+  // The rows of the batches before, and those seekRow passed
+  private var rowsBefore = 0L
+  private var rowsPassed = 0
+  // The decompressed start of a page
+  private var prefix: Array[Byte] = null
+
   private def newValues(capacity: Int): ValueBuffer =
     val b = ValueDecoder.newBuffer(field.physicalType, capacity, int32AsLong)
     if dictionaryCodesOnly then
@@ -106,6 +127,12 @@ private[parquet] final class SelectiveCursor(
     * (row numbers within these rows, in increasing order). With `n` = 0 the rows are skipped.
     */
   def select(rows: Int, selected: Array[Int], n: Int): ColumnData =
+    if maxRep > 0 then
+      selectLists(rows, selected, n)
+    else
+      selectFlat(rows, selected, n)
+
+  private def selectFlat(rows: Int, selected: Array[Int], n: Int): ColumnData =
     val out  = newValues(math.max(n, 1))
     var defs =
       if maxDef > 0 then
@@ -159,7 +186,312 @@ private[parquet] final class SelectiveCursor(
       defs = null
     ColumnData(field, out, defs, null, n)
 
-  end select
+  end selectFlat
+
+  private def selectLists(rows: Int, selected: Array[Int], n: Int): ColumnData =
+    val capacity = math.min(total, 1024L).toInt
+    val out      = newValues(capacity)
+    var reps     = LevelBuffers.bytes.borrow(capacity)
+    var defs     = LevelBuffers.bytes.borrow(capacity)
+    var anyNull  = false
+    // Entries handed out, the last row started, whether it is selected, and the next selected one
+    var o      = 0
+    var cur    = -1
+    var taking = false
+    var j      = 0
+    var done   = false
+
+    def startsInRow(): Nothing =
+      throw ParquetException.corrupt(s"column ${field.pathString} starts in the middle of a row")
+
+    while !done do
+      if pageLeft == 0 then
+        if !findPage() then
+          if cur < rows - 1 then
+            throw ParquetException.corrupt(
+              s"column ${field.pathString} ends after ${levelsRead} of ${total} values"
+            )
+          done = true
+        else if j < n && cur < rows - 1 && likelyAhead(selected(j) - cur, cur) then
+          loadAhead()
+        else
+          countRows()
+          if aheadContinues && cur < 0 then
+            startsInRow()
+          val last = cur.toLong + aheadStarts
+          if cur == rows - 1 && !aheadContinues then
+            done = true
+          else if last < rows && !(taking && aheadContinues) && (j >= n || selected(j) > last) then
+            // No selected row in this page
+            pos += ahead.compressedSize
+            clearAhead()
+            if last > cur then
+              taking = false
+            cur = last.toInt
+          else
+            loadAhead()
+      else
+        // The selected rows' values in this page are gathered in one call
+        var c   = 0
+        val end = entry + pageLeft
+        if cur < 0 && pageReps(entry) != 0 then
+          startsInRow()
+        while entry < end && !done do
+          if !taking || pageReps(entry) == 0 then
+            // Pass the rows before the next selected one, or to the batch's end
+            val next =
+              if j < n then
+                selected(j)
+              else
+                rows
+            entry = seekRow(entry, end, next - cur)
+            cur += rowsPassed
+            taking = false
+            if entry < end then
+              if next == rows then
+                done = true
+              else
+                cur = next
+                j += 1
+                taking = true
+          if taking && entry < end then
+            // Take the row, or what this page has left of it, with the selected rows right after it
+            var run = 1
+            while j + run - 1 < n && selected(j + run - 1) == cur + run do
+              run += 1
+            val e     = entry
+            val until = seekRow(e + 1, end, run)
+            val m     = until - e
+            cur += rowsPassed
+            j += rowsPassed
+            if reps.length - o < m then
+              reps = grown(reps, o, m)
+            if defs.length - o < m then
+              defs = grown(defs, o, m)
+            System.arraycopy(pageReps, e, reps, o, m)
+            System.arraycopy(pageDefs, e, defs, o, m)
+            o += m
+            if positions == null || positions.length - c < m then
+              positions = grownInts(positions, c, m)
+            var v =
+              if allValid then
+                e
+              else
+                ordinalAt(e)
+            var i = e
+            while i < until do
+              if allValid || pageDefs(i) == maxDef then
+                positions(c) = v
+                c += 1
+                v += 1
+              else
+                anyNull = true
+              i += 1
+            entry = until
+          end if
+        end while
+        pageLeft = end - entry
+        if c > 0 then
+          values.gather(positions, c, out)
+        if pageLeft == 0 then
+          values = null
+    end while
+    if j != n then
+      throw IllegalArgumentException(s"${n - j} selected rows are beyond the batch's ${rows} rows")
+    if !anyNull then
+      LevelBuffers.bytes.release(defs)
+      defs = null
+    rowsBefore += rows
+    ColumnData(field, out, defs, reps, o)
+
+  end selectLists
+
+  /**
+    * Whether the `k`-th row to start after row `cur` probably starts in the first half of the page
+    * `ahead`, judging by the pages before it. Then counting the page's rows first is wasted work.
+    */
+  private def likelyAhead(k: Int, cur: Int): Boolean =
+    k == 1 || {
+      val entries = pageValues(ahead)
+      val before  = levelsRead - entries
+      before > 0 && k.toDouble * before * 2 <= (rowsBefore + cur + 1).toDouble * entries
+    }
+
+  /**
+    * The entry in [from, end) where the `k`-th row to start there starts, or `end`. Sets
+    * [[rowsPassed]] to the rows that start before it.
+    */
+  private def seekRow(from: Int, end: Int, k: Int): Int =
+    var i      = from
+    var passed = 0
+    // Eight entries at a time, while the row isn't among them
+    var more = true
+    while more && i + 8 <= end do
+      val starts = 8 - nonZeroLevels(Bytes.wordLE(pageReps, i))
+      if passed + starts < k then
+        passed += starts
+        i += 8
+      else
+        more = false
+    more = true
+    while more && i < end do
+      if pageReps(i) == 0 then
+        if passed + 1 == k then
+          more = false
+        else
+          passed += 1
+          i += 1
+      else
+        i += 1
+    rowsPassed = passed
+    i
+
+  /** `a` with room for `m` more entries after its first `n`; `a` goes back to the pool */
+  private def grown(a: Array[Byte], n: Int, m: Int): Array[Byte] =
+    val b = LevelBuffers.bytes.borrow(ValueBuffer.grow(a.length, n + m))
+    System.arraycopy(a, 0, b, 0, n)
+    LevelBuffers.bytes.release(a)
+    b
+
+  private def grownInts(a: Array[Int], n: Int, m: Int): Array[Int] =
+    if a == null then
+      LevelBuffers.ints.borrow(math.max(n + m, 64))
+    else
+      val b = LevelBuffers.ints.borrow(ValueBuffer.grow(a.length, n + m))
+      System.arraycopy(a, 0, b, 0, n)
+      LevelBuffers.ints.release(a)
+      b
+
+  /**
+    * Reads headers until that of a data page with entries is in `ahead`; false at the chunk's end
+    */
+  private def findPage(): Boolean =
+    while ahead == null && pos < input.length && levelsRead < total do
+      val header = readHeader()
+      if isDataPage(header) then
+        ahead = header
+    ahead != null
+
+  private def clearAhead(): Unit =
+    ahead = null
+    aheadStarts = -1
+    aheadBytes = null
+    aheadVerified = false
+
+  private def loadAhead(): Unit =
+    load(ahead, pageValues(ahead))
+    clearAhead()
+
+  /**
+    * Counts the rows that start in the page `ahead`. Repetition levels are not compressed in a v2
+    * page, and start the body of a v1 page. An uncompressed or Snappy page is read only that far;
+    * other codecs decompress it whole, which [[load]] then doesn't repeat.
+    */
+  private def countRows(): Unit =
+    if aheadStarts < 0 then
+      val size  = ahead.compressedSize
+      val k     = pageValues(ahead)
+      val width = BitPacking.bitWidthOf(maxRep)
+      if verifyChecksums then
+        val chunk = input.bytes(pos, size)
+        PageChecksum.verify(field, ahead, chunk, input.offset)
+        aheadVerified = true
+      val decoder =
+        ahead.pageType match
+          case PageType.DATA_PAGE =>
+            val raw = ahead.uncompressedSize
+            Codecs.checkUncompressedSize(meta.codec, size, raw)
+            checkPageSize(raw)
+            if ahead.dataPage.get.repetitionLevelEncoding != Encoding.RLE then
+              null
+            else
+              def levelsAt(buf: Array[Byte], start: Int): RleBitPackedDecoder =
+                val len = Bytes.intLE(buf, start)
+                RleBitPackedDecoder(buf, start + 4, start + 4 + len, width)
+              if raw < 4 then
+                throw ParquetException.corrupt("a data page ends before its repetition levels")
+              meta.codec match
+                case CompressionCodec.UNCOMPRESSED =>
+                  if raw != size then
+                    throw ParquetException.corrupt(
+                      s"uncompressed page has ${size} bytes, but its header says ${raw}"
+                    )
+                  val len = levelsLength(input.bytes(pos, 4), input.offset, raw)
+                  levelsAt(input.bytes(pos, 4 + len), input.offset)
+                case CompressionCodec.SNAPPY =>
+                  readPrefix(4)
+                  readPrefix(4 + levelsLength(prefix, 0, raw))
+                  levelsAt(prefix, 0)
+                case _ =>
+                  aheadBytes = pageBytes(input.bytes(pos, size), input.offset, size, raw)
+                  aheadOffset = pageOffset
+                  levelsLength(aheadBytes, aheadOffset, raw)
+                  levelsAt(aheadBytes, aheadOffset)
+          case _ =>
+            val len = ahead.dataPageV2.get.repetitionLevelsByteLength
+            if len < 0 || len > size then
+              throw ParquetException.corrupt("data page v2 level lengths are out of range")
+            val buf = input.bytes(pos, len)
+            RleBitPackedDecoder(buf, input.offset, input.offset + len, width)
+      if decoder == null then
+        // The deprecated BIT_PACKED levels
+        checkBudget(ahead, k)
+        val chunk = input.bytes(pos, size)
+        val page  = pageBytes(chunk, input.offset, size, ahead.uncompressedSize)
+        val r     = ByteReader(page, pageOffset, pageOffset + ahead.uncompressedSize)
+        ensurePageLevels(k)
+        ColumnChunkCursor.readLevelsV1(
+          r,
+          ahead.dataPage.get.repetitionLevelEncoding,
+          maxRep,
+          pageReps,
+          0,
+          k
+        )
+        aheadContinues = pageReps(0) != 0
+        aheadStarts = (0 until k).count(pageReps(_) == 0)
+      else
+        val first = decoder.countZeros(1)
+        aheadContinues = first == 0
+        aheadStarts = first + decoder.countZeros(k - 1)
+    end if
+
+  end countRows
+
+  /** The length of a v1 page's repetition levels, stored before them at `at`, checked */
+  private def levelsLength(buf: Array[Byte], at: Int, pageSize: Int): Int =
+    val len = Bytes.intLE(buf, at)
+    if len < 0 || len > pageSize - 4 then
+      throw ParquetException.corrupt(s"${len} bytes of repetition levels overrun their page")
+    len
+
+  /** Decompresses the first `want` bytes of the Snappy page `ahead` into `prefix` */
+  private def readPrefix(want: Int): Unit =
+    if prefix == null || prefix.length < want then
+      PageBuffers.release(prefix)
+      prefix = PageBuffers.borrow(math.max(want, 4096))
+    val size = ahead.compressedSize
+    var n    = math.min(size, PrefixRead)
+    while
+      val chunk = input.bytes(pos, n)
+      val got   = ParquetException.fromCodec(
+        Snappy.decodePrefix(chunk, input.offset, n, prefix, ahead.uncompressedSize, want)
+      )
+      if got < want && n == size then
+        throw ParquetException.corrupt(s"a page of column ${field.pathString} ends early")
+      got < want
+    do
+      n = math.min(size.toLong, n * 4L).toInt
+
+  private def ensurePageLevels(k: Int): Unit =
+    if pageDefs == null || pageDefs.length < k then
+      if pageDefs != null then
+        LevelBuffers.bytes.release(pageDefs)
+      pageDefs = LevelBuffers.bytes.borrow(k)
+    if maxRep > 0 && (pageReps == null || pageReps.length < k) then
+      if pageReps != null then
+        LevelBuffers.bytes.release(pageReps)
+      pageReps = LevelBuffers.bytes.borrow(k)
 
   /** Moves past `k` entries of the page */
   private def pass(k: Int): Unit =
@@ -177,6 +509,11 @@ private[parquet] final class SelectiveCursor(
       while i + 8 <= e do
         c += java.lang.Long.bitCount(Bytes.wordLE(pageDefs, i))
         i += 8
+    else
+      val max = maxDef * 0x0101010101010101L
+      while i + 8 <= e do
+        c += 8 - nonZeroLevels(Bytes.wordLE(pageDefs, i) ^ max)
+        i += 8
     while i < e do
       if pageDefs(i) == maxDef then
         c += 1
@@ -187,7 +524,7 @@ private[parquet] final class SelectiveCursor(
 
   /** Fails when the chunk has values beyond the row group's rows; frees the page buffer */
   def checkDone(): Unit =
-    if pageLeft > 0 then
+    if pageLeft > 0 || ahead != null then
       throw ParquetException.corrupt(
         s"column ${field.pathString} has more values than the row group has rows"
       )
@@ -214,6 +551,12 @@ private[parquet] final class SelectiveCursor(
     if pageDefs != null then
       LevelBuffers.bytes.release(pageDefs)
       pageDefs = null
+    if pageReps != null then
+      LevelBuffers.bytes.release(pageReps)
+      pageReps = null
+    if prefix != null then
+      PageBuffers.release(prefix)
+      prefix = null
 
   private def pageValues(h: PageHeader): Int =
     h.pageType match
@@ -238,46 +581,54 @@ private[parquet] final class SelectiveCursor(
           s"column ${field.pathString} ends after ${levelsRead} of ${total} values"
         )
       val header = readHeader()
-      val size   = header.compressedSize
-      if size < 0 then
-        throw ParquetException.corrupt(s"negative page size ${size}")
-      if size > input.length - pos then
-        throw ParquetException.corrupt(
-          s"a page of column ${field.pathString} needs ${size} bytes, but only ${input.length -
-              pos} remain"
-        )
-      header.pageType match
-        case PageType.DICTIONARY_PAGE =>
-          val d = header
-            .dictionaryPage
-            .getOrElse(throw ParquetException.corrupt("dictionary page without its header"))
-          if d.numValues < 0 then
-            throw ParquetException.corrupt(s"dictionary has ${d.numValues} values")
-          keepDictionary(header, d.numValues)
-        case PageType.DATA_PAGE | PageType.DATA_PAGE_V2 =>
-          val k = pageValues(header)
-          if k < 0 || k > total - levelsRead then
-            throw ParquetException.corrupt(
-              s"a page of column ${field
-                  .pathString} has ${k} values, more than the chunk's remaining ${total -
-                  levelsRead}"
-            )
-          levelsRead += k
-          if k == 0 then
-            pos += size
-          else if row + k <= rows && (j >= n || selected(j) >= row + k) then
-            // No selected row in this page
-            pos += size
-            row += k
-          else
-            load(header, k)
-        case _ =>
-          // Index pages are not used by readers
-          pos += size
-      end match
-    end while
+      if isDataPage(header) then
+        val k = pageValues(header)
+        if row + k <= rows && (j >= n || selected(j) >= row + k) then
+          // No selected row in this page
+          pos += header.compressedSize
+          row += k
+        else
+          load(header, k)
 
-  end nextPage
+  /**
+    * Whether the page whose header was just read is a data page with entries, which are then
+    * counted as read. Others are passed, keeping a dictionary.
+    */
+  private def isDataPage(header: PageHeader): Boolean =
+    val size = header.compressedSize
+    if size < 0 then
+      throw ParquetException.corrupt(s"negative page size ${size}")
+    if size > input.length - pos then
+      throw ParquetException.corrupt(
+        s"a page of column ${field.pathString} needs ${size} bytes, but only ${input.length -
+            pos} remain"
+      )
+    header.pageType match
+      case PageType.DICTIONARY_PAGE =>
+        val d = header
+          .dictionaryPage
+          .getOrElse(throw ParquetException.corrupt("dictionary page without its header"))
+        if d.numValues < 0 then
+          throw ParquetException.corrupt(s"dictionary has ${d.numValues} values")
+        keepDictionary(header, d.numValues)
+        false
+      case PageType.DATA_PAGE | PageType.DATA_PAGE_V2 =>
+        val k = pageValues(header)
+        if k < 0 || k > total - levelsRead then
+          throw ParquetException.corrupt(
+            s"a page of column ${field
+                .pathString} has ${k} values, more than the chunk's remaining ${total - levelsRead}"
+          )
+        levelsRead += k
+        if k == 0 then
+          pos += size
+        k > 0
+      case _ =>
+        // Index pages are not used by readers
+        pos += size
+        false
+
+  end isDataPage
 
   /** Keeps the dictionary page at `pos` compressed, until a page needs its values */
   private def keepDictionary(header: PageHeader, numValues: Int): Unit =
@@ -295,8 +646,18 @@ private[parquet] final class SelectiveCursor(
     * [[ColumnChunkCursor]] checks page by page against its limits. Binary values from a dictionary
     * are bounded by its longest entry, so this decodes the dictionary page, which comes first.
     * DELTA_BYTE_ARRAY values share prefixes, so theirs is unbounded.
+    *
+    * A row below a list may hold any number of the chunk's entries, so there the bound is that of
+    * the whole chunk, and includes the levels and what Assembly allocates per entry.
     */
   def decodedBound(rows: Long): Long =
+    if maxRep == 0 then
+      valuesBound(rows)
+    else
+      sumOfProduct(valuesBound(total), listEntryBytes(field), total)
+
+  /** The bound for `rows` entries, which are rows in a flat column */
+  private def valuesBound(rows: Long): Long =
     val width = ValueDecoder.fixedWidth(field.physicalType, field.typeLength)
     field.physicalType match
       case PhysicalType.BYTE_ARRAY | PhysicalType.FIXED_LEN_BYTE_ARRAY | PhysicalType.INT96 =>
@@ -304,7 +665,7 @@ private[parquet] final class SelectiveCursor(
           Long.MaxValue
         else
           // PLAIN values take no more than their pages, plus an offset each
-          val plain = meta.totalUncompressedSize + 4L * total
+          val plain = sumOfProduct(meta.totalUncompressedSize, 4, total)
           if meta
               .encodings
               .exists(e => e == Encoding.PLAIN_DICTIONARY || e == Encoding.RLE_DICTIONARY)
@@ -327,17 +688,17 @@ private[parquet] final class SelectiveCursor(
             else
               dictionaryValues() match
                 case d: BinaryBuffer =>
-                  plain + rows * d.maxLength
+                  sumOfProduct(plain, d.maxLength, rows)
                 case _ =>
                   plain
           else
             plain
       case _ =>
         // Fixed-size values, or bits for booleans
-        rows * math.max(width, 1)
+        sumOfProduct(0L, math.max(width, 1), rows)
     end match
 
-  end decodedBound
+  end valuesBound
 
   /**
     * Fails when a page of `k` entries would need more than maxDecodedBytes for its levels and
@@ -369,6 +730,12 @@ private[parquet] final class SelectiveCursor(
           1
         else
           0
+      ) + (
+        // A repetition level, and the position of a selected value
+        if maxRep > 0 then
+          5
+        else
+          0
       )
     val bytes = k.toLong * perEntry
     if bytes > maxDecodedBytes then
@@ -391,12 +758,10 @@ private[parquet] final class SelectiveCursor(
     val chunk     = input.bytes(pos, size)
     val pageStart = input.offset
     pos += size
-    if verifyChecksums then
+    if verifyChecksums && !aheadVerified then
       PageChecksum.verify(field, header, chunk, pageStart)
-    if maxDef > 0 && (pageDefs == null || pageDefs.length < k) then
-      if pageDefs != null then
-        LevelBuffers.bytes.release(pageDefs)
-      pageDefs = LevelBuffers.bytes.borrow(k)
+    if maxDef > 0 then
+      ensurePageLevels(k)
     val levels =
       if maxDef > 0 then
         pageDefs
@@ -405,10 +770,17 @@ private[parquet] final class SelectiveCursor(
     var nonNull = k
     header.pageType match
       case PageType.DATA_PAGE =>
-        val h       = header.dataPage.get
-        val page    = pageBytes(chunk, pageStart, size, header.uncompressedSize)
+        val h    = header.dataPage.get
+        val page =
+          if aheadBytes != null then
+            pageOffset = aheadOffset
+            aheadBytes
+          else
+            pageBytes(chunk, pageStart, size, header.uncompressedSize)
         val pageEnd = pageOffset + header.uncompressedSize
         val pr      = ByteReader(page, pageOffset, pageEnd)
+        if maxRep > 0 then
+          ColumnChunkCursor.readLevelsV1(pr, h.repetitionLevelEncoding, maxRep, pageReps, 0, k)
         if maxDef > 0 then
           nonNull = ColumnChunkCursor.readLevelsV1(
             pr,
@@ -427,6 +799,13 @@ private[parquet] final class SelectiveCursor(
           throw ParquetException.corrupt("data page v2 level lengths are out of range")
         // Some writers store repetition levels for a flat column too: they are all 0
         val defStart = pageStart + repLen
+        if maxRep > 0 then
+          RleBitPackedDecoder(chunk, pageStart, defStart, BitPacking.bitWidthOf(maxRep)).readLevels(
+            pageReps,
+            0,
+            k,
+            maxRep
+          )
         if maxDef > 0 then
           nonNull = RleBitPackedDecoder(
             chunk,
@@ -621,6 +1000,33 @@ private[parquet] final class SelectiveCursor(
 end SelectiveCursor
 
 private[parquet] object SelectiveCursor:
+
+  // The least of a compressed page to read for its repetition levels
+  private final val PrefixRead = 1024
+
+  /**
+    * Bytes that an entry of a column below a list takes besides its value: its levels, and what
+    * Assembly allocates (see ColumnChunkCursor.assemblyWidth)
+    */
+  def listEntryBytes(field: ParquetField.Primitive): Int =
+    2 +
+      ColumnChunkCursor.listAssemblyWidth(
+        ValueDecoder.slotWidth(field.physicalType),
+        field.maxRepetitionLevel
+      )
+
+  /** base + a * b for a >= 0, or Long.MaxValue when that overflows: counts come from the file */
+  private def sumOfProduct(base: Long, a: Int, b: Long): Long =
+    if base < 0 || b < 0 || base.toDouble + a.toDouble * b >= Long.MaxValue.toDouble then
+      Long.MaxValue
+    else
+      base + a * b
+
+  /** How many of the eight levels in `w` aren't 0. Levels are at most 127, so no byte carries. */
+  private inline def nonZeroLevels(w: Long): Int = java
+    .lang
+    .Long
+    .bitCount((w + 0x7f7f7f7f7f7f7f7fL) & 0x8080808080808080L)
 
   /**
     * The non-null values of a page. [[gather]] appends the values at the given ordinals, which

@@ -213,7 +213,7 @@ private[parquet] final class ColumnChunkCursor(
     else if maxRep == 0 then
       valueWidth + 1 + 4
     else
-      valueWidth + 13 + 21 * maxRep
+      ColumnChunkCursor.listAssemblyWidth(valueWidth, maxRep)
 
   /** An upper bound of the bytes decoding the held page adds: its values and scratch arrays */
   private def valueBytes(h: HeldPage): Long =
@@ -916,6 +916,10 @@ private[parquet] final class ColumnChunkCursor(
 end ColumnChunkCursor
 
 private[parquet] object ColumnChunkCursor:
+
+  /** The `assemblyWidth` of a column below a list */
+  private[column] def listAssemblyWidth(valueWidth: Int, maxRep: Int): Int =
+    valueWidth + 13 + 21 * maxRep
 
   /** Reads a data page v1's levels into `dst`; returns how many equal `maxLevel` */
   private[column] def readLevelsV1(

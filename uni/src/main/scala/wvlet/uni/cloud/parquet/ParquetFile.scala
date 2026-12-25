@@ -68,7 +68,7 @@ class ParquetFile private[parquet] (
     val sel    = selection(options)
     val opts   = withFilterColumns(options)
     val choice = rowChoice(index, sel)
-    val plan   = planRowGroup(index, opts, readsFewRows(index, choice))
+    val plan   = planRowGroup(index, opts, pagesToSkip(index, sel, choice))
     wholeRowGroup(index, fetchedBatches(plan, opts, whole = true, sel, choice))
 
   /**
@@ -160,7 +160,7 @@ class ParquetFile private[parquet] (
     val sel    = selection(options)
     val opts   = withFilterColumns(options)
     val choice = rowChoice(index, sel, deleted)
-    val plan   = planRowGroup(index, opts, readsFewRows(index, choice))
+    val plan   = planRowGroup(index, opts, pagesToSkip(index, sel, choice))
     nonEmpty(fetchedBatches(plan, opts, whole = false, sel, choice), sel)
 
   /** The batches of one row group, as [[rowGroupBatches]] gives them */
@@ -310,16 +310,52 @@ class ParquetFile private[parquet] (
         s"Row group ${index} is out of range (0 until ${numRowGroups})"
       )
 
-  /** Whether positions leave so few rows of a row group that most of its pages can be skipped */
-  private def readsFewRows(index: Int, choice: RowChoice): Boolean =
-    choice.wanted.isDefined && {
-      val rows = rowGroups(index).numRows
-      rows > 0 && rows <= ValueBuffer.MaxArrayLength && {
-        val selected = choice.select(0, rows.toInt)
+  /**
+    * Whether a read likely skips pages of a column of a row group, so that it pays to read the
+    * chunk page by page: the wanted positions leave few rows, or a filter that needs other columns
+    * runs first and the column's rows are long lists.
+    */
+  private def pagesToSkip(
+      index: Int,
+      sel: Selection,
+      choice: RowChoice
+  ): (ParquetField.Primitive, ColumnChunkMeta) => Boolean =
+    val rows = rowGroups(index).numRows
+    if rows <= 0 || rows > ValueBuffer.MaxArrayLength then
+      noPagesToSkip
+    else if choice.wanted.isDefined then
+      val selected            = choice.select(0, rows.toInt)
+      def skipsMost(gap: Int) =
         selected != null &&
-        FilteredBatches.rowsInGaps(selected, selected.length, rows.toInt) > rows / 2
-      }
-    }
+          FilteredBatches.rowsInGaps(selected, selected.length, rows.toInt, gap) > rows / 2
+      lazy val flat = skipsMost(FilteredBatches.PageGap)
+      (p, meta) =>
+        val gap = pageGap(p, meta, rows)
+        if gap == FilteredBatches.PageGap then
+          flat
+        else
+          skipsMost(gap)
+    else
+      sel.filter match
+        case Some(f) if lateMaterialization =>
+          val names = f.steps.flatMap(_._1).toSet
+          (p, meta) =>
+            !names.contains(p.path.head) && pageGap(p, meta, rows) < FilteredBatches.PageGap
+        case _ =>
+          noPagesToSkip
+
+  private val noPagesToSkip: (ParquetField.Primitive, ColumnChunkMeta) => Boolean = (_, _) => false
+
+  /**
+    * A gap of this many rows between selected ones may hold whole pages: for a list column, about
+    * the rows of a page of 1 MiB
+    */
+  private def pageGap(p: ParquetField.Primitive, meta: ColumnChunkMeta, rows: Long): Int =
+    if p.maxRepetitionLevel == 0 then
+      FilteredBatches.PageGap
+    else
+      val perPage = rows.toDouble * (1 << 20) / math.max(1L, meta.totalUncompressedSize)
+      math.max(1.0, math.min(FilteredBatches.PageGap.toDouble, perPage)).toInt
 
   private def compileFilter(options: ParquetReadOptions): Option[Filtering] = options
     .filter
@@ -430,14 +466,14 @@ class ParquetFile private[parquet] (
   private def leaves(f: ParquetField): Seq[ParquetField.Primitive] = FilteredBatches.leaves(f)
 
   /**
-    * @param fewRows
-    *   read page by page the chunks that a [[SelectiveCursor]] skips most pages of, when the source
-    *   reads small ranges well
+    * @param skipsPages
+    *   the chunks to read page by page, as a [[SelectiveCursor]] likely skips pages of them, when
+    *   the source reads small ranges well
     */
   private[parquet] def planRowGroup(
       index: Int,
       options: ParquetReadOptions,
-      fewRows: Boolean = false
+      skipsPages: (ParquetField.Primitive, ColumnChunkMeta) => Boolean = noPagesToSkip
   ): Plan =
     checkIndex(index)
     val rg     = rowGroups(index)
@@ -449,13 +485,11 @@ class ParquetFile private[parquet] (
             .size}"
       )
     val byPage =
-      fewRows && {
-        source match
-          case s: ByteSource =>
-            s.readsSmallRanges
-          case _ =>
-            false
-      }
+      source match
+        case s: ByteSource =>
+          s.readsSmallRanges
+        case _ =>
+          false
     val chunks = fields
       .flatMap(leaves)
       .map { p =>
@@ -474,7 +508,7 @@ class ParquetFile private[parquet] (
             s"column ${p.pathString} has an invalid range (offset ${start}, ${len} bytes)"
           )
         val window =
-          if byPage && len > 16L * pageWindowSize && readsPages(p, meta) then
+          if byPage && len > 16L * pageWindowSize && readsPages(p, meta) && skipsPages(p, meta) then
             Some(pageWindowSize)
           else
             Option.when(len > chunkWindowSize)(chunkWindowSize)
@@ -486,8 +520,13 @@ class ParquetFile private[parquet] (
 
   /** Whether [[selectFirst]] reads a column selectively, not whole because it might be too large */
   private def readsPages(p: ParquetField.Primitive, meta: ColumnChunkMeta): Boolean =
-    p.maxRepetitionLevel == 0 && meta.totalUncompressedSize <= batchSoftLimit / 2 &&
-      !meta.encodings.contains(Encoding.DELTA_BYTE_ARRAY)
+    val listBytes =
+      if p.maxRepetitionLevel == 0 then
+        0d
+      else
+        meta.numValues.toDouble * SelectiveCursor.listEntryBytes(p)
+    meta.totalUncompressedSize + listBytes <= batchSoftLimit / 2 &&
+    !meta.encodings.contains(Encoding.DELTA_BYTE_ARRAY)
 
   private def mergeRanges(chunks: IndexedSeq[ChunkPlan], maxGap: Int): IndexedSeq[FetchRange] =
     val sorted                    = chunks.sortBy(_.start)
@@ -596,7 +635,7 @@ class ParquetFile private[parquet] (
         val in =
           c.windowSize match
             case Some(size) =>
-              ChunkInput.Windowed(src.read, c.start, c.length, size)
+              ChunkInput.Windowed(src, c.start, c.length, size)
             case None =>
               chunkInput(c, data)
         c.field.columnIndex -> in
@@ -733,9 +772,9 @@ class ParquetFile private[parquet] (
 
   /**
     * Batches of selected rows: the first filter step's columns, and those a [[SelectiveCursor]]
-    * can't read (lists, maps, and chunks too large to be sure a batch of them fits), are decoded
-    * for every row; the other columns only for the rows still selected. Row positions select rows
-    * before any column is decoded, so then the first step's columns are no exception.
+    * can't read (chunks too large to be sure a batch of them fits), are decoded for every row; the
+    * other columns only for the rows still selected. Row positions select rows before any column is
+    * decoded, so then the first step's columns are no exception.
     */
   private def selectFirst(
       plan: Plan,
@@ -755,7 +794,7 @@ class ParquetFile private[parquet] (
     // A name read twice is decoded once
     val fields = plan.fields.distinctBy(_.name)
     val byName = fields.map(f => f.name -> f).toMap
-    // A flat column is read selectively unless its decoded values might pass the soft limit, which
+    // A column is read selectively unless its decoded values might pass the soft limit, which
     // only ColumnChunkCursor cuts batches at
     val selective = scala.collection.mutable.Map.empty[Int, SelectiveCursor]
     val chunks    = plan.chunks.map(c => c.field.columnIndex -> c).toMap
@@ -763,25 +802,28 @@ class ParquetFile private[parquet] (
     // indexes take less than 32 bytes per row, and its scratch arrays no more than the values.
     val inBulk                               = scala.collection.mutable.Set.empty[Int]
     def selectable(f: ParquetField): Boolean = leaves(f).forall { p =>
-      p.maxRepetitionLevel == 0 && {
-        val c = chunks(p.columnIndex)
-        val s = SelectiveCursor(
-          c.field,
-          c.meta,
-          inputs(p.columnIndex),
-          int32AsLong = asLong.contains(p.columnIndex),
-          dictionaryCodesOnly = codesOnly.contains(p.columnIndex),
-          verifyChecksums = options.verifyChecksums,
-          maxDecodedBytes = options.maxDecodedBytes
-        )
-        selective(p.columnIndex) = s
-        val limit = math.min(soft, batchSoftLimit)
-        if s.decodedBound(plan.rowGroup.numRows) <=
-            math.min(limit, options.maxDecodedBytes / 2) - 32L * plan.rowGroup.numRows
-        then
-          inBulk += p.columnIndex
-        s.decodedBound(maxRows) <= limit
-      }
+      val c = chunks(p.columnIndex)
+      val s = SelectiveCursor(
+        c.field,
+        c.meta,
+        inputs(p.columnIndex),
+        int32AsLong = asLong.contains(p.columnIndex),
+        dictionaryCodesOnly = codesOnly.contains(p.columnIndex),
+        verifyChecksums = options.verifyChecksums,
+        maxDecodedBytes = options.maxDecodedBytes
+      )
+      selective(p.columnIndex) = s
+      // The bound of a list column covers all it allocates, which maxDecodedBytes limits
+      val limit =
+        if p.maxRepetitionLevel == 0 then
+          math.min(soft, batchSoftLimit)
+        else
+          math.min(math.min(soft, batchSoftLimit), options.maxDecodedBytes)
+      if s.decodedBound(plan.rowGroup.numRows) <=
+          math.min(limit, options.maxDecodedBytes / 2) - 32L * plan.rowGroup.numRows
+      then
+        inBulk += p.columnIndex
+      s.decodedBound(maxRows) <= limit
     }
     val firstNames =
       if choice.wanted.isDefined then
@@ -814,6 +856,7 @@ class ParquetFile private[parquet] (
       payload,
       selective.toMap.filterNot((i, _) => eagerLeaves.contains(i)),
       i => Option.when(inBulk.contains(i))(cursor(chunks(i), selective(i).decodedDictionary)),
+      i => pageGap(chunks(i).field, chunks(i).meta, plan.rowGroup.numRows),
       plan.rowGroup.numRows,
       batchSize,
       options.binaryAsString,

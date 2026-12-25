@@ -212,4 +212,38 @@ class SnappyDecodeTest extends UniTest:
     corrupt(Array[Byte](100, (63 << 2).toByte, -1, -1, -1, -1) ++ Array.fill[Byte](20)(0), 100)
   }
 
+  test("decode a prefix, as far as the input reaches") {
+    val s = TagStream()
+    s.literal(70).copy(5, 9, 1).literal(300).copy(200, 64, 2).copy(3, 40, 2).copy(310, 20, 3)
+    s.literal(5)
+    val expected = s.out.toArray
+    val size     = expected.length
+    val stream   = preamble(size) ++ s.tags
+    for want <- 0 to size do
+      val out = new Array[Byte](want)
+      Snappy.decodePrefix(stream, 0, stream.length, out, size, want) shouldBe want
+      java.util.Arrays.equals(out, expected.take(want)) shouldBe true
+    // Cut short anywhere, the stream gives the bytes before the cut, and more with more input
+    var last = 0
+    for n <- 2 to stream.length do
+      val out = new Array[Byte](size)
+      val got = Snappy.decodePrefix(stream.take(n), 0, n, out, size, size)
+      (got >= last) shouldBe true
+      last = got
+      java.util.Arrays.equals(out.take(got), expected.take(got)) shouldBe true
+    last shouldBe size
+    // A copy from before the output
+    val bad = TagStream().literal(4).raw(Array[Byte](((10 - 1) << 2 | 2).toByte, 9, 0), 10)
+    intercept[CodecException] {
+      val b = preamble(14) ++ bad.tags
+      Snappy.decodePrefix(b, 0, b.length, new Array[Byte](14), 14, 14)
+    }
+  }
+
+  private def preamble(n: Int): Array[Byte] =
+    if n < 128 then
+      Array(n.toByte)
+    else
+      Array(((n & 0x7f) | 0x80).toByte, (n >>> 7).toByte)
+
 end SnappyDecodeTest
