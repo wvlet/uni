@@ -20,8 +20,8 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
   * @param dictionaryEnabled
   *   dictionary-encode columns (except booleans), falling back to PLAIN when the dictionary grows
   *   past `dictionaryPageSize`, or when it doesn't pay off: it is no smaller than PLAIN after a row
-  *   group's first 20,000 values of the column, and wouldn't be over about a row group either, or
-  *   the first page turns out smaller as PLAIN
+  *   group's first 20,000 values of the column, and either wouldn't be over about a row group, or
+  *   makes a page larger
   * @param dictionaryPageSize
   *   the largest dictionary, in bytes of PLAIN-encoded values, before a column falls back to PLAIN
   *   for the rest of its row group

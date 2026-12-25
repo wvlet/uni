@@ -15,7 +15,7 @@
 
 - Lane: Express (pre-approved work item, writer internals, standard Parquet output).
 - When the check fails, estimate how many distinct values a row group would have. If the dictionary could pay off by then, it goes on trial; otherwise the column turns PLAIN at once, as today.
-- On trial, no page is written. When the first page closes, it is encoded both ways, and the smaller one after compression is kept.
+- On trial, each page is encoded both ways when it closes. It uses the dictionary only if the page and the entries it adds are smaller than the PLAIN page, compressed. The first page that loses ends the dictionary, without the entries that only it would have used.
 - A page on trial counts as PLAIN toward page and row group sizes, so their boundaries stay where they are today.
 - Not on trial: INT96, and columns that already wrote a dictionary page before the check (small pages, or long strings). They behave as today.
 
