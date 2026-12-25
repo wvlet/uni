@@ -51,6 +51,22 @@ class ByteArrayBuffer(a: Array[Byte], offset: Int, size: Int)
 
 // Starts at 64 bytes, which holds most small values without regrowing
 class InfiniteByteArrayBuffer extends ByteArrayBufferBase(new Array[Byte](64), 0, 64):
+  // Whether toByteArray returned the backing array, which must not change any more
+  private var handedOut = false
+
+  override def toByteArray(position: Int, arraySize: Int): Array[Byte] =
+    val bytes = super.toByteArray(position, arraySize)
+    if bytes eq a then
+      handedOut = true
+    bytes
+
+  /** Prepares for writing from position 0 again, keeping the backing array if nobody else has it */
+  private[impl] def reset(): Unit =
+    if handedOut then
+      a = new Array[Byte](64)
+      capacity = a.length
+      handedOut = false
+
   override def ensureCapacity(position: Int, requestedLength: Int): Unit =
     if !hasCapacity(position, requestedLength) then
       var newLength = a.length
@@ -60,6 +76,7 @@ class InfiniteByteArrayBuffer extends ByteArrayBufferBase(new Array[Byte](64), 0
       System.arraycopy(a, 0, newArray, 0, position)
       a = newArray
       capacity = newLength
+      handedOut = false
 
 abstract class ByteArrayBufferBase(
     protected var a: Array[Byte],
@@ -79,6 +96,7 @@ abstract class ByteArrayBufferBase(
   /** The backing array, for reading what was written without copying it */
   private[uni] def array: Array[Byte] = a
 
+  /** The bytes of the range: the backing array itself when the range covers all of it */
   def toByteArray(position: Int, arraySize: Int): Array[Byte] =
     check(arraySize >= 0)
     check(
@@ -86,7 +104,7 @@ abstract class ByteArrayBufferBase(
       s"Insufficient array length (${a
           .length}, offset:${offset}, size:${capacity}) for slice(${position}, ${arraySize})"
     )
-    if a.length == offset + position + arraySize then
+    if offset + position == 0 && a.length == arraySize then
       a
     else
       val newArray = new Array[Byte](arraySize)
