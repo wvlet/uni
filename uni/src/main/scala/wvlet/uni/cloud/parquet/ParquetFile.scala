@@ -635,7 +635,7 @@ class ParquetFile private[parquet] (
         val in =
           c.windowSize match
             case Some(size) =>
-              ChunkInput.Windowed(src.read, c.start, c.length, size)
+              ChunkInput.Windowed(src, c.start, c.length, size)
             case None =>
               chunkInput(c, data)
         c.field.columnIndex -> in

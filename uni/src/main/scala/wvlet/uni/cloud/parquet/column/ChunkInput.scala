@@ -1,5 +1,6 @@
 package wvlet.uni.cloud.parquet.column
 
+import wvlet.uni.cloud.parquet.ByteSource
 import wvlet.uni.cloud.parquet.ParquetException
 
 /**
@@ -62,33 +63,43 @@ private[parquet] object ChunkInput:
 
   /**
     * A chunk read on demand, one window of at least `windowSize` bytes at a time, so only the
-    * window being decoded is in memory
+    * window being decoded is in memory. A source that reads into a buffer reuses one for all of
+    * them.
     */
-  final class Windowed(
-      read: (Long, Int) => Array[Byte],
-      start: Long,
-      val length: Long,
-      windowSize: Int
-  ) extends ChunkInput:
+  final class Windowed(source: ByteSource, start: Long, val length: Long, windowSize: Int)
+      extends ChunkInput:
+    // The window is the first windowLength bytes of the array
     private var windowStart                     = 0L
     private var window                          = Array.emptyByteArray
+    private var windowLength                    = 0
     override def headerBytes: Int               = math.min(windowSize, MaxHeaderRead)
     var offset: Int                             = 0
     def bytes(pos: Long, len: Int): Array[Byte] =
-      if pos >= windowStart && pos + len <= windowStart + window.length then
+      if pos >= windowStart && pos + len <= windowStart + windowLength then
         offset = (pos - windowStart).toInt
         window
       else
         val n = math.min(length - pos, math.max(len.toLong, windowSize.toLong)).toInt
-        // Drop the old window before reading the next one
-        window = Array.emptyByteArray
-        window = read(start + pos, n)
+        windowLength = 0
+        if source.readsInto then
+          if window.length < n then
+            // Drop the old window before allocating the next one
+            window = Array.emptyByteArray
+            window = new Array[Byte](n)
+          source.readInto(start + pos, n, window)
+          windowLength = n
+        else
+          window = Array.emptyByteArray
+          window = source.read(start + pos, n)
+          windowLength = window.length
         windowStart = pos
-        if window.length < len then
+        if windowLength < len then
           throw ParquetException.corrupt(
             s"the file ended before offset ${start + pos + len} of a column chunk"
           )
         offset = 0
         window
+
+  end Windowed
 
 end ChunkInput
