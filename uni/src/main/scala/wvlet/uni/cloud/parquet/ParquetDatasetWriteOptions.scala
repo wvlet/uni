@@ -117,6 +117,11 @@ object ParquetSortKey:
   *   columns of the rows, in their order. Without it, rows that only lack some optional columns
   *   keep the table schema, which reads those columns as nulls. A column that keeps its name and
   *   type keeps its field ID
+  * @param expectedSnapshot
+  *   for an Iceberg table: commit only while this is the table's current snapshot, `Some(None)` for
+  *   a table without one. Otherwise the write fails with
+  *   [[wvlet.uni.cloud.iceberg.IcebergSnapshotConflict]]. Without it, a write that loses a race
+  *   commits on top of the other writer's snapshot, and an overwrite then replaces those rows too
   */
 case class ParquetDatasetWriteOptions(
     partitionBy: Seq[String] = Seq.empty,
@@ -133,7 +138,8 @@ case class ParquetDatasetWriteOptions(
     replacedFiles: Seq[String] = Seq.empty,
     tableProperties: Map[String, String] = Map.empty,
     partitionTransforms: Seq[(String, IcebergTransform)] = Seq.empty,
-    overwriteSchema: Boolean = false
+    overwriteSchema: Boolean = false,
+    expectedSnapshot: Option[Option[Long]] = None
 ):
   def withPartitionBy(columns: String*): ParquetDatasetWriteOptions =
     require(columns.distinct.size == columns.size, s"Duplicate partition columns: ${columns}")
@@ -248,6 +254,17 @@ case class ParquetDatasetWriteOptions(
   def withOverwriteSchema(enabled: Boolean): ParquetDatasetWriteOptions = copy(overwriteSchema =
     enabled
   )
+
+  /**
+    * Commit only while the Iceberg table's current snapshot is this one, such as the
+    * [[ParquetDataset.snapshotId]] that the rows were made from; none for a table without a
+    * snapshot. See [[expectedSnapshot]]
+    */
+  def withExpectedSnapshot(snapshotId: Option[Long]): ParquetDatasetWriteOptions = copy(
+    expectedSnapshot = Some(snapshotId)
+  )
+
+  def noExpectedSnapshot(): ParquetDatasetWriteOptions = copy(expectedSnapshot = None)
 
 end ParquetDatasetWriteOptions
 

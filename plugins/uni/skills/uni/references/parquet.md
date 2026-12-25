@@ -350,6 +350,9 @@ def typedDataset(root: String) = Parquet.dataset(
   `withPartitionTransform("time", IcebergTransform.Day)` partitions a new table by a transform
   (`Year`, `Month`, `Day`, `Hour`, `Bucket(n)`, `Truncate(w)`; `withBucketBy(c, n)` is a shorthand);
   appends use the table's spec.
+  A write of rows made from the table itself takes `.withExpectedSnapshot(ds.snapshotId)`: it
+  commits only while the table has that snapshot, else fails with `IcebergSnapshotConflict` and
+  deletes its files. Without it, an overwrite that loses a race replaces the other writer's rows too.
   To commit files that other processes wrote, open `Iceberg.newFileCommit(root, schema, options)`
   (or `IcebergRestCatalog.newFileCommit(id, schema, options)`), write them with its `schema` under
   its `root`, and call `commit(files)` with an `IcebergDataFile.of(relativePath, closedBatchWriter)`

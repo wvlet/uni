@@ -114,7 +114,9 @@ object CatalogWriteExample extends LogSupport:
 When another writer commits first, the catalog answers HTTP 409 and Uni retries on the new
 snapshot, as it does for a table at a path. An append is moved onto the new snapshot. A delete or
 update finds its rows again, because the other commit may have changed them. Uni stops after four
-attempts.
+attempts. A write with
+[`withExpectedSnapshot`](./iceberg#writing-rows-made-from-the-table) fails instead when the table
+has another snapshot by then.
 
 When the catalog can't tell whether a commit landed (HTTP 500, 502, or 504, or a connection that
 breaks after sending), Uni loads the table again. If the new snapshot is there, the write

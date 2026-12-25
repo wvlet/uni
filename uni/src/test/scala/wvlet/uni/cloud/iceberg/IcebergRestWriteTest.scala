@@ -174,6 +174,42 @@ class IcebergRestWriteTest extends UniTest:
       other.close()
   }
 
+  test("a write that expects a snapshot conflicts after a 409 instead of replacing new rows") {
+    val fake      = fakeWithNamespace()
+    val catalog   = catalogOf(fake)
+    val other     = catalogOf(fake)
+    val overwrite = append.withMode(ParquetWriteMode.Overwrite)
+    def read()    =
+      val ds = catalog.dataset(events)
+      try ds.snapshotId
+      finally ds.close()
+    try
+      catalog.createTable(events, schema, append)
+      read() shouldBe None
+      fake.beforeCommit = List(() => other.writeDataset(events, rows(1), append))
+      intercept[IcebergSnapshotConflict] {
+        catalog.writeDataset(events, rows(9), overwrite.withExpectedSnapshot(None))
+      }.current shouldBe read()
+
+      val before = read()
+      fake.beforeCommit = List(() => other.writeDataset(events, rows(2), append))
+      val e = intercept[IcebergSnapshotConflict] {
+        catalog.writeDataset(events, rows(9), overwrite.withExpectedSnapshot(before))
+      }
+      e.expected shouldBe before
+      e.current shouldBe read()
+      ids(catalog) shouldBe Seq(1L, 2L)
+      fake.conflictCount shouldBe 2
+      // Only the other writer's data files remain
+      fake.objects.keys.count(_.endsWith(".parquet")) shouldBe 2
+
+      catalog.writeDataset(events, rows(9), overwrite.withExpectedSnapshot(read()))
+      ids(catalog) shouldBe Seq(9L)
+    finally
+      catalog.close()
+      other.close()
+  }
+
   test("overwrite replaces every row") {
     val fake    = fakeWithNamespace()
     val catalog = catalogOf(fake)

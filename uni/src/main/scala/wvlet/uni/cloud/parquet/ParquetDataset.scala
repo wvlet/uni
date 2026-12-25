@@ -160,7 +160,13 @@ class ParquetDataset private[parquet] (
     /** The file statistics of a Delta table, which its files' [[DatasetFile.stats]] leave out */
     deltaStats: Option[DeltaStats] = None,
     /** See [[ParquetDatasetOptions.strictSchema]] */
-    strictSchema: Boolean = false
+    strictSchema: Boolean = false,
+    /**
+      * The snapshot of an Iceberg table that this dataset reads; none for a table without a
+      * snapshot, and for other datasets. Rows made from it can be written back with
+      * [[ParquetDatasetWriteOptions.withExpectedSnapshot]]
+      */
+    val snapshotId: Option[Long] = None
 ) extends AutoCloseable:
   import ParquetDataset.*
 
@@ -230,7 +236,8 @@ class ParquetDataset private[parquet] (
       footerReader,
       deltaColumns,
       deltaStats,
-      strictSchema
+      strictSchema,
+      snapshotId
     )
 
   /**
@@ -2632,7 +2639,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       equalityDeletes = table.equalityDeletes,
       firstRowIds = table.files.flatMap(f => f.firstRowId.map(f.path -> _)).toMap,
       bucketCounts = table.bucketCounts,
-      footerReader = options.footerReader
+      footerReader = options.footerReader,
+      snapshotId = table.snapshotId
     )
 
   end icebergDataset

@@ -108,7 +108,8 @@ Parquet.writeDataset(
   a version 2 table in the commit, pass `withTableProperties(Map("format-version" -> "3"))`.
 - **Concurrent writers.** Of two writers that commit at the same time, one wins. The other reloads
   the table and retries. Readers see either the old snapshot or the new one. A failed write keeps
-  the previous snapshot.
+  the previous snapshot. An `Overwrite` that retries also replaces the rows that the other writer
+  added. To avoid that, [expect the snapshot you read](#writing-rows-made-from-the-table).
 - **Modes.** `ErrorIfExists`, the default, creates the table and fails if one exists. `Append` adds
   a snapshot. `Overwrite` commits a snapshot that replaces every row. Both create the table when
   there is none. `OverwritePartitions` isn't supported. Under the default
@@ -217,6 +218,40 @@ Parquet.writeDataset(
 
 Writing no rows only removes the files. If another writer removed one of the files while this write
 ran, the commit fails.
+
+## Writing rows made from the table
+
+When you replace a table with rows made from the table itself, a row that another writer adds in the
+meantime must not get lost. `withExpectedSnapshot` commits only while the table still has the
+snapshot that you read:
+
+```scala
+import wvlet.uni.cloud.iceberg.IcebergSnapshotConflict
+
+val source           = Parquet.dataset(visitsRoot)
+val (rows, snapshot) =
+  try (source.readAs[Visit]().filterNot(_.user == "bot").toSeq, source.snapshotId)
+  finally source.close()
+try
+  Parquet.writeDataset(
+    visitsRoot,
+    rows,
+    ParquetDatasetWriteOptions
+      .default
+      .withMode(ParquetWriteMode.Overwrite)
+      .withExpectedSnapshot(snapshot)
+  )
+catch
+  case e: IcebergSnapshotConflict =>
+    println(s"The table changed: read it again and retry (${e.getMessage})")
+```
+
+- After an `IcebergSnapshotConflict`, nothing was committed and the files of the write are deleted.
+- `ds.snapshotId` is `None` for a table without a snapshot. Expecting `None` fails once another
+  writer commits the first one.
+- A commit that adds no snapshot, such as a new table property, is no conflict.
+- It works with every write mode, with `Iceberg.newFileCommit` (which keeps your files), and with
+  tables in a [REST catalog](./iceberg-rest).
 
 ## Committing files written elsewhere
 
