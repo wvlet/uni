@@ -1,6 +1,7 @@
 package wvlet.uni.cloud.plazma
 
 import wvlet.uni.cloud.parquet.ByteSource
+import wvlet.uni.cloud.parquet.ColumnVector
 import wvlet.uni.cloud.parquet.ColumnVector.BinaryColumn
 import wvlet.uni.cloud.parquet.ColumnVector.BooleanColumn
 import wvlet.uni.cloud.parquet.ColumnVector.DoubleColumn
@@ -29,6 +30,15 @@ class MPC1File private (
     val header: MPC1Header,
     val columns: IndexedSeq[MPC1Column]
 ) extends AutoCloseable:
+
+  // The number of rows of the last column decoded by a typed reader, or 0. It sizes the arrays of
+  // the next one; threads may race on it, since a wrong number costs only memory
+  @volatile
+  private var expectedRows: Int = 0
+
+  private def decoded[A <: ColumnVector](v: A): A =
+    expectedRows = v.size
+    v
 
   private lazy val columnsByName: Map[String, MPC1Column] = columns.map(c => c.name -> c).toMap
 
@@ -96,10 +106,8 @@ class MPC1File private (
 
   def readLongs(index: Int): LongColumn = readLongs(columnAt(index))
 
-  def readLongs(column: MPC1Column): LongColumn = MPC1Decoder.decodeLongs(
-    column.name,
-    readColumnBlock(column),
-    columnIndex(column)
+  def readLongs(column: MPC1Column): LongColumn = decoded(
+    MPC1Decoder.decodeLongs(column.name, readColumnBlock(column), columnIndex(column), expectedRows)
   )
 
   /**
@@ -117,11 +125,14 @@ class MPC1File private (
 
   def readTimestamps(index: Int): LongColumn = readTimestamps(index, TimeUnit.NANOS)
 
-  def readTimestamps(column: MPC1Column, unit: TimeUnit): LongColumn = MPC1Decoder.decodeTimestamps(
-    column.name,
-    readColumnBlock(column),
-    unit,
-    columnIndex(column)
+  def readTimestamps(column: MPC1Column, unit: TimeUnit): LongColumn = decoded(
+    MPC1Decoder.decodeTimestamps(
+      column.name,
+      readColumnBlock(column),
+      unit,
+      columnIndex(column),
+      expectedRows
+    )
   )
 
   def readTimestamps(column: MPC1Column): LongColumn = readTimestamps(column, TimeUnit.NANOS)
@@ -131,10 +142,13 @@ class MPC1File private (
 
   def readDoubles(index: Int): DoubleColumn = readDoubles(columnAt(index))
 
-  def readDoubles(column: MPC1Column): DoubleColumn = MPC1Decoder.decodeDoubles(
-    column.name,
-    readColumnBlock(column),
-    columnIndex(column)
+  def readDoubles(column: MPC1Column): DoubleColumn = decoded(
+    MPC1Decoder.decodeDoubles(
+      column.name,
+      readColumnBlock(column),
+      columnIndex(column),
+      expectedRows
+    )
   )
 
   /** Reads a boolean column, with nil rows as nulls */
@@ -142,10 +156,8 @@ class MPC1File private (
 
   def readBooleans(index: Int): BooleanColumn = readBooleans(columnAt(index))
 
-  def readBooleans(column: MPC1Column): BooleanColumn = MPC1Decoder.decodeBooleans(
-    column.name,
-    readColumnBlock(column),
-    columnIndex(column)
+  def readBooleans(column: MPC1Column): BooleanColumn = decoded(
+    MPC1Decoder.decodeBooleans(column.name, readColumnBlock(column), columnIndex(column))
   )
 
   /** Reads a string column as UTF-8 bytes (`getString(i)` returns a row), with nil rows as nulls */
@@ -153,10 +165,14 @@ class MPC1File private (
 
   def readStrings(index: Int): BinaryColumn = readStrings(columnAt(index))
 
-  def readStrings(column: MPC1Column): BinaryColumn = MPC1Decoder.decodeStrings(
-    column.name,
-    readColumnBlock(column),
-    columnIndex(column)
+  def readStrings(column: MPC1Column): BinaryColumn = decoded(
+    MPC1Decoder.decodeRaw(
+      column.name,
+      readColumnBlock(column),
+      acceptBinary = false,
+      columnIndex(column),
+      expectedRows
+    )
   )
 
   /** Reads a binary or string column as bytes, with nil rows as nulls */
@@ -164,10 +180,14 @@ class MPC1File private (
 
   def readBinaries(index: Int): BinaryColumn = readBinaries(columnAt(index))
 
-  def readBinaries(column: MPC1Column): BinaryColumn = MPC1Decoder.decodeBinaries(
-    column.name,
-    readColumnBlock(column),
-    columnIndex(column)
+  def readBinaries(column: MPC1Column): BinaryColumn = decoded(
+    MPC1Decoder.decodeRaw(
+      column.name,
+      readColumnBlock(column),
+      acceptBinary = true,
+      columnIndex(column),
+      expectedRows
+    )
   )
 
   private def columnIndex(column: MPC1Column): Int = math.max(columns.indexOf(column), 0)
