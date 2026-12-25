@@ -30,6 +30,27 @@ object GeminiConverter:
 
   // ---------------------------------------------------------------- request
 
+  private val JsonMimeType = "application/json"
+
+  // A request may set only one of the two schema fields. responseSchema is in Gemini's own dialect,
+  // so it stays a Gemini option
+  private val outputFormatFields = Set("responseMimeType", "responseJsonSchema", "responseSchema")
+
+  /** Move the JSON Schema of the reply out of the generation settings */
+  private def takeOutputSchema(
+      fields: Map[String, JSONValue]
+  ): (Option[LlmOutputSchema], Map[String, JSONValue]) =
+    fields.get("responseJsonSchema") match
+      case Some(schema) if fields.get("responseMimeType").contains(JSONString(JsonMimeType)) =>
+        (Some(LlmOutputSchema(schema)), fields -- outputFormatFields)
+      case _ =>
+        (None, fields)
+
+  private def outputFormat(s: LlmOutputSchema): Map[String, JSONValue] = Map(
+    "responseMimeType"   -> JSONString(JsonMimeType),
+    "responseJsonSchema" -> s.schema
+  )
+
   def toLlmRequest(r: GenerateContentRequest, model: String = ""): LlmRequest =
     // Pair calls and responses without ids by name and order
     val callCount     = mutable.Map.empty[String, Int].withDefaultValue(0)
@@ -89,11 +110,12 @@ object GeminiConverter:
         ).filter(_.parts.nonEmpty)
       }
 
-    val fc    = r.functionCallingConfig
-    val gen   = r.generationConfig.getOrElse(GenerationConfig())
-    val think = gen.thinkingConfig
-    val extra =
-      r.extra ++ Option.when(gen.extra.nonEmpty)("generationConfig" -> JSONObject(gen.extra.toSeq))
+    val fc                       = r.functionCallingConfig
+    val gen                      = r.generationConfig.getOrElse(GenerationConfig())
+    val think                    = gen.thinkingConfig
+    val (outputSchema, genExtra) = takeOutputSchema(gen.extra)
+    val extra                    =
+      r.extra ++ Option.when(genExtra.nonEmpty)("generationConfig" -> JSONObject(genExtra.toSeq))
     LlmRequest(
       model = model,
       messages = messages,
@@ -143,7 +165,8 @@ object GeminiConverter:
           includeThoughts = t.includeThoughts.contains(true)
         )
       ),
-      providerOptions = LlmConvert.providerOptionsOf(vendor, extra)
+      providerOptions = LlmConvert.providerOptionsOf(vendor, extra),
+      outputSchema = outputSchema
     )
 
   end toLlmRequest
@@ -306,7 +329,10 @@ object GeminiConverter:
           topK = r.topK,
           stopSequences = r.stopSequences,
           thinkingConfig = thinking,
-          extra = genExtra
+          extra = r
+            .outputSchema
+            .map(s => genExtra -- outputFormatFields ++ outputFormat(s))
+            .getOrElse(genExtra)
         )
       ).filter(_ != GenerationConfig()),
       extra = optFields - "generationConfig"

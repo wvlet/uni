@@ -162,7 +162,7 @@ later reject `temperature`, `top_p`, and `top_k`, so these are not sent to them.
 Blocks that only one vendor understands, such as server tool results, pass through as
 `LlmPart.Raw` and `LlmTool.Provider`, and reach only the vendor they came from.
 
-To get JSON that follows a schema from Claude or an OpenAI model, set `outputSchema`:
+To get JSON that follows a schema, set `outputSchema`:
 
 ```scala
 import wvlet.uni.json.JSON
@@ -176,8 +176,6 @@ val answer = LlmRequest("claude-opus-5-6", Seq(LlmMessage.user("What is 6 times 
   )
 )
 ```
-
-The Gemini converter ignores `outputSchema`.
 
 Put options that only one vendor understands in `providerOptions`, keyed by vendor name. The
 converter for that vendor merges them into the request body:
