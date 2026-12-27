@@ -98,7 +98,7 @@ class ArrowStreamReader private[arrow] (in: InputStream) extends AutoCloseable:
       else
         if len < 0 || len > MaxMetadataLength then
           corrupt(s"message metadata of ${len} bytes")
-        val meta = readFully(len)
+        val meta = readGrowing(len, InitialMetadataBuffer)
         parseMessage(meta, 0, len, body = readBody)
 
   private def readIntOrEof(): Option[Int] =
@@ -126,12 +126,14 @@ class ArrowStreamReader private[arrow] (in: InputStream) extends AutoCloseable:
         throw ArrowException("The Arrow stream is truncated", EOFException())
       p += r
 
-  /** The body, growing the array as bytes arrive so a false length cannot allocate it all */
   private def readBody(length: Long): Array[Byte] =
     if length < 0 || length > MaxBodyLength then
       corrupt(s"a message body of ${length} bytes")
-    val n = length.toInt
-    var a = new Array[Byte](math.min(n, InitialBodyBuffer))
+    readGrowing(length.toInt, InitialBodyBuffer)
+
+  /** `n` bytes, growing the array as they arrive so a false length cannot allocate it all */
+  private def readGrowing(n: Int, initial: Int): Array[Byte] =
+    var a = new Array[Byte](math.min(n, initial))
     var p = 0
     while p < n do
       if p == a.length then
@@ -233,9 +235,11 @@ private[arrow] object ArrowReading:
   final val MaxMetadataLength = 64 * 1024 * 1024
   final val MaxBodyLength     = Int.MaxValue - 16L
   final val InitialBodyBuffer = 1 << 20
-  final val MaxDepth          = 64
-  final val MaxNullRows       = 1 << 26
-  final val MaxFields         = 1 << 16
+  // More than the metadata of most messages, so that it is read without growing
+  final val InitialMetadataBuffer = 1 << 16
+  final val MaxDepth              = 64
+  final val MaxNullRows           = 1 << 26
+  final val MaxFields             = 1 << 16
   // Writers may pad a buffer past what its rows need
   final val BufferSlack = 4096L
   // Views can share a value, and compressed data can hold values that no view uses, so neither is
