@@ -73,7 +73,7 @@ sbt "testOnly * -- --tags slow -l:com.example.*=trace"
 | `--tags <tag>` | Run tests that have the tag. Repeat to require all of them |
 | `--exclude-tags <tag>` | Leave out tests that have the tag. Repeatable |
 | `--log-capture`, `--no-log-capture` | Write logs into sbt's output of each suite, or not (see [Test Output](#test-output)) |
-| `--fuzz-seconds <n>` | Run each fuzz target for `n` seconds (see [Longer runs](./fuzzing#longer-runs)) |
+| `--fuzz-seconds <n>` | Run each fuzz target for `n` seconds, in this run only (see [Longer runs and replays](./fuzzing#longer-runs-and-replays)) |
 | `--fuzz-iterations <n>` | Mutate `n` inputs per fuzz target |
 | `--fuzz-seed <n>` | Start fuzz targets from this seed, to replay a failure |
 

@@ -162,51 +162,14 @@ Failure reports end with `explored: N features, M inputs kept`.
 as an input that makes a parser quadratic. UniTest runs a slow input again before
 it counts. An input that never finishes still blocks the test.
 
-## Longer runs
+## Settings
 
-A test run mutates 1,000 inputs per target. Set the regular budget of a target or a
-suite in the test file, as in `withIterations(5000)` (see
-[Settings in code](#settings-in-code)). To change a single run without editing the
-file, such as for a long session or to replay a failure, add test options after `--`:
+Set the budget and the other settings of a target in the test file, so that every run
+uses them:
 
-```bash
-sbt "testOnly *JSONFuzzTest -- --fuzz-seconds 300"        # 5 minutes per target
-sbt "testOnly *JSONFuzzTest -- --fuzz-iterations 100000"
-sbt "testOnly *JSONFuzzTest -- --fuzz-seed 733437378479625 --fuzz-iterations 18"  # replay a failure
+```scala skip
+fuzzString("json-parse").withIterations(5000) { s => JSON.parseAny(s) }
 ```
-
-They work on the JVM, Scala.js, and Scala Native, and from an sbt shell that is already open. A missing or
-bad value stops the run.
-
-To change every run of a job, such as a nightly one, set environment variables before
-sbt starts:
-
-```bash
-UNI_FUZZ_SECONDS=300 sbt "testOnly *FuzzTest"
-```
-
-| Test option | Environment variable | Meaning |
-|------|------|------|
-| `--fuzz-seconds <n>` | `UNI_FUZZ_SECONDS` | Run each target for this many seconds, with no limit on the number of inputs |
-| `--fuzz-iterations <n>` | `UNI_FUZZ_ITERATIONS` | Mutate this many inputs per target, with no time limit |
-| `--fuzz-seed <n>` | `UNI_FUZZ_SEED` | Start from this RNG seed |
-
-Test options come first, then environment variables, then the settings in code. A
-budget in the test options replaces both budget variables. When one source sets both
-budgets, the seconds win. UniTest prints a warning for a variable with a bad value and
-ignores it.
-
-A build can set a default with `Tests.Argument`. The same option typed after `--` wins
-over it:
-
-```scala sbt
-Test / testOptions += Tests.Argument("--fuzz-iterations", "5000")
-```
-
-For a test that needs an exact budget or seed, `noEnvOverrides` ignores both the test
-options and the variables.
-
-## Settings in code
 
 | Setting | Method | Default |
 |------|--------|---------|
@@ -233,3 +196,35 @@ class ParserFuzzTest extends UniTest:
   override protected def fuzzConfig =
     super.fuzzConfig.withIterations(2000).withCorpusDir("src/test/resources/fuzz")
 ```
+
+## Longer runs and replays
+
+For a single run that should differ from the test file, such as a long session before a
+release or the replay of a failure, add test options after `--`:
+
+```bash
+sbt "testOnly *JSONFuzzTest -- --fuzz-seconds 300"        # 5 minutes per target
+sbt "testOnly *JSONFuzzTest -- --fuzz-seed 733437378479625 --fuzz-iterations 18"  # replay a failure
+```
+
+A nightly CI job can set environment variables instead:
+
+```bash
+UNI_FUZZ_SECONDS=300 sbt "testOnly *FuzzTest"
+```
+
+| Test option | Environment variable | Meaning |
+|------|------|------|
+| `--fuzz-seconds <n>` | `UNI_FUZZ_SECONDS` | Run each target for this many seconds, with no limit on the number of inputs |
+| `--fuzz-iterations <n>` | `UNI_FUZZ_ITERATIONS` | Mutate this many inputs per target, with no time limit |
+| `--fuzz-seed <n>` | `UNI_FUZZ_SEED` | Start from this RNG seed |
+
+Test options override environment variables, and both override the settings in the test
+file. A budget in the test options replaces both budget variables. When one source sets
+both budgets, the seconds win.
+
+A missing or bad value of a test option stops the run. UniTest prints a warning for a
+variable with a bad value and ignores it.
+
+For a test that needs an exact budget or seed, `noEnvOverrides` ignores both the test
+options and the variables.

@@ -25,7 +25,7 @@ Lane: Express — the user approved the design and the pull request in the launc
 - **Bad values.** A missing, non-numeric, or negative budget value of an option stops the run before any suite starts. A bad value of a variable prints one warning per run and is ignored as before, since the environment may be set for other builds. A negative budget variable, which ran no mutated input until now, is such a bad value.
 - **Replay.** The `seed=` line of the report, which the nightly summary keeps, prints `-- --fuzz-seed 42` and, when a mutated input failed, the `--fuzz-iterations` that reaches it: a failure found after minutes is not reached within the default 1,000 inputs. It also prints the variables.
 - Tests cover parsing, the order, `noEnvOverrides`, bad values, and a real suite run through the runner on every platform. `testOnly` runs of a real suite with the options, on the JVM (also forked), Node.js, a browser, and Native, are checked by hand.
-- The fuzzing and running pages, the Quick Start report, and the `uni` skill describe the options.
+- The docs and the `uni` skill tell users to set fuzz settings in test code, and present the options only for a one-off long run and for replaying a failure (the user's decision, 2026-12-27).
 
 ## Alternatives and Why Not?
 
