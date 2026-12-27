@@ -79,16 +79,18 @@ object FuzzOptions:
     * be used, which leaves its option unset. An empty value means that the variable is not set.
     */
   private[test] def fromEnv(env: String => Option[String]): (FuzzOptions, List[String]) =
-    List("seconds", "iterations", "seed").foldLeft((empty, List.empty[String])) {
-      case ((options, errors), name) =>
-        val variable = s"UNI_FUZZ_${name.toUpperCase}"
-        env(variable).map(_.trim).filter(_.nonEmpty).map(set(options, name, _)) match
-          case Some(Right(updated)) =>
-            (updated, errors)
-          case Some(Left(error)) =>
-            (options, errors :+ s"${variable}: ${error}")
-          case None =>
-            (options, errors)
+    List(
+      "seconds"    -> "UNI_FUZZ_SECONDS",
+      "iterations" -> "UNI_FUZZ_ITERATIONS",
+      "seed"       -> "UNI_FUZZ_SEED"
+    ).foldLeft((empty, List.empty[String])) { case ((options, errors), (name, variable)) =>
+      env(variable).map(_.trim).filter(_.nonEmpty).map(set(options, name, _)) match
+        case Some(Right(updated)) =>
+          (updated, errors)
+        case Some(Left(error)) =>
+          (options, errors :+ s"${variable}: ${error}")
+        case None =>
+          (options, errors)
     }
 
 end FuzzOptions
