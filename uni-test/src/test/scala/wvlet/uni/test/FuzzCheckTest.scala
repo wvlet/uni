@@ -25,6 +25,7 @@ import wvlet.uni.test.check.Gen
 import wvlet.uni.test.fuzz.ByteMutator
 import wvlet.uni.test.fuzz.Fuzz
 import wvlet.uni.test.fuzz.FuzzConfig
+import wvlet.uni.test.fuzz.FuzzOptions
 import wvlet.uni.test.fuzz.Reduce
 
 class FuzzCheckTest extends UniTest:
@@ -80,7 +81,24 @@ class FuzzCheckTest extends UniTest:
     msg shouldContain "IllegalStateException"
     msg shouldContain "input (1 bytes"
     msg shouldContain ": ff"
-    msg shouldContain "UNI_FUZZ_SEED=42"
+    // The hint names the inputs to run, since a long run finds failures past the default budget
+    val hint =
+      "-- --fuzz-seed 42 --fuzz-iterations ([0-9]+), or UNI_FUZZ_SEED=42 UNI_FUZZ_ITERATIONS=([0-9]+)"
+        .r
+        .findFirstMatchIn(msg)
+    hint.isDefined shouldBe true
+    val iterations = hint.get.group(1).toInt
+    hint.get.group(2).toInt shouldBe iterations
+
+    def replay(n: Int): Unit =
+      fuzz("planted")
+        .withIterations(n)
+        .withSeeds("hello world") { bytes =>
+          if bytes.contains(0xff.toByte) then
+            throw IllegalStateException("found 0xff")
+        }
+    intercept[AssertionFailure](replay(iterations))
+    replay(iterations - 1)
   }
 
   test("reports an assertion failure in the body") {
@@ -92,6 +110,7 @@ class FuzzCheckTest extends UniTest:
         }
     }
     ex.getMessage shouldContain "Fuzz target assertion failed on input 1"
+    ex.getMessage shouldContain "seed=42 (replay with -- --fuzz-seed 42, or UNI_FUZZ_SEED=42)"
   }
 
   test("saves the failing input under the crash directory") {
@@ -142,15 +161,75 @@ class FuzzCheckTest extends UniTest:
     FuzzCheck.env("UNI_FUZZ_NO_SUCH_VARIABLE") shouldBe None
   }
 
+  private val noEnv: String => Option[String] = _ => None
+
   test("environment variables override the budget and seed") {
     val env = Map("UNI_FUZZ_ITERATIONS" -> "7", "UNI_FUZZ_SEED" -> "9")
-    val c   = FuzzConfig().applyEnv(env.get)
+    val c   = FuzzConfig().withTimeBudgetMillis(1).applyOverrides(FuzzOptions.empty, env.get)
     c.iterations shouldBe 7
+    c.timeBudgetMillis shouldBe None
     c.seed shouldBe Some(9L)
-    val timed = FuzzConfig().applyEnv(Map("UNI_FUZZ_SECONDS" -> "3").get)
+    val timed = FuzzConfig().applyOverrides(FuzzOptions.empty, Map("UNI_FUZZ_SECONDS" -> "3").get)
     timed.timeBudgetMillis shouldBe Some(3000L)
     timed.iterations shouldBe Int.MaxValue
-    FuzzConfig().noEnvOverrides.applyEnv(env.get).iterations shouldBe 1000
+  }
+
+  test("test options override the budget and seed in code") {
+    val code = FuzzConfig().withSeed(1).withIterations(5).withTimeBudgetMillis(1)
+    code.applyOverrides(FuzzOptions.empty, noEnv) shouldBe code
+
+    val seed = code.applyOverrides(FuzzOptions(seed = Some(9)), noEnv)
+    seed shouldBe code.withSeed(9)
+
+    val iterations = code.applyOverrides(FuzzOptions(iterations = Some(7)), noEnv)
+    iterations shouldBe code.withIterations(7).noTimeBudget
+
+    // The largest value must not overflow the milliseconds
+    val timed = code.applyOverrides(
+      FuzzOptions(seconds = Some(Int.MaxValue), iterations = Some(7)),
+      noEnv
+    )
+    timed shouldBe code.withIterations(Int.MaxValue).withTimeBudgetMillis(2147483647000L)
+  }
+
+  test("test options come before environment variables") {
+    val env =
+      Map("UNI_FUZZ_SECONDS" -> "3", "UNI_FUZZ_ITERATIONS" -> "7", "UNI_FUZZ_SEED" -> "9").get
+    def run(options: FuzzOptions): FuzzConfig = FuzzConfig().applyOverrides(options, env)
+
+    val seconds = run(FuzzOptions(seconds = Some(5)))
+    seconds.timeBudgetMillis shouldBe Some(5000L)
+    seconds.seed shouldBe Some(9L)
+
+    // UNI_FUZZ_SECONDS doesn't cut the requested iterations short
+    val iterations = run(FuzzOptions(iterations = Some(100)))
+    iterations.iterations shouldBe 100
+    iterations.timeBudgetMillis shouldBe None
+
+    val seed = run(FuzzOptions(seed = Some(1)))
+    seed.seed shouldBe Some(1L)
+    seed.timeBudgetMillis shouldBe Some(3000L)
+  }
+
+  test("noEnvOverrides ignores test options and environment variables") {
+    val exact = FuzzConfig().withIterations(5).withSeed(1).noEnvOverrides
+    exact.applyOverrides(
+      FuzzOptions(Some(1), Some(2), Some(3)),
+      Map("UNI_FUZZ_SECONDS" -> "3", "UNI_FUZZ_SEED" -> "9").get
+    ) shouldBe exact
+  }
+
+  test("bad environment variables are reported and leave the setting alone") {
+    val (options, errors) = FuzzOptions.fromEnv(
+      Map("UNI_FUZZ_SECONDS" -> "5m", "UNI_FUZZ_ITERATIONS" -> "-1", "UNI_FUZZ_SEED" -> " 9 ").get
+    )
+    options shouldBe FuzzOptions(seed = Some(9))
+    errors.size shouldBe 2
+    errors(0) shouldContain "UNI_FUZZ_SECONDS"
+    errors(0) shouldContain "'5m'"
+    errors(1) shouldContain "UNI_FUZZ_ITERATIONS"
+    // CI passes an empty seed for a fresh one
+    FuzzOptions.fromEnv(Map("UNI_FUZZ_SEED" -> "").get) shouldBe (FuzzOptions.empty, Nil)
   }
 
   test("mutations are deterministic for a seed and respect maxLength") {

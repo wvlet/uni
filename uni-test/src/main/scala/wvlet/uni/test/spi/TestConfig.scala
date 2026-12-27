@@ -15,6 +15,7 @@ package wvlet.uni.test.spi
 
 import wvlet.uni.log.Logger
 import wvlet.uni.log.LogLevel
+import wvlet.uni.test.fuzz.FuzzOptions
 
 /**
   * Test configuration parsed from command-line arguments
@@ -34,6 +35,9 @@ import wvlet.uni.log.LogLevel
   *   - `--log-capture` / `--no-log-capture` : Write log messages of a suite into sbt's per-suite
   *     output, or keep them on the console. Defaults to on when the `CI` environment variable is
   *     set, since sbt may hold a suite's output until it ends and local runs should show logs live
+  *   - `--fuzz-seconds <n>` / `--fuzz-iterations <n>` / `--fuzz-seed <n>` : Override the budget and
+  *     the seed of fuzz targets (see [[wvlet.uni.test.fuzz.FuzzConfig]]). When an option repeats,
+  *     the first value wins. A missing or bad value stops the run
   */
 case class TestConfig(
     defaultLogLevel: Option[LogLevel] = None,
@@ -43,7 +47,9 @@ case class TestConfig(
     excludeTags: Set[String] = Set.empty,
     logCapture: Option[Boolean] = None,
     namePatterns: List[String] = Nil,
-    unknownOptions: List[String] = Nil
+    unknownOptions: List[String] = Nil,
+    fuzz: FuzzOptions = FuzzOptions.empty,
+    errors: List[String] = Nil
 ):
   /**
     * Whether a top-level test is selected by `-t:` and the name patterns
@@ -154,6 +160,31 @@ object TestConfig:
         case "--no-log-capture" =>
           config = config.copy(logCapture = Some(false))
           i += 1
+
+        case s @ ("--fuzz-seconds" | "--fuzz-iterations" | "--fuzz-seed") =>
+          // A seed may be negative, so a dash alone doesn't mark the next option
+          val value = args.lift(i + 1).map(_.trim).filterNot(_.matches("|-[^0-9].*"))
+          value
+            .toRight("missing value")
+            .flatMap(FuzzOptions.set(FuzzOptions.empty, s.stripPrefix("--fuzz-"), _)) match
+            case Right(option) =>
+              // The first value wins, since sbt passes the arguments of testOnly before those that
+              // the build adds with Tests.Argument
+              config = config.copy(fuzz =
+                FuzzOptions(
+                  seconds = config.fuzz.seconds.orElse(option.seconds),
+                  iterations = config.fuzz.iterations.orElse(option.iterations),
+                  seed = config.fuzz.seed.orElse(option.seed)
+                )
+              )
+            case Left(error) =>
+              config = config.copy(errors = config.errors :+ s"${s}: ${error}")
+          i += (
+            if value.isDefined then
+              2
+            else
+              1
+          )
 
         case s if s.startsWith("-t:") =>
           // -t:testFilter for filtering tests by name

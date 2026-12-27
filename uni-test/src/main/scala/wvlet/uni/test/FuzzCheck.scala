@@ -29,6 +29,7 @@ import wvlet.uni.test.fuzz.Fuzz
 import wvlet.uni.test.fuzz.FuzzConfig
 import wvlet.uni.test.fuzz.FuzzGen
 import wvlet.uni.test.fuzz.FuzzMarker
+import wvlet.uni.test.fuzz.FuzzOptions
 import wvlet.uni.test.fuzz.FuzzTarget
 import wvlet.uni.test.fuzz.Reduce
 import wvlet.uni.test.fuzz.SlowInput
@@ -68,12 +69,19 @@ trait FuzzCheck:
     */
   protected def fuzzConfig: FuzzConfig = FuzzConfig.default
 
+  // The `--fuzz-*` test options of the run. Kept per suite, since suites of runs with other options
+  // may run in the same process.
+  @volatile
+  private var _fuzzOptions: FuzzOptions = FuzzOptions.empty
+
+  private[test] def setFuzzOptions(options: FuzzOptions): Unit = _fuzzOptions = options
+
   // The targets created by the test body running on this thread, or null outside a test body.
   // Per thread, so a target created in an asynchronous callback never joins another test.
   private val fuzzMarkers = ThreadLocal[ArrayBuffer[FuzzMarker] | Null]()
 
   private def newFuzzMarker(target: String, source: TestSource): FuzzMarker =
-    val marker  = FuzzMarker(target, source)
+    val marker  = FuzzMarker(target, source, () => _fuzzOptions)
     val markers = fuzzMarkers.get()
     if markers != null then
       markers += marker
@@ -334,7 +342,7 @@ object FuzzCheck:
 
     def check(input: Array[Byte]): Option[Throwable] = checkArg(decode(input))
 
-    def fail(input: Array[Byte], cause: Throwable, executed: Long): Nothing =
+    def fail(input: Array[Byte], cause: Throwable, executed: Long, mutated: Int): Nothing =
       val crashClass = cause.getClass
       // One budget for every pass, so a slow input stays within maxSlowReduceSteps in total
       val maxSteps =
@@ -374,6 +382,7 @@ object FuzzCheck:
           reducedCause,
           seed,
           executed,
+          mutated,
           saved,
           config.corpusDir
         ) + (
@@ -392,7 +401,7 @@ object FuzzCheck:
     var executed = 0L
     corpus.foreach { input =>
       executed += 1
-      check(input).foreach(e => fail(input, e, executed))
+      check(input).foreach(e => fail(input, e, executed, mutated = 0))
       seen ++= features
     }
 
@@ -419,7 +428,7 @@ object FuzzCheck:
           val other = pool(rng.nextInt(pool.length))
           ByteMutator.mutate(base, other, dictionary, rng, config.maxLength)
       executed += 1
-      check(input).foreach(e => fail(input, e, executed))
+      check(input).foreach(e => fail(input, e, executed, mutated = i + 1))
       val fresh = features.filterNot(seen.contains)
       if fresh.nonEmpty then
         rejections += fresh.count(_.startsWith(rejectPrefix))
@@ -519,6 +528,16 @@ object FuzzCheck:
     else
       shown
 
+  /**
+    * The settings that replay a failure. After a long run, the default budget would stop before the
+    * failing input, so the hint also names the number of mutated inputs that reaches it.
+    */
+  private def replayHint(seed: Long, mutated: Int): String =
+    if mutated == 0 then
+      s"-- --fuzz-seed ${seed}, or UNI_FUZZ_SEED=${seed}"
+    else
+      s"-- --fuzz-seed ${seed} --fuzz-iterations ${mutated}, or UNI_FUZZ_SEED=${seed} UNI_FUZZ_ITERATIONS=${mutated}"
+
   private def failureMessage(
       target: String,
       original: Array[Byte],
@@ -528,6 +547,7 @@ object FuzzCheck:
       cause: Throwable,
       seed: Long,
       executed: Long,
+      mutated: Int,
       saved: Option[String],
       corpusDir: Option[String]
   ): String =
@@ -549,7 +569,7 @@ object FuzzCheck:
           } ++
         Seq(
           s"  as text: \"${text}\"",
-          s"  seed=${seed} (replay with UNI_FUZZ_SEED=${seed})",
+          s"  seed=${seed} (replay with ${replayHint(seed, mutated)})",
           s"  crash_id: ${crashId(cause)}"
         ) ++ saved.map(p => s"  saved to ${p}") ++ (
           for

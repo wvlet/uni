@@ -442,7 +442,7 @@ the code to fuzz. A run tries 1,000 edited inputs. This one fails after a few:
     with java.lang.NumberFormatException: For input string: ""
   input (1 bytes, reduced from 21): 3a
   as text: ":"
-  seed=976828127829125 (replay with UNI_FUZZ_SEED=976828127829125)
+  seed=976828127829125 (replay with -- --fuzz-seed 976828127829125 --fuzz-iterations 3, or UNI_FUZZ_SEED=976828127829125 UNI_FUZZ_ITERATIONS=3)
   saved to target/fuzz/parse-port/crash-af63b74c8601adad
 ```
 
@@ -451,7 +451,7 @@ the code to fuzz. A run tries 1,000 edited inputs. This one fails after a few:
 | `failed on input 4` | The fourth input made `parsePort` throw `NumberFormatException` |
 | `reduced from 21` | UniTest reduced the 21-byte failing input to one byte, `3a` in hex |
 | `as text: ":"` | The input to look at: an address that ends right after the colon |
-| `seed=...` | Set this environment variable to try the same inputs again |
+| `seed=...` | Add these options after `testOnly *MyTest` to try the same inputs again |
 | `saved to ...` | The failing input as a file, which you can keep as a regression test |
 
 The fix is to return `None` when the text after the colon is not a number:

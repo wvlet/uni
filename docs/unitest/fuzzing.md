@@ -46,7 +46,7 @@ readable:
 Fuzz target json-parse failed on input 20 with java.lang.ArrayIndexOutOfBoundsException: ...
   input (1 bytes, reduced from 6): 22
   as text: """
-  seed=733437378479625 (replay with UNI_FUZZ_SEED=733437378479625)
+  seed=733437378479625 (replay with -- --fuzz-seed 733437378479625 --fuzz-iterations 18, or UNI_FUZZ_SEED=733437378479625 UNI_FUZZ_ITERATIONS=18)
   crash_id: java.lang.ArrayIndexOutOfBoundsException@wvlet.uni.json.JSONScanner.scanString:412
   saved to target/fuzz/json-parse/crash-af639f4c860184e5
   keep it as a regression case: mkdir -p src/test/resources/fuzz/json-parse && cp target/fuzz/json-parse/crash-af639f4c860184e5 src/test/resources/fuzz/json-parse/
@@ -162,15 +162,13 @@ Failure reports end with `explored: N features, M inputs kept`.
 as an input that makes a parser quadratic. UniTest runs a slow input again before
 it counts. An input that never finishes still blocks the test.
 
-## Longer runs
+## Settings
 
-A test run mutates 1,000 inputs per target. To raise the budget without code
-changes, set environment variables:
+Set the budget and the other settings of a target in the test file, so that every run
+uses them:
 
-```bash
-UNI_FUZZ_SECONDS=300 ./sbt "uniJVM/testOnly *FuzzTest"   # 5 minutes per target
-UNI_FUZZ_ITERATIONS=100000 ./sbt "uniJVM/testOnly *FuzzTest"
-UNI_FUZZ_SEED=733437378479625 ./sbt "uniJVM/testOnly *FuzzTest"  # replay a failure
+```scala skip
+fuzzString("json-parse").withIterations(5000) { s => JSON.parseAny(s) }
 ```
 
 | Setting | Method | Default |
@@ -184,7 +182,7 @@ UNI_FUZZ_SEED=733437378479625 ./sbt "uniJVM/testOnly *FuzzTest"  # replay a fail
 | Crash directory | `withCrashDir(dir)` | `target/fuzz` |
 | Expected rejections | `withExpectedCases { case ... => }` | none |
 | RNG seed | `withSeed(s)` | `System.nanoTime()` |
-| Ignore `UNI_FUZZ_*` | `noEnvOverrides` | overrides on |
+| Ignore `--fuzz-*` and `UNI_FUZZ_*` | `noEnvOverrides` | overrides on |
 | Generator size (`fuzzGen`) | `withGenSize(n)` | 32 |
 | Value shrinking (`fuzzGen`) | `withShrink(shrink)` / `noShrink` | none |
 | Slow-input limit | `withSlowInputMillis(ms)` / `noSlowInputMillis` | none |
@@ -198,3 +196,35 @@ class ParserFuzzTest extends UniTest:
   override protected def fuzzConfig =
     super.fuzzConfig.withIterations(2000).withCorpusDir("src/test/resources/fuzz")
 ```
+
+## Longer runs and replays
+
+For a single run that should differ from the test file, such as a long session before a
+release or the replay of a failure, add test options after `--`:
+
+```bash
+sbt "testOnly *JSONFuzzTest -- --fuzz-seconds 300"        # 5 minutes per target
+sbt "testOnly *JSONFuzzTest -- --fuzz-seed 733437378479625 --fuzz-iterations 18"  # replay a failure
+```
+
+A nightly CI job can set environment variables instead:
+
+```bash
+UNI_FUZZ_SECONDS=300 sbt "testOnly *FuzzTest"
+```
+
+| Test option | Environment variable | Meaning |
+|------|------|------|
+| `--fuzz-seconds <n>` | `UNI_FUZZ_SECONDS` | Run each target for this many seconds, with no limit on the number of inputs |
+| `--fuzz-iterations <n>` | `UNI_FUZZ_ITERATIONS` | Mutate this many inputs per target, with no time limit |
+| `--fuzz-seed <n>` | `UNI_FUZZ_SEED` | Start from this RNG seed |
+
+Test options override environment variables, and both override the settings in the test
+file. A budget in the test options replaces both budget variables. When one source sets
+both budgets, the seconds win.
+
+A missing or bad value of a test option stops the run. UniTest prints a warning for a
+variable with a bad value and ignores it.
+
+For a test that needs an exact budget or seed, `noEnvOverrides` ignores both the test
+options and the variables.

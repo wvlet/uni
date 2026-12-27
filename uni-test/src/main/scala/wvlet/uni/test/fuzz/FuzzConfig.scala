@@ -22,10 +22,16 @@ import java.nio.charset.StandardCharsets
   * A run first replays every seed and every file in the corpus directory, then mutates them for
   * `iterations` inputs (or until `timeBudgetMillis` passes, whichever comes first).
   *
-  * Environment variables override the budget for long local or nightly runs without code changes:
-  *   - `UNI_FUZZ_ITERATIONS`: number of mutated inputs
-  *   - `UNI_FUZZ_SECONDS`: time budget; with it set, `iterations` no longer limits the run
-  *   - `UNI_FUZZ_SEED`: RNG seed, to replay a reported failure
+  * Test options after `--`, or else environment variables, override the budget and the seed of a
+  * run without code changes:
+  *   - `--fuzz-seconds <n>`, `UNI_FUZZ_SECONDS`: time budget of each target; with it set,
+  *     `iterations` no longer limits the run
+  *   - `--fuzz-iterations <n>`, `UNI_FUZZ_ITERATIONS`: number of mutated inputs; with it set,
+  *     `timeBudgetMillis` no longer limits the run
+  *   - `--fuzz-seed <n>`, `UNI_FUZZ_SEED`: RNG seed, to replay a reported failure
+  *
+  * When one source sets both budgets, the seconds win. A budget in the test options replaces both
+  * budget variables.
   *
   * @param iterations
   *   number of mutated inputs to run after the replay
@@ -49,7 +55,7 @@ import java.nio.charset.StandardCharsets
   * @param maxReduceSteps
   *   how many candidate inputs the reducer may try when shrinking a failure
   * @param useEnvOverrides
-  *   apply the `UNI_FUZZ_*` environment overrides (on by default)
+  *   apply the `--fuzz-*` test options and the `UNI_FUZZ_*` environment variables (on by default)
   * @param genSize
   *   the size passed to generators in [[wvlet.uni.test.FuzzCheck.fuzzGen]], which bounds the length
   *   of generated lists and strings
@@ -96,7 +102,10 @@ final case class FuzzConfig(
   def withCrashDir(dir: String): FuzzConfig  = copy(crashDir = dir)
   def withEnvOverrides: FuzzConfig           = copy(useEnvOverrides = true)
 
-  /** Ignore `UNI_FUZZ_*`, for tests that depend on an exact budget or seed. */
+  /**
+    * Ignore the `--fuzz-*` test options and the `UNI_FUZZ_*` environment variables, for tests that
+    * depend on an exact budget or seed
+    */
   def noEnvOverrides: FuzzConfig = copy(useEnvOverrides = false)
 
   def withMaxReduceSteps(n: Int): FuzzConfig            = copy(maxReduceSteps = math.max(0, n))
@@ -120,19 +129,21 @@ final case class FuzzConfig(
 
   private def utf8(s: String): Array[Byte] = s.getBytes(StandardCharsets.UTF_8)
 
-  /** Apply the `UNI_FUZZ_*` environment overrides. */
-  private[test] def applyEnv(env: String => Option[String]): FuzzConfig =
-    var c = this
+  /** Apply the test options, then the environment variables for what the options don't set */
+  private[test] def applyOverrides(
+      options: FuzzOptions,
+      env: String => Option[String]
+  ): FuzzConfig =
     if !useEnvOverrides then
-      return c
-    env("UNI_FUZZ_ITERATIONS").flatMap(_.trim.toIntOption).foreach(n => c = c.withIterations(n))
-    env("UNI_FUZZ_SECONDS")
-      .flatMap(_.trim.toLongOption)
-      .foreach { s =>
-        c = c.withTimeBudgetMillis(s * 1000).withIterations(Int.MaxValue)
-      }
-    env("UNI_FUZZ_SEED").flatMap(_.trim.toLongOption).foreach(s => c = c.withSeed(s))
-    c
+      this
+    else
+      val o      = options.orElse(FuzzOptions.fromEnv(env)._1)
+      val seeded = o.seed.fold(this)(withSeed)
+      o.seconds match
+        case Some(s) =>
+          seeded.withTimeBudgetMillis(s * 1000L).withIterations(Int.MaxValue)
+        case None =>
+          o.iterations.fold(seeded)(seeded.noTimeBudget.withIterations)
 
 end FuzzConfig
 
