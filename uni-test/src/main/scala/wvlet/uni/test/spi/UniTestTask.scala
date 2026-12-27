@@ -152,6 +152,7 @@ class UniTestTask(
     Future(compat.newInstance(className, testClassLoader))
       .transformWith {
         case Success(testInstance) =>
+          testInstance.setFuzzOptions(config.fuzz)
           runTests(testInstance, className, eventHandler, loggers)
         case Failure(e) =>
           // runTests prints the class header; print it here so that a suite that skips itself in

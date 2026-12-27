@@ -16,8 +16,11 @@ package wvlet.uni.test.spi
 import sbt.testing.Runner
 import sbt.testing.Task
 import sbt.testing.TaskDef
+import wvlet.uni.test.FuzzCheck
+import wvlet.uni.test.fuzz.FuzzOptions
 
 import java.util.concurrent.atomic.AtomicBoolean
+import scala.util.control.NoStackTrace
 
 /**
   * sbt test runner for UniTest
@@ -30,6 +33,9 @@ class UniTestRunner(_args: Array[String], _remoteArgs: Array[String], testClassL
 
   // Parse test configuration from arguments
   private val config: TestConfig = TestConfig.parse(_args)
+
+  if config.errors.nonEmpty then
+    throw InvalidTestOptions(config.errors)
 
   // Shared test statistics across all test tasks
   private val stats: TestStats = TestStats()
@@ -51,6 +57,10 @@ class UniTestRunner(_args: Array[String], _remoteArgs: Array[String], testClassL
     // without UniTest suites, would repeat the same message.
     if taskDefs.nonEmpty && warned.compareAndSet(false, true) then
       config.warning.foreach(Console.err.println)
+      FuzzOptions
+        .fromEnv(FuzzCheck.env)
+        ._2
+        .foreach(e => Console.err.println(s"[uni-test] Ignored environment variable ${e}"))
     taskDefs.map { td =>
       UniTestTask(td, testClassLoader, config, stats)
     }
@@ -87,3 +97,11 @@ class UniTestRunner(_args: Array[String], _remoteArgs: Array[String], testClassL
   def serializeTask(task: Task, serializer: TaskDef => String): String = serializer(task.taskDef())
 
 end UniTestRunner
+
+/**
+  * Stops a run whose test options have missing or bad values. It has no stack trace, which would
+  * bury the message in sbt's output.
+  */
+class InvalidTestOptions(errors: List[String])
+    extends IllegalArgumentException(s"[uni-test] Invalid test options: ${errors.mkString(", ")}")
+    with NoStackTrace

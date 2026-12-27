@@ -275,8 +275,12 @@ the reduced bytes). `fuzzString` reduces text by lines, then tokens, then
 bytes. The reducers (`Reduce.text`, `lines`, `tokens`, `bytes`, `shrink` in
 `wvlet.uni.test.fuzz`) are public for reducing a saved failing input.
 
-`UNI_FUZZ_SECONDS`, `UNI_FUZZ_ITERATIONS`, and `UNI_FUZZ_SEED` override the
-budget and seed for long runs and replays. `withSlowInputMillis(ms)` fails on
+The test options `--fuzz-seconds <n>` (per target), `--fuzz-iterations <n>`, and
+`--fuzz-seed <n>` override the budget and seed of a run, as in
+`testOnly *JSONFuzzTest -- --fuzz-seconds 300`. A failure prints the options that
+replay it. `UNI_FUZZ_SECONDS`, `UNI_FUZZ_ITERATIONS`, and `UNI_FUZZ_SEED` do the
+same for a whole job; test options win over them, and both win over code unless
+the target sets `noEnvOverrides`. `withSlowInputMillis(ms)` fails on
 inputs that run too long. A failure prints a `cp` command that keeps the
 reduced input in the corpus directory.
 
@@ -352,4 +356,5 @@ sbt "testOnly * -- --tags integration"                 # only tagged tests
 sbt "testOnly * -- --tags ui --tags slow"              # tagged both ui AND slow
 sbt "testOnly * -- --exclude-tags slow"                # everything except slow
 sbt "testOnly * -- --exclude-tags flaky"               # skip known-flaky tests
+sbt "testOnly *FuzzTest -- --fuzz-seconds 300"         # fuzz each target for 5 minutes
 ```

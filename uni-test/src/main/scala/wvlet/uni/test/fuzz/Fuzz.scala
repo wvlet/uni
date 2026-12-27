@@ -44,7 +44,7 @@ sealed abstract class FuzzTarget[A, Self <: FuzzTarget[A, Self]] private[fuzz] (
   /** Run the target: replay the seeds and the corpus, then mutate them. */
   def apply(body: A => Any): Unit =
     marker.markRan()
-    runWith(config.applyEnv(FuzzCheck.env), body)
+    runWith(config.applyOverrides(marker.options(), FuzzCheck.env), body)
 
   private def update(f: FuzzConfig => FuzzConfig): Self = copyWith(f(config))
 
@@ -65,7 +65,10 @@ sealed abstract class FuzzTarget[A, Self <: FuzzTarget[A, Self]] private[fuzz] (
   def withCrashDir(dir: String): Self                 = update(_.withCrashDir(dir))
   def withEnvOverrides: Self                          = update(_.withEnvOverrides)
 
-  /** Ignore `UNI_FUZZ_*`, for tests that depend on an exact budget or seed. */
+  /**
+    * Ignore the `--fuzz-*` test options and the `UNI_FUZZ_*` environment variables, for tests that
+    * depend on an exact budget or seed
+    */
   def noEnvOverrides: Self                        = update(_.noEnvOverrides)
   def withMaxReduceSteps(n: Int): Self            = update(_.withMaxReduceSteps(n))
   def withGenSize(n: Int): Self                   = update(_.withGenSize(n))
@@ -131,8 +134,18 @@ final class FuzzGen[A] private[test] (
     shrink = Some(shrink)
   )
 
-/** Shared by every copy of a target, to tell whether any of them has run */
-private[test] final class FuzzMarker(val target: String, val source: TestSource):
+/**
+  * Shared by every copy of a target, to tell whether any of them has run
+  *
+  * @param options
+  *   reads the suite's test options when the target runs, since a suite that creates a target in
+  *   its constructor receives them later
+  */
+private[test] final class FuzzMarker(
+    val target: String,
+    val source: TestSource,
+    val options: () => FuzzOptions
+):
   @volatile
   private var _ran = false
 

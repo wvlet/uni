@@ -73,6 +73,9 @@ sbt "testOnly * -- --tags slow -l:com.example.*=trace"
 | `--tags <tag>` | Run tests that have the tag. Repeat to require all of them |
 | `--exclude-tags <tag>` | Leave out tests that have the tag. Repeatable |
 | `--log-capture`, `--no-log-capture` | Write logs into sbt's output of each suite, or not (see [Test Output](#test-output)) |
+| `--fuzz-seconds <n>` | Run each fuzz target for `n` seconds (see [Longer runs](./fuzzing#longer-runs)) |
+| `--fuzz-iterations <n>` | Mutate `n` inputs per fuzz target |
+| `--fuzz-seed <n>` | Start fuzz targets from this seed, to replay a failure |
 
 ::: tip Scala.js tests in a real browser
 To run Scala.js tests of DOM, web, and Electron code in a headless browser, see the
