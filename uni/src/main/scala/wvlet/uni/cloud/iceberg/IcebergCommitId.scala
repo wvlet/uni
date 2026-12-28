@@ -45,7 +45,7 @@ case class IcebergCommitId(
 
 end IcebergCommitId
 
-private object IcebergCommitId:
+object IcebergCommitId:
   private val ReservedPrefixes = Seq("added-", "deleted-", "removed-", "total-")
 
   private def isReserved(key: String): Boolean =

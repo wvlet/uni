@@ -1,5 +1,6 @@
 package wvlet.uni.cloud.iceberg
 
+import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.cloud.parquet.*
 import wvlet.uni.cloud.parquet.ColumnVector.BinaryColumn
 import wvlet.uni.cloud.parquet.ColumnVector.LongColumn
@@ -331,9 +332,13 @@ class IcebergFileCommitTest extends UniTest:
         "expired"
       // Neither a process that was paused nor a new one adds the rows again
       (1 to 2).foreach(_ => intercept[IcebergCommitUncertain](paused.commit(Seq(f), id)))
+      // Not known, rather than not landed: the caller would delete the files of the table
+      intercept[IcebergCommitUncertain](paused.landed())
       using(Iceberg.newFileCommit(root, schema, append)) { c =>
         intercept[IcebergCommitUncertain](c.commit(Seq(f), id))
-        // Expired snapshots from before a write don't matter to it
+      }
+      // Expired snapshots from before a write don't matter to it
+      using(Iceberg.newFileCommit(root, schema, append)) { c =>
         c.commit(Seq(write(c, "d", 4)), c.newCommitId(key, "w2")).isDefined shouldBe true
       }
     }
@@ -350,11 +355,105 @@ class IcebergFileCommitTest extends UniTest:
       commit(root, append)("other2" -> Seq(3))
       val f = write(c, "b", 1)
       intercept[ParquetException](c.commit(Seq(f), id)).getMessage shouldContain "made again"
+      c.landed() shouldBe None
       using(Iceberg.newFileCommit(root, schema, append))(c2 =>
         intercept[ParquetException](c2.commit(Seq(f), id)).getMessage shouldContain "made again"
       )
     }
     ids(root) shouldBe Seq(2L, 3L)
+  }
+
+  private val bucket = "s3://bucket/t"
+
+  private class FlakyStore extends SyncMemoryStore:
+    var failPut                    = false
+    var failDelete                 = false
+    var beforeVersion2: () => Unit = () => ()
+
+    private def fail(): Nothing = throw java.io.IOException("access denied")
+
+    override def put(uri: ObjectUri, content: Array[Byte], contentType: String): Unit =
+      if failPut then
+        fail()
+      super.put(uri, content, contentType)
+
+    override def putIfAbsent(
+        uri: ObjectUri,
+        content: Array[Byte],
+        contentType: String
+    ): Option[String] =
+      if uri.toString.endsWith("/v2.metadata.json") then
+        val hook = beforeVersion2
+        beforeVersion2 = () => ()
+        hook()
+      super.putIfAbsent(uri, content, contentType)
+
+    override def delete(uri: ObjectUri): Unit =
+      if failDelete then
+        fail()
+      super.delete(uri)
+
+  private def putIn(store: FlakyStore, c: IcebergFileCommit, name: String, ids: Long*) =
+    val (bytes, f) = bytesOf(c.schema, s"data/${name}.parquet", ids)
+    store.putObject(s"${bucket}/${f.path}", bytes)
+    f
+
+  private def addTo(store: FlakyStore, name: String, options: ParquetDatasetWriteOptions)(
+      ids: Long*
+  ): Unit =
+    using(Iceberg.newFileCommit(store, bucket, schema, options))(c =>
+      c.commit(Seq(putIn(store, c, name, ids*)))
+    )
+
+  test("find the commit of another process when this one's requests fail") {
+    val store = FlakyStore()
+    addTo(store, "a", create)(1)
+    def open() = Iceberg.newFileCommit(store, bucket, schema, append)
+    using(open()) { late =>
+      using(open()) { failing =>
+        using(open()) { first =>
+          val id     = first.newCommitId(key, "w1")
+          val f      = putIn(store, first, "b", 2)
+          val landed = first.commit(Seq(f), id)
+          store.failPut = true
+          failing.commit(Seq(f), id) shouldBe landed
+          store.failPut = false
+          store.failDelete = true
+          late.commit(Seq(f), id) shouldBe landed
+          store.failDelete = false
+          // One that isn't there
+          store.failPut = true
+          intercept[Exception](open().commit(Seq(f), IcebergCommitId(key, "w2")))
+          Iceberg.findCommit(store, bucket, id) shouldBe landed
+        }
+      }
+    }
+  }
+
+  test("not take the create of a deleted version for the commit of another process") {
+    val store = FlakyStore()
+    addTo(store, "a", create)(1)
+    using(Iceberg.newFileCommit(store, bucket, schema, append)) { paused =>
+      val id     = paused.newCommitId(key, "w1")
+      val f      = putIn(store, paused, "b", 2)
+      var landed = Option.empty[Long]
+      store.beforeVersion2 =
+        () =>
+          addTo(store, "c", append)(3)
+          // An expiry deletes the versions that are older than the kept snapshot's millisecond
+          val now = System.currentTimeMillis()
+          while System.currentTimeMillis() < now + 3 do
+            (
+          )
+          landed = using(Iceberg.newFileCommit(store, bucket, schema, append))(_.commit(Seq(f), id))
+          Iceberg.expireSnapshots(store, bucket, retainLast = 1)
+          store.keys(s"${bucket}/metadata/v2.metadata.json") shouldBe Nil
+      paused.commit(Seq(f), id) shouldBe landed
+      landed.isDefined shouldBe true
+      // Readers that trust the hint would see the deleted version
+      val hint = String(store.getObject(s"${bucket}/metadata/version-hint.text").get, "UTF-8")
+      hint.trim shouldBe "4"
+    }
   }
 
   test("refuse a commit ID whose key is one of Iceberg's summary fields") {

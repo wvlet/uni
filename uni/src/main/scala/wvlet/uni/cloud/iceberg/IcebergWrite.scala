@@ -1914,6 +1914,22 @@ private[cloud] object IcebergWrite:
     /** The manifests and lists this commit wrote, which a failed commit deletes */
     def writtenFiles: Seq[String] = written
 
+    // Whether the commit that landed is another process's with the same ID
+    private var isOthers = false
+
+    /** What this commit wrote for nothing, as another process landed it */
+    def unusedFiles: Seq[String] =
+      if isOthers then
+        written
+      else
+        Nil
+
+    private def isSnapshot(s: JSONObject): Boolean = long(s, "snapshot-id").contains(snapshotId)
+
+    // Every process gives a commit with an ID the same snapshot ID
+    private def isOwn(s: JSONObject): Boolean =
+      isSnapshot(s) && (id.isEmpty || string(s, "manifest-list").exists(_.contains(commitId)))
+
     // Recorded before the put runs, so a put that fails partway is cleaned up too
     private def put[A](path: String, bytes: Array[Byte])(next: => Step[A]): Step[A] =
       written = path :: written
@@ -2454,7 +2470,7 @@ private[cloud] object IcebergWrite:
       // The commit lands only on `base`, so none with this ID can land between the check and it
       base.flatMap(earlier) match
         case Some(done) =>
-          done
+          Step.Done(done)
         case None =>
           attemptOn(n, base, manifestPath, manifestLength)
 
@@ -2462,19 +2478,12 @@ private[cloud] object IcebergWrite:
       * The commit of this or of another process with the same ID, if `t` has it. Throws when that
       * can't be told, or when `t` is another table than the ID is for
       */
-    private def earlier(t: Table): Option[Step[Committed]] = id
+    private def earlier(t: Table): Option[Committed] = id
       .map(i => snapshotOf(layout.root, t.metadata, i))
-      .getOrElse(objects(t.metadata, "snapshots").find(long(_, "snapshot-id").contains(snapshotId)))
+      .getOrElse(objects(t.metadata, "snapshots").find(isSnapshot))
       .map { s =>
-        val done    = Committed(long(s, "snapshot-id").getOrElse(snapshotId), t.version, t.path)
-        val isOther = id.isDefined && !string(s, "manifest-list").exists(_.contains(commitId))
-        if isOther then
-          // The manifests of this process are in no snapshot
-          val unused = written
-          written = Nil
-          deleteAll(unused)(Step.Done(done))
-        else
-          Step.Done(done)
+        isOthers = !isOwn(s)
+        Committed(long(s, "snapshot-id").getOrElse(snapshotId), t.version, t.path)
       }
 
     private def attemptOn(
@@ -2587,7 +2596,7 @@ private[cloud] object IcebergWrite:
               base,
               path,
               json,
-              snapshotId = Some(snapshotId),
+              isOwn = Some(isOwn),
               onUnknown = e => unknown = Some(e)
             ) {
               case Some(committed) =>
@@ -2619,7 +2628,7 @@ private[cloud] object IcebergWrite:
         deleteAll(obsolete)(attempt(n + 1, Some(t), manifestPath, manifestLength))
       def next(loaded: Option[Table]): Step[Committed] =
         loaded match
-          case Some(t) if creation.exists(landed(t, _, Some(snapshotId)).isEmpty) =>
+          case Some(t) if creation.exists(landed(t, _, Some(isOwn)).isEmpty) =>
             throw unknownCommit(layout, creation.get)
           case t if snapshotConflict(layout, plan.expectedSnapshot, t).isDefined =>
             throw snapshotConflict(layout, plan.expectedSnapshot, t).get
@@ -2642,7 +2651,7 @@ private[cloud] object IcebergWrite:
             rebase(t)
           case _ =>
             throw gaveUp
-      flatMap(load(layout))(t => t.flatMap(earlier).getOrElse(next(t)))
+      flatMap(load(layout))(t => t.flatMap(earlier).map(Step.Done(_)).getOrElse(next(t)))
 
     end lostRace
 
@@ -2667,9 +2676,9 @@ private[cloud] object IcebergWrite:
 
     /**
       * Whether a metadata create ran, so a failure may still have committed: a request can land on
-      * the server and then fail on the client
+      * the server and then fail on the client. With an ID, another process may have committed
       */
-    def mayHaveCommitted: Boolean = creation.isDefined
+    def mayHaveCommitted: Boolean = creation.isDefined || id.isDefined
 
     /** The last create that ran, unless it lost the race */
     private var creation = Option.empty[Creation]
@@ -2690,17 +2699,18 @@ private[cloud] object IcebergWrite:
         for
           newest <- t
           c      <- creation
-          if landed(newest, c, Some(snapshotId)).isEmpty
+          if landed(newest, c, Some(isOwn)).isEmpty
         do
           throw unknownCommit(layout, c)
         Step.Done(None)
-      flatMap(load(layout))(t =>
-        t.flatMap(earlier) match
+      flatMap(load(layout)) { t =>
+        // Another table of the same name never takes the commit
+        t.filterNot(x => id.exists(isOtherTable(x.metadata, _))).flatMap(earlier) match
           case Some(done) =>
-            flatMap(done)(c => Step.Done(Some(c)))
+            Step.Done(Some(done))
           case None =>
             next(t)
-      )
+      }
 
     private def resolve(t: Table, uri: String): String = resolvePath(layout, t, uri)
 
@@ -4176,7 +4186,7 @@ private[cloud] object IcebergWrite:
         .contains(id.value)
     }
     if found.isEmpty then
-      if id.tableUuid.exists(u => !tableUuid(m).exists(_.equalsIgnoreCase(u))) then
+      if isOtherTable(m, id) then
         throw ParquetException(
           s"The Iceberg table ${table} was dropped and made again since commit ${id.value} began"
         )
@@ -4207,13 +4217,13 @@ private[cloud] object IcebergWrite:
     id
   ).flatMap(long(_, "snapshot-id"))
 
+  private def isOtherTable(m: JSONObject, id: IcebergCommitId): Boolean = id
+    .tableUuid
+    .exists(u => !tableUuid(m).exists(_.equalsIgnoreCase(u)))
+
   def tableUuid(m: JSONObject): Option[String] = string(m, "table-uuid")
 
   def lastSequence(m: JSONObject): Long = long(m, "last-sequence-number").getOrElse(0L)
-
-  private def hasSnapshot(m: JSONObject, id: Long): Boolean = objects(m, "snapshots").exists(
-    long(_, "snapshot-id").contains(id)
-  )
 
   /** Whether a Hadoop table has a metadata version after `version` */
   private def hasNewerVersion[A](layout: Layout, version: Int)(next: Boolean => Step[A]): Step[A] =
@@ -4245,18 +4255,18 @@ private[cloud] object IcebergWrite:
   )
 
   /**
-    * Whether the table's newest version `t` is created by `c`, with the snapshot `snapshotId` if it
+    * Whether the table's newest version `t` is created by `c`, with a snapshot that `isOwn` if it
     * made one, or builds on it. None when that can't be known: an expiry removes snapshots and
     * versions from the metadata, so a commit that landed looks like one that created a version
     * which was deleted before
     */
-  private def landed(t: Table, c: Creation, snapshotId: Option[Long]): Option[Boolean] =
-    if snapshotId.exists(hasSnapshot(t.metadata, _)) then
+  private def landed(t: Table, c: Creation, isOwn: Option[JSONObject => Boolean]): Option[Boolean] =
+    if isOwn.exists(objects(t.metadata, "snapshots").exists(_)) then
       Some(true)
     else if t.version < c.version then
       Some(false)
     else if t.version == c.version then
-      Some(snapshotId.isEmpty && long(t.metadata, "last-updated-ms").contains(c.at))
+      Some(isOwn.isEmpty && long(t.metadata, "last-updated-ms").contains(c.at))
     else
       // When the version that the newest one builds on was made
       objects(t.metadata, "metadata-log")
@@ -4274,7 +4284,7 @@ private[cloud] object IcebergWrite:
           if at != c.at then
             Some(false)
           else
-            Option.when(snapshotId.isEmpty)(true)
+            Option.when(isOwn.isEmpty)(true)
         }
 
   private def unknownCommit(layout: Layout, c: Creation): IcebergCatalogTable.CommitStateUnknown =
@@ -4289,7 +4299,7 @@ private[cloud] object IcebergWrite:
     * then, and the write lost the race long ago. Throws [[IcebergCatalogTable.CommitStateUnknown]]
     * when newer versions don't tell which.
     */
-  private def isCommitted[A](layout: Layout, c: Creation, snapshotId: Option[Long])(
+  private def isCommitted[A](layout: Layout, c: Creation, isOwn: Option[JSONObject => Boolean])(
       next: Boolean => Step[A]
   ): Step[A] =
     hasNewerVersion(layout, c.version) { newer =>
@@ -4297,7 +4307,7 @@ private[cloud] object IcebergWrite:
         next(true)
       else
         flatMap(load(layout))(t =>
-          next(t.flatMap(landed(_, c, snapshotId)).getOrElse(throw unknownCommit(layout, c)))
+          next(t.flatMap(landed(_, c, isOwn)).getOrElse(throw unknownCommit(layout, c)))
         )
     }
 
@@ -4312,7 +4322,7 @@ private[cloud] object IcebergWrite:
       base: Option[Table],
       path: String,
       json: JSONObject,
-      snapshotId: Option[Long] = None,
+      isOwn: Option[JSONObject => Boolean] = None,
       onUnknown: Throwable => Unit = _ => ()
   )(next: Option[String] => Step[A]): Step[A] =
     layout.catalog match
@@ -4337,11 +4347,9 @@ private[cloud] object IcebergWrite:
           json.toJSON.getBytes(StandardCharsets.UTF_8),
           created =>
             if created then
-              isCommitted(
-                layout,
-                creationOf(base.map(_.version).getOrElse(0) + 1, json),
-                snapshotId
-              )(ok => next(Option.when(ok)(path)))
+              isCommitted(layout, creationOf(base.map(_.version).getOrElse(0) + 1, json), isOwn)(
+                ok => next(Option.when(ok)(path))
+              )
             else
               next(None)
         )
