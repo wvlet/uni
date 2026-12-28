@@ -1904,9 +1904,10 @@ private[cloud] object IcebergWrite:
       val plan: Plan,
       files: IndexedSeq[DataFile],
       deletes: DeleteChange = DeleteChange.empty,
-      rewrite: Option[Rewrite] = None
+      rewrite: Option[Rewrite] = None,
+      id: Option[IcebergCommitId] = None
   ) extends Commit[Committed]:
-    val snapshotId: Long = newId()
+    val snapshotId: Long = id.map(_.snapshotId).getOrElse(newId())
     private val commitId = newUuid()
     private var written  = List.empty[String]
 
@@ -2450,6 +2451,38 @@ private[cloud] object IcebergWrite:
         manifestPath: String,
         manifestLength: Long
     ): Step[Committed] =
+      // The commit lands only on `base`, so none with this ID can land between the check and it
+      base.flatMap(earlier) match
+        case Some(done) =>
+          done
+        case None =>
+          attemptOn(n, base, manifestPath, manifestLength)
+
+    /**
+      * The commit of this or of another process with the same ID, if `t` has it. Throws when that
+      * can't be told, or when `t` is another table than the ID is for
+      */
+    private def earlier(t: Table): Option[Step[Committed]] = id
+      .map(i => snapshotOf(layout.root, t.metadata, i))
+      .getOrElse(objects(t.metadata, "snapshots").find(long(_, "snapshot-id").contains(snapshotId)))
+      .map { s =>
+        val done    = Committed(long(s, "snapshot-id").getOrElse(snapshotId), t.version, t.path)
+        val isOther = id.isDefined && !string(s, "manifest-list").exists(_.contains(commitId))
+        if isOther then
+          // The manifests of this process are in no snapshot
+          val unused = written
+          written = Nil
+          deleteAll(unused)(Step.Done(done))
+        else
+          Step.Done(done)
+      }
+
+    private def attemptOn(
+        n: Int,
+        base: Option[Table],
+        manifestPath: String,
+        manifestLength: Long
+    ): Step[Committed] =
       val m              = base.map(_.metadata)
       val parent         = m.flatMap(long(_, "current-snapshot-id")).filter(_ >= 0)
       val lastSeq        = m.flatMap(long(_, "last-sequence-number")).getOrElse(0L)
@@ -2566,7 +2599,7 @@ private[cloud] object IcebergWrite:
         }
       }
 
-    end attempt
+    end attemptOn
 
     /**
       * Another writer committed first: rebases on its version, unless that is our own commit whose
@@ -2584,33 +2617,32 @@ private[cloud] object IcebergWrite:
       def rebase(t: Table): Step[Committed] =
         creation = None
         deleteAll(obsolete)(attempt(n + 1, Some(t), manifestPath, manifestLength))
-      flatMap(load(layout)) {
-        case Some(t) if hasSnapshot(t.metadata, snapshotId) =>
-          Step.Done(Committed(snapshotId, t.version, t.path))
-        case Some(t) if creation.exists(landed(t, _, Some(snapshotId)).isEmpty) =>
-          throw unknownCommit(layout, creation.get)
-        case t if snapshotConflict(layout, plan.expectedSnapshot, t).isDefined =>
-          throw snapshotConflict(layout, plan.expectedSnapshot, t).get
-        case Some(t) if rewrite.isDefined =>
-          // A compaction rebases only when no newer commit touched what it rewrote or removed;
-          // otherwise it plans again from the newer snapshot
-          if n >= MaxAttempts then
-            throw gaveUp
-          flatMap(rewrite.get.canRebase(t)) { ok =>
-            if !ok then
-              throw LostRace(layout.root)
+      def next(loaded: Option[Table]): Step[Committed] =
+        loaded match
+          case Some(t) if creation.exists(landed(t, _, Some(snapshotId)).isEmpty) =>
+            throw unknownCommit(layout, creation.get)
+          case t if snapshotConflict(layout, plan.expectedSnapshot, t).isDefined =>
+            throw snapshotConflict(layout, plan.expectedSnapshot, t).get
+          case Some(t) if rewrite.isDefined =>
+            // A compaction rebases only when no newer commit touched what it rewrote or removed;
+            // otherwise it plans again from the newer snapshot
+            if n >= MaxAttempts then
+              throw gaveUp
+            flatMap(rewrite.get.canRebase(t)) { ok =>
+              if !ok then
+                throw LostRace(layout.root)
+              rebase(t)
+            }
+          case Some(_) if !deletes.isEmpty =>
+            // The other commit may have deleted rows of the same files: find the positions again
+            // rather than rebase these deletes
+            throw LostRace(layout.root)
+          case Some(t) if n < MaxAttempts =>
+            checkRebase(t)
             rebase(t)
-          }
-        case Some(_) if !deletes.isEmpty =>
-          // The other commit may have deleted rows of the same files: find the positions again
-          // rather than rebase these deletes
-          throw LostRace(layout.root)
-        case Some(t) if n < MaxAttempts =>
-          checkRebase(t)
-          rebase(t)
-        case _ =>
-          throw gaveUp
-      }
+          case _ =>
+            throw gaveUp
+      flatMap(load(layout))(t => t.flatMap(earlier).getOrElse(next(t)))
 
     end lostRace
 
@@ -2651,21 +2683,24 @@ private[cloud] object IcebergWrite:
       * so this throws rather than let the caller delete the files
       */
     def verify(): Step[Option[Committed]] =
-      flatMap(load(layout)) {
-        case Some(t) if hasSnapshot(t.metadata, snapshotId) =>
-          Step.Done(Some(Committed(snapshotId, t.version, t.path)))
-        case t =>
-          unknown.foreach { e =>
-            throw IcebergCatalogTable.CommitStateUnknown(e.getMessage, e)
-          }
-          for
-            newest <- t
-            c      <- creation
-            if landed(newest, c, Some(snapshotId)).isEmpty
-          do
-            throw unknownCommit(layout, c)
-          Step.Done(None)
-      }
+      def next(t: Option[Table]): Step[Option[Committed]] =
+        unknown.foreach { e =>
+          throw IcebergCatalogTable.CommitStateUnknown(e.getMessage, e)
+        }
+        for
+          newest <- t
+          c      <- creation
+          if landed(newest, c, Some(snapshotId)).isEmpty
+        do
+          throw unknownCommit(layout, c)
+        Step.Done(None)
+      flatMap(load(layout))(t =>
+        t.flatMap(earlier) match
+          case Some(done) =>
+            flatMap(done)(c => Step.Done(Some(c)))
+          case None =>
+            next(t)
+      )
 
     private def resolve(t: Table, uri: String): String = resolvePath(layout, t, uri)
 
@@ -2827,7 +2862,7 @@ private[cloud] object IcebergWrite:
             total("total-delete-files", addedDeletes.size.toLong, removed.deleteFiles),
             total("total-position-deletes", addedPositions, removed.positions),
             total("total-equality-deletes", 0, removed.equalities)
-          ).flatten
+          ).flatten ++ id.map(i => i.key -> JSONString(i.value))
       )
       val snapshot = JSONObject(
         Seq("snapshot-id" -> JSONLong(snapshotId)) ++
@@ -4124,6 +4159,57 @@ private[cloud] object IcebergWrite:
         Step.LoadCatalog(c, t => flatMap(next(t))(f))
       case Step.CommitCatalog(c, b, m, next) =>
         Step.CommitCatalog(c, b, m, o => flatMap(next(o))(f))
+
+  /**
+    * The snapshot of the commit `id` in the metadata `m`, or none when that commit isn't in the
+    * table. Throws an [[IcebergCommitUncertain]] when it may have been in a snapshot that expired
+    */
+  private def snapshotOf(table: String, m: JSONObject, id: IcebergCommitId): Option[JSONObject] =
+    val snapshots = objects(m, "snapshots")
+    val found     = snapshots.find { s =>
+      long(s, "snapshot-id").contains(id.snapshotId) ||
+      s.get("summary")
+        .collect { case o: JSONObject =>
+          o
+        }
+        .flatMap(string(_, id.key))
+        .contains(id.value)
+    }
+    if found.isEmpty then
+      if id.tableUuid.exists(u => !tableUuid(m).exists(_.equalsIgnoreCase(u))) then
+        throw ParquetException(
+          s"The Iceberg table ${table} was dropped and made again since commit ${id.value} began"
+        )
+      // Every snapshot takes the next sequence number, so a missing number is an expired snapshot
+      val last  = lastSequence(m)
+      val known =
+        snapshots
+          .flatMap(long(_, "sequence-number"))
+          .filter(n => n > id.sinceSequence && n <= last)
+          .toSet
+          .size
+      if known < last - id.sinceSequence then
+        throw IcebergCommitUncertain(
+          table,
+          ParquetException(
+            s"snapshots made since commit ${id
+                .value} began have expired, and one of them may be its own"
+          )
+        )
+    found
+
+  end snapshotOf
+
+  /** The ID of the snapshot of the commit `id` in the metadata `m` of `table` */
+  def findCommit(table: String, m: JSONObject, id: IcebergCommitId): Option[Long] = snapshotOf(
+    table,
+    m,
+    id
+  ).flatMap(long(_, "snapshot-id"))
+
+  def tableUuid(m: JSONObject): Option[String] = string(m, "table-uuid")
+
+  def lastSequence(m: JSONObject): Long = long(m, "last-sequence-number").getOrElse(0L)
 
   private def hasSnapshot(m: JSONObject, id: Long): Boolean = objects(m, "snapshots").exists(
     long(_, "snapshot-id").contains(id)

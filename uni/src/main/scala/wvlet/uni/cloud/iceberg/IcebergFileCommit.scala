@@ -53,7 +53,35 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
     * has not. Calling it again never commits twice: it returns the snapshot of an earlier call that
     * landed, and tries again only after one that did not
     */
-  def commit(files: Seq[IcebergDataFile]): Option[Long] =
+  def commit(files: Seq[IcebergDataFile]): Option[Long] = commit(files, None)
+
+  /**
+    * Commits the files as [[commit]] does, at most once for `id`, also when another process commits
+    * the same write: each try first looks for `id` in the table version that it builds on, and
+    * returns the snapshot that has it, whose files count. Throws [[IcebergCommitUncertain]] when
+    * snapshots made since [[IcebergCommitId.sinceSequence]] have expired, as one of them may have
+    * been this commit
+    */
+  def commit(files: Seq[IcebergDataFile], id: IcebergCommitId): Option[Long] = commit(
+    files,
+    Some(id)
+  )
+
+  /**
+    * An ID for the commit of these files, which another process can go on with. Make it before the
+    * first call of [[commit]], and store it before that too. `key` names the property of the
+    * snapshot's summary that keeps `value`, such as `my-app.write-id`
+    */
+  def newCommitId(key: String, value: String): IcebergCommitId =
+    val base = plan.base.map(_.metadata)
+    IcebergCommitId(
+      key,
+      value,
+      base.flatMap(IcebergWrite.tableUuid),
+      base.map(IcebergWrite.lastSequence).getOrElse(0L)
+    )
+
+  private def commit(files: Seq[IcebergDataFile], id: Option[IcebergCommitId]): Option[Long] =
     val earlier = landed()
     if earlier.isDefined then
       earlier
@@ -62,9 +90,9 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
       if files.isEmpty && plan.base.isDefined && plan.removal == IcebergWrite.Removal.Keep then
         None
       else
-        run(files)
+        run(files, id)
 
-  private def run(files: Seq[IcebergDataFile]): Option[Long] =
+  private def run(files: Seq[IcebergDataFile], id: Option[IcebergCommitId]): Option[Long] =
     val c = IcebergWrite.CommitState(
       plan,
       files
@@ -78,7 +106,8 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
             f.columns
           )
         )
-        .toIndexedSeq
+        .toIndexedSeq,
+      id = id
     )
     pending = Some(c)
     try

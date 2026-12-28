@@ -420,6 +420,16 @@ class IcebergRestCatalog private[uni] (
     val opts = tableOptions(options)
     Iceberg.fileCommitAt(writeTarget(id, schema, opts), schema, opts)
 
+  /** The snapshot of the commit `commit` in the table, as [[Iceberg.findCommit]] finds it */
+  def findCommit(id: IcebergTableId, commit: IcebergCommitId): Option[Long] =
+    val table =
+      try
+        Some(loadTable(id))
+      catch
+        case e: CloudException if e.code == CloudErrorCode.NotFound && e.statusCode.contains(404) =>
+          None
+    table.flatMap(t => IcebergWrite.findCommit(id.toString, t.metadata, commit))
+
   /** Deletes the rows `filter` matches, merge-on-read, as [[Iceberg.deleteRows]] does */
   def deleteRows(id: IcebergTableId, filter: ParquetFilter): Long =
     Iceberg.withTarget(tableTarget(id))(Iceberg.deleteRowsAt(_, filter))
