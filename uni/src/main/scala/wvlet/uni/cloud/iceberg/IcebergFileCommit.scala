@@ -53,7 +53,36 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
     * has not. Calling it again never commits twice: it returns the snapshot of an earlier call that
     * landed, and tries again only after one that did not
     */
-  def commit(files: Seq[IcebergDataFile]): Option[Long] =
+  def commit(files: Seq[IcebergDataFile]): Option[Long] = commit(files, None)
+
+  /**
+    * Commits the files as [[commit]] does, at most once for `id`, also when another process commits
+    * the same write: each try first looks for `id` in the table version that it builds on, and
+    * returns the snapshot that has it, whose files count. Throws [[IcebergCommitUncertain]] when
+    * snapshots made since [[IcebergCommitId.sinceSequence]] have expired, as one of them may have
+    * been this commit. After any other failure it isn't in the table, but another process that
+    * sends it may still land it
+    */
+  def commit(files: Seq[IcebergDataFile], id: IcebergCommitId): Option[Long] = commit(
+    files,
+    Some(id)
+  )
+
+  /**
+    * An ID for the commit of these files, which another process can go on with. Make it before the
+    * first call of [[commit]], and store it before that too. `key` names the property of the
+    * snapshot's summary that keeps `value`, such as `my-app.write-id`
+    */
+  def newCommitId(key: String, value: String): IcebergCommitId =
+    val base = plan.base.map(_.metadata)
+    IcebergCommitId(
+      key,
+      value,
+      base.flatMap(IcebergWrite.tableUuid),
+      base.map(IcebergWrite.lastSequence).getOrElse(0L)
+    )
+
+  private def commit(files: Seq[IcebergDataFile], id: Option[IcebergCommitId]): Option[Long] =
     val earlier = landed()
     if earlier.isDefined then
       earlier
@@ -62,9 +91,9 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
       if files.isEmpty && plan.base.isDefined && plan.removal == IcebergWrite.Removal.Keep then
         None
       else
-        run(files)
+        run(files, id)
 
-  private def run(files: Seq[IcebergDataFile]): Option[Long] =
+  private def run(files: Seq[IcebergDataFile], id: Option[IcebergCommitId]): Option[Long] =
     val c = IcebergWrite.CommitState(
       plan,
       files
@@ -78,12 +107,15 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
             f.columns
           )
         )
-        .toIndexedSeq
+        .toIndexedSeq,
+      id = id
     )
     pending = Some(c)
     try
-      landedAs(steps(c.run()))
+      landedAs(c, steps(c.run()))
     catch
+      case e: IcebergCommitUncertain =>
+        throw e
       case NonFatal(e) =>
         if !c.mayHaveCommitted then
           discard(c)
@@ -112,11 +144,13 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
         try
           steps(c.verify())
         catch
+          case e: IcebergCommitUncertain =>
+            throw e
           case NonFatal(e) =>
             throw IcebergCommitUncertain(root, e)
       found match
         case Some(done) =>
-          landedAs(done)
+          landedAs(c, done)
         case None =>
           discard(c)
     }
@@ -127,9 +161,10 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
 
   private def steps[A](step: IcebergWrite.Step[A]): A = DatasetWriterCore.runStepsSync(target, step)
 
-  private def landedAs(c: IcebergWrite.Committed): Unit =
+  private def landedAs(state: IcebergWrite.CommitState, c: IcebergWrite.Committed): Unit =
     committed = Some(c)
     pending = None
+    deleteAll(state.unusedFiles)
     // Readers find the newest version without the hint, so its failure isn't the commit's
     try
       IcebergWrite
@@ -147,17 +182,18 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
   /** Deletes the manifests of a commit that didn't land */
   private def discard(c: IcebergWrite.CommitState): Unit =
     pending = None
-    c.writtenFiles
-      .foreach { path =>
-        try
-          DatasetWriterCore.runSync(
-            target,
-            DatasetWriterCore.RootAction.Delete(path, s"Failed to delete ${path}")
-          )
-        catch
-          case NonFatal(e) =>
-            warn(e.getMessage)
-      }
+    deleteAll(c.writtenFiles)
+
+  private def deleteAll(paths: Seq[String]): Unit = paths.foreach { path =>
+    try
+      DatasetWriterCore.runSync(
+        target,
+        DatasetWriterCore.RootAction.Delete(path, s"Failed to delete ${path}")
+      )
+    catch
+      case NonFatal(e) =>
+        warn(e.getMessage)
+  }
 
   private def localPath(path: String): String =
     val sep = target.rootName.last

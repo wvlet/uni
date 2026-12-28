@@ -99,6 +99,8 @@ object CatalogWriteExample extends LogSupport:
 - `newFileCommit(id, schema, options)` commits
   [files that other processes wrote](./iceberg#committing-files-written-elsewhere). Those processes
   need storage credentials of their own.
+  With an [ID](./iceberg#going-on-after-a-crash), another process can finish the commit, and
+  `findCommit(id, commitId)` tells whether it landed.
 - Writing to a table that doesn't exist yet creates it from the rows' schema
   (create table as select). The table is staged, so no reader sees it before the rows are
   committed with it. When another writer creates the same table first, the write fails and its

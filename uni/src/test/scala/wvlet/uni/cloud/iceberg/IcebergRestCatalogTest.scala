@@ -85,8 +85,11 @@ class FakeRestCatalog extends HttpChannel:
 
   /** Answers the next commits with these statuses, after applying them when the flag is set */
   var commitFailures: List[(HttpStatus, Boolean)] = Nil
-  var commitCount: Int                            = 0
-  var conflictCount: Int                          = 0
+
+  /** Whether it keeps only Iceberg's own fields of a new snapshot's summary */
+  var dropsSummaryProperties: Boolean = false
+  var commitCount: Int                = 0
+  var conflictCount: Int              = 0
 
   /** Loads of a created table that answer 503 after the next failed commit */
   var failLoadsAfterCommit: Int = 0
@@ -409,7 +412,14 @@ class FakeRestCatalog extends HttpChannel:
       case Nil =>
     val o       = body(req)
     val reqs    = FakeTableMetadata.objects(o, "requirements")
-    val updates = FakeTableMetadata.objects(o, "updates")
+    val updates = FakeTableMetadata
+      .objects(o, "updates")
+      .map(u =>
+        if dropsSummaryProperties then
+          FakeTableMetadata.withoutSummaryProperties(u)
+        else
+          u
+      )
     commitBodies :+= o
     def apply(): Response =
       val current  = stored.get(key)

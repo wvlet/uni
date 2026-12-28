@@ -60,6 +60,22 @@ object FakeTableMetadata:
     m.toSeq.sortBy(_._1).map((k, v) => k -> JSONString(v))
   )
 
+  /** An update whose new snapshot, if any, has no summary fields but Iceberg's own */
+  def withoutSummaryProperties(update: JSONObject): JSONObject =
+    (
+      update.get("snapshot"),
+      update
+        .get("snapshot")
+        .collect { case s: JSONObject =>
+          s.get("summary")
+        }
+    ) match
+      case (Some(s: JSONObject), Some(Some(m: JSONObject))) =>
+        val own = JSONObject(m.v.filterNot(_._1.contains(".")))
+        set(update, "snapshot" -> set(s, "summary" -> own))
+      case _ =>
+        update
+
   /** The highest field ID in a schema or type, nested fields included */
   def maxFieldId(v: JSONValue): Long =
     v match

@@ -288,6 +288,37 @@ finally c.close()
   it returns that snapshot.
 - The table can't be partitioned.
 
+### Going on after a crash
+
+`c.landed()` only knows the commits that `c` sent. If another process must be able to finish the
+write, give the commit an ID and store it before you commit:
+
+```scala skip
+val c  = Iceberg.newFileCommit(root, schema, options)
+val id = c.newCommitId("my-app.write-id", "load-2026-12-28")
+// Store the files and the fields of `id`, then commit
+c.commit(files, id)
+
+// After a crash, in another process with the stored files and ID:
+if Iceberg.findCommit(root, id).isEmpty then
+  val next = Iceberg.newFileCommit(root, schema, options)
+  next.commit(files, id)
+```
+
+- Look for the commit first. `newFileCommit` with a save mode that creates the table fails when the
+  first process has created it.
+- The table takes an ID once, even when two processes commit at the same time. The other one gets
+  the snapshot ID of the first commit, and its manifests are deleted.
+- The snapshot's `summary` keeps the ID under the key that you choose, so other tools can see it.
+- `Iceberg.findCommit(root, id)` returns the snapshot ID of a commit that landed. For a table in a
+  [REST catalog](./iceberg-rest), use `catalog.findCommit(tableId, id)`.
+- Snapshot expiry limits how long an ID can be found. When a snapshot made since
+  `newCommitId` has expired, it may have been this commit, so both methods throw
+  `IcebergCommitUncertain` and add nothing. Check the table's rows then.
+- After an error other than `IcebergCommitUncertain`, the commit isn't in the table. Delete the
+  files only if no other process can still send it.
+- A table that was dropped and made again under the same name refuses the ID.
+
 ## Reading data files directly
 
 To read a table's files in parallel, you can open a data file with `Parquet.open` when

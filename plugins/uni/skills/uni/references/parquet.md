@@ -358,6 +358,8 @@ def typedDataset(root: String) = Parquet.dataset(
   its `root`, and call `commit(files)` with an `IcebergDataFile.of(relativePath, closedBatchWriter)`
   for each (unpartitioned tables only; after `IcebergCommitUncertain`, keep the files and ask
   `landed()`).
+  When another process may have to finish the commit, store `c.newCommitId(key, value)` first and call
+  `commit(files, id)`: the table takes an ID once, and `Iceberg.findCommit(root, id)` looks it up.
   Table operations are on `wvlet.uni.cloud.iceberg.Iceberg`:
   `Iceberg.renameTable(from, to)` moves a local table and writes its manifests and
   position-delete files again with the moved paths (current snapshot only).

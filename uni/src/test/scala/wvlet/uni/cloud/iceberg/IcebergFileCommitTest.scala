@@ -1,5 +1,6 @@
 package wvlet.uni.cloud.iceberg
 
+import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.cloud.parquet.*
 import wvlet.uni.cloud.parquet.ColumnVector.BinaryColumn
 import wvlet.uni.cloud.parquet.ColumnVector.LongColumn
@@ -242,6 +243,226 @@ class IcebergFileCommitTest extends UniTest:
     ids(root) shouldBe Seq(1L)
   }
 
+  // ---- Commits that several processes send ----
+
+  private val key = "test.write-id"
+
+  private def summaries(root: String): Seq[String] =
+    val dir = IOPath.parse(s"${root}/metadata")
+    FileSystem
+      .list(dir)
+      .filter(_.fileName.endsWith(".metadata.json"))
+      .map(p => FileSystem.readString(p))
+      .sortBy(_.length)
+      .lastOption
+      .toSeq
+
+  private def manifests(root: String): Seq[String] = FileSystem
+    .list(IOPath.parse(s"${root}/metadata"))
+    .map(_.fileName)
+    .filter(_.endsWith(".avro"))
+
+  test("take a commit once when two processes send it, whoever is first") {
+    Seq(append, overwrite).foreach { options =>
+      val root = newRoot()
+      commit(root, create)("a" -> Seq(1))
+      using(Iceberg.newFileCommit(root, schema, options)) { c1 =>
+        using(Iceberg.newFileCommit(root, schema, options)) { c2 =>
+          val id = c1.newCommitId(key, "w1")
+          c2.newCommitId(key, "w1") shouldBe id
+          val f = write(c1, "b", 2)
+          Iceberg.findCommit(root, id) shouldBe None
+          val landed = c1.commit(Seq(f), id)
+          val before = manifests(root).size
+          // Loses the race, and finds the commit in the table that it would rebase on
+          c2.commit(Seq(f), id) shouldBe landed
+          c2.landed() shouldBe landed
+          manifests(root).size shouldBe before
+          Iceberg.findCommit(root, id) shouldBe landed
+          // Also from a commit that opens on the table with it, and after others
+          commit(root, append)("other" -> Seq(9))
+          using(Iceberg.newFileCommit(root, schema, options))(_.commit(Seq(f), id)) shouldBe landed
+        }
+      }
+      summaries(root).head shouldContain key
+      ids(root).count(_ == 2L) shouldBe 1
+      ids(root).count(_ == 9L) shouldBe 1
+    }
+  }
+
+  test("take a commit that creates the table once, and tell it from another writer's table") {
+    val root = newRoot()
+    using(Iceberg.newFileCommit(root, schema, create)) { c1 =>
+      using(Iceberg.newFileCommit(root, schema, create)) { c2 =>
+        val id = c1.newCommitId(key, "w1")
+        id shouldBe IcebergCommitId(key, "w1")
+        Iceberg.findCommit(root, id) shouldBe None
+        val f      = write(c1, "a", 1)
+        val landed = c1.commit(Seq(f), id)
+        c2.commit(Seq(f), id) shouldBe landed
+      }
+    }
+    ids(root) shouldBe Seq(1L)
+
+    val other = newRoot()
+    using(Iceberg.newFileCommit(other, schema, create)) { c =>
+      commit(other, create)("other" -> Seq(2))
+      val f = write(c, "a", 1)
+      intercept[ParquetException](c.commit(Seq(f), IcebergCommitId(key, "w1")))
+        .getMessage shouldContain "created the Iceberg table"
+    }
+    ids(other) shouldBe Seq(2L)
+  }
+
+  test("refuse a commit when it may have been in an expired snapshot") {
+    val root = newRoot()
+    commit(root, create)("a" -> Seq(1))
+    val open = Iceberg.newFileCommit(root, schema, append)
+    using(open) { paused =>
+      val id = paused.newCommitId(key, "w1")
+      val f  = write(paused, "b", 2)
+      using(Iceberg.newFileCommit(root, schema, append))(_.commit(Seq(f), id)).isDefined shouldBe
+        true
+      // Expiry that leaves the commit's snapshot changes nothing
+      Iceberg.expireSnapshots(root, retainLast = 1)
+      Iceberg.findCommit(root, id).isDefined shouldBe true
+      commit(root, append)("c" -> Seq(3))
+      Iceberg.expireSnapshots(root, retainLast = 1)
+      intercept[IcebergCommitUncertain](Iceberg.findCommit(root, id)).getMessage shouldContain
+        "expired"
+      // Neither a process that was paused nor a new one adds the rows again
+      (1 to 2).foreach(_ => intercept[IcebergCommitUncertain](paused.commit(Seq(f), id)))
+      // Not known, rather than not landed: the caller would delete the files of the table
+      intercept[IcebergCommitUncertain](paused.landed())
+      using(Iceberg.newFileCommit(root, schema, append)) { c =>
+        intercept[IcebergCommitUncertain](c.commit(Seq(f), id))
+      }
+      // Expired snapshots from before a write don't matter to it
+      using(Iceberg.newFileCommit(root, schema, append)) { c =>
+        c.commit(Seq(write(c, "d", 4)), c.newCommitId(key, "w2")).isDefined shouldBe true
+      }
+    }
+    ids(root) shouldBe Seq(1L, 2L, 3L, 4L)
+  }
+
+  test("refuse a commit to a table that was dropped and made again") {
+    val root = newRoot()
+    commit(root, create)("a" -> Seq(1))
+    using(Iceberg.newFileCommit(root, schema, append)) { c =>
+      val id = c.newCommitId(key, "w1")
+      Iceberg.dropTable(root)
+      commit(root, create)("other"  -> Seq(2))
+      commit(root, append)("other2" -> Seq(3))
+      val f = write(c, "b", 1)
+      intercept[ParquetException](c.commit(Seq(f), id)).getMessage shouldContain "made again"
+      c.landed() shouldBe None
+      using(Iceberg.newFileCommit(root, schema, append))(c2 =>
+        intercept[ParquetException](c2.commit(Seq(f), id)).getMessage shouldContain "made again"
+      )
+    }
+    ids(root) shouldBe Seq(2L, 3L)
+  }
+
+  private val bucket = "s3://bucket/t"
+
+  private class FlakyStore extends SyncMemoryStore:
+    var failPut                    = false
+    var failDelete                 = false
+    var beforeVersion2: () => Unit = () => ()
+
+    private def fail(): Nothing = throw java.io.IOException("access denied")
+
+    override def put(uri: ObjectUri, content: Array[Byte], contentType: String): Unit =
+      if failPut then
+        fail()
+      super.put(uri, content, contentType)
+
+    override def putIfAbsent(
+        uri: ObjectUri,
+        content: Array[Byte],
+        contentType: String
+    ): Option[String] =
+      if uri.toString.endsWith("/v2.metadata.json") then
+        val hook = beforeVersion2
+        beforeVersion2 = () => ()
+        hook()
+      super.putIfAbsent(uri, content, contentType)
+
+    override def delete(uri: ObjectUri): Unit =
+      if failDelete then
+        fail()
+      super.delete(uri)
+
+  private def putIn(store: FlakyStore, c: IcebergFileCommit, name: String, ids: Long*) =
+    val (bytes, f) = bytesOf(c.schema, s"data/${name}.parquet", ids)
+    store.putObject(s"${bucket}/${f.path}", bytes)
+    f
+
+  private def addTo(store: FlakyStore, name: String, options: ParquetDatasetWriteOptions)(
+      ids: Long*
+  ): Unit =
+    using(Iceberg.newFileCommit(store, bucket, schema, options))(c =>
+      c.commit(Seq(putIn(store, c, name, ids*)))
+    )
+
+  test("find the commit of another process when this one's requests fail") {
+    val store = FlakyStore()
+    addTo(store, "a", create)(1)
+    def open() = Iceberg.newFileCommit(store, bucket, schema, append)
+    using(open()) { late =>
+      using(open()) { failing =>
+        using(open()) { first =>
+          val id     = first.newCommitId(key, "w1")
+          val f      = putIn(store, first, "b", 2)
+          val landed = first.commit(Seq(f), id)
+          store.failPut = true
+          failing.commit(Seq(f), id) shouldBe landed
+          store.failPut = false
+          store.failDelete = true
+          late.commit(Seq(f), id) shouldBe landed
+          store.failDelete = false
+          // One that isn't there
+          store.failPut = true
+          intercept[Exception](open().commit(Seq(f), IcebergCommitId(key, "w2")))
+          Iceberg.findCommit(store, bucket, id) shouldBe landed
+        }
+      }
+    }
+  }
+
+  test("not take the create of a deleted version for the commit of another process") {
+    val store = FlakyStore()
+    addTo(store, "a", create)(1)
+    using(Iceberg.newFileCommit(store, bucket, schema, append)) { paused =>
+      val id     = paused.newCommitId(key, "w1")
+      val f      = putIn(store, paused, "b", 2)
+      var landed = Option.empty[Long]
+      store.beforeVersion2 =
+        () =>
+          addTo(store, "c", append)(3)
+          // An expiry deletes the versions that are older than the kept snapshot's millisecond
+          val now = System.currentTimeMillis()
+          while System.currentTimeMillis() < now + 3 do
+            (
+          )
+          landed = using(Iceberg.newFileCommit(store, bucket, schema, append))(_.commit(Seq(f), id))
+          Iceberg.expireSnapshots(store, bucket, retainLast = 1)
+          store.keys(s"${bucket}/metadata/v2.metadata.json") shouldBe Nil
+      paused.commit(Seq(f), id) shouldBe landed
+      landed.isDefined shouldBe true
+      // Readers that trust the hint would see the deleted version
+      val hint = String(store.getObject(s"${bucket}/metadata/version-hint.text").get, "UTF-8")
+      hint.trim shouldBe "4"
+    }
+  }
+
+  test("refuse a commit ID whose key is one of Iceberg's summary fields") {
+    Seq("operation", "total-records", "").foreach(k =>
+      intercept[IllegalArgumentException](IcebergCommitId(k, "w1"))
+    )
+    intercept[IllegalArgumentException](IcebergCommitId(key, ""))
+  }
+
   // ---- REST catalogs ----
 
   private val events = IcebergNamespace.of("lake").table("events")
@@ -280,6 +501,39 @@ class IcebergFileCommitTest extends UniTest:
       }
       rows(catalog) shouldBe Seq(1L, 2L, 3L)
       fake.commitCount shouldBe 1
+    }
+  }
+
+  test("take a commit once through a REST catalog, also one that drops summary properties") {
+    Seq(false, true).foreach { drops =>
+      withCatalog { (fake, catalog) =>
+        fake.dropsSummaryProperties = drops
+        val created = IcebergCommitId(key, "w0")
+        catalog.findCommit(events, created) shouldBe None
+        using(catalog.newFileCommit(events, schema)) { c1 =>
+          using(catalog.newFileCommit(events, schema)) { c2 =>
+            val f      = put(fake, c1, "a", 1)
+            val landed = c1.commit(Seq(f), created)
+            c2.commit(Seq(f), created) shouldBe landed
+          }
+        }
+        using(catalog.newFileCommit(events, schema, append)) { c1 =>
+          using(catalog.newFileCommit(events, schema, append)) { c2 =>
+            val id = c1.newCommitId(key, "w1")
+            id.tableUuid.isDefined shouldBe true
+            val f = put(fake, c1, "b", 2)
+            // The answer is lost, and another process sends the commit again
+            fake.commitFailures = List(HttpStatus.GatewayTimeout_504 -> true)
+            fake.failLoadsAfterCommit = 1
+            intercept[IcebergCommitUncertain](c1.commit(Seq(f), id))
+            fake.failLoadsAfterCommit = 0
+            c2.commit(Seq(f), id).isDefined shouldBe true
+            c1.landed() shouldBe c2.landed()
+            catalog.findCommit(events, id) shouldBe c2.landed()
+          }
+        }
+        rows(catalog) shouldBe Seq(1L, 2L)
+      }
     }
   }
 

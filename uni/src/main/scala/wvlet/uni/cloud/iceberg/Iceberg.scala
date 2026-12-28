@@ -89,6 +89,26 @@ object Iceberg extends LogSupport:
     IcebergFileCommit(target, plan)
 
   /**
+    * The snapshot of the commit `id` in the Iceberg table at `root`, or none when the table, if
+    * there is one, doesn't have it; see [[IcebergFileCommit.newCommitId]]. Throws
+    * [[IcebergCommitUncertain]] when it may have been in a snapshot that expired
+    */
+  def findCommit(root: String, id: IcebergCommitId): Option[Long] =
+    withTarget(datasetTarget(root))(findCommitAt(_, id))
+
+  def findCommit(store: ObjectStore, root: String, id: IcebergCommitId): Option[Long] =
+    findCommitAt(
+      DatasetTarget.Objects(store, ParquetDataset.objectRoot(root), ownsStore = false),
+      id
+    )
+
+  private[cloud] def findCommitAt(target: DatasetTarget, id: IcebergCommitId): Option[Long] =
+    val layout = DatasetWriterCore.icebergLayout(target)
+    DatasetWriterCore
+      .runStepsSync(target, IcebergWrite.load(layout))
+      .flatMap(t => IcebergWrite.findCommit(layout.root, t.metadata, id))
+
+  /**
     * Commits schema changes to the Apache Iceberg table at `root` (a Hadoop table, as Uni writes),
     * in order, as one new schema. No data file is rewritten.
     */
