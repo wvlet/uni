@@ -49,7 +49,7 @@ class CurlChannel extends HttpChannel:
     withTransfer(request, config) { (curl, bodyBuffer, headerBuffer) =>
       val result = curl_easy_perform(curl)
       if result != CURLE_OK then
-        throwCurlError(result)
+        throwCurlError(result, request)
       val head = readHead(curl, headerBuffer)
       head.withContent(toContent(getBufferData(bodyBuffer), head))
     }
@@ -141,7 +141,7 @@ class CurlChannel extends HttpChannel:
 
           result.foreach { code =>
             if code != CURLE_OK then
-              throwCurlError(code)
+              throwCurlError(code, request)
             if head == null then
               deliverHead()
             drainBody()
@@ -284,19 +284,28 @@ class CurlChannel extends HttpChannel:
   private def toContent(bytes: Array[Byte], head: HttpResponse): HttpContent = HttpContent
     .fromBytes(bytes, head.headers)
 
-  private def throwCurlError(result: CInt): Nothing =
+  private def throwCurlError(result: CInt, request: HttpRequest): Nothing =
     val errorMsg = fromCString(curl_easy_strerror(result))
+    val target   = HttpOrigin.hostAndPort(request.fullUri).getOrElse("the server")
     result match
-      case CURLE_COULDNT_RESOLVE_HOST | CURLE_COULDNT_RESOLVE_PROXY =>
-        throw HttpException.connectionFailed(s"Could not resolve host: ${errorMsg}")
+      case CURLE_COULDNT_RESOLVE_HOST =>
+        throw HttpException.connectionFailed(
+          s"Could not resolve the host of ${target}: ${errorMsg}"
+        )
+      case CURLE_COULDNT_RESOLVE_PROXY =>
+        throw HttpException.connectionFailed(
+          s"Could not resolve the proxy for ${target}: ${errorMsg}"
+        )
       case CURLE_COULDNT_CONNECT =>
-        throw HttpException.connectionFailed(s"Connection failed: ${errorMsg}")
+        throw HttpException.connectionFailed(s"Failed to connect to ${target}: ${errorMsg}")
       case CURLE_OPERATION_TIMEDOUT =>
-        throw HttpException.connectionTimeout(s"Connection timed out: ${errorMsg}")
+        throw HttpException.connectionTimeout(s"Connection to ${target} timed out: ${errorMsg}")
       case CURLE_SSL_CONNECT_ERROR | CURLE_PEER_FAILED_VERIFICATION =>
-        throw HttpException.sslError(s"SSL error: ${errorMsg}")
+        throw HttpException.sslError(s"SSL error from ${target}: ${errorMsg}")
       case _ =>
-        throw HttpException.connectionFailed(s"curl error: ${errorMsg} (code: ${result})")
+        throw HttpException.connectionFailed(
+          s"Request to ${target} failed: ${errorMsg} (curl code: ${result})"
+        )
 
   private def checkMultiError(code: CInt, operation: String): Unit =
     if code != CURLM_OK then
