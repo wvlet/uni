@@ -90,7 +90,9 @@ class NodeRefusedConnectionTest extends UniTest:
     val e      = intercept[HttpException](
       client.send(Request.get("http://user:secret@127.0.0.1:81/secret-path"))
     )
-    e.getMessage shouldBe "Request to 127.0.0.1:81 failed: TypeError"
+    e.getMessage shouldBe "Request to 127.0.0.1:81 failed: invalid request (TypeError)"
+    // No base URI
+    intercept[HttpException](client.send(request)).getMessage shouldBe "invalid request (TypeError)"
   }
 
   test("an invalid request keeps its own error") {

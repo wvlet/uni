@@ -224,7 +224,8 @@ object NodeSyncHttpChannel:
     const OFF_BODY_LEN = ${OffsetBodyLen};
     const STATE_SUCCESS = ${StateSuccess};
     const STATE_ERROR = ${StateError};
-    """ + """
+    """ +
+      """
     (async () => {
       const { workerData } = await import('node:worker_threads');
       const { method, uri, headers, body, sab, timeoutMillis, maxResponseBytes } = workerData;
@@ -247,8 +248,16 @@ object NodeSyncHttpChannel:
         // redirect: 'manual' so DefaultHttpSyncClient owns redirect handling
         // (noFollowRedirects / maxRedirects / method rewriting), matching FetchChannel.
         // Node's fetch exposes the real 3xx status + Location on a manual redirect.
-        const init = { method, headers: new Headers(headers), redirect: 'manual' };
+        const init = { method, redirect: 'manual' };
         if (body !== undefined && body !== null) init.body = body;
+        try {
+          init.headers = new Headers(headers);
+          new Request(uri, init);
+        } catch (e) {
+          // The error quotes the URL or the header value, which can hold credentials
+          finishError(`invalid request (${e?.name})`);
+          return;
+        }
         if (timeoutMillis > 0) {
           const controller = new AbortController();
           init.signal = controller.signal;
@@ -298,8 +307,8 @@ object NodeSyncHttpChannel:
         Atomics.store(stateView, 0, STATE_SUCCESS);
         Atomics.notify(stateView, 0);
       } catch (e) {
-        // The reason, such as ECONNREFUSED, is in the cause. A message that quotes the URL is left
-        // out, since the URL can hold credentials.
+        // The reason, such as ECONNREFUSED, is in the cause. Deno's message quotes the URL, which can
+        // hold credentials, so that is left out.
         const text = (v) => typeof v === 'string' && v !== '' && !v.includes('://') ? v : undefined;
         const message = text(e?.message) ?? e?.name ?? 'unknown error';
         const reason = text(e?.cause?.message) ?? text(e?.cause?.code);
