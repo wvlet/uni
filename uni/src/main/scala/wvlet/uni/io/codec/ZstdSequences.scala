@@ -1,51 +1,58 @@
 package wvlet.uni.io.codec
 
 /**
-  * FSE tables for the sequences section, packed so one lookup per state gives everything a sequence
-  * needs, as zstd's `ZSTD_seqSymbol` does. An entry holds:
+  * One of the three kinds of codes in the sequences section. The entries of its FSE tables hold, on
+  * top of the state fields of [[FseTable]], what a sequence needs:
   *
-  *   - bits 0-15: the next state's base (`FseTable.newState`)
-  *   - bits 16-23: the number of state bits to read (`FseTable.nbBits`)
   *   - bits 24-31: the number of extra value bits to read
   *   - bits 32-63: the value's base, as an unsigned 32-bit number
+  *
+  * @param bases
+  *   the value's base of each code
+  * @param bits
+  *   the number of extra value bits of each code
+  * @param maxLog
+  *   the largest accuracy log of a table
+  * @param default
+  *   the probabilities of the predefined table
   */
-private[codec] object SeqTables:
+private[codec] final class SeqCodes(
+    bases: Array[Int],
+    bits: Array[Int],
+    val maxLog: Int,
+    default: Array[Int],
+    defaultLog: Int
+):
+  def maxSymbol: Int = values.length - 1
 
-  inline def nextState(e: Long): Int = (e & 0xffff).toInt
-  inline def stateBits(e: Long): Int = ((e >>> 16) & 0xff).toInt
+  /** The value fields of each code's entries, see [[FseTable.build]] */
+  val values: Array[Long] =
+    Array.tabulate(bases.length) { c =>
+      (bits(c).toLong << 24) | ((bases(c) & 0xffffffffL) << 32)
+    }
+
+  /** The predefined table. Shared by all decoders, which only read it */
+  val predefined: FseTable = FseTable.build(default, default.length, defaultLog, values)
+
+end SeqCodes
+
+private[codec] object SeqCodes:
+  val LiteralLength: SeqCodes = SeqCodes(Zstd.LLBase, Zstd.LLBits, 9, Zstd.LLDefault, 6)
+  val MatchLength: SeqCodes   = SeqCodes(Zstd.MLBase, Zstd.MLBits, 9, Zstd.MLDefault, 6)
+
+  /** Offset code c reads c extra bits on top of a base of 2^c */
+  val Offset: SeqCodes = SeqCodes(
+    Array.tabulate(32)(c => 1 << c),
+    Array.tabulate(32)(c => c),
+    8,
+    Zstd.OFDefault,
+    5
+  )
+
   inline def extraBits(e: Long): Int = ((e >>> 24) & 0xff).toInt
   inline def base(e: Long): Long     = e >>> 32
 
-  def literalLengths(t: FseTable): Array[Long] = packed(t, Zstd.LLBase, Zstd.LLBits)
-
-  def matchLengths(t: FseTable): Array[Long] = packed(t, Zstd.MLBase, Zstd.MLBits)
-
-  /** Offset code c reads c extra bits on top of a base of 2^c */
-  def offsets(t: FseTable): Array[Long] = packed(t, OffsetBase, OffsetBits)
-
-  private val OffsetBits: Array[Int] = Array.tabulate(32)(c => c)
-  private val OffsetBase: Array[Int] = Array.tabulate(32)(c => 1 << c)
-
-  /** Packs `t`, reusing the entries packed for it by an earlier block (repeat mode) */
-  private def packed(t: FseTable, bases: Array[Int], bits: Array[Int]): Array[Long] =
-    if t.seqEntries == null then
-      val size    = t.symbols.length
-      val entries = new Array[Long](size)
-      var i       = 0
-      while i < size do
-        val sym = t.symbols(i)
-        if sym >= bases.length then
-          Zstd.fail(s"sequence code ${sym} is out of range")
-        entries(i) =
-          (t.newState(i) & 0xffffL) |
-            ((t.nbBits(i) & 0xffL) << 16) |
-            ((bits(sym) & 0xffL) << 24) |
-            ((bases(sym) & 0xffffffffL) << 32)
-        i += 1
-      t.seqEntries = entries
-    t.seqEntries
-
-end SeqTables
+end SeqCodes
 
 /** Decodes and executes the sequences of one block (RFC 8878 section 3.1.1.3.2) */
 private[codec] object ZstdSequences:
@@ -83,9 +90,9 @@ private[codec] object ZstdSequences:
       frameStart: Int,
       rep: Array[Int]
   ): Long =
-    val llT     = SeqTables.literalLengths(llTable)
-    val mlT     = SeqTables.matchLengths(mlTable)
-    val ofT     = SeqTables.offsets(ofTable)
+    val llT     = llTable.entries
+    val mlT     = mlTable.entries
+    val ofT     = ofTable.entries
     val reader  = SequenceReader(src, start, end)
     var llState = reader.read(llTable.accuracyLog)
     var ofState = reader.read(ofTable.accuracyLog)
@@ -123,7 +130,7 @@ private[codec] object ZstdSequences:
         } && {
           // The fields of an entry are wide enough to add
           val sum = llT(llState) + mlT(mlState) + ofT(ofState)
-          total = SeqTables.extraBits(sum) + SeqTables.stateBits(sum)
+          total = SeqCodes.extraBits(sum) + FseTable.stateBits(sum)
           total <= 56
         }
       do
@@ -137,22 +144,21 @@ private[codec] object ZstdSequences:
         // The state bits come last, so they are the low ones. Taking them from that end, the next
         // states don't wait for the lengths of the value fields
         val states = word >>> (avail - total)
-        val ofN    = SeqTables.stateBits(ofE)
-        val mlN    = SeqTables.stateBits(mlE)
-        ofState = SeqTables.nextState(ofE) + lowBits(states, ofN)
-        mlState = SeqTables.nextState(mlE) + lowBits(states >>> ofN, mlN)
-        llState =
-          SeqTables.nextState(llE) + lowBits(states >>> (ofN + mlN), SeqTables.stateBits(llE))
-        val ofBits = SeqTables.extraBits(ofE)
-        val mlBits = SeqTables.extraBits(mlE)
-        val llBits = SeqTables.extraBits(llE)
+        val ofN    = FseTable.stateBits(ofE)
+        val mlN    = FseTable.stateBits(mlE)
+        ofState = FseTable.nextState(ofE) + lowBits(states, ofN)
+        mlState = FseTable.nextState(mlE) + lowBits(states >>> ofN, mlN)
+        llState = FseTable.nextState(llE) + lowBits(states >>> (ofN + mlN), FseTable.stateBits(llE))
+        val ofBits = SeqCodes.extraBits(ofE)
+        val mlBits = SeqCodes.extraBits(mlE)
+        val llBits = SeqCodes.extraBits(llE)
         val ofAt   = avail - ofBits
         val mlAt   = ofAt - mlBits
         val llAt   = mlAt - llBits
         execute(
-          SeqTables.base(ofE) + lowBits(word >>> ofAt, ofBits),
-          SeqTables.base(mlE).toInt + lowBits(word >>> mlAt, mlBits),
-          SeqTables.base(llE).toInt + lowBits(word >>> llAt, llBits),
+          SeqCodes.base(ofE) + lowBits(word >>> ofAt, ofBits),
+          SeqCodes.base(mlE).toInt + lowBits(word >>> mlAt, mlBits),
+          SeqCodes.base(llE).toInt + lowBits(word >>> llAt, llBits),
           wide = true
         )
       end while
@@ -237,12 +243,12 @@ private[codec] final class SequenceReader(src: Array[Byte], start: Int, end: Int
 
   /** Reads the sequence of the given table entries, and the next states unless it is the last */
   def next(llE: Long, mlE: Long, ofE: Long, last: Boolean): Unit =
-    offsetValue = SeqTables.base(ofE) + read(SeqTables.extraBits(ofE))
-    matchLength = SeqTables.base(mlE).toInt + read(SeqTables.extraBits(mlE))
-    literalLength = SeqTables.base(llE).toInt + read(SeqTables.extraBits(llE))
+    offsetValue = SeqCodes.base(ofE) + read(SeqCodes.extraBits(ofE))
+    matchLength = SeqCodes.base(mlE).toInt + read(SeqCodes.extraBits(mlE))
+    literalLength = SeqCodes.base(llE).toInt + read(SeqCodes.extraBits(llE))
     if !last then
-      llState = SeqTables.nextState(llE) + read(SeqTables.stateBits(llE))
-      mlState = SeqTables.nextState(mlE) + read(SeqTables.stateBits(mlE))
-      ofState = SeqTables.nextState(ofE) + read(SeqTables.stateBits(ofE))
+      llState = FseTable.nextState(llE) + read(FseTable.stateBits(llE))
+      mlState = FseTable.nextState(mlE) + read(FseTable.stateBits(mlE))
+      ofState = FseTable.nextState(ofE) + read(FseTable.stateBits(ofE))
 
 end SequenceReader

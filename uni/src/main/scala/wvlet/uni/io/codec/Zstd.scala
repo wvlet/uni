@@ -99,9 +99,8 @@ private[uni] object Zstd:
     var ip  = offset
     val end = offset + length
     var op  = 0
-    // Shared by the frames: one buffer for each would make many tiny frames costly. The slack is
-    // for wide copies
-    val literals = new Array[Byte](MaxBlockSize + 16)
+    // Shared by the frames: one buffer for each would make many tiny frames costly
+    val literals = LiteralBuffer()
     while ip < end do
       if end - ip < 4 then
         fail("frame header is truncated")
@@ -170,29 +169,36 @@ private[uni] object Zstd:
 
 end Zstd
 
-/** An FSE decoding table */
-private[codec] final class FseTable(
-    val accuracyLog: Int,
-    val symbols: Array[Int],
-    val nbBits: Array[Int],
-    val newState: Array[Int]
-):
-  /** The entries [[SeqTables]] packed from this table, kept for repeat-mode blocks */
-  private[codec] var seqEntries: Array[Long] = null
+/**
+  * An FSE decoding table, with one packed entry per state, so one load gives everything a decoding
+  * step needs, as zstd's `ZSTD_seqSymbol` does. An entry holds:
+  *
+  *   - bits 0-15: the next state's base
+  *   - bits 16-23: the number of state bits to read
+  *   - bits 24-63: what the symbol stands for, as [[FseTable.build]] was given it
+  */
+private[codec] final class FseTable(val accuracyLog: Int, val entries: Array[Long])
 
 private[codec] object FseTable:
-  /** Builds a decoding table from normalized probabilities (-1 means "less than 1") */
-  def build(norm: Array[Int], numSymbols: Int, accuracyLog: Int): FseTable =
-    val size          = 1 << accuracyLog
-    val symbols       = new Array[Int](size)
-    val nbBits        = new Array[Int](size)
-    val newState      = new Array[Int](size)
+  inline def nextState(e: Long): Int = (e & 0xffff).toInt
+  inline def stateBits(e: Long): Int = ((e >>> 16) & 0xff).toInt
+
+  /**
+    * Builds a decoding table from normalized probabilities (-1 means "less than 1").
+    *
+    * @param values
+    *   for each symbol, bits 24-63 of its entries. The lower bits must be 0
+    */
+  def build(norm: Array[Int], numSymbols: Int, accuracyLog: Int, values: Array[Long]): FseTable =
+    val size = 1 << accuracyLog
+    // Holds the symbols first, then the entries made from them
+    val entries       = new Array[Long](size)
     val next          = new Array[Int](numSymbols)
     var highThreshold = size - 1
     var s             = 0
     while s < numSymbols do
       if norm(s) == -1 then
-        symbols(highThreshold) = s
+        entries(highThreshold) = s
         highThreshold -= 1
         next(s) = 1
       else
@@ -203,9 +209,10 @@ private[codec] object FseTable:
     var pos  = 0
     s = 0
     while s < numSymbols do
+      val n = norm(s)
       var i = 0
-      while i < norm(s) do
-        symbols(pos) = s
+      while i < n do
+        entries(pos) = s
         pos = (pos + step) & mask
         while pos > highThreshold do
           pos = (pos + step) & mask
@@ -215,22 +222,28 @@ private[codec] object FseTable:
       Zstd.fail("FSE table probabilities do not fill the table")
     var u = 0
     while u < size do
-      val sym = symbols(u)
+      val sym = entries(u).toInt
       val ns  = next(sym)
-      next(sym) += 1
+      next(sym) = ns + 1
       val bits = accuracyLog - Zstd.highBit(ns)
-      nbBits(u) = bits
-      newState(u) = (ns << bits) - size
+      entries(u) = values(sym) | (bits.toLong << 16) | ((ns << bits) - size)
       u += 1
-    FseTable(accuracyLog, symbols, nbBits, newState)
+    FseTable(accuracyLog, entries)
 
   end build
 
-  /** A table that always decodes `symbol`, for the RLE mode */
-  def rle(symbol: Int): FseTable = FseTable(0, Array(symbol), Array(0), Array(0))
+  /** A table that always decodes the symbol of `value`, for the RLE mode */
+  def rle(value: Long): FseTable = FseTable(0, Array(value))
 
   /** Reads a table description. Returns the table and the number of bytes it used. */
-  def read(buf: Array[Byte], start: Int, end: Int, maxSymbol: Int, maxLog: Int): (FseTable, Int) =
+  def read(
+      buf: Array[Byte],
+      start: Int,
+      end: Int,
+      maxSymbol: Int,
+      maxLog: Int,
+      values: Array[Long]
+  ): (FseTable, Int) =
     if start >= end then
       Zstd.fail("FSE table description is missing")
     val r           = ForwardBitReader(buf, start, end)
@@ -283,7 +296,7 @@ private[codec] object FseTable:
     end while
     if remaining != 1 then
       Zstd.fail("FSE table probabilities do not add up")
-    (build(norm, symbol, accuracyLog), r.bytesUsed)
+    (build(norm, symbol, accuracyLog, values), r.bytesUsed)
 
   end read
 
@@ -296,6 +309,13 @@ end FseTable
 private[codec] final class HuffmanTable(val maxBits: Int, val entries: Array[Int])
 
 private[codec] object HuffmanTable:
+  private final val MaxWeightSymbol = 255
+
+  // The weights' FSE tables hold the weight itself in bits 32-63
+  private val WeightValues: Array[Long] = Array.tabulate(MaxWeightSymbol + 1)(_.toLong << 32)
+
+  private inline def weight(e: Long): Int = (e >>> 32).toInt
+
   /** Reads a Huffman tree description. Returns the table and the bytes used. */
   def read(buf: Array[Byte], start: Int, end: Int): (HuffmanTable, Int) =
     if start >= end then
@@ -326,29 +346,35 @@ private[codec] object HuffmanTable:
       val size = header
       if size > end - start - 1 then
         Zstd.fail("Huffman weights are truncated")
-      val (table, tableBytes) = FseTable.read(buf, start + 1, start + 1 + size, 255, 6)
+      val (table, tableBytes) = FseTable.read(
+        buf,
+        start + 1,
+        start + 1 + size,
+        MaxWeightSymbol,
+        6,
+        WeightValues
+      )
       if tableBytes >= size then
         Zstd.fail("Huffman weight stream is empty")
-      val br     = BackwardBitReader(buf, start + 1 + tableBytes, start + 1 + size)
-      var state1 = br.read(table.accuracyLog)
-      var state2 = br.read(table.accuracyLog)
-      var done   = false
+      val br      = BackwardBitReader(buf, start + 1 + tableBytes, start + 1 + size)
+      val entries = table.entries
+      var e1      = entries(br.read(table.accuracyLog))
+      var e2      = entries(br.read(table.accuracyLog))
+      var done    = false
       while !done do
         if count > 252 then
           Zstd.fail("too many Huffman weights")
-        weights(count) = table.symbols(state1)
+        weights(count) = weight(e1)
         count += 1
-        state1 = table.newState(state1) + br.read(table.nbBits(state1))
+        e1 = entries(FseTable.nextState(e1) + br.read(FseTable.stateBits(e1)))
+        weights(count) = weight(e2)
+        count += 1
         if br.isOverflowed then
-          weights(count) = table.symbols(state2)
-          count += 1
           done = true
         else
-          weights(count) = table.symbols(state2)
-          count += 1
-          state2 = table.newState(state2) + br.read(table.nbBits(state2))
+          e2 = entries(FseTable.nextState(e2) + br.read(FseTable.stateBits(e2)))
           if br.isOverflowed then
-            weights(count) = table.symbols(state1)
+            weights(count) = weight(e1)
             count += 1
             done = true
       end while
@@ -413,16 +439,24 @@ end HuffmanTable
   * Where frames are decoded to: a buffer of fixed size, or one that grows before each block up to
   * `limit` bytes of output.
   */
-private[codec] final class FrameOutput(var buf: Array[Byte], val canGrow: Boolean, val limit: Int):
+private[codec] final class FrameOutput(
+    var buf: Array[Byte],
+    val canGrow: Boolean,
+    val limit: Int,
+    initialSize: Int
+):
   /**
     * Makes room for `n` more bytes at `pos`, up to `frameEnd`, when the buffer can grow. It doubles
     * even past `frameEnd`: growing by a frame at a time would copy all output for every small
-    * frame. Only a first frame of known size stops at its end, as it is usually the only one.
+    * frame. Only a first frame of known size stops at its end, as it is usually the only one. The
+    * first call allocates the buffer, so such a frame is decoded without a copy at the end.
     */
   def reserve(pos: Int, n: Int, frameStart: Int, frameEnd: Long): Unit =
     if canGrow then
       val need = math.min(pos.toLong + n, frameEnd)
-      if need > buf.length then
+      if buf.length == 0 then
+        buf = new Array[Byte](math.max(need, math.min(initialSize, frameEnd)).toInt)
+      else if need > buf.length then
         val max =
           if frameStart == 0 then
             frameEnd
@@ -433,13 +467,34 @@ private[codec] final class FrameOutput(var buf: Array[Byte], val canGrow: Boolea
 
 private[codec] object FrameOutput:
   /** An output of `size` bytes at the start of `buf`, which may be longer */
-  def fixed(buf: Array[Byte], size: Int): FrameOutput = FrameOutput(buf, canGrow = false, size)
+  def fixed(buf: Array[Byte], size: Int): FrameOutput = FrameOutput(
+    buf,
+    canGrow = false,
+    size,
+    initialSize = size
+  )
 
   def growable(initialSize: Int, limit: Int): FrameOutput = FrameOutput(
-    new Array[Byte](initialSize),
+    Array.emptyByteArray,
     canGrow = true,
-    limit
+    limit,
+    initialSize
   )
+
+/** The literals of the block being decoded, in a buffer that grows with the blocks */
+private[codec] final class LiteralBuffer:
+  // Small frames are common, and zeroing room for the largest block costs more than decoding one
+  private var buf: Array[Byte] = Array.emptyByteArray
+
+  /** A buffer of at least `n` bytes and the slack for wide copies. Its contents are undefined */
+  def reserve(n: Int): Array[Byte] =
+    if buf.length < n + LiteralBuffer.Slack then
+      val size = math.min(math.max(n, buf.length * 2), math.max(n, Zstd.MaxBlockSize))
+      buf = new Array[Byte](size + LiteralBuffer.Slack)
+    buf
+
+private[codec] object LiteralBuffer:
+  private final val Slack = 16
 
 /** Decodes one frame, keeping the state shared by its blocks */
 private[codec] final class FrameDecoder(
@@ -448,7 +503,7 @@ private[codec] final class FrameDecoder(
     end: Int,
     output: FrameOutput,
     outStart: Int,
-    literals: Array[Byte],
+    literalBuffer: LiteralBuffer,
     verifyChecksum: Boolean
 ):
   import Zstd.*
@@ -468,6 +523,7 @@ private[codec] final class FrameDecoder(
   private var llTable: FseTable     = null
   private var ofTable: FseTable     = null
   private var mlTable: FseTable     = null
+  private var tableEnd: Int         = 0
   private val rep                   = Array(1, 4, 8)
   private var maxBlock              = MaxBlockSize
 
@@ -664,6 +720,7 @@ private[codec] final class FrameDecoder(
     end if
     if regenSize > maxBlock then
       fail(s"literals size ${regenSize} exceeds the block size")
+    val literals = literalBuffer.reserve(regenSize)
 
     litType match
       case 0 =>
@@ -737,39 +794,12 @@ private[codec] final class FrameDecoder(
       ip += 1
       if (modes & 3) != 0 then
         fail("reserved sequence mode bits are set")
-      ip = readTable(
-        (modes >>> 6) & 3,
-        ip,
-        blockEnd,
-        35,
-        9,
-        LLDefault,
-        6,
-        t => llTable = t,
-        llTable
-      )
-      ip = readTable(
-        (modes >>> 4) & 3,
-        ip,
-        blockEnd,
-        31,
-        8,
-        OFDefault,
-        5,
-        t => ofTable = t,
-        ofTable
-      )
-      ip = readTable(
-        (modes >>> 2) & 3,
-        ip,
-        blockEnd,
-        52,
-        9,
-        MLDefault,
-        6,
-        t => mlTable = t,
-        mlTable
-      )
+      llTable = readTable((modes >>> 6) & 3, ip, blockEnd, SeqCodes.LiteralLength, llTable)
+      ip = tableEnd
+      ofTable = readTable((modes >>> 4) & 3, ip, blockEnd, SeqCodes.Offset, ofTable)
+      ip = tableEnd
+      mlTable = readTable((modes >>> 2) & 3, ip, blockEnd, SeqCodes.MatchLength, mlTable)
+      ip = tableEnd
 
       val r = ZstdSequences.decode(
         src,
@@ -800,34 +830,39 @@ private[codec] final class FrameDecoder(
 
   end decodeBlock
 
+  /** The table for one kind of code. `tableEnd` is where its description, if any, ends */
   private def readTable(
       mode: Int,
       ip: Int,
       blockEnd: Int,
-      maxSymbol: Int,
-      maxLog: Int,
-      default: Array[Int],
-      defaultLog: Int,
-      set: FseTable => Unit,
+      codes: SeqCodes,
       previous: FseTable
-  ): Int =
+  ): FseTable =
     mode match
       case 0 =>
-        set(FseTable.build(default, default.length, defaultLog))
-        ip
+        tableEnd = ip
+        codes.predefined
       case 1 =>
         val sym = byteAt(ip)
-        if sym > maxSymbol then
+        if sym > codes.maxSymbol then
           fail(s"RLE symbol ${sym} is out of range")
-        set(FseTable.rle(sym))
-        ip + 1
+        tableEnd = ip + 1
+        FseTable.rle(codes.values(sym))
       case 2 =>
-        val (t, used) = FseTable.read(src, ip, blockEnd, maxSymbol, maxLog)
-        set(t)
-        ip + used
+        val (t, used) = FseTable.read(
+          src,
+          ip,
+          blockEnd,
+          codes.maxSymbol,
+          codes.maxLog,
+          codes.values
+        )
+        tableEnd = ip + used
+        t
       case _ =>
         if previous == null then
           fail("repeat mode without a previous table")
-        ip
+        tableEnd = ip
+        previous
 
 end FrameDecoder

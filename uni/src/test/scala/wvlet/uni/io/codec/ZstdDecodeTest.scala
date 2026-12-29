@@ -143,6 +143,38 @@ class ZstdDecodeTest extends UniTest:
         fail(s"${n} bits at ${pos} differ")
   }
 
+  test("read the bits of a table description up to and past its end") {
+    val bytes = Array[Byte](0x35, 0x7f, 0xa1.toByte, 0x9c.toByte, 0x5b, 0x11, 0x22)
+    val end   = 5
+    val value = 0x5b9ca17f35L
+    for
+      pos <- 0 to 48
+      n   <- 0 to 16
+    do
+      val r = ForwardBitReader(bytes, 0, end)
+      r.skip(pos)
+      // The bytes at and after the end must read as zeros
+      if r.read(n) != ((value >>> pos) & ((1L << n) - 1)).toInt then
+        fail(s"${n} bits at ${pos} differ")
+      r.bytesUsed shouldBe (pos + n + 7) / 8
+  }
+
+  test("decode frames in a row whose literals and sizes grow and shrink") {
+    val rnd    = scala.util.Random(5)
+    val sizes  = Seq(0, 1, 40, 3000, 200, 17, 60000, 900, 150000, 5)
+    val inputs = sizes.map(n => skewed(rnd, n)) ++ sizes.map(n => columnar(rnd, n))
+    val z      = inputs.flatMap(src => ZstdCompressor.compress(src, src.length)).toArray
+    val all    = inputs.flatten.toArray
+    val out    = new Array[Byte](all.length + Slack)
+    decode(z, out, all.length) shouldBe true
+    java.util.Arrays.equals(out.take(all.length), all) shouldBe true
+    val grown = Zstd.decompressUnknownSize(z, 0, z.length, all.length, verifyChecksum = false)
+    java.util.Arrays.equals(grown, all) shouldBe true
+    intercept[CodecSizeLimitException] {
+      Zstd.decompressUnknownSize(z, 0, z.length, all.length - 1, verifyChecksum = false)
+    }
+  }
+
   test("reject frames that decode to more than expected, without writing them") {
     val rnd    = scala.util.Random(4)
     val inputs = Seq(

@@ -112,20 +112,24 @@ private[codec] object BackwardBitReader:
 
 end BackwardBitReader
 
-/** A forward bit reader for FSE table descriptions */
+/** A forward bit reader for FSE table descriptions. The bits past the end read as zeros */
 private[codec] final class ForwardBitReader(buf: Array[Byte], start: Int, end: Int):
-  var bitPos: Long = 0L
+  private var bitPos: Int = 0
 
+  /** The next `n` (<= 16) bits without consuming them */
   def peek(n: Int): Int =
-    var v = 0
-    var i = 0
-    while i < n do
-      val p       = bitPos + i
-      val byteIdx = start + (p >>> 3).toInt
-      if byteIdx < end then
-        v |= ((buf(byteIdx) >>> (p & 7).toInt) & 1) << i
-      i += 1
-    v
+    val at   = start + (bitPos >>> 3)
+    val word =
+      if at <= end - 4 then
+        Word8.le32(buf, at)
+      else
+        var v = 0
+        var i = at
+        while i < end do
+          v |= (buf(i) & 0xff) << (8 * (i - at))
+          i += 1
+        v
+    (word >>> (bitPos & 7)) & ((1 << n) - 1)
 
   def skip(n: Int): Unit = bitPos += n
 
@@ -134,4 +138,4 @@ private[codec] final class ForwardBitReader(buf: Array[Byte], start: Int, end: I
     skip(n)
     v
 
-  def bytesUsed: Int = ((bitPos + 7) >>> 3).toInt
+  def bytesUsed: Int = (bitPos + 7) >>> 3
