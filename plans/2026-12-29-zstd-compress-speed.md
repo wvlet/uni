@@ -19,7 +19,7 @@
 Lane: Express. An internal rewrite with no API change; the user approved the direction with the goal. The output at every level changes, and stays valid ZSTD.
 
 - **Level 3 match finding:** libzstd's loop shape, which has the next position's loads under way before this one is decided. The hash tables are half as large, and are not filled before use: every candidate is compared with the input anyway, so an empty slot can mean position 0.
-- **Chains (levels 4-9):** link positions by a 6-byte hash. A small table of 4-byte hashes finds the shorter matches.
+- **Chains (levels 4-9):** link positions by a 6-byte hash. A small table of 4-byte hashes finds the shorter matches. Levels 4-7 link every second or third position, except in inputs of up to 128 KiB: those got 1-2% larger, and link all of them at no cost in speed.
 - **Lazy matching:** one position ahead instead of two. That search starts from the length a better match needs, so most candidates fail on one comparison.
 - **Repeat offsets:** the older two cost more than the last one, and leaving the last offset has a price. Seven bytes at the last offset are taken without a search. Six are only when no older offset matches, because on sequential integers the older one saves a literal per value.
 - **Sequences:** one pass packs each sequence's codes and extra bits. The writer then does one branch-free 8-byte store per sequence.

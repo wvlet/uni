@@ -40,7 +40,8 @@ private[uni] object ZstdCompressor:
   /**
     * Match finder settings for a level: the size of the 4-byte or chain hash table (log2), how many
     * earlier positions a chain search looks at (0 for no chain), how many the search one position
-    * ahead does, and that every `insertStep`-th position goes into the chains
+    * ahead does, and that every `insertStep`-th position goes into the chains (every position of an
+    * input of up to one block)
     */
   private[codec] final case class LevelParams(
       hashLog: Int,
@@ -237,6 +238,13 @@ private[uni] object ZstdCompressor:
         1 + java.lang.Long.numberOfLeadingZeros(chainHeads.length)
       else
         0
+
+    // A small input has few positions to match, so it needs all of them in the chains
+    private val insertStep =
+      if len <= Zstd.MaxBlockSize then
+        1
+      else
+        p.insertStep
 
     // The next position to add to the chains
     private var hashedUpTo = 0
@@ -663,7 +671,7 @@ private[uni] object ZstdCompressor:
       val heads = chainHeads
       val chain = this.chain
       val mask  = chain.length - 1
-      val step  = p.insertStep
+      val step  = insertStep
       var i     = from
       while i < to do
         val h = chainHash(load64(i))
