@@ -221,8 +221,9 @@ private[uni] object ZstdCompressor:
       else
         null
 
-    // chain(i & mask), where the mask is its length - 1, is the position before i in its chain. It covers the window (or the
-    // input, if smaller), and matches stay within it, so no entry read was overwritten.
+    // chain(i & mask) is the position before i in its chain, where the mask is the length - 1. It
+    // covers the window (or the input, if smaller), and matches stay within it, so no entry read
+    // was overwritten.
     private val chain =
       if useChain then
         new Array[Int](1 << math.min(WindowLog, highBit(math.max(255, len - 1)) + 1))
@@ -1225,9 +1226,8 @@ private object SeqTableChoice:
     var max = counts.length - 1
     while counts(max) == 0 do
       max -= 1
-    var i        = 0
     var distinct = 0
-    i = 0
+    var i        = 0
     while i <= max do
       if counts(i) > 0 then
         distinct += 1
@@ -1305,8 +1305,7 @@ private[codec] final class BackwardBitWriter(out: ByteBuf, sizeHint: Int = 64):
       if bitCount >= 32 then
         flush32()
 
-  /** Appends 32 bits, when no bits are pending: for callers that gather bits themselves */
-  def write32(v: Int): Unit =
+  private def write32(v: Int): Unit =
     val p = pos
     if p + 4 > buf.length then
       buf = java.util.Arrays.copyOf(buf, buf.length * 2)
