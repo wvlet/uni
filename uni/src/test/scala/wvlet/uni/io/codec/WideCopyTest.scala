@@ -10,6 +10,26 @@ import wvlet.uni.test.UniTest
 class WideCopyTest extends UniTest:
   private val rnd = scala.util.Random(7)
 
+  test("write little-endian longs at any offset") {
+    val v = 0x8182838485868788L
+    for i <- 0 to 24 do
+      val b = new Array[Byte](32)
+      Word8.putLe64(b, i, v)
+      Word8.le64(b, i) shouldBe v
+      b(i) shouldBe 0x88.toByte
+      b.indices.filter(k => k < i || k >= i + 8).forall(b(_) == 0) shouldBe true
+  }
+
+  test("truncate a byte buffer") {
+    val b = ByteBuf()
+    b.writeIntLE(0x04030201)
+    b.truncate(2)
+    b.toByteArray.toSeq shouldBe Seq[Byte](1, 2)
+    intercept[IllegalArgumentException] {
+      b.truncate(3)
+    }
+  }
+
   test("le64 reads 8 bytes at every offset, up to the end of the array") {
     for size <- 8 to 40 do
       val b = Array.fill[Byte](size)(rnd.nextInt().toByte)
