@@ -239,6 +239,41 @@ class WriterTest extends UniTest:
     rowsPerGroup(options.withRowGroupSize(128L * 1024 * 1024)) shouldBe Seq(20L)
   }
 
+  test("close a row group at a number of rows, or at the size when that comes first") {
+    def rowsPerGroup(rows: Seq[Simple], options: ParquetWriteOptions): Seq[Long] =
+      val f = Parquet.open(Parquet.writeBytes(rows, options))
+      try
+        f.readAs[Simple]().toSeq shouldBe rows
+        f.rowGroups.map(_.numRows)
+      finally
+        f.close()
+    val options = ParquetWriteOptions.default.noDictionary().noCompression()
+    val narrow  = (0 until 2500).map(i => Simple(i, None))
+    rowsPerGroup(narrow, options.withRowGroupRows(1000)) shouldBe Seq(1000L, 1000L, 500L)
+    rowsPerGroup(narrow, options.withRowGroupRows(1250)) shouldBe Seq(1250L, 1250L)
+    rowsPerGroup(narrow, options.withRowGroupRows(2501)) shouldBe Seq(2500L)
+    rowsPerGroup(narrow, options.withRowGroupRows(1000).noRowGroupRows()) shouldBe Seq(2500L)
+    // 10 rows of 1 KiB, in groups of 4 KiB
+    val wide  = (0 until 10).map(i => Simple(i, Some(('a' + i).toChar.toString * 1024)))
+    val sized = options.withRowGroupSize(4 * 1024)
+    rowsPerGroup(wide, sized) shouldBe Seq(4L, 4L, 2L)
+    rowsPerGroup(wide, sized.withRowGroupRows(100)) shouldBe Seq(4L, 4L, 2L)
+    rowsPerGroup(wide, sized.withRowGroupRows(3)) shouldBe Seq(3L, 3L, 3L, 1L)
+    intercept[IllegalArgumentException](options.withRowGroupRows(0))
+  }
+
+  test("write more row groups than a row group ordinal can count") {
+    def ordinals(groups: Int): Seq[Option[Int]] =
+      val rows  = (0 until groups).map(i => Simple(i, None))
+      val bytes = Parquet.writeBytes(rows, ParquetWriteOptions.default.withRowGroupRows(1))
+      val f     = Parquet.open(bytes)
+      try f.rowGroups.map(_.ordinal)
+      finally f.close()
+    val max = Short.MaxValue + 1
+    ordinals(max) shouldBe (0 until max).map(Some(_))
+    ordinals(max + 1) shouldBe Seq.fill(max + 1)(None)
+  }
+
   test("write without dictionary encoding") {
     val bytes = Parquet.writeBytes(orders, ParquetWriteOptions.default.noDictionary())
     val f     = Parquet.open(bytes)

@@ -15,6 +15,9 @@ import wvlet.uni.cloud.parquet.format.CompressionCodec
   *   group in memory. The default of 16 MiB suits reads of a range and reads with several threads;
   *   a larger one, such as 128 MiB, suits reads of an object store with one thread, which send a
   *   request per row group.
+  * @param rowGroupRows
+  *   a row group is also written once it has this many rows, when that comes before `rowGroupSize`.
+  *   None (default) leaves the number of rows to the size.
   * @param pageSize
   *   a data page is closed once its encoded data reaches this many bytes
   * @param dictionaryEnabled
@@ -55,7 +58,8 @@ case class ParquetWriteOptions(
     decimalColumns: Map[String, (Int, Int)] = Map.empty,
     keyValueMetadata: Map[String, String] = Map.empty,
     parallelism: Int = WriteParallelism.default,
-    writeChecksums: Boolean = true
+    writeChecksums: Boolean = true,
+    rowGroupRows: Option[Long] = None
 ):
   def withCompression(codec: CompressionCodec): ParquetWriteOptions = copy(compression = codec)
   def noCompression(): ParquetWriteOptions = copy(compression = CompressionCodec.UNCOMPRESSED)
@@ -77,6 +81,17 @@ case class ParquetWriteOptions(
   def withRowGroupSize(bytes: Long): ParquetWriteOptions =
     require(bytes > 0, s"rowGroupSize must be positive: ${bytes}")
     copy(rowGroupSize = bytes)
+
+  /**
+    * Ends a row group at `rows` rows, or at the row group size when that comes first. Narrow
+    * columns fit many millions of rows in the size, which leaves a reader that splits files by row
+    * group with too few parts.
+    */
+  def withRowGroupRows(rows: Long): ParquetWriteOptions =
+    require(rows > 0, s"rowGroupRows must be positive: ${rows}")
+    copy(rowGroupRows = Some(rows))
+
+  def noRowGroupRows(): ParquetWriteOptions = copy(rowGroupRows = None)
 
   def withPageSize(bytes: Int): ParquetWriteOptions =
     require(bytes > 0, s"pageSize must be positive: ${bytes}")
