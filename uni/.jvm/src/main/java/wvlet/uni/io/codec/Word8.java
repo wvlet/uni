@@ -22,6 +22,11 @@ final class Word8 {
     LONGS.set(dst, dp, (long) LONGS.get(src, sp));
   }
 
+  /** Writes v in little-endian order to b[i] to b[i + 7], which must be inside the array */
+  static void putLe64(byte[] b, int i, long v) {
+    LONGS.set(b, i, v);
+  }
+
   /** The little-endian long at b[i] */
   static long le64(byte[] b, int i) {
     return (long) LONGS.get(b, i);

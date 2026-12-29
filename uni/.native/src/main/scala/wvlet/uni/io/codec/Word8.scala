@@ -21,6 +21,21 @@ private[uni] object Word8:
   )
 
   /**
+    * Writes `v` in little-endian order to `b(i)` to `b(i + 7)`, which must be inside the array.
+    * LLVM merges the byte stores into one unaligned store.
+    */
+  inline def putLe64(b: Array[Byte], i: Int, v: Long): Unit =
+    val p = b.atUnsafe(i)
+    !p = v.toByte
+    !(p + 1) = (v >>> 8).toByte
+    !(p + 2) = (v >>> 16).toByte
+    !(p + 3) = (v >>> 24).toByte
+    !(p + 4) = (v >>> 32).toByte
+    !(p + 5) = (v >>> 40).toByte
+    !(p + 6) = (v >>> 48).toByte
+    !(p + 7) = (v >>> 56).toByte
+
+  /**
     * The little-endian long at `b(i)`, where `b(i)` to `b(i + 7)` must be inside the array.
     *
     * Scala Native emits a `Ptr[Long]` load without an alignment, so LLVM assumes 8 bytes, and a

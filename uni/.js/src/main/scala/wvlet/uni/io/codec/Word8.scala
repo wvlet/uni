@@ -3,6 +3,17 @@ package wvlet.uni.io.codec
 /** 8-byte reads from byte arrays; the JVM and Scala Native versions also copy 8-byte words */
 private[uni] object Word8:
 
+  /** Writes `v` in little-endian order to `b(i)` to `b(i + 7)`, which must be inside the array */
+  inline def putLe64(b: Array[Byte], i: Int, v: Long): Unit =
+    putLe32(b, i, v.toInt)
+    putLe32(b, i + 4, (v >>> 32).toInt)
+
+  private def putLe32(b: Array[Byte], i: Int, v: Int): Unit =
+    b(i) = v.toByte
+    b(i + 1) = (v >>> 8).toByte
+    b(i + 2) = (v >>> 16).toByte
+    b(i + 3) = (v >>> 24).toByte
+
   /** The little-endian long at `b(i)` */
   inline def le64(b: Array[Byte], i: Int): Long =
     (Zstd.le32(b, i) & 0xffffffffL) | (Zstd.le32(b, i + 4).toLong << 32)

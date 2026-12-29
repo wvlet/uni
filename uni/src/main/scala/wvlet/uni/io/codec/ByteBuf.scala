@@ -78,6 +78,12 @@ private[uni] final class ByteBuf(initialCapacity: Int = 256):
     len += n
     start
 
+  /** Keeps the first `n` bytes, to give back reserved ones that weren't needed */
+  def truncate(n: Int): Unit =
+    if n < 0 || n > len then
+      throw IllegalArgumentException(s"truncating ${len} bytes to ${n}")
+    len = n
+
   // Bulk little-endian writes of src(off) to src(off + n - 1), with one capacity check
 
   def writeIntsLE(src: Array[Int], off: Int, n: Int): Unit = setIntsLE(

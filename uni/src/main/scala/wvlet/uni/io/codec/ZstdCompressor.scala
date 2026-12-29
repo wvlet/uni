@@ -7,11 +7,11 @@ package wvlet.uni.io.codec
   * Matches come from hashes of the input and a check of the last offset, over a 2 MiB window. The
   * level (1 to 22, as in zstd) sets how hard the match finder works. Levels 1-3 (3 is the default)
   * use zstd's double-fast strategy: a table of 8-byte hashes finds long matches and one of 4-byte
-  * hashes short ones, with no lazy search. Levels 4-9 follow hash chains of 4-byte hashes, of
-  * growing depth, and look up to two positions ahead. Levels 10-22 are accepted, as other writers
-  * take them, and compress as level 9. Each block gets Huffman-coded literals and FSE-coded
-  * sequences, with a predefined, RLE, or custom table for each sequence code, whichever is
-  * estimated smaller. A block that does not shrink is stored raw.
+  * hashes short ones, with no lazy search. Levels 4-9 follow hash chains of 6-byte hashes, of
+  * growing depth, with a table of 4-byte hashes for shorter matches, and look one position ahead.
+  * Levels 10-22 are accepted, as other writers take them, and compress as level 9. Each block gets
+  * Huffman-coded literals and FSE-coded sequences, with a predefined, RLE, or custom table for each
+  * sequence code, whichever is estimated smaller. A block that does not shrink is stored raw.
   */
 private[uni] object ZstdCompressor:
   import Zstd.highBit
@@ -20,41 +20,55 @@ private[uni] object ZstdCompressor:
   private final val WindowLog  = 21
   private final val WindowSize = 1 << WindowLog
   private final val MinMatch   = 4
+  // The double-fast search steps one position further after each run of this many bytes
+  private final val StepIncrease = 256
   // Literals sections shorter than this stay raw: a Huffman tree costs more than it saves
   private final val MinHuffmanLiterals = 64
 
   // A chain search stops at a match this long: walking further rarely found a better one
   private final val TargetLength = 32
-  final val MinLevel             = 1
-  final val MaxLevel             = 22
-  final val DefaultLevel         = 3
+  // Gains (see `gain`): less than any match is worth, the bits of the second and third repeat
+  // offsets, what staying at the last offset is worth, and the least a match from shortTable needs
+  private final val NoGain          = -100
+  private final val OlderOffsetCost = 3
+  private final val LastOffsetBonus = 4
+  private final val MinShortGain    = 2
+  final val MinLevel                = 1
+  final val MaxLevel                = 22
+  final val DefaultLevel            = 3
 
   /**
-    * Match finder settings for a level: the largest hash table (log2), the hash chain depth (1 for
-    * no chain), and how many positions ahead to look for a better match
+    * Match finder settings for a level: the size of the 4-byte or chain hash table (log2), how many
+    * earlier positions a chain search looks at (0 for no chain), how many the search one position
+    * ahead does, and that every `insertStep`-th position goes into the chains
     */
-  private[codec] final case class LevelParams(hashLog: Int, searchDepth: Int, lazyDepth: Int)
+  private[codec] final case class LevelParams(
+      hashLog: Int,
+      searchDepth: Int,
+      probeDepth: Int,
+      insertStep: Int
+  )
 
   private[codec] def params(level: Int): LevelParams =
     level match
       case 1 | 2 | 3 =>
-        // Double fast (findSequencesFast): 4-byte hashes in 2^16 slots, 8-byte ones in 2^17. It
-        // wrote Parquet pages 2% smaller than a lazy search over 4-byte hashes, 25% faster
-        LevelParams(16, 1, 1)
+        // Double fast (findSequencesFast): 4-byte hashes in 2^15 slots, 8-byte ones in 2^16.
+        // Tables twice as large are slower and don't make Parquet pages smaller
+        LevelParams(15, 0, 0, 0)
       case 4 =>
-        LevelParams(17, 4, 1)
+        LevelParams(17, 3, 1, 3)
       case 5 =>
-        LevelParams(17, 8, 1)
+        LevelParams(17, 4, 3, 3)
       case 6 =>
-        LevelParams(17, 8, 2)
+        LevelParams(17, 6, 3, 3)
       case 7 =>
-        LevelParams(18, 16, 2)
+        LevelParams(18, 12, 6, 2)
       case 8 =>
-        LevelParams(18, 32, 2)
+        LevelParams(18, 32, 12, 1)
       case _ =>
         // 9 and above: deeper chains found matches far back that break the repeat offsets, and
         // made files larger and 4-30x slower to write without optimal parsing
-        LevelParams(18, 64, 2)
+        LevelParams(18, 56, 20, 1)
 
   def compress(src: Array[Byte], len: Int, level: Int = DefaultLevel): Array[Byte] =
     require(
@@ -146,6 +160,30 @@ private[uni] object ZstdCompressor:
       c
     }
 
+  // For literal lengths below 64: the code, the number of extra bits << 8, and the baseline << 16
+  private val LLInfo: Array[Int] =
+    Array.tabulate(64) { v =>
+      val c = LLCodeTable(v)
+      c | (Zstd.LLBits(c) << 8) | (Zstd.LLBase(c) << 16)
+    }
+
+  // The same for match lengths below 128
+  private val MLInfo: Array[Int] =
+    Array.tabulate(128) { v =>
+      if v < 3 then
+        0
+      else
+        val c = MLCodeTable(v - 3)
+        c | (Zstd.MLBits(c) << 8) | (Zstd.MLBase(c) << 16)
+    }
+
+  /**
+    * A sequence in one long: the literal length, the match length (18 bits each: a block holds at
+    * most 128 KiB), and the offset value (1 to 3 for a repeat code, else the offset + 3)
+    */
+  private inline def packSequence(ll: Int, ml: Int, ofValue: Int): Long =
+    ll.toLong | (ml.toLong << 18) | (ofValue.toLong << 36)
+
   private[codec] inline def llCode(ll: Int): Int =
     if ll < 64 then
       LLCodeTable(ll)
@@ -161,71 +199,64 @@ private[uni] object ZstdCompressor:
 
   /** The match finder and block encoder for one frame */
   private final class FrameState(src: Array[Byte], len: Int, p: LevelParams):
-    private val hashLog = math.max(8, math.min(p.hashLog, highBit(math.max(1, len)) + 1))
-    private val table   = new Array[Int](1 << hashLog)
-    java.util.Arrays.fill(table, -1)
+    private val useChain = p.searchDepth > 0
 
-    // With a chain, chain(i & chainMask) holds the previous position with the hash of position i,
-    // and every position is hashed once, in order. The chain covers the window (or the input, if
-    // smaller), and matches stay within it, so the entries read are never overwritten ones.
-    private val useChain = p.searchDepth > 1
-    private val chainLog =
+    /** A table of positions, no larger than the input needs. An empty slot is position 0. */
+    private def newTable(log: Int): Array[Int] =
+      new Array[Int](1 << math.max(8, math.min(log, highBit(math.max(1, len)) + 1)))
+
+    // Levels 1-3: the last position of each 4-byte and each 8-byte hash, as zstd's double-fast
+    // strategy keeps them. Levels 4-9: `chainHeads` and `chain` link the positions with the same
+    // 6-byte hash, newest first, and `shortTable` finds matches of 4 and 5 bytes.
+    private val shortTable = newTable(math.min(p.hashLog, 15))
+    private val longTable  =
       if useChain then
-        math.min(WindowLog, highBit(math.max(1, len)) + 1)
+        null
       else
-        0
+        newTable(p.hashLog + 1)
 
-    private val chainMask =
-      (
-        1 << chainLog
-      ) - 1
+    private val chainHeads =
+      if useChain then
+        newTable(p.hashLog)
+      else
+        null
 
+    // chain(i & mask), where the mask is its length - 1, is the position before i in its chain. It covers the window (or the
+    // input, if smaller), and matches stay within it, so no entry read was overwritten.
     private val chain =
       if useChain then
-        new Array[Int](1 << chainLog)
+        new Array[Int](1 << math.min(WindowLog, highBit(math.max(255, len - 1)) + 1))
       else
         null
 
-    private val maxDist =
+    // A hash keeps the high bits of a product: as many as the table's size needs
+    private val shortShift = 1 + Integer.numberOfLeadingZeros(shortTable.length)
+    private val chainShift =
       if useChain then
-        math.min(WindowSize, chainMask)
+        1 + java.lang.Long.numberOfLeadingZeros(chainHeads.length)
       else
-        WindowSize
-
-    // Levels 1-3 (no chain) also hash 8 bytes at each position, as zstd's double-fast strategy does,
-    // so a long match is found at once and no lazy step is needed
-    private val longLog =
-      if useChain then
         0
-      else
-        math.max(8, math.min(p.hashLog + 1, highBit(math.max(1, len)) + 1))
 
-    private val longTable =
-      if useChain then
-        null
-      else
-        val t = new Array[Int](1 << longLog)
-        java.util.Arrays.fill(t, -1)
-        t
-
-    // Without a chain, the next position to search; with one, the next position to hash
+    // The next position to add to the chains
     private var hashedUpTo = 0
 
     private val rep      = Array(1, 4, 8)
     private val savedRep = new Array[Int](3)
 
     private val blockCap = math.min(len, Zstd.MaxBlockSize)
-    private val literals = new Array[Byte](blockCap)
+    // With room for WideCopy to write past the end
+    private val literals = new Array[Byte](blockCap + 16)
     private var litSize  = 0
     private val maxSeq   = blockCap / MinMatch + 1
-    private val seqLL    = new Array[Int](maxSeq)
-    private val seqML    = new Array[Int](maxSeq)
-    private val seqOF = new Array[Int](maxSeq) // offset values: 1-3 repeat codes, else offset + 3
+    // Sequences packed by packSequence
+    private val seqs  = new Array[Long](maxSeq)
     private var nbSeq = 0
-    // The codes of the sequences, filled when a block is encoded
-    private val llCodes = new Array[Int](maxSeq)
-    private val mlCodes = new Array[Int](maxSeq)
-    private val ofCodes = new Array[Int](maxSeq)
+    // Filled by packSequences when a block is encoded
+    private val seqCodes = new Array[Int](maxSeq)
+    private val seqExtra = new Array[Long](maxSeq)
+    private val llCounts = new Array[Int](Zstd.LLBase.length)
+    private val mlCounts = new Array[Int](Zstd.MLBase.length)
+    private val ofCounts = new Array[Int](32)
 
     private val body = ByteBuf(blockCap / 2 + 64)
 
@@ -233,18 +264,6 @@ private[uni] object ZstdCompressor:
     private def load32(i: Int): Int = Word8.le32(src, i)
 
     private def load64(i: Int): Long = Word8.le64(src, i)
-
-    private inline def hash8(v: Long): Int =
-      (
-        (
-          v * 0xcf1bbcdcb7a56463L
-        ) >>> (64 - longLog)
-      ).toInt
-
-    private inline def hash(v: Int): Int =
-      (
-        v * 0x9e3779b1
-      ) >>> (32 - hashLog)
 
     /** The match length between `a` and a later `b`, with `b` + length at most `limit` */
     private def matchLength(a: Int, b: Int, limit: Int): Int = Word8.matchLength(src, a, b, limit)
@@ -257,7 +276,7 @@ private[uni] object ZstdCompressor:
       else
         System.arraycopy(rep, 0, savedRep, 0, 3)
         if useChain then
-          findSequences(start, end)
+          findSequencesChain(start, end)
         else
           findSequencesFast(start, end)
         body.reset()
@@ -281,61 +300,55 @@ private[uni] object ZstdCompressor:
 
     // ---- Match finding ----
 
-    private def findSequences(start: Int, end: Int): Unit =
+    /**
+      * The match finder of levels 4-9: the best match in the hash chain of a position, unless the
+      * next position has a better one
+      */
+    private def findSequencesChain(start: Int, end: Int): Unit =
       litSize = 0
       nbSeq = 0
       var anchor = start
-      var ip     = start
-      // Leaves room to search two positions ahead
-      val ilimit = end - MinMatch - 2
+      // Position 0 has nothing before it
+      var ip = math.max(1, start)
+      // Leaves room for the 8-byte loads at ip and the two positions after it
+      val ilimit = end - 10
       while ip <= ilimit do
         val r0 = rep(0)
-        if ip > anchor && ip - r0 >= 0 && load32(ip - r0) == load32(ip) then
+        if ip > anchor && ip >= r0 && load32(ip - r0) == load32(ip) then
           // The last offset again: the cheapest match to encode
           val m = MinMatch + matchLength(ip - r0 + MinMatch, ip + MinMatch, end)
-          if !useChain then
-            insert(ip)
           addSequence(anchor, ip, r0, m)
           ip += m
           anchor = ip
-          afterMatch(ip)
+        else if ip + 1 >= r0 && (
+            load64(ip + 1 - r0) ^ load64(ip + 1)
+          ) << 16 == 0L
+        then
+          // At least 6 bytes at the last offset, after one literal
+          val m = 6 + matchLength(ip + 7 - r0, ip + 7, end)
+          addSequence(anchor, ip + 1, r0, m)
+          ip += 1 + m
+          anchor = ip
         else
-          // The check above already failed for the last offset when ip > anchor
-          var best = search(
-            ip,
-            end,
-            firstRep =
-              if ip > anchor then
-                1
-              else
-                0
-          )
+          var best = search(ip, end, p.searchDepth, NoGain, lastOffsetBonus = 0)
           if best == 0L then
             // Step faster through data that does not match
-            val skip =
+            ip += 1 + (
               (
                 ip - anchor
               ) >>> 6
-            ip += 1 + skip
+            )
           else
             // Lazy matching: a match starting a little later may be worth more
             var pos  = ip
-            var look = p.lazyDepth > 0
+            var look = true
             while look && pos < ilimit do
-              val next = search(pos + 1, end, lazyProbe = true)
-              if gain(next) > gain(best) + 4 then
+              val next = search(pos + 1, end, p.probeDepth, gain(best) + 4, LastOffsetBonus)
+              if next == 0L then
+                look = false
+              else
                 pos += 1
                 best = next
-              else if p.lazyDepth >= 2 && pos + 1 < ilimit then
-                val next2 = search(pos + 2, end, lazyProbe = true)
-                if gain(next2) > gain(best) + 7 then
-                  pos += 2
-                  best = next2
-                else
-                  look = false
-              else
-                look = false
-            end while
             var m = matchLen(best)
             var c = pos - matchOffset(best)
             // Extend the match backward over pending literals
@@ -346,87 +359,154 @@ private[uni] object ZstdCompressor:
             addSequence(anchor, pos, pos - c, m)
             ip = pos + m
             anchor = ip
-            afterMatch(ip)
           end if
         end if
       end while
       copyLiterals(anchor, end - anchor)
 
-    end findSequences
+    end findSequencesChain
 
     /**
       * zstd's double-fast match finder, for levels 1-3. Each position is looked up in a table of
-      * 8-byte hashes and one of 4-byte hashes. An 8-byte match is taken at once; a 4-byte one only
-      * after checking for an 8-byte match one position later. There is no lazy search, since the
-      * long table already finds the long matches lazy matching would.
+      * 8-byte hashes and one of 4-byte hashes. At each one, the last offset is tried at the next
+      * position, then an 8-byte match, then a 4-byte one, unless the next position has a longer
+      * 8-byte match. There is no lazy search, since the long table already finds the long matches
+      * lazy matching would.
+      *
+      * An empty table slot is 0, the first position: every candidate is compared with the input, so
+      * an empty slot at worst finds a real match there.
       */
     private def findSequencesFast(start: Int, end: Int): Unit =
       litSize = 0
       nbSeq = 0
+      // C2 keeps locals in registers, so the loops read no field
+      val src        = this.src
+      val shortTable = this.shortTable
+      val longTable  = this.longTable
+      val shortShift = this.shortShift
+      val longShift  = 1 + java.lang.Long.numberOfLeadingZeros(longTable.length)
+
+      inline def shortHash(v: Long): Int =
+        (
+          v.toInt * 0x9e3779b1
+        ) >>> shortShift
+      inline def longHash(v: Long): Int =
+        (
+          (
+            v * 0xcf1bbcdcb7a56463L
+          ) >>> longShift
+        ).toInt
+
+      // The last offset, which rep(0) also holds
+      var r1     = rep(0)
       var anchor = start
-      var ip     = start
+      // Position 0 has nothing before it
+      var ip = math.max(1, start)
       // Leaves room for the 8-byte loads at ip and ip + 1
       val ilimit = end - 9
-
-      // Takes a match of `m` bytes at `pos` from the earlier position `c`, extended backward
-      inline def take(at: Int, from: Int, len0: Int): Unit =
-        var pos = at
-        var c   = from
-        var m   = len0
-        while pos > anchor && c > 0 && src(pos - 1) == src(c - 1) do
-          pos -= 1
-          c -= 1
-          m += 1
-        addSequence(anchor, pos, pos - c, m)
-        ip = pos + m
-        anchor = ip
-        // Positions inside the match, so later data finds it
-        insertFast(pos + 2)
-        insertFast(ip - 2)
-
-      while ip <= ilimit do
-        val vL = load64(ip)
-        val hL = hash8(vL)
-        val cL = longTable(hL)
-        val v  = vL.toInt
-        val hS = hash(v)
-        val cS = table(hS)
-        longTable(hL) = ip
-        table(hS) = ip
-        val r0 = rep(0)
-        if ip > anchor && ip - r0 >= 0 && load32(ip - r0) == v then
-          // The last offset again: the cheapest match to encode
-          take(ip, ip - r0, MinMatch + matchLength(ip - r0 + MinMatch, ip + MinMatch, end))
-        else if cL >= 0 && ip - cL <= WindowSize && load64(cL) == vL then
-          take(ip, cL, 8 + matchLength(cL + 8, ip + 8, end))
-        else if cS >= 0 && ip - cS <= WindowSize && load32(cS) == v then
-          // A short match: an 8-byte match one position later is worth more
-          val vL1 = load64(ip + 1)
-          val hL1 = hash8(vL1)
-          val cL1 = longTable(hL1)
-          longTable(hL1) = ip + 1
-          if cL1 >= 0 && ip + 1 - cL1 <= WindowSize && load64(cL1) == vL1 then
-            take(ip + 1, cL1, 8 + matchLength(cL1 + 8, ip + 9, end))
+      while ip < ilimit do
+        // The search keeps the next position's word, hash, and candidate, so that its loads don't
+        // wait for this position's comparisons
+        var ip1       = ip + 1
+        var step      = 1
+        var nextStep  = ip + StepIncrease
+        var v         = load64(ip)
+        var h         = longHash(v)
+        var c         = longTable(h)
+        var at        = ip
+        var offset    = 0
+        var m         = 0
+        var searching = true
+        while searching do
+          val hs = shortHash(v)
+          val cs = shortTable(hs)
+          longTable(h) = ip
+          shortTable(hs) = ip
+          val v1 = load64(ip1)
+          if ip + 1 - r1 >= 0 && load32(ip + 1 - r1) == (
+              v >>> 8
+            ).toInt
+          then
+            // The last offset again: the cheapest match to encode
+            at = ip + 1
+            offset = r1
+            m = MinMatch + matchLength(at - r1 + MinMatch, at + MinMatch, end)
+            searching = false
           else
-            take(ip, cS, MinMatch + matchLength(cS + MinMatch, ip + MinMatch, end))
+            val h1 = longHash(v1)
+            val c1 = longTable(h1)
+            if load64(c) == v && ip - c <= WindowSize then
+              at = ip
+              offset = ip - c
+              m = 8 + matchLength(c + 8, ip + 8, end)
+              searching = false
+            else if load32(cs) == v.toInt && ip - cs <= WindowSize then
+              at = ip
+              offset = ip - cs
+              m = MinMatch + matchLength(cs + MinMatch, ip + MinMatch, end)
+              if load64(c1) == v1 && ip1 - c1 <= WindowSize then
+                val m1 = 8 + matchLength(c1 + 8, ip1 + 8, end)
+                if m1 > m then
+                  at = ip1
+                  offset = ip1 - c1
+                  m = m1
+              searching = false
+            else
+              // Step faster through data that does not match
+              if ip1 >= nextStep then
+                step += 1
+                nextStep += StepIncrease
+              ip = ip1
+              ip1 += step
+              v = v1
+              h = h1
+              c = c1
+              if ip1 > ilimit then
+                searching = false
+            end if
+            // Not after a long step: this position would hide a closer one
+            if m > 0 && step < 4 then
+              longTable(h1) = ip1
+          end if
+        end while
+        if m == 0 then
+          // The end of the block
+          ip = ilimit
         else
-          // Step faster through data that does not match
-          ip += 1 + (
-            (
-              ip - anchor
-            ) >>> 6
-          )
+          val found = ip
+          if offset != r1 then
+            // Extend the match backward over pending literals
+            while at > anchor && at > offset && src(at - 1) == src(at - offset - 1) do
+              at -= 1
+              m += 1
+          val ll = at - anchor
+          WideCopy.literal(src, anchor, literals, litSize, ll, literals.length)
+          litSize += ll
+          // Only the last offset is written as a repeat code: the older two rarely match
+          if offset == r1 && ll > 0 then
+            seqs(nbSeq) = packSequence(ll, m, 1)
+          else
+            seqs(nbSeq) = packSequence(ll, m, offset + 3)
+            rep(2) = rep(1)
+            rep(1) = r1
+            rep(0) = offset
+            r1 = offset
+          nbSeq += 1
+          ip = at + m
+          anchor = ip
+          if ip < ilimit then
+            // Positions inside the match, so later data finds it
+            val va = load64(found + 2)
+            longTable(longHash(va)) = found + 2
+            shortTable(shortHash(va)) = found + 2
+            val vb = load64(ip - 2)
+            longTable(longHash(vb)) = ip - 2
+            shortTable(shortHash(vb >>> 8)) = ip - 1
+        end if
       end while
       copyLiterals(anchor, end - anchor)
 
     end findSequencesFast
-
-    /** Adds position `i` to both double-fast tables */
-    private def insertFast(i: Int): Unit =
-      if i >= 0 && i + 8 <= len then
-        val vL = load64(i)
-        longTable(hash8(vL)) = i
-        table(hash(vL.toInt)) = i
 
     // A match packed as (length << 32) | offset; 0 for none
     private inline def matchLen(m: Long): Int =
@@ -436,108 +516,146 @@ private[uni] object ZstdCompressor:
 
     private inline def matchOffset(m: Long): Int = m.toInt
 
-    /** zstd's lazy-matching score: 4 per matched byte, minus the bits of the offset */
-    private inline def gain(m: Long): Int =
-      if m == 0L then
-        Int.MinValue / 2
-      else
-        4 * matchLen(m) - offsetCost(matchOffset(m))
+    /** What a match is worth, as zstd's lazy matching counts it: 4 per byte, minus its offset */
+    private def gain(m: Long): Int = 4 * matchLen(m) - offsetCost(matchOffset(m))
 
     /** About the bits an offset takes: a repeat offset is a short code, others take their bits */
     private def offsetCost(off: Int): Int =
-      if off == rep(0) || off == rep(1) || off == rep(2) then
+      if off == rep(0) then
         1
+      else if off == rep(1) || off == rep(2) then
+        OlderOffsetCost
       else
         highBit(off + 1)
 
-    /** The longest match at `ip` ending by `end`, after hashing `ip` and the positions before it */
-    private def search(ip: Int, end: Int, firstRep: Int = 0, lazyProbe: Boolean = false): Long =
-      val v = load32(ip)
-      var c = -1
-      if useChain then
-        while hashedUpTo < ip do
-          insert(hashedUpTo)
-          hashedUpTo += 1
-        val h = hash(v)
-        c = table(h)
-        if hashedUpTo == ip then
-          chain(ip & chainMask) = c
-          table(h) = ip
-          hashedUpTo = ip + 1
-        else
-          // Hashed before (a lazy step looked here): start below it
-          c = chain(ip & chainMask)
-      else
-        val h = hash(v)
-        c = table(h)
-        table(h) = ip
-      var best = 0
-      var off  = 0
-      // A lazy step only asks whether a later match is better, so it searches half as deep:
-      // that wrote files as small (within 0.2%) at up to twice the speed at level 9
-      var depth =
-        if lazyProbe then
-          math.max(1, p.searchDepth >> 1)
-        else
-          p.searchDepth
-      // A candidate wins on its score, so a far match must be long enough to pay for its offset
-      inline def consider(cand: Int): Unit =
-        if load32(cand) == v then
-          val m = MinMatch + matchLength(cand + MinMatch, ip + MinMatch, end)
-          if m > best && (best == 0 || 4 * m - offsetCost(ip - cand) > 4 * best - offsetCost(off))
-          then
-            best = m
-            off = ip - cand
-            if useChain && best >= TargetLength then
-              depth = 0
-      // The repeat offsets first, from `firstRep`: their matches are the cheapest to encode
-      var r = firstRep
+    /**
+      * The best match at `ip`, ending by `end`, that is worth more than `minGain`; 0 for none.
+      * Looks at the repeat offsets, then at up to `depth` positions of the chain, and adds the
+      * positions up to `ip` to the chains. A match at the last offset gets `lastOffsetBonus`, since
+      * switching to another offset makes the next matches cost more too.
+      */
+    private def search(ip: Int, end: Int, depth: Int, minGain: Int, lastOffsetBonus: Int): Long =
+      addToChains(ip)
+      val v64      = load64(ip)
+      val v        = v64.toInt
+      var bestGain = minGain
+      var offset   = 0
+      // Only a longer match can be worth more than minGain, so most candidates fail on one
+      // comparison of the 4 bytes that end where such a match must reach
+      var best = math.max(
+        MinMatch - 1,
+        (
+          minGain - lastOffsetBonus
+        ) >> 2
+      )
+      var r = 0
       while r < 3 do
-        val cand = ip - rep(r)
-        if cand >= 0 then
-          consider(cand)
-        r += 1
-      while c >= 0 && ip - c <= maxDist && depth > 0 && ip + best < end do
-        // A candidate can beat `best` only if its 4 bytes up to the byte that would extend the
-        // match agree too: most candidates fail this one comparison
-        if best == 0 || load32(c + best - 3) == load32(ip + best - 3) then
-          consider(c)
-        depth -= 1
-        if depth > 0 then
-          val n = chain(c & chainMask)
-          c =
-            if n < c then
-              n
+        val c = ip - rep(r)
+        if c >= 0 && load32(c) == v then
+          val m    = MinMatch + matchLength(c + MinMatch, ip + MinMatch, end)
+          val cost =
+            if r == 0 then
+              1 - lastOffsetBonus
             else
-              -1
+              OlderOffsetCost
+          if m > best && 4 * m - cost > bestGain then
+            best = m
+            offset = ip - c
+            bestGain = 4 * m - cost
+        r += 1
+
+      val chain = this.chain
+      val mask  = chain.length - 1
+      val h     = chainHash(v64)
+      var c     = chainHeads(h)
+      chain(ip & mask) = c
+      chainHeads(h) = ip
+      hashedUpTo = ip + 1
+
+      val maxDist = math.min(WindowSize, mask)
+      var left    =
+        if best >= TargetLength || ip + best >= end then
+          0
         else
-          c = -1
-      end while
-      if best == 0 then
+          depth
+      if left > 0 then
+        var tail = load32(ip + best - 3)
+        while left > 0 && ip - c <= maxDist do
+          if load32(c + best - 3) == tail then
+            val m = matchLength(c, ip, end)
+            // A far match must be long enough to pay for its offset
+            val g = 4 * m - highBit(ip - c + 1)
+            if m > best && g > bestGain then
+              best = m
+              offset = ip - c
+              bestGain = g
+              if best >= TargetLength || ip + best >= end then
+                left = 0
+              else
+                tail = load32(ip + best - 3)
+          left -= 1
+          val next = chain(c & mask)
+          if next < c then
+            c = next
+          else
+            // The end of the chain
+            left = 0
+      end if
+
+      val hs = shortHash(v)
+      val cs = shortTable(hs)
+      shortTable(hs) = ip
+      if best == MinMatch - 1 && load32(cs) == v && ip - cs <= maxDist then
+        val m = MinMatch + matchLength(cs + MinMatch, ip + MinMatch, end)
+        val g = 4 * m - highBit(ip - cs + 1)
+        if g > bestGain && g >= MinShortGain then
+          best = m
+          offset = ip - cs
+      if offset == 0 then
         0L
       else
         (
           best.toLong << 32
-        ) | off
+        ) | offset
 
     end search
 
-    /** Adds position `i` to the hash table, and to the chain */
-    private def insert(i: Int): Unit =
-      if i >= 0 && i + 4 <= len then
-        val h = hash(load32(i))
-        if useChain then
-          chain(i & chainMask) = table(h)
-        table(h) = i
+    private inline def shortHash(v: Int): Int =
+      (
+        v * 0x9e3779b1
+      ) >>> shortShift
 
-    /** Hashes positions of a match: all of them with a chain, otherwise one near its end */
-    private def afterMatch(ip: Int): Unit =
-      if useChain then
-        while hashedUpTo < ip - 1 do
-          insert(hashedUpTo)
-          hashedUpTo += 1
-      else
-        insert(ip - 2)
+    private inline def chainHash(v: Long): Int =
+      (
+        (
+          (
+            v << 16
+          ) * 0xcf1bbcdcb7a56463L
+        ) >>> chainShift
+      ).toInt
+
+    /** Adds the positions from `hashedUpTo` to `to` (exclusive) to the chains */
+    private def addToChains(to: Int): Unit =
+      val from = hashedUpTo
+      if to - from > 384 then
+        // In a long match, the positions near its ends are enough
+        addToChains(from, from + 96)
+        addToChains(to - 32, to)
+      else if from < to then
+        addToChains(from, to)
+      hashedUpTo = math.max(from, to)
+
+    private def addToChains(from: Int, to: Int): Unit =
+      val heads = chainHeads
+      val chain = this.chain
+      val mask  = chain.length - 1
+      val step  = p.insertStep
+      var i     = from
+      while i < to do
+        val h = chainHash(load64(i))
+        chain(i & mask) = heads(h)
+        heads(h) = i
+        i += step
 
     private def copyLiterals(from: Int, n: Int): Unit =
       System.arraycopy(src, from, literals, litSize, n)
@@ -566,9 +684,7 @@ private[uni] object ZstdCompressor:
         else
           offset + 3
       updateRep(ofValue, ll)
-      seqLL(nbSeq) = ll
-      seqML(nbSeq) = matchLen
-      seqOF(nbSeq) = ofValue
+      seqs(nbSeq) = packSequence(ll, matchLen, ofValue)
       nbSeq += 1
 
     /** Updates the repeat offsets exactly as [[ZstdSequences]] does */
@@ -604,14 +720,10 @@ private[uni] object ZstdCompressor:
       if n == 0 then
         writeRawLiteralsHeader(0, 0, out)
       else
-        val counts = new Array[Int](256)
-        var i      = 0
-        while i < n do
-          counts(literals(i) & 0xff) += 1
-          i += 1
+        val counts   = HuffmanEncoder.histogram(literals, n)
         var distinct = 0
         var maxSym   = 0
-        i = 0
+        var i        = 0
         while i < 256 do
           if counts(i) > 0 then
             distinct += 1
@@ -650,62 +762,76 @@ private[uni] object ZstdCompressor:
 
     /** Writes Huffman-coded literals. False, writing nothing, when they would not be smaller. */
     private def writeHuffmanLiterals(counts: Array[Int], maxSym: Int, out: ByteBuf): Boolean =
-      val n       = litSize
-      val lengths = HuffmanEncoder.codeLengths(counts, maxSym + 1, HuffmanEncoder.MaxBits)
-      val tree    = ByteBuf(160)
-      if !HuffmanEncoder.writeTree(lengths, maxSym, tree) then
+      val n         = litSize
+      val lengths   = HuffmanEncoder.codeLengths(counts, maxSym + 1, HuffmanEncoder.MaxBits)
+      val start     = out.size
+      val single    = n <= 1023
+      val sizeBytes =
+        if single then
+          3
+        else if n <= 16383 then
+          4
+        else
+          5
+      out.reserve(sizeBytes)
+      var bits = 0L
+      var s    = 0
+      while s <= maxSym do
+        bits += counts(s).toLong * lengths(s)
+        s += 1
+      // Raw literals would take n bytes plus a header of up to 3 bytes
+      val limit = n + 3
+      if (
+          bits >>> 3
+        ) + sizeBytes >= limit || !HuffmanEncoder.writeTree(lengths, maxSym, out)
+      then
+        out.truncate(start)
         false
       else
-        val codes   = HuffmanEncoder.codes(lengths, maxSym + 1)
-        val streams = ByteBuf(n)
-        val single  = n <= 1023
+        val codes = HuffmanEncoder.codes(lengths, maxSym + 1)
         if single then
-          HuffmanEncoder.encodeStream(literals, 0, n, codes, lengths, streams)
+          HuffmanEncoder.encodeStream(literals, 0, n, codes, out)
         else
           val seg =
             (
               n + 3
             ) / 4
-          val s1 = ByteBuf(seg)
-          val s2 = ByteBuf(seg)
-          val s3 = ByteBuf(seg)
-          HuffmanEncoder.encodeStream(literals, 0, seg, codes, lengths, s1)
-          HuffmanEncoder.encodeStream(literals, seg, seg, codes, lengths, s2)
-          HuffmanEncoder.encodeStream(literals, 2 * seg, seg, codes, lengths, s3)
-          for s <- Seq(s1, s2, s3) do
-            streams.writeByte(s.size)
-            streams.writeByte(s.size >>> 8)
-          streams.write(s1)
-          streams.write(s2)
-          streams.write(s3)
-          HuffmanEncoder.encodeStream(literals, 3 * seg, n - 3 * seg, codes, lengths, streams)
-        // A block holds at most 128 KiB of literals, so each of four streams stays under the jump
-        // table's 64 KiB limit even at 11 bits per literal
-        val compSize   = tree.size + streams.size
-        val headerSize =
-          if single then
-            3
-          else if n <= 16383 && compSize <= 16383 then
-            4
-          else
-            5
-        // Raw literals would take n bytes plus a header of up to 3 bytes
-        if headerSize + compSize >= n + 3 then
+          val jump = out.reserve(6)
+          var k    = 0
+          while k < 4 do
+            val from = out.size
+            HuffmanEncoder.encodeStream(literals, k * seg, math.min(seg, n - k * seg), codes, out)
+            // A block holds at most 128 KiB of literals, so each of four streams stays under the
+            // jump table's 64 KiB limit even at 11 bits per literal
+            if k < 3 then
+              val size = out.size - from
+              out.array(jump + 2 * k) = size.toByte
+              out.array(jump + 2 * k + 1) =
+                (
+                  size >>> 8
+                ).toByte
+            k += 1
+        val compSize = out.size - start - sizeBytes
+        if sizeBytes + compSize >= limit then
+          out.truncate(start)
           false
         else
-          val litType = 2
-          if single then
-            val h = litType | (n << 4) | (compSize << 14)
-            writeLE(h, 3, out)
-          else if headerSize == 4 then
-            val h = litType | (2 << 2) | (n << 4) | (compSize << 18)
-            writeLE(h, 4, out)
-          else
-            val h = litType | (3 << 2) | (n << 4) | (compSize << 22)
-            writeLE(h, 4, out)
-            out.writeByte(compSize >>> 10)
-          out.write(tree)
-          out.write(streams)
+          // The type (2), the size format, and both sizes, which take 10, 14, or 18 bits each
+          val header =
+            sizeBytes match
+              case 3 =>
+                2L | (n.toLong << 4) | (compSize.toLong << 14)
+              case 4 =>
+                2L | (2L << 2) | (n.toLong << 4) | (compSize.toLong << 18)
+              case _ =>
+                2L | (3L << 2) | (n.toLong << 4) | (compSize.toLong << 22)
+          var i = 0
+          while i < sizeBytes do
+            out.array(start + i) =
+              (
+                header >>> (8 * i)
+              ).toByte
+            i += 1
           true
         end if
       end if
@@ -730,18 +856,12 @@ private[uni] object ZstdCompressor:
         out.writeByte(v)
         out.writeByte(v >>> 8)
       if nbSeq > 0 then
-        var i = 0
-        while i < nbSeq do
-          llCodes(i) = llCode(seqLL(i))
-          mlCodes(i) = mlCode(seqML(i))
-          ofCodes(i) = highBit(seqOF(i))
-          i += 1
-        val modesPos = out.size
+        val extraTotal = packSequences()
+        val modesPos   = out.size
         out.writeByte(0)
         val (llMode, llTable) = SeqTableChoice.choose(
-          llCodes,
+          llCounts,
           nbSeq,
-          35,
           9,
           Zstd.LLDefault,
           6,
@@ -749,9 +869,8 @@ private[uni] object ZstdCompressor:
           out
         )
         val (ofMode, ofTable) = SeqTableChoice.choose(
-          ofCodes,
+          ofCounts,
           nbSeq,
-          31,
           8,
           Zstd.OFDefault,
           5,
@@ -759,9 +878,8 @@ private[uni] object ZstdCompressor:
           out
         )
         val (mlMode, mlTable) = SeqTableChoice.choose(
-          mlCodes,
+          mlCounts,
           nbSeq,
-          52,
           9,
           Zstd.MLDefault,
           6,
@@ -775,125 +893,303 @@ private[uni] object ZstdCompressor:
             ) | (ofMode << 4) | (mlMode << 2)
           ).toByte
 
-        encodeSequences(llTable, ofTable, mlTable, out)
+        encodeSequences(llTable, ofTable, mlTable, extraTotal, out)
       end if
 
     end writeSequences
 
     /**
+      * Fills `seqCodes` (the three codes and the number of extra bits, a byte each) and `seqExtra`
+      * (the extra bits: literal length, match length, offset), and counts the codes. Returns the
+      * number of extra bits of all sequences.
+      */
+    private def packSequences(): Long =
+      val llC = llCounts
+      val mlC = mlCounts
+      val ofC = ofCounts
+      java.util.Arrays.fill(llC, 0)
+      java.util.Arrays.fill(mlC, 0)
+      java.util.Arrays.fill(ofC, 0)
+      val in     = seqs
+      val codes  = seqCodes
+      val extras = seqExtra
+      val llInfo = LLInfo
+      val mlInfo = MLInfo
+      val n      = nbSeq
+      var total  = 0L
+      var i      = 0
+      while i < n do
+        val s  = in(i)
+        val ll = s.toInt & 0x3ffff
+        val ml =
+          (
+            s >>> 18
+          ).toInt & 0x3ffff
+        val of =
+          (
+            s >>> 36
+          ).toInt
+        val ofc = highBit(of)
+        if ll < 64 && ml < 128 then
+          val l      = llInfo(ll)
+          val m      = mlInfo(ml)
+          val llBits =
+            (
+              l >>> 8
+            ) & 0xff
+          val lmBits =
+            llBits + (
+              (
+                m >>> 8
+              ) & 0xff
+            )
+          val bits = lmBits + ofc
+          llC(l & 0xff) += 1
+          mlC(m & 0xff) += 1
+          ofC(ofc) += 1
+          extras(i) =
+            (
+              ll - (l >>> 16)
+            ).toLong | (
+              (
+                ml - (m >>> 16)
+              ).toLong << llBits
+            ) |
+              (
+                (
+                  of - (1 << ofc)
+                ).toLong << lmBits
+              )
+          codes(i) =
+            (
+              l & 0xff
+            ) | (
+              (
+                m & 0xff
+              ) << 8
+            ) | (ofc << 16) | (bits << 24)
+          total += bits
+        else
+          val llc    = llCode(ll)
+          val mlc    = mlCode(ml)
+          val llBits = Zstd.LLBits(llc)
+          val lmBits = llBits + Zstd.MLBits(mlc)
+          val bits   = lmBits + ofc
+          llC(llc) += 1
+          mlC(mlc) += 1
+          ofC(ofc) += 1
+          extras(i) =
+            (
+              ll - Zstd.LLBase(llc)
+            ).toLong |
+              (
+                (
+                  ml - Zstd.MLBase(mlc)
+                ).toLong << llBits
+              ) | (
+                (
+                  of - (1 << ofc)
+                ).toLong << lmBits
+              )
+          codes(i) = llc | (mlc << 8) | (ofc << 16) | (bits << 24)
+          total += bits
+        end if
+        i += 1
+      end while
+      total
+
+    end packSequences
+
+    /**
       * Writes the sequences bitstream. The bit container and the tables live in local variables, so
-      * the JIT keeps them in registers: through the writer's fields, each write waited on the
-      * previous one's store. Fields go in groups of at most 32 bits, with one flush check per
-      * group: the three state updates (at most 26 bits), the two length extras (32), and the offset
-      * extra (31).
+      * the JIT keeps them in registers. Each flush stores 8 bytes and keeps the bits of the last
+      * partial byte, so it needs no branch. At most 7 bits are pending after one, which leaves room
+      * for the three state updates (at most 26 bits) and 30 extra bits.
       */
     private def encodeSequences(
         llTable: FseCTable,
         ofTable: FseCTable,
         mlTable: FseCTable,
+        extraTotal: Long,
         out: ByteBuf
     ): Unit =
-      // At most about 89 bits per sequence
-      val w         = BackwardBitWriter(out, nbSeq * 12 + 16)
-      val llStates  = llTable.stateTable
-      val llDelta   = llTable.deltaNbBits
-      val llFind    = llTable.deltaFindState
-      val ofStates  = ofTable.stateTable
-      val ofDelta   = ofTable.deltaNbBits
-      val ofFind    = ofTable.deltaFindState
-      val mlStates  = mlTable.stateTable
-      val mlDelta   = mlTable.deltaNbBits
-      val mlFind    = mlTable.deltaFindState
-      var container = 0L
-      var bits      = 0
-
-      inline def put(v: Int, n: Int): Unit =
-        val mask =
+      val maxBytes =
+        (
           (
-            1L << n
-          ) - 1
-        container |= (
-          v & mask
-        ) << bits
-        bits += n
+            extraTotal + 27L * nbSeq
+          ) >>> 3
+        ).toInt + 24
+      val from     = out.reserve(maxBytes)
+      val buf      = out.array
+      val codes    = seqCodes
+      val extras   = seqExtra
+      val llStates = llTable.stateTable
+      val llSym    = llTable.symbols
+      val ofStates = ofTable.stateTable
+      val ofSym    = ofTable.symbols
+      val mlStates = mlTable.stateTable
+      val mlSym    = mlTable.symbols
+      var pos      = from
 
-      inline def flush(): Unit =
-        if bits >= 32 then
-          w.write32(container.toInt)
-          container >>>= 32
-          bits -= 32
-
-      inline def extras(i: Int): Unit =
-        val ll = llCodes(i)
-        val ml = mlCodes(i)
-        val of = ofCodes(i)
-        put(seqLL(i) - Zstd.LLBase(ll), Zstd.LLBits(ll))
-        put(seqML(i) - Zstd.MLBase(ml), Zstd.MLBits(ml))
-        flush()
-        put(seqOF(i) - (1 << of), of)
-        flush()
-
-      val last = nbSeq - 1
-      var llS  = llTable.initState(llCodes(last))
-      var ofS  = ofTable.initState(ofCodes(last))
-      var mlS  = mlTable.initState(mlCodes(last))
-      extras(last)
+      val last      = nbSeq - 1
+      val lastCodes = codes(last)
+      var llS       = llTable.initState(lastCodes & 0xff)
+      var mlS       = mlTable.initState(
+        (
+          lastCodes >>> 8
+        ) & 0xff
+      )
+      var ofS = ofTable.initState(
+        (
+          lastCodes >>> 16
+        ) & 0xff
+      )
+      var container = extras(last)
+      var bits      = lastCodes >>> 24
+      Word8.putLe64(buf, pos, container)
+      pos += bits >>> 3
+      container = (
+        container >>> (bits & 0x38)
+      )
+      bits &= 7
       var i = last - 1
       while i >= 0 do
+        val c = codes(i)
         // FseCTable.encode, on the locals
-        val of   = ofCodes(i)
+        val of = ofSym(
+          (
+            c >>> 16
+          ) & 0xff
+        )
         val ofNb =
           (
-            ofS + ofDelta(of)
+            ofS + (
+              of >> 32
+            ).toInt
           ) >> 16
-        put(ofS, ofNb)
+        container |= (
+          ofS & (
+            (
+              1 << ofNb
+            ) - 1
+          )
+        ).toLong << bits
+        bits += ofNb
         ofS = ofStates(
           (
             ofS >> ofNb
-          ) + ofFind(of)
+          ) + of.toInt
         )
-        val ml   = mlCodes(i)
+        val ml = mlSym(
+          (
+            c >>> 8
+          ) & 0xff
+        )
         val mlNb =
           (
-            mlS + mlDelta(ml)
+            mlS + (
+              ml >> 32
+            ).toInt
           ) >> 16
-        put(mlS, mlNb)
+        container |= (
+          mlS & (
+            (
+              1 << mlNb
+            ) - 1
+          )
+        ).toLong << bits
+        bits += mlNb
         mlS = mlStates(
           (
             mlS >> mlNb
-          ) + mlFind(ml)
+          ) + ml.toInt
         )
-        val ll   = llCodes(i)
+        val ll   = llSym(c & 0xff)
         val llNb =
           (
-            llS + llDelta(ll)
+            llS + (
+              ll >> 32
+            ).toInt
           ) >> 16
-        put(llS, llNb)
+        container |= (
+          llS & (
+            (
+              1 << llNb
+            ) - 1
+          )
+        ).toLong << bits
+        bits += llNb
         llS = llStates(
           (
             llS >> llNb
-          ) + llFind(ll)
+          ) + ll.toInt
         )
-        flush()
-        extras(i)
+        val nx = c >>> 24
+        if nx > 30 then
+          // Rare: the extra bits don't fit after the states
+          Word8.putLe64(buf, pos, container)
+          pos += bits >>> 3
+          container >>>= bits & 0x38
+          bits &= 7
+          // 31 to 63 extra bits: 24 of them first
+          val x = extras(i)
+          container |= (
+            x & 0xffffffL
+          ) << bits
+          bits += 24
+          Word8.putLe64(buf, pos, container)
+          pos += bits >>> 3
+          container >>>= bits & 0x38
+          bits &= 7
+          container |= (
+            x >>> 24
+          ) << bits
+          bits += nx - 24
+        else
+          container |= extras(i) << bits
+          bits += nx
+        Word8.putLe64(buf, pos, container)
+        pos += bits >>> 3
+        container >>>= bits & 0x38
+        bits &= 7
         i -= 1
       end while
-      put(mlS, mlTable.tableLog)
-      put(ofS, ofTable.tableLog)
-      put(llS, llTable.tableLog)
-      flush()
-      w.add(container, bits)
-      w.close()
+      container |= (
+        mlS & (
+          (
+            1 << mlTable.tableLog
+          ) - 1
+        )
+      ).toLong << bits
+      bits += mlTable.tableLog
+      container |= (
+        ofS & (
+          (
+            1 << ofTable.tableLog
+          ) - 1
+        )
+      ).toLong << bits
+      bits += ofTable.tableLog
+      container |= (
+        llS & (
+          (
+            1 << llTable.tableLog
+          ) - 1
+        )
+      ).toLong << bits
+      bits += llTable.tableLog
+      // The 1 bit that marks the end
+      container |= 1L << bits
+      bits += 1
+      Word8.putLe64(buf, pos, container)
+      pos += (
+        bits + 7
+      ) >>> 3
+      out.truncate(pos)
 
     end encodeSequences
 
   end FrameState
-
-  private def writeLE(v: Int, bytes: Int, out: ByteBuf): Unit =
-    var i = 0
-    while i < bytes do
-      out.writeByte(v >>> (8 * i))
-      i += 1
 
 end ZstdCompressor
 
@@ -918,24 +1214,18 @@ private object SeqTableChoice:
     * in the block (mode 2), writing the description of mode 2 to `out`.
     */
   def choose(
-      codes: Array[Int],
+      counts: Array[Int],
       n: Int,
-      maxSymbol: Int,
       maxLog: Int,
       default: Array[Int],
       defaultLog: Int,
       predefined: FseCTable,
       out: ByteBuf
   ): (Int, FseCTable) =
-    val counts = new Array[Int](maxSymbol + 1)
-    var max    = 0
-    var i      = 0
-    while i < n do
-      val c = codes(i)
-      counts(c) += 1
-      if c > max then
-        max = c
-      i += 1
+    var max = counts.length - 1
+    while counts(max) == 0 do
+      max -= 1
+    var i        = 0
     var distinct = 0
     i = 0
     while i <= max do
@@ -1064,9 +1354,15 @@ end BackwardBitWriter
 private[codec] final class FseCTable(
     val tableLog: Int,
     private[codec] val stateTable: Array[Int],
-    private[codec] val deltaNbBits: Array[Int],
-    private[codec] val deltaFindState: Array[Int]
+    private[codec] val symbols: Array[Long]
 ):
+  private inline def deltaNbBits(sym: Int): Int =
+    (
+      symbols(sym) >> 32
+    ).toInt
+
+  private inline def deltaFindState(sym: Int): Int = symbols(sym).toInt
+
   /** The state that encodes `sym` first, for the last symbol of a stream */
   def initState(sym: Int): Int =
     val nbBitsOut =
@@ -1177,7 +1473,15 @@ private[codec] object FseCTable:
           deltaFindState(s) = total - n
           total += n
       s += 1
-    FseCTable(tableLog, stateTable, deltaNbBits, deltaFindState)
+    val symbols = new Array[Long](numSymbols)
+    s = 0
+    while s < numSymbols do
+      symbols(s) =
+        (
+          deltaNbBits(s).toLong << 32
+        ) | (deltaFindState(s) & 0xffffffffL)
+      s += 1
+    FseCTable(tableLog, stateTable, symbols)
 
   end build
 
@@ -1433,7 +1737,28 @@ private[codec] object HuffmanEncoder:
 
   end codeLengths
 
-  /** Code values matching the decoder's table: by weight, then by symbol */
+  /** How often each byte value occurs in the first `n` bytes of `src` */
+  def histogram(src: Array[Byte], n: Int): Array[Int] =
+    // Two tables, so that a run of one byte value does not wait on its own last increment
+    val c1 = new Array[Int](256)
+    val c2 = new Array[Int](256)
+    var i  = 0
+    while i < n - 1 do
+      c1(src(i) & 0xff) += 1
+      c2(src(i + 1) & 0xff) += 1
+      i += 2
+    if i < n then
+      c1(src(i) & 0xff) += 1
+    i = 0
+    while i < 256 do
+      c1(i) += c2(i)
+      i += 1
+    c1
+
+  /**
+    * Code values matching the decoder's table (by weight, then by symbol) in the low 16 bits, and
+    * code lengths above them
+    */
   def codes(lengths: Array[Int], numSymbols: Int): Array[Int] =
     val maxLen    = lengths.max
     val rankCount = new Array[Int](maxLen + 2)
@@ -1454,7 +1779,10 @@ private[codec] object HuffmanEncoder:
     while s < numSymbols do
       if lengths(s) > 0 then
         val wt = maxLen + 1 - lengths(s)
-        codes(s) = rankStart(wt) >>> (wt - 1)
+        codes(s) =
+          (
+            rankStart(wt) >>> (wt - 1)
+          ) | (lengths(s) << 16)
         rankStart(wt) += 1 << (wt - 1)
       s += 1
     codes
@@ -1555,38 +1883,54 @@ private[codec] object HuffmanEncoder:
   end compressWeights
 
   /** Encodes `n` literals as one stream, last literal first, so the decoder reads them in order */
-  def encodeStream(
-      src: Array[Byte],
-      from: Int,
-      n: Int,
-      codes: Array[Int],
-      lengths: Array[Int],
-      out: ByteBuf
-  ): Unit =
-    // At most 11 bits per literal. Two literals (22 bits) go in per flush check, with the bit
-    // container in locals, as in encodeSequences
-    val w         = BackwardBitWriter(out, n * 11 / 8 + 16)
+  def encodeStream(src: Array[Byte], from: Int, n: Int, codes: Array[Int], out: ByteBuf): Unit =
+    // At most 11 bits per literal, so five fit in the container next to the 7 bits that a flush
+    // may leave. Each flush stores 8 bytes and keeps the bits of the last partial byte.
+    var pos = out.reserve(
+      (
+        n * 11 >>> 3
+      ) + 16
+    )
+    val buf       = out.array
     var container = 0L
     var bits      = 0
     var i         = from + n - 1
-    while i > from do
-      val b1 = src(i) & 0xff
-      container |= codes(b1).toLong << bits
-      bits += lengths(b1)
-      val b2 = src(i - 1) & 0xff
-      container |= codes(b2).toLong << bits
-      bits += lengths(b2)
-      if bits >= 32 then
-        w.write32(container.toInt)
-        container >>>= 32
-        bits -= 32
-      i -= 2
-    if i == from then
-      val b = src(i) & 0xff
-      container |= codes(b).toLong << bits
-      bits += lengths(b)
-    w.add(container, bits)
-    w.close()
+
+    inline def put(b: Byte): Unit =
+      val c = codes(b & 0xff)
+      container |= (
+        c & 0xffff
+      ).toLong << bits
+      bits += c >>> 16
+
+    inline def flush(): Unit =
+      Word8.putLe64(buf, pos, container)
+      pos += bits >>> 3
+      container >>>= bits & 0x38
+      bits &= 7
+
+    while i >= from + 4 do
+      put(src(i))
+      put(src(i - 1))
+      put(src(i - 2))
+      put(src(i - 3))
+      put(src(i - 4))
+      flush()
+      i -= 5
+    while i >= from do
+      put(src(i))
+      i -= 1
+    // The 1 bit that marks the end
+    container |= 1L << bits
+    bits += 1
+    Word8.putLe64(buf, pos, container)
+    out.truncate(
+      pos + (
+        (
+          bits + 7
+        ) >>> 3
+      )
+    )
 
   end encodeStream
 

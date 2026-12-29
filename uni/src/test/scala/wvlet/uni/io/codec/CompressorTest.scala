@@ -154,4 +154,41 @@ class CompressorTest extends UniTest:
     Zstd.decompress(c, 0, c.length, data.length).toSeq shouldBe data.toSeq
   }
 
+  test("zstd round trip with many extra bits per sequence") {
+    // A far, long match after a long run of literals: the lengths and the offset take 24 to 48
+    // extra bits, on both sides of the 30 that fit next to the FSE states in one flush
+    val r     = scala.util.Random(5)
+    val far   = Array.fill(200000)(r.nextInt(256).toByte)
+    val parts =
+      for
+        ll <- Seq(0, 40, 130, 600, 1100, 2100, 4200, 9000, 20000)
+        ml <- Seq(8, 70, 300, 1030, 2100, 5000, 20000)
+      yield Array.fill(ll)(r.nextInt(256).toByte) ++ far.slice(ll + ml, ll + 2 * ml)
+    val data = far ++ parts.flatten
+    for level <- Seq(3, 5) do
+      val c = ZstdCompressor.compress(data, data.length, level)
+      Zstd.decompress(c, 0, c.length, data.length).toSeq shouldBe data.toSeq
+  }
+
+  test("zstd round trip at every small size") {
+    val data = "abcdefgh,abcdefgh;12345abcdefgh,,,,,,,,,,abcd".getBytes("UTF-8")
+    for
+      n     <- 0 to 260
+      level <- Seq(3, 4)
+    do
+      val in = Array.tabulate(n)(i => (data(i % data.length) + i / 90).toByte)
+      val c  = ZstdCompressor.compress(in, n, level)
+      Zstd.decompress(c, 0, c.length, n).toSeq shouldBe in.toSeq
+  }
+
+  test("zstd matches stay inside the window") {
+    // The second copy is farther back than the 2 MiB window reaches, so it can't be a match
+    val r    = scala.util.Random(6)
+    val head = Array.fill(3000)(r.nextInt(256).toByte)
+    val data = head ++ new Array[Byte]((2 << 20) - 1000) ++ head
+    val c    = ZstdCompressor.compress(data, data.length)
+    (c.length > 2 * head.length) shouldBe true
+    java.util.Arrays.equals(Zstd.decompress(c, 0, c.length, data.length), data) shouldBe true
+  }
+
 end CompressorTest
