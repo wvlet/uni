@@ -43,6 +43,11 @@ class NodeSyncHttpChannel extends HttpChannel:
   import NodeSyncHttpChannel.*
 
   override def send(request: HttpRequest, config: HttpClientConfig): HttpResponse =
+    def failed(reason: String): HttpException = HttpException.connectionFailed(
+      HttpOrigin
+        .hostAndPort(request.fullUri)
+        .fold(reason)(target => s"Request to ${target} failed: ${reason}")
+    )
     val maxResponseBytes = config.maxResponseBytes
     val sab       = js.Dynamic.newInstance(SharedArrayBufferCtor)(HeaderBytes + maxResponseBytes)
     val stateWord = Int32Array(sab.asInstanceOf[ArrayBuffer], OffsetState, 1)
@@ -116,9 +121,7 @@ class NodeSyncHttpChannel extends HttpChannel:
         .applyDynamic("wait")(stateWord, 0, StatePending, waitTimeout)
         .asInstanceOf[String]
       if waitResult == "timed-out" then
-        throw HttpException.connectionFailed(
-          s"sync HTTP request timed out after ${waitTimeoutMillis} ms"
-        )
+        throw failed(s"sync HTTP request timed out after ${waitTimeoutMillis} ms")
 
       val state = stateWord(0)
 
@@ -127,10 +130,10 @@ class NodeSyncHttpChannel extends HttpChannel:
 
       if state == StateError then
         val errLen = view.getInt32(OffsetStatusOrErrLen, littleEndian = true)
-        throw HttpException.connectionFailed(String(readBytes(sab, HeaderBytes, errLen), "UTF-8"))
+        throw failed(String(readBytes(sab, HeaderBytes, errLen), "UTF-8"))
 
       if state != StateSuccess then
-        throw HttpException.connectionFailed(s"worker returned unexpected state ${state}")
+        throw failed(s"worker returned unexpected state ${state}")
 
       val status         = view.getInt32(OffsetStatusOrErrLen, littleEndian = true)
       val headersJsonLen = view.getInt32(OffsetHeadersLen, littleEndian = true)
@@ -295,7 +298,12 @@ object NodeSyncHttpChannel:
         Atomics.store(stateView, 0, STATE_SUCCESS);
         Atomics.notify(stateView, 0);
       } catch (e) {
-        finishError(e && e.stack ? e.stack : (e && e.message ? e.message : String(e)));
+        // The reason, such as ECONNREFUSED, is in the cause. A message that quotes the URL is left
+        // out, since the URL can hold credentials.
+        const text = (v) => typeof v === 'string' && v !== '' && !v.includes('://') ? v : undefined;
+        const message = text(e?.message) ?? e?.name ?? 'unknown error';
+        const reason = text(e?.cause?.message) ?? text(e?.cause?.code);
+        finishError(reason ? `${message} (${reason})` : message);
       }
     })();
   """

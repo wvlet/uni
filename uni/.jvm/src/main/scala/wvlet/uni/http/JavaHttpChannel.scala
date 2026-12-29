@@ -17,15 +17,19 @@ import wvlet.uni.rx.{OnFailure, Rx, RxDeferred, RxScheduler}
 
 import java.io.IOException
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.URI
+import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpClient.Redirect
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
 import java.net.http.HttpClient
 import java.net.http.HttpTimeoutException
+import java.nio.channels.UnresolvedAddressException
 import java.util.concurrent.{
   CancellationException,
   CompletableFuture,
+  CompletionException,
   ExecutionException,
   Semaphore,
   TimeUnit
@@ -65,6 +69,86 @@ private[http] object JavaHttpChannelHelper:
     )
 
     builder.build()
+
+  /**
+    * Send a request, naming the host and port when the connection fails
+    */
+  def sendRequest(
+      client: HttpClient,
+      request: Request,
+      httpRequest: java.net.http.HttpRequest
+  ): JHttpResponse =
+    try
+      client.send(httpRequest, BodyHandlers.ofInputStream())
+    catch
+      case e: IOException =>
+        throw nameTarget(request, e)
+
+  /**
+    * Wait for the response of a streaming request, naming the host and port when the connection
+    * fails
+    */
+  def awaitResponse(
+      client: HttpClient,
+      request: Request,
+      config: HttpClientConfig,
+      transfer: StreamTransfer
+  ): JHttpResponse =
+    try
+      transfer.await(client.sendAsync(buildRequest(request, config), BodyHandlers.ofInputStream()))
+    catch
+      case e: IOException =>
+        throw nameTarget(request, e)
+
+  /**
+    * The JDK's connection errors don't say which server they are about, and most have no message.
+    * Returns one of the same type that names the host and port, with `e` as its cause. Any other
+    * error is returned as is.
+    */
+  def nameTarget(request: Request, e: Throwable): Throwable =
+    def connectException(target: String): ConnectException =
+      val reason =
+        (Option(e.getMessage), e.getCause) match
+          case (Some(message), _) =>
+            s": ${message}"
+          case (None, UnresolvedAddress()) =>
+            ": the host name could not be resolved"
+          case _ =>
+            ""
+      val ex = ConnectException(s"Failed to connect to ${target}${reason}")
+      ex.initCause(e)
+      ex
+
+    e match
+      case _: ConnectException | _: HttpConnectTimeoutException =>
+        HttpOrigin.hostAndPort(request.fullUri).map(connectException) match
+          case Some(ex) if e.isInstanceOf[HttpConnectTimeoutException] =>
+            // The retry classifier looks for the ConnectException that the JDK puts under a timeout
+            val timeout = HttpConnectTimeoutException(ex.getMessage)
+            timeout.initCause(ex)
+            timeout
+          case Some(ex) =>
+            ex
+          case None =>
+            e
+      case c: CompletionException if c.getCause != null =>
+        val cause = c.getCause
+        val named = nameTarget(request, cause)
+        if named eq cause then
+          c
+        else
+          named
+      case _ =>
+        e
+
+  end nameTarget
+
+  private object UnresolvedAddress:
+    def unapply(e: Throwable): Boolean = Iterator
+      .iterate(e)(_.getCause)
+      .takeWhile(_ != null)
+      .take(10)
+      .exists(_.isInstanceOf[UnresolvedAddressException])
 
   /**
     * Read the response status and headers without consuming the body.
@@ -252,7 +336,7 @@ class JavaHttpChannel extends HttpChannel:
 
   override def send(request: Request, config: HttpClientConfig): Response =
     val httpReq  = buildRequest(request, config)
-    val httpResp = javaClient.send(httpReq, BodyHandlers.ofInputStream())
+    val httpResp = sendRequest(javaClient, request, httpReq)
     val head     = readResponseHead(httpResp)
     if isEventStreamResponse(request, head) then
       // Leave the event stream unread; the client dispatches the events to the request's handler
@@ -264,7 +348,7 @@ class JavaHttpChannel extends HttpChannel:
 
   override private[uni] def sendCapped(request: Request, config: HttpClientConfig): Response =
     val start    = System.nanoTime()
-    val httpResp = javaClient.send(buildRequest(request, config), BodyHandlers.ofInputStream())
+    val httpResp = sendRequest(javaClient, request, buildRequest(request, config))
     // The timeout of the request ends with the response head, so limit the rest of the call here.
     // A read that waits for more of the body ends when another thread closes it
     val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
@@ -324,7 +408,7 @@ class JavaHttpAsyncChannel extends HttpAsyncChannel:
                   deferred.completeWithError(e).run()
         )
         .exceptionally { (ex: Throwable) =>
-          deferred.completeWithError(ex).run()
+          deferred.completeWithError(nameTarget(request, ex)).run()
           null
         }
     catch
@@ -335,9 +419,7 @@ class JavaHttpAsyncChannel extends HttpAsyncChannel:
 
   override def sendStreaming(request: Request, config: HttpClientConfig): Rx[Array[Byte]] =
     streamChunks { transfer =>
-      val httpResp = transfer.await(
-        javaClient.sendAsync(buildRequest(request, config), BodyHandlers.ofInputStream())
-      )
+      val httpResp = awaitResponse(javaClient, request, config, transfer)
       if config.follows(HttpStatus.ofCode(httpResp.statusCode())) then
         httpResp.body().close()
         throw HttpException.fromResponse(readResponseHead(httpResp))
@@ -349,10 +431,8 @@ class JavaHttpAsyncChannel extends HttpAsyncChannel:
       config: HttpClientConfig,
       onResponse: Response => Unit
   ): Rx[Array[Byte]] = streamChunks { transfer =>
-    val httpResp = transfer.await(
-      javaClient.sendAsync(buildRequest(request, config), BodyHandlers.ofInputStream())
-    )
-    val head = readResponseHead(httpResp)
+    val httpResp = awaitResponse(javaClient, request, config, transfer)
+    val head     = readResponseHead(httpResp)
     try
       onResponse(head)
       if head.isSuccessful then
@@ -370,10 +450,8 @@ class JavaHttpAsyncChannel extends HttpAsyncChannel:
       config: HttpClientConfig,
       onResponse: Response => Unit
   ): Rx[Array[Byte]] = streamChunks { transfer =>
-    val httpResp = transfer.await(
-      javaClient.sendAsync(buildRequest(request, config), BodyHandlers.ofInputStream())
-    )
-    val head = readResponseHead(httpResp)
+    val httpResp = awaitResponse(javaClient, request, config, transfer)
+    val head     = readResponseHead(httpResp)
     try
       if config.follows(head.status) then
         throw HttpException.fromResponse(head)

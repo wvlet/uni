@@ -63,6 +63,12 @@ private[uni] object HttpOrigin:
   end of
 
   /**
+    * `host:port` of an absolute `http` or `https` URI, for error messages. It leaves out the path,
+    * query, and user info, which can hold credentials.
+    */
+  def hostAndPort(uri: String): Option[String] = of(uri).map(o => o.substring(o.indexOf("://") + 3))
+
+  /**
     * True when `location`, as found in a redirect from `from`, stays on the origin of `from`. A
     * relative location does; a scheme-relative one (`//host/path`) is compared with its host.
     */

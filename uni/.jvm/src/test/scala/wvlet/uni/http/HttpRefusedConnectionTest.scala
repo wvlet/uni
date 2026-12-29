@@ -18,42 +18,83 @@ import wvlet.uni.test.UniTest
 import java.net.ConnectException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.http.HttpConnectTimeoutException
 
 class HttpRefusedConnectionTest extends UniTest:
 
-  private def config: HttpClientConfig =
+  private val port: Int =
     val socket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
-    val port   =
-      try socket.getLocalPort
-      finally socket.close()
-    Http.client.withBaseUri(s"http://127.0.0.1:${port}")
+    try socket.getLocalPort
+    finally socket.close()
+
+  private val config: HttpClientConfig = Http.client.withBaseUri(s"http://127.0.0.1:${port}")
+  private val request                  = Request.get("/secret-path?sig=secret-sig")
+  private val message                  = s"Failed to connect to 127.0.0.1:${port}"
 
   private def checkRetried(e: HttpMaxRetryException): Unit =
-    e.getCause shouldMatch { case _: ConnectException =>
+    e.getCause shouldMatch { case c: ConnectException =>
+      c.getMessage shouldBe message
+      // The JDK's own error
+      c.getCause shouldMatch { case _: ConnectException =>
+      }
     }
-    e.getMessage shouldContain "java.net.ConnectException"
-    e.response.contentAsString.getOrElse("") shouldContain "java.net.ConnectException"
+    e.getMessage shouldContain s": ${message}"
+    e.getMessage.contains("secret") shouldBe false
+    e.response.contentAsString shouldBe Some(message)
 
-  test("sync send reports the refused connection") {
+  test("sync send names the host and port") {
     val client = config.noRetry.newSyncClient
-    checkRetried(intercept[HttpMaxRetryException](client.send(Request.get("/"))))
+    checkRetried(intercept[HttpMaxRetryException](client.send(request)))
   }
 
-  test("sync send reports the refused connection after a retry") {
+  test("sync send names the host and port after a retry") {
     val client = config.withMaxRetry(2).newSyncClient
-    checkRetried(intercept[HttpMaxRetryException](client.send(Request.get("/"))))
+    checkRetried(intercept[HttpMaxRetryException](client.send(request)))
   }
 
-  test("async send reports the refused connection") {
-    val client = config.noRetry.newAsyncClient
-    checkRetried(intercept[HttpMaxRetryException](client.send(Request.get("/")).await))
+  test("async send names the host and port") {
+    val client = config.withMaxRetry(2).newAsyncClient
+    checkRetried(intercept[HttpMaxRetryException](client.send(request).await))
   }
 
-  test("streaming calls raise the connection error") {
-    val client = config.newAsyncClient
-    intercept[ConnectException](client.sendStreaming(Request.get("/")).await)
-    intercept[ConnectException](client.sendStreaming(Request.get("/"), _ => ()).await)
-    intercept[ConnectException](client.sendSSE(Request.get("/")).await)
+  test("streaming calls name the host and port") {
+    val client                    = config.newAsyncClient
+    def check(body: => Any): Unit = intercept[ConnectException](body).getMessage shouldBe message
+    check(client.sendStreaming(request).await)
+    check(client.sendStreaming(request, _ => ()).await)
+    check(client.sendSSE(request).await)
+  }
+
+  private def named(e: Throwable): Throwable = JavaHttpChannelHelper.nameTarget(
+    Request.get("https://user:secret@example.com/path?sig=secret"),
+    e
+  )
+
+  test("say that the host name could not be resolved") {
+    val e = ConnectException()
+    e.initCause(java.nio.channels.UnresolvedAddressException())
+    named(e).getMessage shouldBe
+      "Failed to connect to example.com:443: the host name could not be resolved"
+  }
+
+  test("a connect timeout names the host and port, and is still retried") {
+    val jdkError = HttpConnectTimeoutException("HTTP connect timed out")
+    jdkError.initCause(ConnectException("HTTP connect timed out"))
+    val expected = "Failed to connect to example.com:443: HTTP connect timed out"
+    val e        = named(jdkError)
+    e shouldMatch { case _: HttpConnectTimeoutException =>
+    }
+    e.getMessage shouldBe expected
+    val failed = HttpExceptionClassifier.classifyExecutionFailure(e)
+    failed.isRetryable shouldBe true
+    failed.cause.getMessage shouldBe expected
+  }
+
+  test("leave other errors as they are") {
+    val e = java.io.IOException("closed")
+    (named(e) eq e) shouldBe true
+    val wrapped = java.util.concurrent.CompletionException(e)
+    (named(wrapped) eq wrapped) shouldBe true
   }
 
 end HttpRefusedConnectionTest

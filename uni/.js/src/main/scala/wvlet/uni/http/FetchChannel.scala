@@ -127,6 +127,9 @@ class FetchChannel extends HttpAsyncChannel:
           throw FetchChannel.hiddenRedirect(request, config)
         resp
       }
+      .recover { case e: js.JavaScriptException =>
+        throw FetchChannel.nameTarget(request, init, e)
+      }
 
   private def readResponseHead(resp: org.scalajs.dom.Response): HttpResponse =
     val headerBuilder = HttpMultiMap.newBuilder
@@ -239,6 +242,56 @@ private[http] object FetchChannel:
   private def apiKeyHeader(request: HttpRequest): Option[String] = HttpOrigin
     .apiKeyHeaders
     .find(request.header(_).isDefined)
+
+  /**
+    * The error of a `fetch` that got no response, naming the host and port, which `fetch` leaves
+    * out. A cancelled or invalid request keeps its own error.
+    */
+  private def nameTarget(
+      request: HttpRequest,
+      init: RequestInit,
+      e: js.JavaScriptException
+  ): Throwable =
+    e.exception match
+      case error: js.Error if error.name != "AbortError" =>
+        requestTarget(request, init) match
+          case Some(target) =>
+            HttpException.connectionFailed(
+              s"Request to ${target} failed: ${describeError(error)}",
+              e
+            )
+          case None =>
+            e
+      case _ =>
+        e
+
+  /**
+    * The host and port that `fetch` tried. None for a request that it refuses to send. The
+    * constructor checks that, and resolves a relative URL against the page.
+    */
+  private def requestTarget(request: HttpRequest, init: RequestInit): Option[String] =
+    try
+      HttpOrigin.hostAndPort(org.scalajs.dom.Request(request.fullUri, init).url)
+    catch
+      case _: js.JavaScriptException =>
+        None
+
+  /** The message and the cause of the error. Deno's message has the URL, so that is left out. */
+  private def describeError(error: js.Error): String =
+    def text(value: js.Any): Option[String] =
+      (value: Any) match
+        case s: String if s.nonEmpty && !s.contains("://") =>
+          Some(s)
+        case _ =>
+          None
+    val message = text(error.message).getOrElse(error.name)
+    val cause   = error.asInstanceOf[js.Dynamic].cause
+    val reason  =
+      if js.isUndefined(cause) || cause == null then
+        None
+      else
+        text(cause.message).orElse(text(cause.code))
+    reason.fold(message)(r => s"${message} (${r})")
 
   private def hiddenRedirect(request: HttpRequest, config: HttpClientConfig): HttpException =
     val reason =
