@@ -101,6 +101,19 @@ class CompressorTest extends UniTest:
       Zstd.decompress(c, 0, c.length, data.length).toSeq shouldBe data.toSeq
   }
 
+  test("higher zstd levels compress sequential integers more") {
+    if isScalaNative then
+      skip("Compression ratios come from shared Scala code, which the JVM checks")
+    for step <- Seq(1, 4) do
+      val b = ByteBuf()
+      for i <- 0 until 65536 do
+        b.writeLongLE(i.toLong * step)
+      val data = b.toByteArray
+      val l3   = ZstdCompressor.compress(data, data.length, 3).length
+      for level <- 4 to 9 do
+        (ZstdCompressor.compress(data, data.length, level).length <= l3) shouldBe true
+  }
+
   test("higher zstd levels compress more") {
     if isScalaNative then
       skip("Compression ratios come from shared Scala code, which the JVM checks")

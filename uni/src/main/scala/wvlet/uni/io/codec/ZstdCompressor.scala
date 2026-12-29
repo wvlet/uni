@@ -31,7 +31,7 @@ private[uni] object ZstdCompressor:
   // offsets, what staying at the last offset is worth, and the least a match from shortTable needs
   private final val NoGain          = -100
   private final val OlderOffsetCost = 3
-  private final val LastOffsetBonus = 4
+  private final val LastOffsetBonus = 2
   private final val MinShortGain    = 2
   final val MinLevel                = 1
   final val MaxLevel                = 22
@@ -315,17 +315,14 @@ private[uni] object ZstdCompressor:
       val ilimit = end - 10
       while ip <= ilimit do
         val r0 = rep(0)
-        if ip > anchor && ip >= r0 && load32(ip - r0) == load32(ip) then
+        if ip > anchor && repeats(ip, r0) then
           // The last offset again: the cheapest match to encode
           val m = MinMatch + matchLength(ip - r0 + MinMatch, ip + MinMatch, end)
           addSequence(anchor, ip, r0, m)
           ip += m
           anchor = ip
-        else if ip + 1 >= r0 && (
-            load64(ip + 1 - r0) ^ load64(ip + 1)
-          ) << 16 == 0L
-        then
-          // At least 6 bytes at the last offset, after one literal
+        else if repeatsNext(ip, r0, afterMatch = ip == anchor) then
+          // The last offset again, after one literal
           val m = 6 + matchLength(ip + 7 - r0, ip + 7, end)
           addSequence(anchor, ip + 1, r0, m)
           ip += 1 + m
@@ -366,6 +363,22 @@ private[uni] object ZstdCompressor:
       copyLiterals(anchor, end - anchor)
 
     end findSequencesChain
+
+    private def repeats(ip: Int, offset: Int): Boolean =
+      ip >= offset && load32(ip - offset) == load32(ip)
+
+    /**
+      * True if enough bytes repeat at the last offset from the next position to take that match
+      * without a search. Seven bytes are. Six are when no older offset matches at `ip`, since that
+      * one may be the better one to stay at: in a column of increasing integers it saves a literal
+      * per value.
+      */
+    private def repeatsNext(ip: Int, r0: Int, afterMatch: Boolean): Boolean =
+      ip + 1 >= r0 && {
+        val diff = load64(ip + 1 - r0) ^ load64(ip + 1)
+        diff << 8 == 0L ||
+        (diff << 16 == 0L && !afterMatch && !repeats(ip, rep(1)) && !repeats(ip, rep(2)))
+      }
 
     /**
       * zstd's double-fast match finder, for levels 1-3. Each position is looked up in a table of
