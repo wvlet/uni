@@ -64,6 +64,8 @@ val catalogVersion = Parquet.dataset(
 - **Which metadata file.** The reader uses the version in `metadata/version-hint.text`, or else
   the newest `.metadata.json` file. The table's catalog decides which file is current. When that
   matters, pass the catalog's metadata file as the root, as above.
+  A table can be read while another writer commits to it: the read sees the table before or after
+  the commit.
 - **Snapshots.** Three options choose another snapshot that the metadata still lists. Set only one:
   - `withSnapshotId(id)` reads the snapshot with this ID.
   - `withSnapshotAsOf(instant)` reads the snapshot that was current at this time, by the table's

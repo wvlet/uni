@@ -1563,7 +1563,7 @@ private[cloud] final class DatasetWriterCore private (
         .toSeq
         .flatMap(c => IcebergWrite.hint(iceberg.get.layout, c).map(c -> _))
         .map { case (c, (path, bytes)) =>
-          RootAction.Put(
+          RootAction.Replace(
             path,
             bytes,
             s"Committed snapshot ${c.snapshotId} to ${rootName} (${c
@@ -2061,13 +2061,10 @@ private[cloud] object DatasetWriterCore:
             target match
               case DatasetTarget.Local(_) =>
                 // Published whole with a hard link, so a crash never leaves a partly written file
-                val p   = IOPath.parse(path)
-                val dir = p.parent.getOrElse(IOPath.parse("."))
-                FileSystem.createDirectoryIfNotExists(dir)
-                val tmp = dir.resolve(s".${p.fileName}.${newWriteId()}.tmp")
-                FileSystem.writeBytes(tmp, bytes, WriteOptions.default.withSync(true))
-                try FileSystem.moveIfAbsent(tmp, p)
-                finally FileSystem.deleteIfExists(tmp)
+                val p = IOPath.parse(path)
+                publish(p, bytes, WriteOptions.default.withSync(true))(
+                  FileSystem.moveIfAbsent(_, p)
+                )
               case DatasetTarget.Objects(store, _, _, _) =>
                 store.putIfAbsent(ObjectUri.parse(path), bytes).isDefined
           step = next(created)
@@ -2082,6 +2079,27 @@ private[cloud] object DatasetWriterCore:
     done.get
 
   end runStepsSync
+
+  /** Writes a temporary file next to `p` and gives it to `move`, which renames it to `p` */
+  private def publish[A](p: IOPath, bytes: Array[Byte], options: WriteOptions)(
+      move: IOPath => A
+  ): A =
+    val dir = p.parent.getOrElse(IOPath.parse("."))
+    FileSystem.createDirectoryIfNotExists(dir)
+    val tmp = dir.resolve(s".${p.fileName}.${newWriteId()}.tmp")
+    try
+      FileSystem.writeBytes(tmp, bytes, options)
+      move(tmp)
+    finally
+      FileSystem.deleteIfExists(tmp)
+
+  private def replaceLocal(p: IOPath, bytes: Array[Byte]): Unit =
+    try
+      publish(p, bytes, WriteOptions.default)(FileSystem.atomicReplace(_, p))
+    catch
+      // Windows refuses to rename onto a file that a reader has open, but lets it be rewritten
+      case NonFatal(_) if ParquetDataset.isWindows =>
+        FileSystem.writeBytes(p, bytes)
 
   /** Opens a stream that writes the file at `path` of the target, with sync calls */
   def openOutputSync(target: DatasetTarget, path: String): java.io.OutputStream =
@@ -2115,6 +2133,10 @@ private[cloud] object DatasetWriterCore:
           FileSystem.createDirectoryIfNotExists(root)
           FileSystem.writeBytes(IOPath.parse(path), bytes)
         case (RootAction.Put(path, bytes, _), DatasetTarget.Objects(store, _, _, _)) =>
+          store.put(ObjectUri.parse(path), bytes)
+        case (RootAction.Replace(path, bytes, _), DatasetTarget.Local(_)) =>
+          replaceLocal(IOPath.parse(path), bytes)
+        case (RootAction.Replace(path, bytes, _), DatasetTarget.Objects(store, _, _, _)) =>
           store.put(ObjectUri.parse(path), bytes)
         case (RootAction.Delete(path, _), DatasetTarget.Local(_)) =>
           FileSystem.deleteIfExists(IOPath.parse(path))
@@ -2150,6 +2172,9 @@ private[cloud] object DatasetWriterCore:
   enum RootAction(val error: String):
     case Put(path: String, bytes: Array[Byte], message: String) extends RootAction(message)
     case Delete(path: String, message: String)                  extends RootAction(message)
+
+    /** A put of a file that others read meanwhile: they see the old bytes or the new ones */
+    case Replace(path: String, bytes: Array[Byte], message: String) extends RootAction(message)
 
     def failure(e: Throwable): ParquetException = ParquetException(s"${error}: ${e.getMessage}", e)
 

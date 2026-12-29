@@ -172,7 +172,7 @@ class IcebergFileCommit private[cloud] (target: DatasetTarget, plan: IcebergWrit
         .foreach((path, bytes) =>
           DatasetWriterCore.runSync(
             target,
-            DatasetWriterCore.RootAction.Put(path, bytes, s"Failed to write ${path}")
+            DatasetWriterCore.RootAction.Replace(path, bytes, s"Failed to write ${path}")
           )
         )
     catch

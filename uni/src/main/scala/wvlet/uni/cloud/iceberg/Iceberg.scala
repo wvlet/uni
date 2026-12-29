@@ -557,7 +557,7 @@ object Iceberg extends LogSupport:
           target,
           DatasetWriterCore
             .RootAction
-            .Put(
+            .Replace(
               path,
               bytes,
               s"${what} ${target.rootName} (${done.metadataPath}), but writing ${path} failed"
@@ -1002,7 +1002,7 @@ object Iceberg extends LogSupport:
           target,
           DatasetWriterCore
             .RootAction
-            .Put(
+            .Replace(
               path,
               bytes,
               s"${what} ${target.rootName} (${e.metadataPath}), but writing ${path} failed"
@@ -1062,7 +1062,7 @@ object Iceberg extends LogSupport:
           target,
           DatasetWriterCore
             .RootAction
-            .Put(
+            .Replace(
               path,
               bytes,
               s"Committed the schema change to ${target.rootName} (${altered
