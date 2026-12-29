@@ -30,4 +30,5 @@ Lane: Express: an internal change with a measured diagnosis, and no change in be
 
 - **Reusing buffers between calls:** needs a pool or thread locals that keep memory alive. Uni leaves pools to the application.
 - **Direct stores for short Huffman codes, a separate spread loop for tables without rare symbols, one bit position for the weights:** no gain in 5 JVM runs, and slower when combined.
-- **Match copies of up to 32 bytes in one step:** about 2%, within the spread of the runs. Loops for longer matches made JSON 5-16% slower.
+- **Match copies of up to 32 bytes in one step:** 2% faster at best when several decoders share a JVM; another form was 8-14% slower at 4 KiB and up with one decoder per JVM. Loops for longer matches made JSON 5-16% slower.
+- **Huffman table entries of 2 bytes instead of 4:** no change.
