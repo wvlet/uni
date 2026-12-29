@@ -866,6 +866,7 @@ object Iceberg extends LogSupport:
     private val runOptions = options
       .writeOptions
       .withRowGroupSize(math.max(options.maxSortBytes / 32, 64L * 1024))
+      .noRowGroupRows()
       .withWriteChecksums(true)
 
     val runs = SortedRuns[String](sort, options.maxSortBytes, write, read, delete, emit)

@@ -153,6 +153,31 @@ class BatchWriterTest extends UniTest:
     small.sum shouldBe 2000
   }
 
+  test("close row groups at a number of rows, inside and across batches") {
+    val options = ParquetWriteOptions.default
+    def groups(batches: Seq[ColumnBatch], o: ParquetWriteOptions): Seq[Long] =
+      val in = Parquet.open(writeBytes(flatSchema, o)(_.writeAll(batches)))
+      try
+        in.readRows().map(_("id")).toSeq shouldBe (0 until 2000).map(_.toLong)
+        in.rowGroups.map(_.numRows)
+      finally
+        in.close()
+    val one   = Seq(flatBatch(0, 2000))
+    val small = (0 until 2000 by 7).map(i => flatBatch(i, math.min(7, 2000 - i)))
+    for batches <- Seq(one, small) do
+      groups(batches, options.withRowGroupRows(600)) shouldBe Seq(600L, 600L, 600L, 200L)
+      groups(batches, options.withRowGroupRows(500)) shouldBe Seq.fill(4)(500L)
+      // Fewer rows than the first slice of a file
+      groups(batches, options.withRowGroupRows(5)) shouldBe Seq.fill(400)(5L)
+      groups(batches, options.withRowGroupRows(5000)) shouldBe Seq(2000L)
+      // The size comes first in some groups, and no group passes the row limit
+      val sized = options.withRowGroupSize(4 * 1024).withPageSize(512)
+      val both  = groups(batches, sized.withRowGroupRows(100))
+      (both.max <= 100L) shouldBe true
+      both.sum shouldBe 2000L
+      groups(batches, sized.withRowGroupRows(5000)) shouldBe groups(batches, sized)
+  }
+
   test("write nested vectors built by hand") {
     val schema = ParquetSchema
       .builder("nested")

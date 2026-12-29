@@ -13,7 +13,8 @@ import scala.util.control.NonFatal
 
 /**
   * Writes rows to a Parquet file: `PAR1`, the row groups, then the footer. One row group is
-  * buffered in memory (as compressed pages) and written once it reaches the row group size.
+  * buffered in memory (as compressed pages) and written once it reaches the row group size, or the
+  * number of rows that the options set.
   *
   * A row that does not fit the schema is rejected before anything is buffered, and the writer stays
   * usable. An I/O error closes the output without a footer, so the partial file never reads as a
@@ -42,6 +43,7 @@ private[cloud] final class FileWriter(
   private lazy val shredder = Shredder(schema)
   private val output        = CountingOutput(openOutput())
   private val rowGroups     = mutable.ArrayBuffer.empty[RowGroupMeta]
+  private val maxGroupRows  = options.rowGroupRows.getOrElse(Long.MaxValue)
   private var groupRows     = 0L
   private var totalRows     = 0L
   private var closed        = false
@@ -70,7 +72,7 @@ private[cloud] final class FileWriter(
     shredder.commit(writerArray)
     groupRows += 1
     totalRows += 1
-    if bufferedSize >= options.rowGroupSize then
+    if groupRows >= maxGroupRows || bufferedSize >= options.rowGroupSize then
       flushRowGroup()
   }
 
@@ -78,7 +80,7 @@ private[cloud] final class FileWriter(
     * Writes `numRows` rows column by column: `writeSlice(writers, from, to)` appends rows [from,
     * to) to every column writer, calling `endRow()` after each row. Rows are passed in slices sized
     * from the bytes per row seen so far, so a row group closes within a few rows of the row group
-    * size, at a row boundary.
+    * size, at a row boundary, and never has more than the row limit.
     */
   def writeColumns(numRows: Int)(writeSlice: (IndexedSeq[ColumnWriter], Int, Int) => Unit): Unit =
     ensureOpen()
@@ -91,7 +93,7 @@ private[cloud] final class FileWriter(
         totalRows += to - from
         buffered = bufferedSize
         bytesPerRow = math.max(1.0, buffered.toDouble / groupRows)
-        if buffered >= options.rowGroupSize then
+        if groupRows >= maxGroupRows || buffered >= options.rowGroupSize then
           flushRowGroup()
           buffered = 0
         from = to
@@ -102,12 +104,13 @@ private[cloud] final class FileWriter(
   private var buffered    = 0L
   private var bytesPerRow = 0.0
 
-  private def sliceSize(remaining: Int): Int =
+  private def sliceSize(rows: Int): Int =
+    val remaining = math.min(rows.toLong, maxGroupRows - groupRows)
     if bytesPerRow == 0.0 then
-      math.min(remaining, 16)
+      math.min(remaining, 16L).toInt
     else
       val left = (options.rowGroupSize - buffered).toDouble / bytesPerRow
-      math.max(1L, math.min(math.min(remaining.toLong, MaxSlice), left.toLong + 1)).toInt
+      math.max(1L, math.min(math.min(remaining, MaxSlice), left.toLong + 1)).toInt
 
   private[parquet] def bufferedSize: Long =
     var s = 0L
@@ -197,12 +200,18 @@ private[cloud] final class FileWriter(
       io {
         if groupRows > 0 then
           flushRowGroup()
+        // The ordinal has 16 bits, and some readers want it in every row group or in none
+        val groups =
+          if rowGroups.size > Short.MaxValue + 1 then
+            rowGroups.map(_.copy(ordinal = None)).toIndexedSeq
+          else
+            rowGroups.toIndexedSeq
         val footer = MetadataEncoder.fileMetaData(
           FileMetaData(
             version = 2,
             schema = SchemaElements.of(schema),
             numRows = totalRows,
-            rowGroups = rowGroups.toIndexedSeq,
+            rowGroups = groups,
             keyValueMetadata = options.keyValueMetadata,
             createdBy = Some(CreatedBy)
           )

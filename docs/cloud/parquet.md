@@ -610,6 +610,10 @@ being filled and the dictionary of each column before it. Small row groups let a
 data by statistics and give more threads work. Large ones, such as 128 MiB, are better for files that
 one thread reads from an object store, since each row group adds requests.
 
+Narrow columns can fit many millions of rows in one row group. `withRowGroupRows(n)` also ends a row
+group at `n` rows, so engines that split a file by row group get enough parts. The row group ends at
+the row limit or at the size, whichever comes first. There is no row limit by default.
+
 Compression is SNAPPY by default, with UNCOMPRESSED (`noCompression()`), LZ4_RAW, ZSTD, and GZIP.
 ZSTD gives the smallest files. `withCompression(CompressionCodec.ZSTD, 9)` sets its level, from 1
 to 22. GZIP takes levels 1 to 9, 6 by default: a lower one writes faster and makes larger files. It
