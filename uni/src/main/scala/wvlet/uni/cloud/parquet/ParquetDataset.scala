@@ -6,8 +6,10 @@ import wvlet.uni.cloud.iceberg.*
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.IOPath
 import wvlet.uni.io.CopyGuard
+import wvlet.uni.io.FileInfo
 import wvlet.uni.io.FileType
 import wvlet.uni.io.ListOptions
+import wvlet.uni.io.NoSuchFileException
 import wvlet.uni.json.JSON.JSONObject
 import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.column.Assembly
@@ -19,6 +21,7 @@ import wvlet.uni.cloud.storage.AzureObjectStore
 import wvlet.uni.cloud.storage.CachedObjectStore
 import wvlet.uni.cloud.storage.ObjectStore
 import wvlet.uni.cloud.storage.ObjectUri
+import wvlet.uni.cloud.storage.StorageException
 import wvlet.uni.cloud.storage.VendedStorage
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.codec.PrimitiveWeaver
@@ -28,6 +31,7 @@ import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.LocalTime
 import scala.collection.immutable.VectorMap
+import scala.util.control.NonFatal
 
 /**
   * A file of a [[ParquetDataset]]
@@ -1769,9 +1773,20 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     else if !FileSystem.isDirectory(root) then
       Seq.empty
     else
-      localFiles(root, behindLink = false, Nil).map((p, behindLink) =>
-        Listed(p.path, FileSystem.info(p).size, p.relativeTo(root).segments, behindLink)
-      )
+      localFiles(root, behindLink = false, Nil).flatMap { (p, behindLink) =>
+        existingInfo(p).map(i => Listed(p.path, i.size, p.relativeTo(root).segments, behindLink))
+      }
+
+  /** None for a file that a writer deleted while its folder was listed */
+  private def existingInfo(p: IOPath): Option[FileInfo] =
+    try
+      Some(FileSystem.info(p)).filter(_.exists)
+    catch
+      case _: NoSuchFileException =>
+        None
+      // On Windows, a file that is being deleted denies access
+      case NonFatal(_) if !FileSystem.exists(p) =>
+        None
 
   /**
     * The files under a folder, and whether each is behind a link to a folder or a Windows junction.
@@ -2545,6 +2560,17 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
           return t
         case IcebergTable.Step.Fetch(paths, next) =>
           s = next(ParallelMap(paths, prefetch)(p => fetchBytes(p, store)))
+        case IcebergTable.Step.FetchHint(path, next) =>
+          s = next(fetchHint(path, store))
+        case IcebergTable.Step.ListMetadata(tableRoot, next) =>
+          val dir    = s"${tableRoot}${IcebergTable.MetadataDir}"
+          val listed =
+            store match
+              case Some(os) =>
+                listObjects(os, objectRoot(dir))
+              case None =>
+                listLocal(IOPath.parse(dir))
+          s = next(under(IcebergTable.MetadataDir, listed))
     throw IllegalStateException("unreachable")
 
   /**
@@ -2562,6 +2588,19 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       case IcebergTable.Step.Fetch(paths, next) =>
         fetchAllAsync(paths, prefetch)(p => store.getAsync(ObjectUri.parse(p))).flatMap(bytes =>
           runIcebergAsync(next(bytes), store, prefetch)
+        )
+      case IcebergTable.Step.FetchHint(path, next) =>
+        store
+          .getAsync(ObjectUri.parse(path))
+          .map(Option(_))
+          .recover[Option[Array[Byte]]] {
+            case e if isNotFound(e) =>
+              None
+          }
+          .flatMap(bytes => runIcebergAsync(next(bytes), store, prefetch))
+      case IcebergTable.Step.ListMetadata(tableRoot, next) =>
+        listObjectsAsync(store, objectRoot(s"${tableRoot}${IcebergTable.MetadataDir}")).flatMap(
+          listed => runIcebergAsync(next(under(IcebergTable.MetadataDir, listed)), store, prefetch)
         )
 
   /** Fetches files in batches, each after a timer hop, as [[runIcebergAsync]] describes */
@@ -2592,6 +2631,24 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         throw e
       case e: Exception =>
         throw readFailure(path, e)
+
+  /**
+    * The bytes of a version hint, or None when it is gone. A local one may also be unreadable for a
+    * moment, while a writer on Windows replaces it
+    */
+  private def fetchHint(path: String, store: Option[ObjectStore]): Option[Array[Byte]] =
+    try
+      Some(fetchBytes(path, store))
+    catch
+      case e: ParquetException if store.isEmpty || isNotFound(e.getCause) =>
+        None
+
+  private def isNotFound(e: Throwable): Boolean =
+    e match
+      case s: StorageException =>
+        s.isNotFound
+      case _ =>
+        false
 
   private def readFailure(path: String, e: Exception): ParquetException = ParquetException(
     s"Failed to read ${path}: ${e.getMessage}",

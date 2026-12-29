@@ -42,9 +42,15 @@ private[cloud] object IcebergTable:
     /** The snapshot a branch or tag names */
     case Ref(name: String)
 
-  /** A step of the read: fetch `paths`, then continue with their bytes in the same order */
   enum Step:
+    /** Fetches `paths`, then continues with their bytes in the same order */
     case Fetch(paths: IndexedSeq[String], next: IndexedSeq[Array[Byte]] => Step)
+
+    /** Fetches a version hint, and continues with None when it is gone */
+    case FetchHint(path: String, next: Option[Array[Byte]] => Step)
+
+    /** Lists `metadata/` below `tableRoot` again, with `metadata` as the first segment */
+    case ListMetadata(tableRoot: String, next: Seq[Listed] => Step)
     case Done(table: Resolved)
 
   /** A live data file, with the values of the partition columns by column name */
@@ -170,73 +176,97 @@ private[cloud] object IcebergTable:
       choice: SnapshotChoice,
       objects: Boolean
   ): Step =
-    val meta = listed.filter(l => l.segments.size == 2 && l.segments.head == MetadataDir)
-    def byName(name: String): Option[Listed] = meta.find(_.segments.last == name)
+    def read(file: Listed): Step = fromMetadataFile(tableRoot, file.path, choice, objects)
+    val meta                     = metadataFolder(listed)
     meta.find(_.segments.last == VersionHint) match
       case Some(hint) =>
-        Step.Fetch(
-          IndexedSeq(hint.path),
+        Step.FetchHint(
+          hint.path,
           bytes =>
-            val v = String(bytes.head, StandardCharsets.UTF_8).trim
-            // A writer updates the hint after it commits, so a newer vN can exist; iceberg-java
-            // rolls forward the same way
-            val newer = v
-              .toIntOption
-              .flatMap { hinted =>
-                meta
-                  .flatMap { l =>
-                    l.segments.last match
-                      case HadoopMetadata(n) if n.toLong > hinted =>
-                        Some(n.toLong -> l)
-                      case _ =>
-                        None
-                  }
-                  // On a tie, the plain name wins, as in IcebergWrite.load
-                  .maxByOption((n, l) => (n, -l.segments.last.length))
-                  .map(_._2)
-              }
-            val file =
-              if isMetadataFile(v) then
-                byName(v.split('/').last)
-              else
-                newer.orElse(hadoopMetadataNames(v).flatMap(byName).headOption)
-            file match
-              case Some(f) =>
-                fromMetadataFile(tableRoot, f.path, choice, objects)
+            bytes.map(String(_, StandardCharsets.UTF_8).trim).filter(_.nonEmpty) match
+              case Some(v) =>
+                hintedFile(meta, v) match
+                  case Some(f) =>
+                    read(f)
+                  case None =>
+                    // A commit after the listing can be the one the hint names
+                    Step.ListMetadata(
+                      tableRoot,
+                      again =>
+                        read(
+                          hintedFile(metadataFolder(again), v).getOrElse(
+                            throw ParquetException(
+                              s"${tableRoot}${MetadataDir}/${VersionHint} names version ${v}, but its metadata file isn't in ${tableRoot}${MetadataDir}/"
+                            )
+                          )
+                        )
+                    )
               case None =>
-                throw ParquetException(
-                  s"${tableRoot}${MetadataDir}/${VersionHint} names version ${v}, but its metadata file isn't in ${tableRoot}${MetadataDir}/"
-                )
+                // Some writers delete or empty the hint before they write the new one
+                read(newestFile(tableRoot, meta))
         )
       case None =>
-        val versioned = meta.flatMap { l =>
-          l.segments.last match
-            case HadoopMetadata(v) =>
-              Some(v.toLong -> l)
-            case CatalogMetadata(v) =>
-              Some(v.toLong -> l)
-            case _ =>
-              None
-        }
-        if versioned.isEmpty then
-          throw ParquetException(
-            s"${tableRoot} is not an Iceberg table: ${tableRoot}${MetadataDir}/ has no metadata file"
-          )
-        val newest = versioned.map(_._1).max
-        versioned.filter(_._1 == newest).map(_._2) match
-          case Seq(f) =>
-            fromMetadataFile(tableRoot, f.path, choice, objects)
-          case several =>
-            throw ParquetException(
-              s"${tableRoot}${MetadataDir}/ has several metadata files for version ${newest}: ${several
-                  .map(_.segments.last)
-                  .mkString(
-                    ", "
-                  )}. Pass the current one, which the table's catalog names, as the root"
-            )
-    end match
+        read(newestFile(tableRoot, meta))
 
   end fromListing
+
+  /** The files directly under `metadata/` in the listing of a table root */
+  private def metadataFolder(listed: Seq[Listed]): Seq[Listed] = listed.filter(l =>
+    l.segments.size == 2 && l.segments.head == MetadataDir
+  )
+
+  /**
+    * The metadata file that a hint `v` leads to: the newest version from `v` on, if any is listed
+    */
+  private def hintedFile(meta: Seq[Listed], v: String): Option[Listed] =
+    def byName(name: String): Option[Listed] = meta.find(_.segments.last == name)
+    if isMetadataFile(v) then
+      byName(v.split('/').last)
+    else
+      // A writer updates the hint after it commits, so a newer vN can exist; iceberg-java
+      // rolls forward the same way
+      val newer = v
+        .toIntOption
+        .flatMap { hinted =>
+          meta
+            .flatMap { l =>
+              l.segments.last match
+                case HadoopMetadata(n) if n.toLong > hinted =>
+                  Some(n.toLong -> l)
+                case _ =>
+                  None
+            }
+            // On a tie, the plain name wins, as in IcebergWrite.load
+            .maxByOption((n, l) => (n, -l.segments.last.length))
+            .map(_._2)
+        }
+      newer.orElse(hadoopMetadataNames(v).flatMap(byName).headOption)
+
+  /** The metadata file of the newest listed version, for a table without a usable hint */
+  private def newestFile(tableRoot: String, meta: Seq[Listed]): Listed =
+    val versioned = meta.flatMap { l =>
+      l.segments.last match
+        case HadoopMetadata(v) =>
+          Some(v.toLong -> l)
+        case CatalogMetadata(v) =>
+          Some(v.toLong -> l)
+        case _ =>
+          None
+    }
+    if versioned.isEmpty then
+      throw ParquetException(
+        s"${tableRoot} is not an Iceberg table: ${tableRoot}${MetadataDir}/ has no metadata file"
+      )
+    val newest = versioned.map(_._1).max
+    versioned.filter(_._1 == newest).map(_._2) match
+      case Seq(f) =>
+        f
+      case several =>
+        throw ParquetException(
+          s"${tableRoot}${MetadataDir}/ has several metadata files for version ${newest}: ${several
+              .map(_.segments.last)
+              .mkString(", ")}. Pass the current one, which the table's catalog names, as the root"
+        )
 
   /**
     * The steps that read a table from one metadata file. `tableRoot` is where the table is now;

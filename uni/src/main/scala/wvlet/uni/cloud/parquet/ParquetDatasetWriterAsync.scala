@@ -223,6 +223,8 @@ private[parquet] final class AsyncDatasetDriver(
       a match
         case RootAction.Put(path, bytes, _) =>
           s.putAsync(ObjectUri.parse(path), bytes)
+        case RootAction.Replace(path, bytes, _) =>
+          s.putAsync(ObjectUri.parse(path), bytes)
         case RootAction.Delete(path, _) =>
           s.deleteAsync(ObjectUri.parse(path))
     rx.transformFailure { case NonFatal(e) =>
