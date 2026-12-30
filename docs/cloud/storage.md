@@ -77,6 +77,25 @@ val tokyo = ObjectStore.s3(
 val open = ObjectStore.s3(S3Config().withRegion("us-west-2").noCredentials)
 ```
 
+A service that reads on behalf of its users can narrow a role to what one user may read. Pass a
+session policy to `AwsCredentialsProvider.assumeRole`: the credentials allow only what both the role
+and the policy do. Session tags identify the user in CloudTrail and in IAM policies, and need
+`sts:TagSession` in the role's trust policy.
+
+```scala
+val policy =
+  """{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:GetObject",
+    |"Resource": "arn:aws:s3:::my-bucket/sales/*"}]}""".stripMargin
+
+val alice = AwsCredentialsProvider.assumeRole(
+  source = AwsCredentialsProvider.default,
+  roleArn = "arn:aws:iam::123456789012:role/reader",
+  sessionName = "alice",
+  sessionPolicy = Some(policy),
+  sessionTags = Map("user" -> "alice")
+)
+```
+
 A bucket in another region fails with the `WrongRegion` error code, and the message names the
 bucket's region. With `S3Config().withDetectRegion(true)`, the store sends such a request again to
 the bucket's region instead, and uses that region for the bucket from then on.
