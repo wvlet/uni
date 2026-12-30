@@ -105,6 +105,12 @@ object AwsCredentialsProvider:
     * @param region
     *   the STS region. When unset: `AWS_REGION`, then `AWS_DEFAULT_REGION`, else the global
     *   endpoint
+    * @param sessionPolicy
+    *   an IAM policy as JSON that narrows the credentials: they allow only what both the role and
+    *   this policy do, such as reading one prefix of a bucket on behalf of one user
+    * @param sessionTags
+    *   tags of the session, which IAM policies and CloudTrail see. The role's trust policy has to
+    *   allow `sts:TagSession`
     */
   def assumeRole(
       source: AwsCredentialsProvider,
@@ -112,7 +118,9 @@ object AwsCredentialsProvider:
       externalId: Option[String] = None,
       sessionName: String = AwsSts.defaultSessionName,
       durationSeconds: Option[Int] = None,
-      region: Option[String] = None
+      region: Option[String] = None,
+      sessionPolicy: Option[String] = None,
+      sessionTags: Map[String, String] = Map.empty
   ): AwsCredentialsProvider = assumeRoleOf(
     source,
     roleArn,
@@ -120,7 +128,9 @@ object AwsCredentialsProvider:
     sessionName,
     durationSeconds,
     region,
-    AwsEnv.system
+    AwsEnv.system,
+    sessionPolicy,
+    sessionTags
   )
 
   private[uni] def assumeRoleOf(
@@ -130,9 +140,21 @@ object AwsCredentialsProvider:
       sessionName: String,
       durationSeconds: Option[Int],
       region: Option[String],
-      env: AwsEnv
+      env: AwsEnv,
+      sessionPolicy: Option[String] = None,
+      sessionTags: Map[String, String] = Map.empty
   ): AwsCredentialsProvider = Cached(
-    AssumeRoleProvider(source, roleArn, externalId, sessionName, durationSeconds, region, env)
+    AssumeRoleProvider(
+      source,
+      roleArn,
+      externalId,
+      sessionName,
+      durationSeconds,
+      region,
+      env,
+      sessionPolicy,
+      sessionTags
+    )
   )
 
   /** The ECS / EKS Pod Identity container credentials endpoint */
@@ -192,7 +214,9 @@ object AwsCredentialsProvider:
       sessionName: String,
       durationSeconds: Option[Int],
       region: Option[String],
-      env: AwsEnv
+      env: AwsEnv,
+      sessionPolicy: Option[String],
+      sessionTags: Map[String, String]
   ) extends AwsCredentialsProvider:
     def name: String = "assume-role"
 
@@ -207,8 +231,18 @@ object AwsCredentialsProvider:
         )
       val stsRegion = region.orElse(env("AWS_REGION")).orElse(env("AWS_DEFAULT_REGION"))
       Some(
-        AwsSts(env, stsRegion).assumeRole(src, roleArn, sessionName, externalId, durationSeconds)
+        AwsSts(env, stsRegion).assumeRole(
+          src,
+          roleArn,
+          sessionName,
+          externalId,
+          durationSeconds,
+          sessionPolicy,
+          sessionTags
+        )
       )
+
+  end AssumeRoleProvider
 
   private final class WebIdentityEnvProvider(env: AwsEnv) extends AwsCredentialsProvider:
     def name: String                        = "web-identity"

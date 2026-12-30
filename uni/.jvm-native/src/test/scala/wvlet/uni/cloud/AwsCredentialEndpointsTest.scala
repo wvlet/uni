@@ -323,6 +323,38 @@ class AwsCredentialEndpointsTest extends UniTest:
     }
   }
 
+  test("assumeRole narrows the session with a policy and tags") {
+    withServer { endpoint =>
+      withHome(endpoint, "") { (_, env) =>
+        val policy =
+          """{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject",""" +
+            """"Resource":"arn:aws:s3:::lake/sales & more/*"}]}"""
+        val provider = AwsCredentialsProvider.assumeRoleOf(
+          AwsCredentialsProvider.static("AKIDBASE", "base-secret"),
+          "arn:aws:iam::123456789012:role/reader",
+          externalId = None,
+          sessionName = "alice",
+          durationSeconds = Some(900),
+          region = None,
+          env = env,
+          sessionPolicy = Some(policy),
+          sessionTags = Map("user" -> "alice@example.com", "org" -> "acme+eu")
+        )
+        provider.credentials.get.accessKeyId shouldBe "ASIAREADERFROMAKIDBASE"
+        val params = stsCalls.head._2
+        params("Policy") shouldBe policy
+        params("DurationSeconds") shouldBe "900"
+        params.filter(_._1.startsWith("Tags.")) shouldBe
+          Map(
+            "Tags.member.1.Key"   -> "org",
+            "Tags.member.1.Value" -> "acme+eu",
+            "Tags.member.2.Key"   -> "user",
+            "Tags.member.2.Value" -> "alice@example.com"
+          )
+      }
+    }
+  }
+
   private val ssoConfig =
     """[profile dev]
       |sso_session = corp

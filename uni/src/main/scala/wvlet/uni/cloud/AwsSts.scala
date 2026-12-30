@@ -48,11 +48,21 @@ private[uni] class AwsSts(env: AwsEnv, region: Option[String]):
       roleArn: String,
       sessionName: String,
       externalId: Option[String],
-      durationSeconds: Option[Int]
+      durationSeconds: Option[Int],
+      sessionPolicy: Option[String] = None,
+      sessionTags: Map[String, String] = Map.empty
   ): AwsCredentials = call(
     "AssumeRole",
     Seq("RoleArn" -> roleArn, "RoleSessionName" -> sessionName) ++
-      externalId.map("ExternalId" -> _) ++ durationSeconds.map("DurationSeconds" -> _.toString),
+      externalId.map("ExternalId" -> _) ++ durationSeconds.map("DurationSeconds" -> _.toString) ++
+      sessionPolicy.map("Policy" -> _) ++
+      sessionTags
+        .toSeq
+        .sorted
+        .zipWithIndex
+        .flatMap { case ((k, v), i) =>
+          Seq(s"Tags.member.${i + 1}.Key" -> k, s"Tags.member.${i + 1}.Value" -> v)
+        },
     Some(source)
   )
 
