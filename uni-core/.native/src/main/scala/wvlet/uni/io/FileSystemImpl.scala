@@ -229,15 +229,20 @@ private[io] object FileSystemNative extends FileSystemBase:
   override def readBytes(path: IOPath): Array[Byte] =
     val fis = readStream(path)
     try
-      val buffer = ArrayBuffer[Byte]()
-      val chunk  = new Array[Byte](8192)
+      // Room for one more byte than the file has, so that the end is seen without growing. A file
+      // such as /proc/self/status reports no size, and one that is written to may grow
+      val size   = toJavaFile(path).length().min(Int.MaxValue - 9L).toInt
+      var buffer = Array.ofDim[Byte]((size + 1).max(512))
+      var length = 0
       var read   = 0
       while {
-        read = fis.read(chunk)
+        read = fis.read(buffer, length, buffer.length - length)
         read != -1
       } do
-        buffer ++= chunk.take(read)
-      buffer.toArray
+        length += read
+        if length == buffer.length then
+          buffer = java.util.Arrays.copyOf(buffer, (length * 2L).min(Int.MaxValue - 8L).toInt)
+      java.util.Arrays.copyOf(buffer, length)
     finally
       fis.close()
 
@@ -420,10 +425,16 @@ private[io] object FileSystemNative extends FileSystemBase:
 
   end posixListInfo
 
+  // Not File.mkdirs(), which returns false when another thread creates one of the parents first
+  private def makeDirectories(file: java.io.File): Boolean =
+    def makeInParent: Boolean =
+      val parent = file.getParentFile
+      parent != null && makeDirectories(parent) && file.mkdir()
+    file.isDirectory || file.mkdir() || makeInParent || file.isDirectory
+
   override def createDirectory(path: IOPath): Unit =
     val file = toJavaFile(path)
-    // mkdirs() returns false also when another thread created the folder first
-    if !file.isDirectory && !file.mkdirs() && !file.isDirectory then
+    if !makeDirectories(file) then
       if file.exists() then
         throw FileAlreadyExistsException(s"Not a directory: ${path.path}")
       throw FileErrors.toUni(
