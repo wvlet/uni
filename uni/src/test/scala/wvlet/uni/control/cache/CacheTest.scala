@@ -292,6 +292,36 @@ class CacheTest extends UniTest:
     cache.get("c") shouldBe Some("world")
   }
 
+  test("a replaced value counts with its new weight") {
+    val cache = Cache.newBuilder.withMaximumWeight(10).build[String, Int]((_, v) => v)
+
+    cache.put("a", 1)
+    cache.put("a", 9)
+    cache.put("a", 1)
+    cache.put("b", 4)
+    cache.put("c", 5) // total = 10
+    cache.asMap shouldBe Map("a" -> 1, "b" -> 4, "c" -> 5)
+
+    cache.put("a", 5)
+    cache.invalidate("a")
+    cache.put("d", 2) // total = 11, should evict "b"
+    cache.asMap shouldBe Map("c" -> 5, "d" -> 2)
+  }
+
+  test("a heavier replacement evicts other entries") {
+    val cache = Cache.newBuilder.withMaximumWeight(10).withStats.build[String, Int]((_, v) => v)
+
+    cache.put("a", 3)
+    cache.put("b", 3)
+    cache.put("a", 8) // total = 11
+    cache.asMap shouldBe Map("a" -> 8)
+    cache.stats.evictionWeight shouldBe 3
+
+    // Too heavy for the cache, as a new entry of this weight is
+    cache.put("a", 11)
+    cache.asMap shouldBe Map.empty[String, Int]
+  }
+
   test("cleanUp removes expired entries") {
     val ticker = Ticker.manualTicker
     val cache  = Cache

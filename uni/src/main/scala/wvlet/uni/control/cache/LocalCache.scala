@@ -29,7 +29,7 @@ private[cache] class CacheEntry[K, V](
     var value: V,
     var writeTimeNanos: Long,
     var accessTimeNanos: Long,
-    val weight: Int
+    var weight: Int
 ):
   // For doubly-linked list (LRU tracking)
   var prev: CacheEntry[K, V] = null
@@ -141,9 +141,11 @@ class LocalCache[K, V](
         existingEntry.value = value
         existingEntry.writeTimeNanos = now
         existingEntry.accessTimeNanos = now
+        existingEntry.weight = weight
         moveToHead(existingEntry)
         currentWeight += weight
         notifyRemoval(key, oldValue, RemovalCause.Replaced)
+        evictIfNeeded()
       case None =>
         // New entry
         val entry = CacheEntry[K, V](key, value, now, now, weight)
