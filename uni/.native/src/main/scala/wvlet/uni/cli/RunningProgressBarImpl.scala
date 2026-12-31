@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
   */
 private[cli] object RunningProgressBarImpl:
   def create(config: ProgressBar): RunningProgressBar =
-    if config.enabled && CliEnv.isInteractive then
+    if config.enabled && CliEnv.canAnimate(config.stream) then
       NativeRunningProgressBar(config)
     else
       DisabledProgressBar(config)

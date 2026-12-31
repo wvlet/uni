@@ -13,6 +13,8 @@
  */
 package wvlet.uni.cli
 
+import java.io.PrintStream
+
 /**
   * Scala Native-specific CLI environment detection.
   */
@@ -59,9 +61,15 @@ object CliEnv extends CliEnvBase:
 
   end colorLevel
 
-  override def isInteractive: Boolean =
-    // For Scala Native, check if we have a terminal environment
-    env("TERM").isDefined
+  override def isInteractive: Boolean = isTerminal(1)
+
+  override private[cli] def canAnimate(stream: PrintStream): Boolean =
+    if stream eq System.err then
+      isTerminal(2)
+    else
+      isInteractive
+
+  private def isTerminal(fd: Int): Boolean = TermShim.uni_term_isatty(fd) == 1
 
   override def isWindows: Boolean =
     // Check common Windows environment variables

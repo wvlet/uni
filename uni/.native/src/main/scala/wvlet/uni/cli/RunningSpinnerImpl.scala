@@ -26,7 +26,7 @@ import scala.compiletime.uninitialized
   */
 private[cli] object RunningSpinnerImpl:
   def create(config: Spinner): RunningSpinner =
-    if config.enabled && CliEnv.isInteractive then
+    if config.enabled && CliEnv.canAnimate(config.stream) then
       NativeRunningSpinner(config)
     else
       DisabledSpinner(config)

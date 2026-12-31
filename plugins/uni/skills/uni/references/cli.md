@@ -85,8 +85,7 @@ spinner.succeed("Loaded")                  // also fail, warn, info, stop
 ```
 
 Progress bars and spinners write to `System.err`; use `.withStream(out)` to
-redirect (on Node.js, the animation always goes to stderr). They don't animate in a
-non-interactive run or with `.withEnabled(false)`: a bar then prints nothing, and a
+redirect. They don't animate when the output isn't a terminal or with `.withEnabled(false)`: a bar then prints nothing, and a
 spinner prints its text and result as plain lines.
 
 ## Terminal emulator
