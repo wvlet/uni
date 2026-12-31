@@ -98,7 +98,6 @@
       --uni-focus: rgb(78 197 221 / 0.5);
       --uni-success: #4ade80;
       --uni-success-soft: rgb(74 222 128 / 0.14);
-    --uni-warning: #fbbf24;
       --uni-warning: #fbbf24;
       --uni-overlay-shadow: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.35);
       --uni-backdrop: rgb(0 0 0 / 0.5);
@@ -145,6 +144,7 @@
     --uni-focus: rgb(78 197 221 / 0.5);
     --uni-success: #4ade80;
     --uni-success-soft: rgb(74 222 128 / 0.14);
+    --uni-warning: #fbbf24;
     --uni-overlay-shadow: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.35);
     --uni-backdrop: rgb(0 0 0 / 0.5);
     --uni-tooltip-bg: #e3eff1;
