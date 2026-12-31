@@ -94,6 +94,53 @@ class RxAsyncOpTest extends UniTest:
     collect(queue.take)._1.toSeq shouldBe Seq(OnNext(2), OnCompletion)
   }
 
+  test("RxBoundedQueue.offer adds its element on each run, not at the call") {
+    val queue = RxBoundedQueue[Int](4)
+    val offer = queue.offer(1)
+    get(queue.size) shouldBe 0
+    offer.run()
+    offer.run()
+    get(queue.size) shouldBe 2
+  }
+
+  test("RxBoundedQueue.take removes an element on each run, not at the call") {
+    val queue = RxBoundedQueue[Int](4)
+    queue.offer(1).run()
+    queue.offer(2).run()
+    val take = queue.take
+    get(queue.size) shouldBe 2
+    collect(take)._1.toSeq shouldBe Seq(OnNext(1), OnCompletion)
+    collect(take)._1.toSeq shouldBe Seq(OnNext(2), OnCompletion)
+  }
+
+  test("an RxBoundedQueue.take created before the queue completes fails when it runs") {
+    val queue = RxBoundedQueue[Int](4)
+    val take  = queue.take
+    queue.add(OnNext(1))
+    queue.add(OnCompletion)
+    collect(take)._1.toSeq shouldBe Seq(OnNext(1), OnCompletion)
+    collect(take)._1.toSeq shouldMatch {
+      case Seq(OnFailure(_: RxBoundedQueue.QueueCompleted)) =>
+    }
+  }
+
+  test("a subscriber reads many buffered RxBoundedQueue elements") {
+    val n     = 100000
+    val queue = RxBoundedQueue[Int](n)
+    (1 to n).foreach(i => queue.add(OnNext(i)))
+    queue.add(OnCompletion)
+    var count = 0
+    var ended = false
+    RxRunner.run(queue) {
+      case OnNext(_) =>
+        count += 1
+      case ev =>
+        ended = ev == OnCompletion
+    }
+    count shouldBe n
+    ended shouldBe true
+  }
+
   test("a cancelled RxSemaphore.acquire leaves the permit available") {
     val semaphore      = RxSemaphore(0)
     val (cancelled, c) = collect(semaphore.acquire)

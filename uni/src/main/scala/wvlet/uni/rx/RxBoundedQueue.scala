@@ -27,6 +27,8 @@ import scala.util.Try
   * full, producers are semantically blocked until space becomes available. When empty, consumers
   * are semantically blocked until elements are available.
   *
+  * Each operation acts when its Rx runs, and acts again on every run.
+  *
   * @tparam A
   *   the element type
   */
@@ -181,16 +183,15 @@ object RxBoundedQueue:
         // Queue is full
         false
 
-    override def offer(a: A): Rx[Unit] =
-      // A waiting taker handles the element on this thread
-      if RxRunner.onDemand(tryOfferLoop(a)) then
-        Rx.single(())
-      else
-        Rx.AsyncOp[Unit](callback => offerAsync(a, callback), "RxBoundedQueue.offer")
+    override def offer(a: A): Rx[Unit] = Rx.AsyncOp[Unit](
+      callback => offerAsync(a, callback),
+      "RxBoundedQueue.offer"
+    )
 
     private def offerAsync(a: A, callback: Try[Unit] => Boolean): Cancelable =
       // Once the element is accepted, the offer stands even if its run was cancelled meanwhile
       val offerer = (a, () => callback(Success(())): Unit)
+      // A waiting taker handles the element on this thread
       if RxRunner.onDemand(offerWithCallback(offerer)) then
         offerer._2()
         Cancelable.empty
@@ -299,16 +300,7 @@ object RxBoundedQueue:
       else
         None
 
-    override def take: Rx[A] =
-      tryTakeLoop() match
-        case Some(a) =>
-          Rx.single(a)
-        case None =>
-          completed.get() match
-            case Some(_) =>
-              Rx.exception(completionError)
-            case None =>
-              Rx.AsyncOp[A](takeAsync, "RxBoundedQueue.take")
+    override def take: Rx[A] = Rx.AsyncOp[A](takeAsync, "RxBoundedQueue.take")
 
     // A waiting taker that the queue's completion can fail
     private class Taker(callback: Try[A] => Boolean) extends (A => Boolean):
