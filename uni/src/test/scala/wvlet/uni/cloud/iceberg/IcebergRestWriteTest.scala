@@ -113,6 +113,20 @@ class IcebergRestWriteTest extends UniTest:
       catalog.close()
   }
 
+  test("an append keeps the rows of an earlier one when the shared random numbers repeat") {
+    val fake    = fakeWithNamespace()
+    val catalog = catalogOf(fake)
+    try
+      catalog.createTable(events, schema, append)
+      for i <- 1L to 3L do
+        scala.util.Random.setSeed(42L)
+        catalog.writeDataset(events, rows(i), append)
+      ids(catalog) shouldBe Seq(1L, 2L, 3L)
+      fake.objects.keys.count(_.endsWith(".parquet")) shouldBe 3
+    finally
+      catalog.close()
+  }
+
   test("a write to a missing table creates it with its first snapshot in one commit") {
     val fake    = fakeWithNamespace()
     val catalog = catalogOf(fake)

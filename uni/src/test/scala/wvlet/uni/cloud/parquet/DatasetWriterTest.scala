@@ -76,8 +76,9 @@ class DatasetWriterTest extends UniTest:
     written.map(_.partitions("dt")).toSet shouldBe days.toSet
     val files = filesUnder(root)
     files.size shouldBe 4
-    files.forall(f =>
-      f.matches("dt=2026-11-(19|20)/country=(JP|US)/part-[0-9a-f]{8}-\\d{5}\\.parquet")
+    val uuid = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    files.forall(
+      _.matches(s"dt=2026-11-(19|20)/country=(JP|US)/part-${uuid}-\\d{5}\\.parquet")
     ) shouldBe true
 
     // Partition columns are left out of the files
@@ -86,6 +87,21 @@ class DatasetWriterTest extends UniTest:
     finally one.close()
 
     readSales(root)._2 shouldBe sales
+  }
+
+  test("keep the files of an earlier append when the shared random numbers repeat") {
+    skipInBrowser()
+    val root   = newRoot()
+    val append = ParquetDatasetWriteOptions.default.withMode(ParquetWriteMode.Append)
+    val rows   = (0 until 3).map(i => SaleRow(i.toLong, i * 1.5))
+    rows.foreach { r =>
+      scala.util.Random.setSeed(42L)
+      Parquet.writeDataset(root.path, Seq(r), append)
+    }
+    filesUnder(root).size shouldBe 3
+    val ds = Parquet.dataset(root.path)
+    try ds.readAs[SaleRow]().toSeq.sortBy(_.id) shouldBe rows
+    finally ds.close()
   }
 
   test("write LocalDate partitions from case classes") {
