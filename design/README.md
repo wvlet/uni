@@ -18,3 +18,5 @@ Add a page when an area first needs one, and give it a row here.
 | [Iceberg REST catalog](iceberg-rest.md) | The catalog client's contract: config precedence, auth, vended credentials, and keeping secrets out of output |
 | [Authentication](auth.md) | Safe defaults of JWT verification, keeping secrets out of output, and `AuthFilter`'s answers and path rules |
 | [Agent docs](agent-docs.md) | `for-ai-agents.md`, the `uni` skill, and their snippet checks |
+
+test("probe"):
