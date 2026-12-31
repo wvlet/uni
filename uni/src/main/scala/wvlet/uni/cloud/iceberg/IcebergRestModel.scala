@@ -14,6 +14,7 @@
 package wvlet.uni.cloud.iceberg
 
 import wvlet.uni.json.JSON.JSONObject
+import wvlet.uni.util.CollisionSafeMap
 
 /** A catalog namespace: one level (`db`) or nested levels (`a`, `b`) */
 case class IcebergNamespace(levels: Seq[String]):
@@ -72,7 +73,7 @@ case class IcebergLoadedTable(
   def storageConfigFor(path: String): Map[String, String] = storageCredentials
     .filter(c => path.startsWith(c.prefix))
     .maxByOption(_.prefix.length)
-    .map(c => config ++ c.config)
+    .map(c => CollisionSafeMap.merged(config, c.config))
     .getOrElse(config)
 
   override def toString: String =

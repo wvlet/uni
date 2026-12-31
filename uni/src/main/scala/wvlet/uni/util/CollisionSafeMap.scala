@@ -27,6 +27,9 @@ private[uni] object CollisionSafeMap:
     else
       entries.toMap
 
+  /** The entries of all maps; the last value of a repeated key wins */
+  def merged[K, V](maps: Map[K, V]*): Map[K, V] = from(maps.flatMap(_.iterator))
+
   /** As `from`, keeping the order of the entries unless many of them share a hash code */
   def ordered[K, V](entries: scala.collection.Seq[(K, V)]): Map[K, V] =
     if needsTree(entries, KeyOrdering.scalaKeys) then

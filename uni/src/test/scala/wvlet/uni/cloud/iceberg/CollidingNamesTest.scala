@@ -56,6 +56,19 @@ class CollidingNamesTest extends UniTest:
     treeOf(CloudRest.stringMap(strings(names)))
   }
 
+  test("vended storage settings merged from a catalog") {
+    val vended = CloudRest.stringMap(strings(names))
+    val table  = IcebergLoadedTable(
+      IcebergTableId.of("db", "t"),
+      None,
+      JSONObject(Seq.empty),
+      Map(names.head -> "table"),
+      Seq(IcebergStorageCredential("s3://", vended))
+    )
+    treeOf(table.storageConfigFor("s3://bucket/t"))
+    table.storageConfigFor("s3://bucket/t")(names.head) shouldBe "v"
+  }
+
   test("Avro metadata, maps, and records") {
     val fields = names.map(k => s"""{"name":"${k}","type":"long"}""").mkString(",")
     val row    = names.zipWithIndex.map((k, i) => k -> i.toLong).toMap
