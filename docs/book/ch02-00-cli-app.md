@@ -215,7 +215,7 @@ UniTest is a separate module. Add it to the `settings` in `build.sbt`:
 
 ```scala
 libraryDependencies += "org.wvlet.uni" %% "uni-test" % "__UNI_VERSION__" % Test,
-testFrameworks += new TestFramework("wvlet.uni.test.Framework")
+testFrameworks += TestFramework("wvlet.uni.test.Framework")
 ```
 
 Then add `src/test/scala/FetchTest.scala`:
