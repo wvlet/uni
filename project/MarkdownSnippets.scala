@@ -12,6 +12,7 @@ import scala.util.Using
   * chain is emitted as an object (never run), and the info string after `scala` adjusts a fence:
   *   - `sbt`: a build definition, not compiled
   *   - `skip`: not compiled (placeholders such as `...`, Scala.js or Native-only code)
+  *   - `js`: browser code in a slide deck, whose other fences are JVM code (see `generate`)
   *   - `test`: the body goes into a UniTest class that imports the chain, and its tests run
   *   - `reset`: start a new chain from this fence
   *
@@ -20,7 +21,7 @@ import scala.util.Using
   * in the generated package, `<packagePrefix>.<path segments of the Markdown file>`.
   */
 object MarkdownSnippets:
-  private val modifiers = Set("sbt", "skip", "test", "reset")
+  private val modifiers = Set("sbt", "skip", "test", "reset", "js")
   private val fenceOpen = """^(\s*)(`{3,}|~{3,})\s*(.*)$""".r
 
   case class Fence(line: Int, modifiers: Set[String], code: Seq[String]):
@@ -74,20 +75,25 @@ object MarkdownSnippets:
     * Generate sources for every Markdown file under each root into outDir, and delete stale files
     * there. A root is a directory or a single Markdown file, and comes with the package prefix of
     * its generated code. Markdown files in `exclude` are skipped, so a directory root can leave out
-    * a page that another project compiles (the Scala.js-only `references/ui.md`).
+    * a page that another project compiles (the Scala.js-only `references/ui.md`). `imports` are
+    * added to every file, for fences that show no imports, such as slides. `js` selects the fences
+    * marked `js` (true) or the others (false); without it, such a fence is an error, since no
+    * project would compile it.
     */
   def generate(
       roots: Seq[(File, String)],
       baseDir: File,
       outDir: File,
-      exclude: Set[File] = Set.empty
+      exclude: Set[File] = Set.empty,
+      imports: Seq[String] = Nil,
+      js: Option[Boolean] = None
   ): Seq[File] =
     val excluded  = exclude.map(_.getCanonicalFile)
     val generated =
       for
         (root, prefix) <- roots
         md             <- markdownFiles(root).filterNot(f => excluded(f.getCanonicalFile))
-        out            <- generateFile(md, root, prefix, baseDir, outDir)
+        out            <- generateFile(md, root, prefix, baseDir, outDir, imports, js)
       yield out
     generated
       .groupBy(identity)
@@ -102,6 +108,13 @@ object MarkdownSnippets:
       val keep = generated.toSet
       listFiles(outDir).filterNot(keep).foreach(_.delete())
     generated
+
+  /** The folders of the slide decks: `slides/<name>/` with a `<name>.md`. */
+  def deckFolders(slides: File): Seq[File] = slides
+    .listFiles()
+    .toSeq
+    .filter(d => new File(d, s"${d.getName}.md").exists())
+    .sortBy(_.getName)
 
   private def listFiles(dir: File): Seq[File] =
     Using.resource(Files.walk(dir.toPath))(
@@ -125,7 +138,9 @@ object MarkdownSnippets:
       root: File,
       prefix: String,
       baseDir: File,
-      outDir: File
+      outDir: File,
+      imports: Seq[String],
+      js: Option[Boolean]
   ): Seq[File] =
     // A single-file root contributes its file name as the last package segment
     val base =
@@ -139,7 +154,16 @@ object MarkdownSnippets:
     val pkg      = pkgPath.mkString(".")
     val dir      = new File(outDir, pkgPath.mkString("/"))
     val source   = baseDir.toPath.relativize(md.toPath).toString.replace('\\', '/')
-    val fences   = parse(md).filterNot(f => f.modifiers("sbt") || f.modifiers("skip"))
+    val compiled = parse(md).filterNot(f => f.modifiers("sbt") || f.modifiers("skip"))
+    val fences   =
+      js match
+        case Some(selected) =>
+          compiled.filter(_.modifiers("js") == selected)
+        case None =>
+          compiled
+            .find(_.modifiers("js"))
+            .foreach(f => sys.error(s"${md}:${f.line}: `js` is only for slide decks; use `skip`"))
+          compiled
     val (packageFences, snippets) = fences.partition(_.packageName.isDefined)
     packageFences
       .find(_.modifiers.nonEmpty)
@@ -154,6 +178,7 @@ object MarkdownSnippets:
     sb ++= s"// Generated from ${source}. Do not edit; change the Markdown instead.\n"
     sb ++= s"package ${pkg}\n\n"
     packageFences.flatMap(_.packageName).foreach(p => sb ++= s"import ${p}.*\n")
+    imports.foreach(i => sb ++= s"import ${i}\n")
     var chain              = 0
     var opened             = false
     def closeChain(): Unit =

@@ -12,7 +12,10 @@ The `docSnippets` project (`./sbt docSnippets/test`) compiles on the JVM, in pla
 
 - `` ```scala sbt `` — build definitions (`build.sbt`, `project/plugins.sbt`)
 - `` ```scala skip `` — `...` placeholders, Scala.js- or Native-only code
+- `` ```scala js `` — browser code in a slide deck; on other pages, use `skip`
 - `` ```scala test `` — bare `test(...)` calls; the fence runs inside a generated `UniTest` class
 - `` ```scala reset `` — start a new chain when names would clash with earlier fences
 
 Names a snippet uses without defining (`token`, a generated client) go in stubs under `docs/snippets/src/test/scala/`, in the package of the Markdown file (`snippets.skill.references.http_client` for `references/http-client.md`). See [`docs/snippets/README.md`](../docs/snippets/README.md).
+
+The decks in [`slides/`](../slides/README.md) compile in both projects: `docSnippetsJS` takes the fences marked `js`, and `docSnippets` the others. `Build docs` runs for changes to them too.

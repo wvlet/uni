@@ -41,6 +41,7 @@ jobs:
               - 'docs/**'
               # Its snippets are compiled below
               - 'plugins/uni/skills/**'
+              - 'slides/**'
               - 'examples/ui-gallery/**'
               - 'uni/.js/src/main/scala/wvlet/uni/ui/**'
               - 'uni/.js/src/main/resources/wvlet/uni/ui/**'
@@ -60,6 +61,8 @@ jobs:
         with:
           # Full history so lastUpdated and sitemap <lastmod> reflect each page's last commit
           fetch-depth: 0
+      - name: Slides are built from their source
+        run: node slides/check.mjs
       # The ui-gallery (docs/dom/gallery.md) is a Scala.js app, linked by sbt into docs/public/gallery
       - uses: actions/setup-java@v6
         with:
