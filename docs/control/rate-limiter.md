@@ -22,7 +22,8 @@ Start with the token bucket unless you need a fixed quota per window.
 ## Token bucket
 
 Tokens refill at a steady rate, up to a capacity of `burstSize`. Each operation takes one or more
-tokens. The limiter allows a burst up to `burstSize` and then holds the steady rate.
+tokens. The limiter allows a burst up to `burstSize` and then holds the steady rate: `acquire` returns
+once its own tokens are there, so after a burst each call waits.
 
 ```scala
 val limiter = RateLimiter
@@ -31,7 +32,7 @@ val limiter = RateLimiter
   .withBurstSize(20)
   .build()
 
-// Blocks if the rate is exceeded; returns the wait time in ms
+// Blocks until a token is available; returns the wait time in ms
 val waitedMs = limiter.acquire()
 
 // Non-blocking variant
