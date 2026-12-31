@@ -17,10 +17,10 @@ import wvlet.uni.test.UniTest
 
 class NativeRefusedConnectionTest extends UniTest:
 
-  private val port: Int = NativeServerConfig()
-    .withHandler(_ => Response.ok)
-    .withPort(0)
-    .start(_.localPort)
+  private val refused = RefusedPort()
+  private val port    = refused.port
+
+  override protected def afterAll: Unit = refused.close()
 
   private val config  = Http.client.withBaseUri(s"http://127.0.0.1:${port}")
   private val request = Request.get("/secret-path?sig=secret-sig")

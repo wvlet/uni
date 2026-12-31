@@ -391,10 +391,6 @@ abstract class WebSocketRelaySpec extends UniTest:
   }
 
   test("close the client with 4502 when the upstream can't be reached") {
-    val closedPort =
-      val s = ServerSocket(0)
-      try s.getLocalPort
-      finally s.close()
     val f = RelayFixture()
     try
       val denied = Recorder()
@@ -406,13 +402,17 @@ abstract class WebSocketRelaySpec extends UniTest:
     finally
       f.close()
 
-    val unreachable = RelayFixture((_, r) => r.withUpstream(s"ws://localhost:${closedPort}/x"))
+    val refused = RefusedPort()
     try
-      val client = Recorder()
-      unreachable.open("/relay", client)
-      client.nextStatus() shouldBe (4502, "upstream connect failed")
+      val unreachable = RelayFixture((_, r) => r.withUpstream(s"ws://127.0.0.1:${refused.port}/x"))
+      try
+        val client = Recorder()
+        unreachable.open("/relay", client)
+        client.nextStatus() shouldBe (4502, "upstream connect failed")
+      finally
+        unreachable.close()
     finally
-      unreachable.close()
+      refused.close()
   }
 
   test("bound the client's connect by its connect timeout") {
