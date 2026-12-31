@@ -496,9 +496,10 @@ jobs:
           check_name: Test Report Scala Native (Windows)
           annotate_only: true
           detailed_summary: true
+      # Pull requests run this too when no cache of the exact build exists, to test the command
       - name: Download the dependencies of the Scala 3 (Windows) job
-        if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
-        run: ./sbt "coreJVM/compile; uniJVM/Test/update"
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: ./sbt "coreJVM/compile; uniJVM/update"
         shell: bash
       - name: Save the dependencies
         if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
@@ -523,6 +524,10 @@ jobs:
       # The JVM reads links and file attributes on Windows with its own code
       - name: Link, watch, and StaticFiles tests on the JVM
         run: JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest *io.Windows* *IOWatchLinkTest"
+        shell: bash
+      - name: List the dependencies missing from the cache
+        if: ${{ !cancelled() }}
+        run: .github/scripts/report-sbt-downloads.sh
         shell: bash
       - name: Publish Test Report
         uses: mikepenz/action-junit-report@v6
