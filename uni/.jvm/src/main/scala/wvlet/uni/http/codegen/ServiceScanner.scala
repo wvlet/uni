@@ -14,6 +14,7 @@
 package wvlet.uni.http.codegen
 
 import wvlet.uni.http.rpc.MethodCodec
+import wvlet.uni.http.rpc.RPCMethodFilter
 import wvlet.uni.log.LogSupport
 
 import java.lang.reflect.{Method, Modifier, ParameterizedType, Type, WildcardType}
@@ -25,7 +26,9 @@ import java.lang.reflect.{Method, Modifier, ParameterizedType, Type, WildcardTyp
 object ServiceScanner extends LogSupport:
 
   /**
-    * Scan a service class by name and extract a ServiceDef.
+    * Scan a service class by name and extract a ServiceDef. It has the methods that `RPCRouter`
+    * serves: the public ones, with or without a body. Class files don't tell which methods of a
+    * trait are `protected`, `private[x]`, or `@rpcIgnore`, so those are included too.
     *
     * @param className
     *   Fully-qualified class name (e.g., "com.example.api.UserService")
@@ -64,8 +67,10 @@ object ServiceScanner extends LogSupport:
         .getMethods
         .filter { m =>
           val mod = m.getModifiers
-          !excludedNames.contains(m.getName) && Modifier.isPublic(mod) &&
-          Modifier.isAbstract(mod) && m.getDeclaringClass != classOf[Object]
+          // `$` is in names that the compiler makes, such as the getter of a default argument
+          !excludedNames.contains(m.getName) && !m.getName.contains('$') &&
+          Modifier.isPublic(mod) && !Modifier.isStatic(mod) && !m.isBridge && !m.isSynthetic &&
+          !RPCMethodFilter.isLibraryType(m.getDeclaringClass.getName)
         }
         .map(extractMethodDef(_, className))
         .toSeq

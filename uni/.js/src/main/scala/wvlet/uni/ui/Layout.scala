@@ -48,8 +48,9 @@ enum Justify(val cssName: String):
   *   Stack.row(Button("Cancel").ghost, Button("Save").primary).withJustify(Justify.End)
   * }}}
   *
-  * It renders `div.uni-stack` with `data-direction`, `data-align`, and `data-justify`, and the gap
-  * in `--uni-stack-gap`, so CSS can restyle any of them.
+  * It renders `div.uni-stack` with `data-direction`, `data-align`, and `data-justify`, which CSS
+  * can select. The gap is an inline `--uni-stack-gap`, so a CSS rule that changes it needs
+  * `!important`.
   */
 class Stack private (
     content: Seq[DomNode],
@@ -140,7 +141,8 @@ enum GridColumns:
   * }}}
   *
   * It renders `div.uni-grid` with the column template in `--uni-grid-columns` and the gaps in
-  * `--uni-grid-gap` and `--uni-grid-row-gap`.
+  * `--uni-grid-gap` and `--uni-grid-row-gap`. They are inline, so a CSS rule that changes one needs
+  * `!important`.
   */
 class Grid private (
     content: Seq[DomNode],

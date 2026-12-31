@@ -32,8 +32,11 @@ object RPCMethodFilter:
 
   def isRPCMethod(m: MethodSurface): Boolean =
     m.isPublic && !excludedOwners.contains(m.owner.rawType) &&
-      !m.hasAnnotation("wvlet.uni.http.rpc.rpcIgnore") &&
-      !m.declaringType.exists(t => excludedDeclaringPrefixes.exists(t.startsWith))
+      !m.hasAnnotation("wvlet.uni.http.rpc.rpcIgnore") && !m.declaringType.exists(isLibraryType)
+
+  private[http] def isLibraryType(fullName: String): Boolean = excludedDeclaringPrefixes.exists(
+    fullName.startsWith
+  )
 
   def rpcMethods(methods: Seq[MethodSurface]): Seq[MethodSurface] = methods.filter(isRPCMethod)
 

@@ -93,7 +93,8 @@ class NodeHttpAsyncClientTest extends UniTest:
           }
       }
     }.map { logs =>
-      logs.warnings shouldContain "[2/2] Execution failed"
+      logs.warnings shouldContain "[1/2] Execution failed"
+      logs.warnings shouldNotContain "[2/2]"
     }
   }
 

@@ -13,6 +13,8 @@
  */
 package wvlet.uni.http.codegen
 
+import wvlet.uni.http.rpc.RPCRouter
+import wvlet.uni.log.LogSupport
 import wvlet.uni.rx.Rx
 import wvlet.uni.rx.RxStream
 import wvlet.uni.test.UniTest
@@ -36,6 +38,19 @@ trait TestStreamService:
   def findUser(id: Long): Rx[Option[User]]
   def countUsers(): Rx[Int]
   def watchUsers(filter: Map[String, String]): RxStream[User]
+
+trait TestNamedService:
+  def name: String
+  def describe(prefix: String = "I am"): String = decorate(s"${prefix} ${name}")
+  private def decorate(s: String): String       = s"<${s}>"
+
+trait TestConcreteService extends TestNamedService with LogSupport:
+  def greet(who: String): String
+  def greetAll(names: Seq[String]): Seq[String] = names.map(greet)
+
+class TestConcreteServiceImpl extends TestConcreteService:
+  def name: String               = "test"
+  def greet(who: String): String = s"Hello, ${who}"
 
 class ServiceScannerTest extends UniTest:
 
@@ -70,6 +85,17 @@ class ServiceScannerTest extends UniTest:
     service.serviceName shouldBe "TestHealthService"
     service.methods.size shouldBe 1
     service.methods.head.name shouldBe "ping"
+  }
+
+  test("scan the methods that the router serves, those with a body included") {
+    val service = ServiceScanner.scan("wvlet.uni.http.codegen.TestConcreteService", cl)
+    val served  = RPCRouter
+      .of[TestConcreteService](TestConcreteServiceImpl())
+      .routes
+      .map(_.methodName)
+    service.methods.map(_.name).sorted shouldBe Seq("describe", "greet", "greetAll", "name")
+    service.methods.map(_.name).toSet shouldBe served.toSet
+    service.methods.find(_.name == "greetAll").get.returnType.render shouldBe "Seq[String]"
   }
 
   test("scan and generate RPC client source") {
