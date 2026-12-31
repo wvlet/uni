@@ -169,8 +169,8 @@ class HttpAccessLogTest extends UniTest:
   }
 
   test("log once per request, including empty handler results and failing callbacks") {
+    val w    = HttpAccessLogWriter.inMemory()
     val logs = captureLogs {
-      val w      = HttpAccessLogWriter.inMemory()
       val config = HttpAccessLogConfig().withExtraEntries((_, _) =>
         throw IllegalStateException("x")
       )
@@ -190,11 +190,11 @@ class HttpAccessLogTest extends UniTest:
         val base = s"http://127.0.0.1:${server.localPort}"
         get(s"${base}/empty").statusCode() shouldBe 404
         get(s"${base}/many").body() shouldBe "first"
-        awaitEntries(w, 2).map(e => (e("path"), e("status_code"))) shouldBe
-          Seq(("/empty", 404), ("/many", 200))
       finally
         server.stop()
     }
+    // A stopped server runs no more callbacks that could log again
+    w.entries.map(e => (e("path"), e("status_code"))) shouldBe Seq(("/empty", 404), ("/many", 200))
     logs.warnings shouldContain "extraEntries failed: java.lang.IllegalStateException: x"
   }
 

@@ -188,9 +188,11 @@ class JvmWebSocketCloseTest extends UniTest:
     def pingsTwice(): Boolean =
       val listener = ServerSocket(0)
       val events   = LinkedBlockingQueue[String]()
+      val accepted = AtomicReference[Socket]()
       val server   = Thread { () =>
         try
-          val socket  = acceptWebSocket(listener)
+          val socket = acceptWebSocket(listener)
+          accepted.set(socket)
           val decoder = WebSocketFrameDecoder(1024, expectMasked = true)
           val buf     = new Array[Byte](1024)
           var open    = true
@@ -232,6 +234,8 @@ class JvmWebSocketCloseTest extends UniTest:
         events.poll(10, TimeUnit.SECONDS) shouldBe "ping"
         events.poll(10, TimeUnit.SECONDS) == "ping"
       finally
+        // Also ends the client's heartbeat
+        Option(accepted.get()).foreach(_.close())
         listener.close()
     end pingsTwice
 
