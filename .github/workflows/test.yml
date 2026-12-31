@@ -501,13 +501,6 @@ jobs:
         if: steps.deps.outputs.cache-hit != 'true'
         run: ./sbt "coreJVM/compile; uniJVM/update"
         shell: bash
-      - name: TEMPORARY, does the Scala 3 (Windows) job download anything after the fill
-        run: |
-          .github/scripts/report-sbt-downloads.sh | head -1
-          sleep 2; touch "${RUNNER_TEMP}/sbt-deps-restored"
-          JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest *io.Windows* *IOWatchLinkTest"
-          .github/scripts/report-sbt-downloads.sh
-        shell: bash
       - name: Save the dependencies
         if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6

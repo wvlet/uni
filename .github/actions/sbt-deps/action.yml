@@ -38,7 +38,7 @@ runs:
         path: ${{ steps.cache.outputs.path }}
         key: ${{ steps.cache.outputs.key }}
         # Empty where the job saves what it restored, so dependencies that the build dropped don't pile up
-        restore-keys: ${{ runner.os != 'Windows' && format('sbt-deps-{0}-', runner.os) || '' }}
+        restore-keys: ${{ !(runner.os == 'Windows' && github.ref == 'refs/heads/main') && format('sbt-deps-{0}-', runner.os) || '' }}
         lookup-only: ${{ inputs.lookup-only }}
     # report-sbt-downloads.sh lists the files that came after this one
     - run: touch "${RUNNER_TEMP}/sbt-deps-restored"
