@@ -496,11 +496,10 @@ jobs:
           check_name: Test Report Scala Native (Windows)
           annotate_only: true
           detailed_summary: true
-      # Also on pull requests, when no cache of this exact build exists, so that a broken command shows
-      # up there. testJVM has provided dependencies, which the update of uniJVM doesn't resolve
+      # Pull requests run this too when no cache of the exact build exists, to test the command
       - name: Download the dependencies of the Scala 3 (Windows) job
         if: steps.deps.outputs.cache-hit != 'true'
-        run: ./sbt "coreJVM/compile; testJVM/update; uniJVM/update"
+        run: ./sbt "coreJVM/compile; uniJVM/update"
         shell: bash
       - name: TEMPORARY, does the Scala 3 (Windows) job download anything after the fill
         run: |
