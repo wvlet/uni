@@ -160,7 +160,9 @@ private class JavaWebSocketListener(
     if heartbeat != null then
       heartbeatFuture = JavaWebSocketClient
         .heartbeatScheduler
-        .scheduleAtFixedRate(
+        // Not at a fixed rate: after a pause of the process, overdue ticks would run back to back and
+        // close the connection before the server can answer the ping
+        .scheduleWithFixedDelay(
           () => tick(c),
           pingIntervalMillis.toLong,
           pingIntervalMillis.toLong,
@@ -181,7 +183,7 @@ private class JavaWebSocketListener(
         case WebSocketHeartbeat.Decision.Idle =>
           ()
     catch
-      // scheduleAtFixedRate suppresses all future runs if a task throws — swallow so the heartbeat
+      // The scheduler suppresses all future runs if a task throws — swallow so the heartbeat
       // keeps ticking (a transient send failure surfaces as a close via the JDK listener anyway).
       case scala.util.control.NonFatal(_) =>
         ()

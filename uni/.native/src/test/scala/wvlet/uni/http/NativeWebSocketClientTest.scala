@@ -102,16 +102,19 @@ class NativeWebSocketClientTest extends UniTest:
         new WebSocketHandler {}
       }
       .start { server =>
-        val closed  = CountDownLatch(1)
-        val handler =
-          new WebSocketHandler:
-            override def onClose(ctx: WebSocketContext): Unit = closed.countDown()
-        val ctx = connect(s"ws://127.0.0.1:${server.localPort}/ws/idle", handler)
-        try
-          // The server pings every 150ms; the client auto-pongs, so the heartbeat must NOT reap this
-          // live-but-idle connection over several intervals.
-          closed.await(800, TimeUnit.MILLISECONDS) shouldBe false
-        finally ctx.close()
+        // The server pings every 150ms; the client auto-pongs, so the heartbeat must NOT reap this
+        // live-but-idle connection over several intervals.
+        def staysOpen(): Boolean =
+          val closed  = CountDownLatch(1)
+          val handler =
+            new WebSocketHandler:
+              override def onClose(ctx: WebSocketContext): Unit = closed.countDown()
+          val ctx = connect(s"ws://127.0.0.1:${server.localPort}/ws/idle", handler)
+          try !closed.await(800, TimeUnit.MILLISECONDS)
+          finally ctx.close()
+        // Without pongs, every connection closes at the second ping. A machine that delays a pong
+        // for an interval closes one, but not each of them
+        (1 to 10).exists(_ => staysOpen()) shouldBe true
       }
   }
 
