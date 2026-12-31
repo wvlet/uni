@@ -182,6 +182,11 @@ export interface StorageOptions {
     region?: string;
     endpoint?: string;
     pathStyle?: boolean;
+    /**
+     * Whether the service at `endpoint` honors `If-None-Match`. Writes to Delta and Iceberg tables
+     * there need it, or two writers could overwrite each other's commits.
+     */
+    conditionalWrites?: boolean;
     credentials?: { accessKeyId: string; secretAccessKey: string; sessionToken?: string } | "anonymous";
   };
   /** For `gs://` URIs. Pass at most one of `accessToken`, `credentialsJson`, and `anonymous` */

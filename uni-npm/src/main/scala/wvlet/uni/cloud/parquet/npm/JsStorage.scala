@@ -59,6 +59,7 @@ private[npm] object JsStorage:
     str(o, "region", at).foreach(r => conf = conf.withRegion(r))
     str(o, "endpoint", at).foreach(e => conf = conf.withEndpoint(e))
     bool(o, "pathStyle", at).foreach(p => conf = conf.withPathStyle(p))
+    bool(o, "conditionalWrites", at).foreach(c => conf = conf.withConditionalWrites(c))
     val c = o.credentials
     if js.isUndefined(c) || c == null then
       if browser then
