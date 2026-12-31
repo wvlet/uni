@@ -94,17 +94,17 @@ jobs:
               - '**.sbt'
               - '**.c'
               - '**.conf'
-              - '**.json'
+              # Every JSON file but the version of the agent plugin, which changes with its Markdown
+              - '*.json'
+              - '!(plugins|.claude-plugin)/**/*.json'
               - '**.js'
               - '**.html'
               - '**.css'
               - '**.ts'
               - 'pnpm-lock.yaml'
               - SCALA_VERSION
-              # The docSnippets project compiles the skill's Markdown snippets (projectJVM/test)
-              - 'plugins/uni/skills/**'
-              # docSnippetsJS compiles the UI pages' snippets (projectJS/test)
-              - 'docs/dom/**'
+              # Markdown is not listed: when only Markdown changes, the "Build docs" job of doc.yml
+              # compiles its snippets
               # The read-back checks of the JVM job
               - '**.py'
               - 'uni/scripts/**'
@@ -160,14 +160,8 @@ jobs:
       - uses: ./.github/actions/sbt-deps
       - name: scalafmt
         run: ./sbt "scalafmtCheckAll; scalafmtSbtCheck"
-      # Test bodies use braces: `test("name") { ... }`. scalafmt cannot rewrite the colon form
-      # `test("name"):` back to braces, so reject it here (plans/ keeps historical notes as-is).
       - name: Brace-style test blocks
-        run: |
-          if git grep -nE '^[[:space:]]*(\*[[:space:]]*)?test\(.*\):[[:space:]]*(//.*)?$' -- '*.scala' '*.md' ':!plans/'; then
-            echo "::error::Write tests as test(\"...\") { ... } instead of test(\"...\"):"
-            exit 1
-          fi
+        run: .github/scripts/check-test-braces.sh
       - name: Test the Maven repository scripts
         run: python3 .github/scripts/maven_cleanup_test.py
       # The sbt plugins are a separate build in sbt-plugins/, which the root scalafmtCheckAll never
