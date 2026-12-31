@@ -429,22 +429,24 @@ jobs:
           Set-Content $probe "#include <cstddef>"
           $attempts = 3
           for ($i = 1; $i -le $attempts; $i++) {
-            if ($i -eq 1) {
-              $install = Get-Process -Id $env:LLVM_INSTALL_PID -ErrorAction SilentlyContinue
-              if ($install -and -not $install.WaitForExit(600000)) {
-                Write-Host "::warning::The LLVM installation did not end within 10 minutes"
-                $install.Kill($true)
-              }
-              Get-Content "$env:RUNNER_TEMP\llvm-install.log", "$env:RUNNER_TEMP\llvm-install.err"
-            } else {
-              choco upgrade llvm -y --no-progress
-            }
             try {
+              if ($i -eq 1) {
+                # By name too, since Windows reuses the ID of a process that has ended
+                $install = Get-Process -Id $env:LLVM_INSTALL_PID -ErrorAction SilentlyContinue |
+                  Where-Object ProcessName -eq "choco"
+                if ($install -and -not $install.WaitForExit(600000)) {
+                  Write-Host "::warning::The LLVM installation did not end within 10 minutes"
+                  $install.Kill($true)
+                }
+                Get-Content "$env:RUNNER_TEMP\llvm-install.log", "$env:RUNNER_TEMP\llvm-install.err"
+              } else {
+                choco upgrade llvm -y --no-progress
+              }
               clang --version
               clang++ -fsyntax-only $probe
               if ($LASTEXITCODE -eq 0) { exit 0 }
             } catch {
-              # No clang on the PATH, which would end the script before the next attempt
+              # Such as no clang on the PATH, which would end the script before the next attempt
               Write-Host $_
             }
             Write-Host "::warning::Clang cannot compile against the MSVC STL (attempt $i of $attempts)"
