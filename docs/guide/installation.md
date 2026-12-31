@@ -60,8 +60,8 @@ On sbt 2.x, `%%` resolves the platform-specific artifact for all
 platforms, so `%%%` is not needed.
 
 ::: tip System libraries on Scala Native
-A Scala Native binary needs zlib when it uses gzip or HTTP, and libcurl when it
-uses the HTTP client. See
+A Scala Native binary needs libcurl when it uses the HTTP client, and zlib when
+it uses gzip, file logging, the HTTP server, or Parquet and table files. See
 [Linking libcurl on Scala Native](../http/client.md#linking-libcurl-on-scala-native).
 :::
 

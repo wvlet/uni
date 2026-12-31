@@ -135,7 +135,7 @@ Optional fields support `noXXX` methods:
 ```scala
 val noRetryConfig = config
   .noRetry            // Disable retry
-  .noFollowRedirects  // Return 3xx responses as they are
+  .noFollowRedirects  // Don't follow redirects
 ```
 
 ## No Try[A] return types

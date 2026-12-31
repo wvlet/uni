@@ -31,7 +31,7 @@ Maven Central. Uni facts are from the current source.
 | RPC | Not included | [Typed RPC](../http/rpc) from a Scala trait (`RPCRouter`, `RPCClient`) |
 | MCP servers | Not included | [`MCP`](../mcp/): MCP servers over stdio or HTTP on all three platforms, and a client |
 | Reactive streams | Not included | [Rx](../rx/): `Rx.variable`, `Rx.single`, `map`/`flatMap` |
-| CLI | No argument parser. os-lib runs subprocesses | [Command Launcher](../cli/launcher) for arguments and sub-commands, plus terminal colors, progress bars, and spinners. No subprocess API |
+| CLI | No argument parser. os-lib runs subprocesses | [Command Launcher](../cli/launcher) for arguments and sub-commands, plus terminal colors, progress bars, and spinners. Subprocesses with [`IO.run`](../core/io#subprocess-execution) |
 | File I/O | [os-lib](https://github.com/com-lihaoyi/os-lib): JVM and Native. **Not in the Scala.js artifact** | [`IO`](../core/filesystem): JVM, Scala.js (Node.js, and [`Opfs`](../core/filesystem#origin-private-file-system) in browsers), Native |
 | Testing | [MUnit](https://scalameta.org/munit/) via `toolkit-test`: `assertEquals` | [UniTest](../unitest/): `shouldBe`, `shouldMatch`, property checks |
 | Scala versions | Scala 3 (built on 3.3 LTS) and Scala 2.13 | Scala 3.9 or later only |

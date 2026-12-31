@@ -128,7 +128,8 @@ methods.
 | Theme | `ColorScheme.bind(rxVar)` with `ColorScheme.System`/`Light`/`Dark` |
 
 Overlays render at the end of `<body>` and share one behavior:
-- Escape or a press outside closes the top overlay only.
+- Escape closes the top overlay only. A press outside closes every overlay above the pressed one, up
+  to a dialog.
 - Focus moves into the overlay on open and back to the trigger on close.
 - Anchored overlays flip and shift to stay in the window, and follow a moving trigger.
 - A dialog makes the rest of the page `inert` (except toasts), so pointers and `UiAgent` reach
@@ -233,7 +234,7 @@ agent.installWebMcp()                              // WebMCP tools where the bro
   whose `run` takes one command label. Agents can't press ⌘K, so give them an opener (a
   button that sets `open`). Unlabeled lists, tables, selects, and dialogs read as their kind.
 - Agents see list, tree, and table rows by `.withRowLabel(r => text)` on `VirtualList`, `Tree`,
-  or `DataTable`; otherwise by the `.withTypeahead` text, then the key's `toString`.
+  or `DataTable`; otherwise by the `.withTypeahead` text (lists and trees), then the key's `toString`.
   `withRowLabel` doesn't turn on typeahead.
 - A `Dock` is a `dock` node with its panels' components inside, including those of panels
   detached into their own windows. It offers `maximize` (a panel title) and `restore`.
@@ -280,7 +281,7 @@ usage.uninstall()
   `UiTelemetryRelay(telemetry)` (`wvlet.uni.http`), which accepts only `ui.*`/`command.*`
   events and sends them to OTLP `/v1/logs` with `withOtlp`. `UiTelemetrySink.datadogRum()`
   reports RUM custom actions instead.
-- Values are off except tab labels (`withValueKinds(...)` adds kinds). Secret and hidden
+- Values are off except tab labels (`withValueKinds("tabs", "select")` replaces the set of kinds). Secret and hidden
   components follow the `UiAgent` rules, and changes the app's own code makes are left out.
 - Install after consent: nothing is recorded before `install` or after `uninstall()`.
 

@@ -34,7 +34,8 @@ client.close()
 ```
 
 Key facts:
-- `send` returns the response for 2xx. **Other statuses throw**, so do not check
+- `send` returns the response for 2xx, 304, and redirects that it doesn't follow.
+  **Other statuses throw**, so do not check
   `isSuccessful` after `send` expecting to see a 404:
   - non-retryable codes (most 4xx) throw `HttpException`;
   - retryable codes (5xx, 408, 429, ...) are retried, then throw

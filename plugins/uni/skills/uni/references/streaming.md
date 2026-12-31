@@ -112,7 +112,7 @@ import wvlet.uni.http.Http
   status: the first close frame sent or received, 1006 without one, and 1013 when
   a peer that stopped reading was dropped.
 - `ctx.close(code, reason)` cuts a reason over 123 bytes and sends an invalid code
-  as 1011.
+  as 1011. A browser or Node.js client can send only 1000 and 3000–4999; other codes go out as 1000.
 - `withWebSocketMaxFrameSize(bytes)` (default 1 MB) bounds aggregated messages.
 
 ## Readable rejections and relays
@@ -152,7 +152,7 @@ val realtime = WebSocketRoute(
   `withWebSocketClient(Http.webSocketClient.withConnectTimeoutMillis(10000))`
   for a shorter one.
 - Closes are mirrored. Upstream codes other than 1000, 1001, and 3000–4999 reach
-  the client as 4900 + (code − 1000), e.g. 1011 → 4911; `ctx.close` never remaps.
+  the client as 4900 + (code − 1000), e.g. 1011 → 4911, or as 4900 when over 1099.
 - `WebSocketRelayStats` has `durationMillis`, frames and bytes each way,
   `statusCode`, `reason`, and `closedBy` (`Client`, `Upstream`, `Relay`).
 
