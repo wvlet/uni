@@ -25,7 +25,7 @@ ThisBuild / publishTo := {
 }
 
 // Up to this many test suites at once, across the projects. Only uniNative runs its suites in parallel
-Global / concurrentRestrictions += Tags.limit(Tags.Test, 4)
+Global / concurrentRestrictions += Tags.limit(Tags.Test, 3)
 
 // Publishing command aliases
 addCommandAlias("publishSnapshots", s"projectJVM/publish; projectJS/publish; projectNative/publish")
@@ -265,9 +265,9 @@ lazy val uni = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     minimizeJavadoc,
     // Each sbt thread that runs suites starts a test process of its own, so suites share no state
     Test / parallelExecution := true,
-    // Uncapped, these processes and sbt nearly fill the 16 GB of a CI runner
+    // Three of these and sbt fit into the 16 GB of a CI runner. Tests of corrupt files need over 1 GB
     Test / nativeConfig ~= {
-      _.withGarbageCollectorConfig(_.withMaxHeapSize(scala.scalanative.build.MemorySize.mb(1024)))
+      _.withGarbageCollectorConfig(_.withMaxHeapSize(scala.scalanative.build.MemorySize.mb(2048)))
     }
   )
   .dependsOn(core, test % Test)
