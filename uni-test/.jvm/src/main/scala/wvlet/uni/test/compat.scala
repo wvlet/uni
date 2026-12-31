@@ -23,6 +23,9 @@ import scala.util.control.NonFatal
   */
 private[test] object compat:
 
+  /** Whether all code runs on one thread */
+  val isSingleThreaded: Boolean = false
+
   def env(name: String): Option[String] = Option(System.getenv(name))
 
   /**

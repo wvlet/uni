@@ -23,8 +23,12 @@ import scala.scalajs.reflect.Reflect
   */
 private[test] object compat:
 
+  /** Whether all code runs on one thread */
+  val isSingleThreaded: Boolean = true
+
   /**
-    * Scala.js's System.getenv always returns null. Node.js has the variables; a browser has none.
+    * Scala.js's System.getenv always returns null. Node.js has the variables. In a browser,
+    * uni-jsenv-playwright passes `CI` of the sbt process.
     */
   def env(name: String): Option[String] =
     if js.typeOf(js.Dynamic.global.process) == "object" &&
@@ -32,7 +36,12 @@ private[test] object compat:
     then
       js.Dynamic.global.process.env.asInstanceOf[js.Dictionary[String]].get(name)
     else
-      None
+      for
+        bridge <-
+          js.Dynamic.global.globalThis.__uniPlaywright.asInstanceOf[js.UndefOr[js.Dynamic]].toOption
+        env   <- bridge.env.asInstanceOf[js.UndefOr[js.Dictionary[String]]].toOption
+        value <- env.get(name)
+      yield value
 
   /**
     * Platform-specific matcher for js.Object comparison. Based on airspec's JsObjectMatcher.
