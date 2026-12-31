@@ -13,9 +13,11 @@
  */
 package wvlet.uni.jsenv.playwright
 
+import com.google.gson.Gson
 import org.scalajs.jsenv.Input
 
 import java.net.URL
+import scala.jdk.CollectionConverters.*
 
 /**
   * The browser-side glue: a JS shim that buffers console output, errors, and com-messages into
@@ -42,8 +44,10 @@ private[playwright] object JsBridge:
     *
     * @param enableCom
     *   when true, defines the global `scalajsCom` that the Scala.js test runtime talks to.
+    * @param env
+    *   environment variables that test code can read as `globalThis.__uniPlaywright.env`
     */
-  def setupScript(enableCom: Boolean): String =
+  def setupScript(enableCom: Boolean, env: Map[String, String]): String =
     val comSetup =
       if enableCom then
         """  globalThis.scalajsCom = {
@@ -96,6 +100,7 @@ private[playwright] object JsBridge:
        |  // Lets test code in the page call JVM-side Playwright Page APIs (see PageCommands).
        |  globalThis.__uniPlaywright = {
        |    version: ${protocolVersion},
+       |    env: ${Gson().toJson(env.asJava)},
        |    call: function(cmd, args) {
        |      return new Promise(function(resolve, reject) {
        |        var id = nextId++;

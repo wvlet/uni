@@ -136,9 +136,9 @@ val client = UserServiceClient.SyncClient(
 val user: User = client.getUser(1)
 ```
 
-A failed call throws the HTTP client's exception, not `ServiceException`: a 4xx
-status throws `HttpException`, and a 5xx status (retried first) throws
-`HttpMaxRetryException`. Both carry the response; restore the server's
+A failed call throws the HTTP client's exception, not `ServiceException`: most 4xx
+statuses throw `HttpException`, and statuses that are retried first (5xx, 408, 410, 429, 499)
+throw `HttpMaxRetryException`. Both carry the response; restore the server's
 `ServiceException` from it:
 
 ```scala

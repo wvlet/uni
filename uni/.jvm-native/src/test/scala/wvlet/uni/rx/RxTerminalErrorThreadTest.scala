@@ -317,4 +317,39 @@ class RxTerminalErrorThreadTest extends UniTest:
     calls.asScala.toSeq shouldBe Seq(1)
   }
 
+  test("timeout: an input sequence is cancelled before its nested reader is woken") {
+    // Repeated, as cancelling in an arbitrary order is right half of the time
+    (1 to 20).foreach { _ =>
+      given time: ManualTimeProvider = RxTimeProvider.manual()
+      val calls                      = ConcurrentLinkedQueue[Int]()
+      val done                       = CountDownLatch(1)
+      // Its cancel returns only after the woken thread has gone as far as it can
+      val nested =
+        new RxSource[Int]:
+          private val woken                   = CountDownLatch(1)
+          override def parents: Seq[Rx[?]]    = Seq.empty
+          override def add(ev: RxEvent): Unit = ()
+          override def next: Rx[RxEvent]      =
+            woken.await()
+            Rx.const(OnCompletion)
+          override def cancelNext(): Unit =
+            woken.countDown()
+            RxTerminalErrorThreadTest.this.await(done)
+      val t = daemon {
+        val input = Rx
+          .fromSeq(Seq(1, 2, 3))
+          .flatMap { x =>
+            calls.add(x)
+            nested
+          }
+        RxRunner.run(input.timeout(100))(_ => ())
+        done.countDown()
+      }
+      waitUntilBlocked(t)
+      time.advance(100)
+      await(done) shouldBe true
+      calls.asScala.toSeq shouldBe Seq(1)
+    }
+  }
+
 end RxTerminalErrorThreadTest

@@ -56,7 +56,7 @@ Common combinators:
 | Factory | Produces |
 |---------|----------|
 | `Gen.const(x)` | Always `x` |
-| `Gen.chooseNum[T](min, max)` | Uniform integer in `[min, max]` |
+| `Gen.chooseNum[T](min, max)` | Uniform number in `[min, max]` |
 | `Gen.posNum[T]` | Positive, non-zero value |
 | `Gen.oneOf(a, b, c)` | Uniform choice from values |
 | `Gen.oneOfGen(g1, g2)` | Uniform choice from generators |
@@ -140,8 +140,8 @@ forAll(Arbitrary.arbitrary[String]) { s =>
 ## Shrinking
 
 When a property fails, UniTest shrinks the counter-example to a minimal value.
-UniTest provides shrinkers for numeric primitives, `Char`, `String`, `Array[Byte]`,
-`List`, `Option`, and tuples up to arity 5. UniTest shrinks only inputs from
+UniTest provides shrinkers for numeric primitives, `Boolean`, `Char`, `String`,
+`Array[Byte]`, `List`, `Option`, and tuples up to arity 5. UniTest shrinks only inputs from
 `Arbitrary`, as in `forAll { (x: A) => ... }`. With a generator, as in `forAll(gen)`,
 UniTest reports the failing input as generated, because the generator might not
 produce a simpler value.
@@ -216,7 +216,7 @@ test("partition respects predicate") {
 Example output:
 
 ```text
-[property] 42 × size=10, 31 × size=0, 18 × large, 9 × size=20, 7 × empty
+[property] 33 × size=0, 16 × size=40, 14 × large, 13 × size=10, 12 × size=30, 11 × size=20, 6 × size=60, 5 × empty, 5 × size=50, 2 × size=70, 2 × size=90
 ```
 
 ## Configuration

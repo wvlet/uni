@@ -1,7 +1,8 @@
 name: Issue Labeler
 
+# GitHub blocks pull_request_target in public repositories unless an Actions policy allows it
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions:
@@ -10,7 +11,10 @@ permissions:
 jobs:
   update_labels:
     name: Update PR labels
+    # A pull request from a fork gets a read-only token, so it can't be labeled here
+    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
+      contents: read
       pull-requests: write
     runs-on: ubuntu-latest
     steps:

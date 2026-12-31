@@ -13,7 +13,8 @@ It also takes the limits and timeouts every backend applies where it can:
 `withWebSocketMaxFrameSize`, and `withWebSocketPingIntervalMillis`.
 `withStreamingRequests(req => Boolean)` passes matching requests' bodies as
 `HttpContent.StreamContent` (`openStream: InputStream`) for large uploads, up to
-`withMaxStreamingRequestSize` (default 1 GiB) instead of `maxContentLength`.
+`withMaxStreamingRequestSize` (default 1 GiB) instead of `maxContentLength`. Only the built-in
+JVM server and Scala Native stream; Netty and Node.js buffer the body within `maxContentLength`.
 For backend-only options, pass that backend's
 options (a `ServerOptions`) from the platform's source folder or `Design`:
 `withBackend(Netty.options.withHandlerExecutorThreads(8))` (`wvlet.uni.http.netty.Netty`;
@@ -173,8 +174,8 @@ Http
 - `withSpaFallback(true)` serves `index.html` when the handler answers 404 to a
   `GET` that accepts `text/html`, for client-side routing.
 - Safe by default: `..`, encoded separators, symbolic links below the root,
-  dotfiles (except `.well-known/`), and directory listings are all 404. Every
-  file gets `X-Content-Type-Options: nosniff`.
+  dotfiles (except `.well-known/`), and directory listings are never served; those
+  requests go on to the handler. Every file gets `X-Content-Type-Options: nosniff`.
 - Filters run in the order added, so add `StaticFiles` after an auth filter to
   protect the files, or before it to keep them public.
 - Each file gets an `ETag` (size and mtime) and `Cache-Control: no-cache`; a
@@ -245,11 +246,11 @@ Http
 - Handlers read `request.attribute(Auth.Identity)`; router methods can take `RequestAttributes`.
 - `AuthFilter` also takes a `JwtVerifier` (keys in hand) or a custom
   `String => Rx[A]`; a `ServiceException` with `UNAUTHENTICATED_U13` from it is a 401.
-- No token: 401 `WWW-Authenticate: Bearer realm="api"`. A bad token: 401 with
-  `error="invalid_token"`. The response never says why; the reason is logged at debug.
+- No token: 401 `WWW-Authenticate: Bearer realm="api"`. A token that fails verification: 401
+  with `error="invalid_token"`. A malformed header: 400 with `error="invalid_request"`. The response never says why; the reason is logged at debug.
 - When the provider's keys can't be fetched, the request fails with 503, not 401.
 - `withPublicPaths` skips authentication; `withOptionalAuthPaths` lets requests
-  without `Authorization` through (a bad token or another scheme is still 401). Both match whole raw path
+  without `Authorization` through (a bad token or another scheme is still refused). Both match whole raw path
   segments, and `/` matches only the root.
 - Add it after `CorsFilter`. It does not cover WebSocket routes.
 

@@ -71,7 +71,7 @@ class CacheTest extends UniTest:
 ```
 
 Tests in a suite run one at a time, in the order they are registered. Nested
-tests run after the tests already registered, and only when their parent passed.
+tests run after the tests already registered, and only when their parent did not fail.
 Each nested test gets its own `before` and `after`.
 
 The hooks are synchronous. To open and close servers or clients, bind them in a

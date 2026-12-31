@@ -35,12 +35,11 @@ val sub = counter.subscribe { v => println(v) } // keeps running across updates
 sub.cancel
 
 val two: Int = one.map(_ / 21).await       // JVM/Native only: first value
-val all: Seq[Int] = many.toSeq             // JVM/Native only: values emitted synchronously
+val all: Seq[Int] = many.toSeq             // JVM/Native only: waits for the end
 ```
 
-`toSeq` does not wait: on a timer or other async source it returns what was
-emitted so far (often nothing). Use `await` for the first value, or return the
-`Rx` from a test body.
+`toSeq` blocks until the stream ends, and forever on one that doesn't end, such as an
+`RxVar`. Use `await` for the first value, or return the `Rx` from a test body.
 
 - `Rx(v)` and `Rx { ... }` (deprecated) are `Rx.variable(v)`: the argument is evaluated
   immediately and the result never completes. For a deferred computation use
@@ -103,7 +102,7 @@ val nums = Rx.fromSeq(1 to 10)
 
 nums.map(_ * 2)
 nums.filter(_ % 2 == 0)                    // also: when, withFilter
-nums.flatMap(n => Rx.fromSeq(Seq(n, n)))   // waits for each nested stream
+nums.flatMap(n => Rx.fromSeq(Seq(n, n)))   // a new input cancels the nested stream still running
 nums.take(3)                               // completes after the 3rd value
 nums.zip(Rx.fromSeq(Seq("a", "b")))        // pairs: (1,a), (2,b)
 Rx.variable(1).join(Rx.variable("x"))      // latest of each on any change

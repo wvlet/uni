@@ -49,6 +49,10 @@ private[playwright] final class PlaywrightEngine(
   private val fastPollWindowMs   = 1000L
   private val readyTimeoutMs     = 30000L
 
+  // A browser has no environment. Pass only what uni-test needs, never the whole environment, since
+  // a page may load remote code
+  private def passedEnv: Map[String, String] = sys.env.filter(_._1 == "CI")
+
   private val sendQueue   = ConcurrentLinkedQueue[String]()
   private val wantToClose = AtomicBoolean(false)
   private val promise     = Promise[Unit]()
@@ -77,7 +81,7 @@ private[playwright] final class PlaywrightEngine(
         config.launchArgs,
         tracingEnabled = config.captureArtifactsOnFailure
       )
-      val shimUrl = materializer.write(".js", JsBridge.setupScript(enableCom))
+      val shimUrl = materializer.write(".js", JsBridge.setupScript(enableCom, passedEnv))
       val htmlUrl = materializer.write(".html", JsBridge.htmlPage(shimUrl, input))
       session.page.navigate(htmlUrl.toString)
       val commands = PageCommands(config, session.page)

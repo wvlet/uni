@@ -17,8 +17,8 @@ code, the component's parts, its API, and an accessibility check. The Rx group d
 sidebar, or press ⌘K (Ctrl+K) to search.
 
 - **Examples.** Each card switches between **Preview**, **Code**, **Split**, and **Agent**. The
-  **Agent** view shows what an AI agent sees. On the Button props and Input props pages, change a
-  control, and the preview and the code change together.
+  **Agent** view shows what an AI agent sees. In the **Props** example of the Button and Input
+  pages, change a control, and the preview and the code change together.
 - **Code and preview.** Hover a line of code to outline what it creates. Turn on **Inspect** and
   hover the preview to find the line behind each part.
 - **Events.** Under each card, the gallery lists every change that the components report through
@@ -51,8 +51,8 @@ inline def buttonVariants: RxElement =
 ```
 
 The build copies each block into the code panel, so the code you see is the code that runs. Keep
-the `def` `inline`, so the gallery can link each part of the preview to its line. The copy button
-drops the `inline`. Each example assumes the imports from [Setup](./#setup).
+the `def` `inline`, so the gallery can link each part of the preview to its line. The code
+panel shows a plain `def`. Each example assumes the imports from [Setup](./#setup).
 
 ## Run it locally
 

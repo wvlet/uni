@@ -60,6 +60,6 @@ lazy val server = project
   )
 ```
 
-`sbt server/uniOpenAPI` writes `target/openapi/openapi.yaml` (change it with
+`sbt server/uniOpenAPI` writes `openapi/openapi.yaml` in the project's target folder (change it with
 `uniOpenAPITargetDir`); `package` regenerates it. Other keys:
 `uniOpenAPIVersion`, `uniOpenAPISchemaPackagePrefix`, `uniOpenAPIErrorResponses`.

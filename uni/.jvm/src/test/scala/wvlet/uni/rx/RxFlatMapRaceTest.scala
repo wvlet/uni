@@ -33,6 +33,7 @@ class RxFlatMapRaceTest extends UniTest:
     val nested    = RxDeferred[Int]()
     val inHandler = CountDownLatch(1)
     val release   = CountDownLatch(1)
+    val ended     = CountDownLatch(1)
     val events    = ConcurrentLinkedQueue[String]()
     val c         =
       RxRunner.run(build(input, nested.get)) {
@@ -42,8 +43,10 @@ class RxFlatMapRaceTest extends UniTest:
           events.add(s"next ${v}")
         case OnFailure(e) =>
           events.add(s"error ${e.getMessage}")
+          ended.countDown()
         case OnCompletion =>
           events.add("completion")
+          ended.countDown()
       }
     val failer = Thread(() =>
       nested.completeWithError(IllegalStateException("bad")).run();
@@ -53,10 +56,10 @@ class RxFlatMapRaceTest extends UniTest:
     inHandler.await(5, TimeUnit.SECONDS) shouldBe true
     // The input completes while the recovered value is still being delivered
     gate.complete(()).run()
-    Thread.sleep(100)
+    events.isEmpty shouldBe true
     release.countDown()
     failer.join(5000)
-    Thread.sleep(100)
+    ended.await(5, TimeUnit.SECONDS) shouldBe true
     c.cancel
     events.asScala.toSeq
 

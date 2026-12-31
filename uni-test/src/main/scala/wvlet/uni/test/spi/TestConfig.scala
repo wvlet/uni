@@ -15,6 +15,7 @@ package wvlet.uni.test.spi
 
 import wvlet.uni.log.Logger
 import wvlet.uni.log.LogLevel
+import wvlet.uni.test.compat
 import wvlet.uni.test.fuzz.FuzzOptions
 
 /**
@@ -78,7 +79,9 @@ case class TestConfig(
   /**
     * Whether log messages of a suite go to sbt's test loggers (see TestLogCapture)
     */
-  def logCaptureEnabled: Boolean = logCapture.getOrElse(TestConfig.isCI(sys.env))
+  def logCaptureEnabled: Boolean = logCapture.getOrElse(
+    TestConfig.isCI(compat.env("CI").map("CI" -> _).toMap)
+  )
 
   /**
     * Whether a test with the given tags should run under this config. A test runs when it carries

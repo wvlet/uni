@@ -1,4 +1,4 @@
-# MCP Server (stdio)
+# MCP Server
 
 `wvlet.uni.ai.mcp` turns a Scala service trait into an [MCP (Model Context
 Protocol)](https://modelcontextprotocol.io/) server. Every public method becomes

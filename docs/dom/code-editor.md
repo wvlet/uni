@@ -43,7 +43,9 @@ The live SQL editor below has markers and a key binding. The **Code** tab shows 
 | `.withReadOnly(rx)` | Text can be selected and copied, but not edited. Key bindings still run |
 | `.withFolding()` | Lets people close blocks of a read-only editor. See [Folding](#folding) |
 | `.noSuggestWhileTyping()` | The completion list opens only on a trigger character or the completion keys, not while typing a word |
-| `.withIndentUnit(s)`, `.withLabel(s)`, `.withPlaceholder(s)`, `.onFocus(f)`, `.onChange(handler)` | As in `Textarea` |
+| `.withIndentUnit(s)` | The text that Tab inserts, two spaces by default |
+| `.onFocus(f)` | Runs `f` when the editor gets the focus |
+| `.withLabel(s)`, `.withPlaceholder(s)`, `.onChange(handler)` | As in `Textarea` |
 
 On a mounted editor, `cursor` returns the 1-origin `TextPosition(line, column)`, and
 `selectedText` returns the selection. `focus()` focuses the editor, and `revealLine(n)` scrolls to
@@ -175,7 +177,7 @@ These languages are built in:
 
 | Language | Colors | Spans lines |
 | --- | --- | --- |
-| `Language.sql` | Keywords, types, strings, numbers | Block comments |
+| `Language.sql` | Keywords, types, strings, numbers | Strings, block comments |
 | `Language.json` | Keys as properties, values | — |
 | `Language.scala` | Keywords, `def` names, types, annotations, `$x` and `${...}` in strings | Nested block comments, `"""` strings |
 | `Language.yaml` | Keys, values, anchors, tags | Block scalars (`\|`, `>`), plain and quoted scalars |

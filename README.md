@@ -130,7 +130,7 @@ Http
 
 The annotation-based router (`RouterHandler`) and typed RPC (`withRPCHandler`)
 are in `uni` too. On the JVM, add the optional `uni-netty` module to serve the
-same code on Netty, for Netty's tuning options or a JDK older than 24:
+same code on Netty, for Netty's tuning options:
 
 ```scala
 libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "<version>"
@@ -178,7 +178,7 @@ addSbtPlugin("org.wvlet.uni" % "sbt-uni" % "<version>")
 
 // Cross-build one source tree for JVM, Scala.js, and Scala Native
 addSbtPlugin("org.scala-js"     % "sbt-scalajs"          % "1.22.0")
-addSbtPlugin("org.scala-native" % "sbt-scala-native"     % "0.5.13")
+addSbtPlugin("org.scala-native" % "sbt-scala-native"     % "0.5.14")
 addSbtPlugin("org.wvlet.uni"    % "sbt-uni-crossproject" % "<version>")
 
 // Run Scala.js tests in a real browser

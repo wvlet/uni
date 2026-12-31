@@ -39,6 +39,8 @@ jobs:
             docs:
               - '.github/workflows/doc.yml'
               - 'docs/**'
+              # Its snippets are compiled below
+              - 'plugins/uni/skills/**'
               - 'examples/ui-gallery/**'
               - 'uni/.js/src/main/scala/wvlet/uni/ui/**'
               - 'uni/.js/src/main/resources/wvlet/uni/ui/**'
@@ -67,6 +69,12 @@ jobs:
       - uses: ./.github/actions/sbt-deps
       - name: Build the UI gallery
         run: JVM_OPTS=-Xmx4g ./sbt "exampleUiGallery/galleryDocs"
+      # Here, and not in a job of test.yml, so that a pull request that changes only Markdown is
+      # checked by a required job without running the test matrix. The daily run of test.yml
+      # covers main, so a broken snippet doesn't hold back a deployment.
+      - name: Compile the snippets
+        if: ${{ github.event_name == 'pull_request' }}
+        run: JVM_OPTS=-Xmx4g ./sbt "docSnippets/test; docSnippetsJS/test"
       - name: List the dependencies missing from the cache
         if: ${{ !cancelled() }}
         run: .github/scripts/report-sbt-downloads.sh

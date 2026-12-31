@@ -16,7 +16,7 @@ package wvlet.uni.http
 import wvlet.uni.test.UniTest
 
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, IOException, InputStream}
-import java.net.{Socket, SocketException, URI}
+import java.net.{Socket, SocketException, SocketTimeoutException, URI}
 import java.net.http.{
   HttpClient as JHttpClient,
   HttpRequest as JHttpRequest,
@@ -122,6 +122,8 @@ class SocketServerHardeningTest extends UniTest:
     try
       s.getInputStream.read() < 0
     catch
+      case _: SocketTimeoutException =>
+        false
       case _: IOException =>
         true
 
@@ -241,23 +243,17 @@ class SocketServerHardeningTest extends UniTest:
       s.setSoTimeout(10000)
       try
         send(s, "GET /huge HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        // Let the server fill the socket buffers and stall, then give the watchdog time to act
-        Thread.sleep(2000)
-        val in    = s.getInputStream
-        val buf   = new Array[Byte](65536)
-        var total = 0L
-        var n     = 0
-        try
-          while
-            n = in.read(buf)
-            n > 0
-          do
-            total += n
-        catch
-          case _: IOException =>
-            ()
-        // The server gave up long before the 64 MiB body was sent
-        (total < 64L * 1024 * 1024) shouldBe true
+        // Never read. Once the server has closed the connection, sending to it fails
+        val deadline = System.nanoTime() + 20_000_000_000L
+        var closed   = false
+        while !closed && System.nanoTime() < deadline do
+          try
+            send(s, "\r\n")
+            Thread.sleep(20)
+          catch
+            case _: IOException =>
+              closed = true
+        closed shouldBe true
       finally
         s.close()
     }

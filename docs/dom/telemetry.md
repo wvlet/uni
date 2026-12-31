@@ -25,7 +25,7 @@ it first, and then install.
 | `ui.press` | A button or menu item is clicked, or pressed with Enter or Space | `ui.kind`, `ui.ref`, `ui.source` (`pointer`, `keyboard`, or `agent`) |
 | `ui.change` | A component commits a change through `onChange` | `ui.kind`, `ui.ref`, `ui.key`, `ui.reason`, `ui.source` (`pointer`, `keyboard`, or `agent`), and `ui.value` for `valueKinds` |
 | `ui.open` / `ui.close` | A dialog, menu, or command palette opens or closes | `ui.kind`, `ui.ref`, and `duration.ms` on close |
-| `ui.view` | A tab stops being selected, the page is hidden, or telemetry is uninstalled | `ui.ref`, `duration.ms`, and the tab's label as `ui.value` |
+| `ui.view` | A tab stops being selected, the page is hidden, or telemetry is uninstalled | `ui.kind` (`tabs`), `ui.ref`, `duration.ms`, and the tab's label as `ui.value` |
 | `ui.view` | A Dock panel goes off screen, with `dock` in `valueKinds` | `ui.kind` (`dock`), the Dock's `ui.ref`, `duration.ms`, and the panel's title as `ui.value` |
 | `command.run` | A command palette runs a command | `command.id`, `ui.source` |
 
@@ -36,11 +36,13 @@ it first, and then install.
 - **Merged bursts.** A pointer drag, or typing into one field, becomes one `ui.change` with the
   last value. Changes to the same component and key within `mergeWindowMillis` merge.
 - **Only what people and agents do.** Changes that the app's own code makes are left out. To
-  record them, set `withProgrammaticChanges(true)`.
+  record them, set `withProgrammaticChanges(true)`. Opening and closing a dialog or
+  command palette is recorded even when the app's code does it.
 - **Hidden parts stay hidden.** Components inside `UiAgent.hidden`, `hidden`, `inert`, or
   `aria-hidden="true"` are left out, as they are for agents.
 - **No values by default.** Values can be what people typed or picked, so only tab labels are
-  recorded. `withValueKinds("tabs", "select")` adds more kinds. Fields marked `UiAgent.secret`
+  recorded. `withValueKinds("tabs", "select")` replaces the kinds to record, so list `tabs`
+  too if you want to keep it. Fields marked `UiAgent.secret`
   and password fields are always redacted.
 
 ## Configuration

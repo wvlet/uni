@@ -6,8 +6,8 @@ description: uni-ui overlays for Scala.js, with popovers, tooltips, menus, conte
 
 Popovers, tooltips, menus, dialogs, selects, and toasts render at the end of `<body>`, so a pane's
 `overflow: hidden` never clips them. A dialog or popover can render [in place](#in-place) instead.
-An overlay that opens from a trigger takes the trigger element, and adds `aria-expanded`,
-`aria-controls`, and the toggle to it.
+A popover or menu takes the trigger element, and adds `aria-expanded`, `aria-controls`, and the
+toggle to it.
 
 ```scala
 import wvlet.uni.dom.all.*
@@ -61,10 +61,10 @@ The live menu below shows its source in the **Code** tab:
 
 All overlays behave the same way:
 
-- **Closing.** Escape, a press outside, or `open := false` closes an overlay. When overlays are
-  nested, such as a menu inside a dialog, Escape closes only the top one. Closing a dialog also
-  closes the overlays opened from inside it, each through its own `onChange` with reason
-  `parent-close`.
+- **Closing.** Escape, a press outside, or `open := false` closes an overlay. An
+  `AlertDialog` stays open on a press outside. When overlays are nested, such as a menu inside a dialog, Escape closes only the top one. Closing a dialog also
+  closes the overlays opened from inside it. A popover, menu, or dialog reports this to its
+  `onChange` with reason `parent-close`.
 - **Modal.** While a dialog is open, the rest of the page is `inert`. Pointers, the keyboard,
   screen readers, and [agents](./agents) reach only the dialog and the overlays opened from it.
   The `Toaster` region stays live. So does an element that is added to `<body>` after the dialog

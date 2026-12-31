@@ -68,7 +68,7 @@ sbt "testOnly * -- --tags slow -l:com.example.*=trace"
 |:--------------------|:--------|
 | `<pattern>` | Run tests whose name matches the pattern, where `*` stands for any text. Repeat to add more tests |
 | `-t:<text>` | Run top-level tests whose name contains the text, where `*` stands for any text |
-| `-l <level>` | Default log level: `error`, `warn`, `info`, `debug`, or `trace` |
+| `-l <level>` | Default log level: `error`, `warn`, `info`, `debug`, `trace`, `off`, or `all` |
 | `-l:<pattern>=<level>` | Log level of the classes that match a pattern. Repeatable |
 | `--tags <tag>` | Run tests that have the tag. Repeat to require all of them |
 | `--exclude-tags <tag>` | Leave out tests that have the tag. Repeatable |
@@ -90,6 +90,7 @@ UniTest marks each result with a status symbol:
 |--------|--------|-------------|
 | `+` | Success | Test passed |
 | `-` | Failure | Assertion failed |
+| `-` | Ignored | Test was ignored. The line says `ignored - <reason>` |
 | `x` | Error | Unexpected exception |
 | `~` | Skipped | Test was skipped |
 | `?` | Pending | Test not implemented |
@@ -97,7 +98,7 @@ UniTest marks each result with a status symbol:
 
 A suite that skips or cancels itself in its constructor or `beforeAll` is not counted as failed.
 
-When the `CI` environment variable is set, UniTest on the JVM writes the logs of a suite's thread into sbt's output for that suite. Each log then appears above the result of the test that wrote it. Local runs write logs straight to the console, where they show up live. Logs from other threads, such as a server's worker pool, always go to the console. To override the default, pass a test argument:
+When the `CI` environment variable is set, UniTest writes the logs of a suite into sbt's output for that suite, on the JVM and Scala.js. Each log then appears above the result of the test that wrote it. Local runs write logs straight to the console, where they show up live. On the JVM, logs from threads other than the suite's, such as a server's worker pool, always go to the console. In a browser, UniTest sees `CI` when the tests run with [sbt-uni-playwright](/build/sbt-uni-playwright). To override the default, pass a test argument:
 
 ```scala sbt
 Test / testOptions += Tests.Argument("--log-capture")    // or "--no-log-capture"

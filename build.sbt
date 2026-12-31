@@ -876,6 +876,7 @@ lazy val docSnippets = project
                 base / "plugins/uni/skills/uni"             -> "snippets.skill",
                 base / "docs/index.md"                      -> "snippets.home",
                 base / "docs/guide/index.md"                -> "snippets.guide",
+                base / "docs/guide/principles.md"           -> "snippets.guide",
                 base / "docs/guide/uni-vs-scala-toolkit.md" -> "snippets.guide",
                 base / "docs/unitest"                       -> "snippets.unitest",
                 base / "docs/core/settings.md"              -> "snippets.core",

@@ -46,8 +46,6 @@ jobs:
         with:
           node-version: '24'
           check-latest: true
-      - name: Install sbt
-        uses: sbt/setup-sbt@v1
       - name: Install native dependencies
         run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - name: Setup GPG
@@ -68,7 +66,7 @@ jobs:
         - name: Stage sbt plugins
           env: *sbt-env
           working-directory: sbt-plugins
-          run: sbt publishSigned
+          run: ../sbt publishSigned
       - name: Upload to repo.wvlet.org
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

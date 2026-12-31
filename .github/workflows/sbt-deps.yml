@@ -2,7 +2,7 @@ name: sbt dependencies
 
 # Fills the dependency cache that the CI jobs restore (.github/actions/sbt-deps), when a commit on
 # main changes the build. The daily run, before CI's, refills a cache that GitHub evicted. A pull
-# request gets a cache of its own only when it changes how the cache is filled.
+# request that changes how the cache is filled tests that, but saves nothing.
 on:
   push:
     branches:
@@ -11,11 +11,15 @@ on:
       - '.github/workflows/sbt-deps.yml'
       - '.github/actions/sbt-deps/**'
       - '.github/scripts/fill-sbt-deps.sh'
+      - '.github/scripts/sbt-deps-key.sh'
+      - '.github/scripts/fill-scripted-deps.sh'
+      - '.github/scripts/sbt-uni-scripted.sh'
       - 'build.sbt'
       - 'project/**'
       - '.scalafmt.conf'
-      - 'sbt-plugins/build.sbt'
-      - 'sbt-plugins/project/**'
+      - 'sbt-plugins/**.sbt'
+      - 'sbt-plugins/**/build.properties'
+      - 'sbt-plugins/**/sbt-test/**/test'
       - 'examples/electron-app/build.sbt'
       - 'examples/electron-app/project/**'
   pull_request:
@@ -23,6 +27,9 @@ on:
       - '.github/workflows/sbt-deps.yml'
       - '.github/actions/sbt-deps/**'
       - '.github/scripts/fill-sbt-deps.sh'
+      - '.github/scripts/sbt-deps-key.sh'
+      - '.github/scripts/fill-scripted-deps.sh'
+      - '.github/scripts/sbt-uni-scripted.sh'
   schedule:
     - cron: '43 7 * * *'
   workflow_dispatch:
@@ -38,7 +45,7 @@ jobs:
   fill:
     name: Fill the sbt dependency cache
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/sbt-deps
@@ -56,8 +63,15 @@ jobs:
       - name: Download the dependencies
         if: steps.deps.outputs.cache-hit != 'true'
         run: .github/scripts/fill-sbt-deps.sh
-      - uses: actions/cache/save@v6
+      - name: Download the dependencies of the scripted tests
+        id: scripted
         if: steps.deps.outputs.cache-hit != 'true'
+        timeout-minutes: 25
+        run: .github/scripts/fill-scripted-deps.sh
+      # When a scripted test fails, the other jobs still need the rest. No build has the partial key,
+      # so the next run fills the cache again
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.scripted.conclusion != 'skipped' && github.ref == 'refs/heads/main' }}
         with:
-          path: ~/.cache/coursier
-          key: ${{ steps.deps.outputs.key }}
+          path: ${{ steps.deps.outputs.path }}
+          key: ${{ steps.deps.outputs.key }}${{ steps.scripted.outcome != 'success' && '-partial' || '' }}

@@ -15,29 +15,37 @@ package wvlet.uni.rx
 
 import wvlet.uni.test.UniTest
 import java.util.concurrent.TimeUnit
+import scala.collection.mutable.ArrayBuffer
 import scala.util.Try
 
 class RxTimeoutTest extends UniTest:
 
   test("timeout should complete normally if within limit") {
-    val result = Rx.delay(10, TimeUnit.MILLISECONDS).map(_ => "done").timeout(100).await
-
-    result shouldBe "done"
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val events                     = ArrayBuffer.empty[RxEvent]
+    RxRunner.run(Rx.delay(10, TimeUnit.MILLISECONDS).map(_ => "done").timeout(100))(events += _)
+    time.advance(10)
+    events.toSeq shouldBe Seq(OnNext("done"), OnCompletion)
+    time.pendingTasks shouldBe 0
   }
 
   test("timeout should emit TimeoutException if exceeded") {
-    val result = Try {
-      Rx.delay(200, TimeUnit.MILLISECONDS).map(_ => "done").timeout(50).await
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val events                     = ArrayBuffer.empty[RxEvent]
+    RxRunner.run(Rx.delay(200, TimeUnit.MILLISECONDS).map(_ => "done").timeout(50))(events += _)
+    time.advance(49)
+    events.toSeq shouldBe Nil
+    time.advance(1)
+    events.toSeq shouldMatch {
+      case Seq(OnFailure(Rx.TimeoutException(50, TimeUnit.MILLISECONDS))) =>
     }
-
-    result.isFailure shouldBe true
-    result.failed.get shouldMatch { case Rx.TimeoutException(50, TimeUnit.MILLISECONDS) =>
-    }
+    time.pendingTasks shouldBe 0
   }
 
   test("timeout should trigger before slow single operation completes") {
-    val rx = Rx.single {
-      Thread.sleep(500)
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val rx                         = Rx.single {
+      time.advance(50)
       "done"
     }
 
@@ -48,20 +56,21 @@ class RxTimeoutTest extends UniTest:
     result.isFailure shouldBe true
   }
 
-  test("timeout with custom time unit") {
+  test("timeout with custom time unit, on the system clock") {
+    val never  = RxDeferred[String]().get
     val result = Try {
-      Rx.delay(200, TimeUnit.MILLISECONDS).map(_ => "done").timeout(50, TimeUnit.MILLISECONDS).await
+      never.timeout(1, TimeUnit.SECONDS).await
     }
 
     result.isFailure shouldBe true
-    result.failed.get shouldMatch { case Rx.TimeoutException(50, TimeUnit.MILLISECONDS) =>
+    result.failed.get shouldMatch { case Rx.TimeoutException(1, TimeUnit.SECONDS) =>
     }
   }
 
   test("timeout on sequence should work for first element") {
-    val result = Rx.single(42).timeout(100).await
-
-    result shouldBe 42
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    Rx.single(42).timeout(100).await shouldBe 42
+    time.pendingTasks shouldBe 0
   }
 
   test("TimeoutException message format") {
@@ -71,9 +80,9 @@ class RxTimeoutTest extends UniTest:
   }
 
   test("timeout should not terminate multi-element stream prematurely") {
-    val result = Rx.fromSeq(Seq(1, 2, 3, 4, 5)).timeout(100).toSeq
-
-    result shouldBe Seq(1, 2, 3, 4, 5)
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    Rx.fromSeq(Seq(1, 2, 3, 4, 5)).timeout(100).toSeq shouldBe Seq(1, 2, 3, 4, 5)
+    time.pendingTasks shouldBe 0
   }
 
 end RxTimeoutTest
