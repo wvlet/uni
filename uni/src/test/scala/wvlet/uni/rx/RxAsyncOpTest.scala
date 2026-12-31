@@ -119,8 +119,7 @@ class RxAsyncOpTest extends UniTest:
     queue.add(OnNext(1))
     queue.add(OnCompletion)
     collect(take)._1.toSeq shouldBe Seq(OnNext(1), OnCompletion)
-    collect(take)._1.toSeq shouldMatch {
-      case Seq(OnFailure(_: RxBoundedQueue.QueueCompleted)) =>
+    collect(take)._1.toSeq shouldMatch { case Seq(OnFailure(_: RxBoundedQueue.QueueCompleted)) =>
     }
   }
 
