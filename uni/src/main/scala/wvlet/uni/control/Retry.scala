@@ -25,6 +25,7 @@ import scala.util.Failure
 import scala.util.Random
 import scala.util.Success
 import scala.util.Try
+import scala.util.control.NonFatal
 
 /**
   * Retry logic implementation helper
@@ -243,7 +244,7 @@ object Retry extends LogSupport:
     )(body: => A): A = runInternal(Option(context), circuitBreaker)(body)
 
     private def classifyResult[A](result: A): ResultClass =
-      val resultClass =
+      try
         result match
           case Success(x) =>
             // Test whether the code block execution is succeeded or failed
@@ -252,6 +253,28 @@ object Retry extends LogSupport:
             ResultClass.retryableFailure(e)
           case Failure(e) =>
             errorClassifier(e)
+      catch
+        // retryOn rethrows the errors it doesn't cover
+        case NonFatal(e) =>
+          ResultClass.nonRetryableFailure(e)
+
+    /**
+      * Classify the result of a call, and report it to the circuit breaker
+      */
+    private def classifyCall[A](
+        circuitBreaker: CircuitBreaker,
+        connection: Try[Unit],
+        result: Try[A]
+    ): ResultClass =
+      val resultClass = classifyResult(result)
+      // A call that the circuit breaker rejected says nothing about the service
+      if connection.isSuccess then
+        resultClass match
+          case ResultClass.Failed(true, cause, _) =>
+            circuitBreaker.recordFailure(cause)
+          case _ =>
+            // A non-retryable failure is a response of a live service
+            circuitBreaker.recordSuccess()
       resultClass
 
     protected def runInternal[A](
@@ -266,32 +289,20 @@ object Retry extends LogSupport:
       while isFirst || (result.isEmpty && retryContext.canContinue) do
         isFirst = false
 
-        val connection = Try(circuitBreaker.verifyConnection())
-        val ret        = connection.flatMap(_ => Try(body))
-        // A call that the circuit breaker rejected says nothing about the service
-        def recordSuccess(): Unit =
-          if connection.isSuccess then
-            circuitBreaker.recordSuccess()
-        def recordFailure(e: Throwable): Unit =
-          if connection.isSuccess then
-            circuitBreaker.recordFailure(e)
-
-        val resultClass = classifyResult(ret)
+        val connection  = Try(circuitBreaker.verifyConnection())
+        val ret         = connection.flatMap(_ => Try(body))
+        val resultClass = classifyCall(circuitBreaker, connection, ret)
         resultClass match
           case ResultClass.Succeeded =>
-            recordSuccess()
             // OK. Exit the loop
             result = Some(ret.get)
           case ResultClass.Failed(isRetryable, cause, extraWait) if isRetryable =>
-            recordFailure(cause)
             // Retryable error
             retryContext = retryContext.withExtraWait(extraWait).nextRetry(cause)
             // Wait until the next retry, but only when another attempt will follow
             if retryContext.canContinue then
               ThreadUtil.sleep(retryContext.nextWaitMillis)
           case ResultClass.Failed(_, cause, _) =>
-            // For regular non-retryable failures, we need to treat them as successful responses
-            recordSuccess()
             // Non-retryable error. Exit the loop by throwing the exception
             throw cause
       end while
@@ -312,41 +323,29 @@ object Retry extends LogSupport:
         .single(Try(circuitBreaker.verifyConnection()))
         .flatMap(connection => attempt(retryContext, connection))
 
-      def attempt(retryContext: RetryContext, connection: Try[Unit]): Rx[A] =
-        // A call that the circuit breaker rejected says nothing about the service
-        def recordSuccess(): Unit =
-          if connection.isSuccess then
-            circuitBreaker.recordSuccess()
-        def recordFailure(e: Throwable): Unit =
-          if connection.isSuccess then
-            circuitBreaker.recordFailure(e)
-
-        Rx.fromTry(connection)
-          .flatMap(_ => body)
-          .transformRx { (ret: Try[A]) =>
-            val resultClass = classifyResult(ret)
-            resultClass match
-              case ResultClass.Succeeded =>
-                recordSuccess()
-                // Exit the loop
-                Rx.fromTry(ret)
-              case ResultClass.Failed(isRetryable, cause, extraWait) if isRetryable =>
-                // Retryable error
-                recordFailure(cause)
-                val nextRetry = retryContext.withExtraWait(extraWait).nextRetry(cause)
-                if nextRetry.canContinue then
-                  // Add retry wait
-                  Rx.delay(nextRetry.nextWaitMillis, TimeUnit.MILLISECONDS)
-                    .flatMap(_ => loop(nextRetry))
-                else
-                  // No retry is left, so fail now instead of waiting for a retry that never runs
-                  Rx.exception(MaxRetryException(nextRetry))
-              case ResultClass.Failed(_, cause, _) =>
-                // For regular non-retryable failures, we need to treat them as successful responses
-                recordSuccess()
-                // Non-retryable error. Exit the loop with the exception
-                Rx.exception(cause)
-          }
+      def attempt(retryContext: RetryContext, connection: Try[Unit]): Rx[A] = Rx
+        .fromTry(connection)
+        .flatMap(_ => body)
+        .transformRx { (ret: Try[A]) =>
+          val resultClass = classifyCall(circuitBreaker, connection, ret)
+          resultClass match
+            case ResultClass.Succeeded =>
+              // Exit the loop
+              Rx.fromTry(ret)
+            case ResultClass.Failed(isRetryable, cause, extraWait) if isRetryable =>
+              // Retryable error
+              val nextRetry = retryContext.withExtraWait(extraWait).nextRetry(cause)
+              if nextRetry.canContinue then
+                // Add retry wait
+                Rx.delay(nextRetry.nextWaitMillis, TimeUnit.MILLISECONDS)
+                  .flatMap(_ => loop(nextRetry))
+              else
+                // No retry is left, so fail now instead of waiting for a retry that never runs
+                Rx.exception(MaxRetryException(nextRetry))
+            case ResultClass.Failed(_, cause, _) =>
+              // Non-retryable error. Exit the loop with the exception
+              Rx.exception(cause)
+        }
       end attempt
 
       loop(init(Option(context)))

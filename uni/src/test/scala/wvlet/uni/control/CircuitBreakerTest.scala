@@ -222,6 +222,42 @@ class CircuitBreakerTest extends UniTest:
     cb.state shouldBe CircuitBreaker.CLOSED
   }
 
+  test("a trial whose result can't be classified still reports a result") {
+    val cb    = quiet(CircuitBreaker.withConsecutiveFailures(1))
+    val retry = Retry
+      .withBackOff(maxRetry = 1, initialIntervalMillis = 1)
+      .noRetryLogging
+      .retryOn { case e: TimeoutException =>
+        ResultClass.retryableFailure(e)
+      }
+    // An error that retryOn doesn't cover is thrown at once, as a response of a live service
+    cb.halfOpen()
+    intercept[IllegalStateException] {
+      retry.runWithContext("sync", cb)(throw IllegalStateException("bad"))
+    }
+    cb.state shouldBe CircuitBreaker.CLOSED
+
+    cb.halfOpen()
+    var error: Option[Throwable] = None
+    RxRunner.run(
+      retry.runAsyncWithContext("async", cb)(Rx.exception[Int](IllegalStateException("bad")))
+    ) {
+      case OnFailure(e) =>
+        error = Some(e)
+      case _ =>
+    }
+    error shouldMatch { case Some(_: IllegalStateException) =>
+    }
+    cb.state shouldBe CircuitBreaker.CLOSED
+
+    val broken = cb.withResultClassifier(_ => throw IllegalStateException("bad classifier"))
+    broken.halfOpen()
+    intercept[IllegalStateException] {
+      broken.run(1)
+    }
+    broken.state shouldBe CircuitBreaker.OPEN
+  }
+
   test("disable circuit breaker") {
     val cb = CircuitBreaker.alwaysClosed
     val e  = new TimeoutException()

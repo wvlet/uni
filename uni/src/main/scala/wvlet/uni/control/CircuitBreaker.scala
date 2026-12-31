@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
+import scala.util.control.NonFatal
 import wvlet.uni.log.LogSupport
 import wvlet.uni.control.Retry.Jitter
 import wvlet.uni.control.Retry.RetryPolicy
@@ -380,13 +381,18 @@ case class CircuitBreaker(
     val result = Try(body)
 
     val resultClass =
-      result match
-        case Success(x) =>
-          resultClassifier(x)
-        case Failure(RetryableFailure(e)) =>
-          ResultClass.retryableFailure(e)
-        case Failure(e) =>
-          errorClassifier(e)
+      try
+        result match
+          case Success(x) =>
+            resultClassifier(x)
+          case Failure(RetryableFailure(e)) =>
+            ResultClass.retryableFailure(e)
+          case Failure(e) =>
+            errorClassifier(e)
+      catch
+        case NonFatal(e) =>
+          recordFailure(e)
+          throw e
 
     resultClass match
       case ResultClass.Succeeded =>
