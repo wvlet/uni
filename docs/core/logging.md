@@ -163,7 +163,7 @@ Each handler has its own `LogFormatter`. Uni has these formatters:
 | Formatter | Output | Use |
 |-----------|-------|-------------|
 | `AppLogFormatter` | Color, timestamp, level, logger | Command-line tools. The default of `FileLogHandler`. |
-| `SourceCodeLogFormatter` | Adds the `(file:line)` source location | The default console output. |
+| `SourceCodeLogFormatter` | Adds the `(file:line)` source location | The default console output on the JVM and Scala Native. |
 | `IntelliJLogFormatter` | Renders source as an IntelliJ-clickable link | Local dev runs inside IntelliJ. |
 | `PlainSourceCodeLogFormatter` | `SourceCodeLogFormatter` without ANSI color | Files and CI logs that don't show ANSI color. |
 | `SimpleLogFormatter` | Level and message | Smoke tests and prototypes. |
