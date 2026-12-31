@@ -166,9 +166,14 @@ private[uni] final class JsonByteWriter:
     val len = u.unpackRawStringHeader
     // Read the payload to where the quoted string goes: an ASCII string with nothing to escape,
     // the usual case, is then written with one copy and no per-byte stores
-    ensure(len + 2)
     val start = pos + 1
-    u.readPayload(out, start, len)
+    if len > out.length - pos - 2 then
+      // Rejects a length beyond the input before `out` grows for it
+      val payload = u.readPayload(len)
+      ensure(len + 2)
+      System.arraycopy(payload, 0, out, start, len)
+    else
+      u.readPayload(out, start, len)
     var plain = 0
     while plain < len && {
         val b = out(start + plain)

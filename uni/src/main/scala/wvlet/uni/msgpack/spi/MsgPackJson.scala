@@ -152,15 +152,12 @@ private[uni] object MsgPackJson:
   private def writeString(u: Unpacker, sb: StringBuilder, scratch: Scratch): Unit =
     val len = u.unpackRawStringHeader
     if scratch.bytes == null || scratch.bytes.length < len then
-      val current =
-        if scratch.bytes == null then
-          32
-        else
-          scratch.bytes.length
-      scratch.bytes = new Array[Byte](math.max(len, current * 2))
+      // Rejects a length beyond the input before it allocates
+      scratch.bytes = u.readPayload(len)
+    else
+      u.readPayload(scratch.bytes, 0, len)
     val bytes = scratch.bytes
-    u.readPayload(bytes, 0, len)
-    var i = 0
+    var i     = 0
     while i < len && bytes(i) >= 0 do
       i += 1
     if i < len then
