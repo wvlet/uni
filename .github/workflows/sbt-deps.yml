@@ -2,7 +2,7 @@ name: sbt dependencies
 
 # Fills the dependency cache that the CI jobs restore (.github/actions/sbt-deps), when a commit on
 # main changes the build. The daily run, before CI's, refills a cache that GitHub evicted. A pull
-# request gets a cache of its own only when it changes how the cache is filled.
+# request that changes how the cache is filled tests that, but saves nothing.
 on:
   push:
     branches:
@@ -11,11 +11,13 @@ on:
       - '.github/workflows/sbt-deps.yml'
       - '.github/actions/sbt-deps/**'
       - '.github/scripts/fill-sbt-deps.sh'
+      - '.github/scripts/sbt-deps-key.sh'
+      - '.github/scripts/sbt-uni-scripted.sh'
       - 'build.sbt'
       - 'project/**'
       - '.scalafmt.conf'
-      - 'sbt-plugins/build.sbt'
-      - 'sbt-plugins/project/**'
+      - 'sbt-plugins/**.sbt'
+      - 'sbt-plugins/**/build.properties'
       - 'examples/electron-app/build.sbt'
       - 'examples/electron-app/project/**'
   pull_request:
@@ -23,6 +25,8 @@ on:
       - '.github/workflows/sbt-deps.yml'
       - '.github/actions/sbt-deps/**'
       - '.github/scripts/fill-sbt-deps.sh'
+      - '.github/scripts/sbt-deps-key.sh'
+      - '.github/scripts/sbt-uni-scripted.sh'
   schedule:
     - cron: '43 7 * * *'
   workflow_dispatch:
@@ -57,7 +61,7 @@ jobs:
         if: steps.deps.outputs.cache-hit != 'true'
         run: .github/scripts/fill-sbt-deps.sh
       - uses: actions/cache/save@v6
-        if: steps.deps.outputs.cache-hit != 'true'
+        if: steps.deps.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         with:
-          path: ~/.cache/coursier
+          path: ${{ steps.deps.outputs.path }}
           key: ${{ steps.deps.outputs.key }}
