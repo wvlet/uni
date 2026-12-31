@@ -62,7 +62,7 @@ export UNI_OPENAI_TEST_MODELS=gpt-6-luna
 ## Browser tests
 
 - `RxElement.onMount` runs from a MutationObserver after insertion. Wait before interacting with anything that `onMount` sets.
-- Wait for the event the code depends on, such as `waitFrame()` for frame operators, never a fixed delay: CI runners can take over 100 ms to draw a frame.
+- Wait for the event the code depends on, never a fixed delay: CI runners can take over 100 ms to draw a frame. In uni-ui-test, `WaitSupport` has `frames()`, `eventually`, and `eventuallyInFrames` for what moves a step per frame, such as autoscroll during a drag.
 - The `Playwright` element commands of uni-test wait 5 s by default, shorter than Playwright's 30 s, because a waiting command pauses the test run's console output.
 - The JSEnv polls Chromium with a plain CDP `Runtime.evaluate` (`PageBridge`, in releases after 2026.12.12), not `page.evaluate`: `window.open` blocks the page while Playwright attaches, and Chromium can then collect the promise that `page.evaluate` waits for, after the call ran.
 - `Playwright.click` leaves the real mouse where it clicked, and suites share one page, so an element of a later suite that appears there gets `pointerenter`. On a slow runner this paused a toast's timer for good. Set `pointer-events: none` on the element when hover would change the result.
@@ -82,7 +82,7 @@ Rerun the failed job (`gh run rerun <id> --failed`) only when the log matches an
 - HTTP 429 from repo1.maven.org while sbt or a plugin downloads; `Unresolved dependencies` for Uni's own sbt plugins at startup.
 - `sbt server did not start within 300 seconds` in a scripted test job; `hashFiles(...) failed` in the setup-sbt cache step.
 - `RunTerminatedException` in a Scala.js job when Playwright's browser died.
-- Drag-autoscroll tests (`CollectionTest`, `BehaviorTest`) on slow runners; a fresh push is a more reliable retry than a rerun. `UUIDv7Test`'s 50 ms window.
+- `UUIDv7Test`'s 50 ms window.
 
 Investigate instead of rerunning:
 

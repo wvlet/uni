@@ -23,7 +23,7 @@ import wvlet.uni.ui.base.RowLayout
 import scala.language.implicitConversions
 
 /** Collections whose rows have different heights. */
-class RowHeightTest extends DomTestSupport:
+class RowHeightTest extends WaitSupport:
 
   private val stylesheet = dom.document.createElement("style")
   stylesheet.textContent = UniUiCss.text
@@ -34,11 +34,6 @@ class RowHeightTest extends DomTestSupport:
   private case class Item(id: Int, height: Int)
   // Heights 20, 40, 60, 20, ...: 40 on average
   private def items(n: Int): Seq[Item] = (0 until n).map(i => Item(i, 20 + 20 * (i % 3)))
-
-  private def frames(): Rx[Unit] =
-    val p = scala.concurrent.Promise[Unit]()
-    dom.window.requestAnimationFrame(_ => dom.window.requestAnimationFrame(_ => p.success(())))
-    Rx.future(p.future)(using scala.concurrent.ExecutionContext.parasitic)
 
   private def scrollTo(list: dom.HTMLElement, top: Double): Unit =
     list.scrollTop = top

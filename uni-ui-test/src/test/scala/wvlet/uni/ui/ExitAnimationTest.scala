@@ -21,7 +21,7 @@ import wvlet.uni.rx.Rx
 
 import scala.language.implicitConversions
 
-class ExitAnimationTest extends DomTestSupport:
+class ExitAnimationTest extends WaitSupport:
 
   // The exit animations come from uni-ui.css
   private val stylesheet = dom.document.createElement("style")
@@ -35,21 +35,6 @@ class ExitAnimationTest extends DomTestSupport:
   ).map(_.asInstanceOf[dom.HTMLElement])
 
   private def count(selector: String): Int = dom.document.querySelectorAll(selector).length
-
-  // Turns true once `cond` holds, checking every few milliseconds
-  private def becomes(cond: => Boolean): Rx[Boolean] =
-    val v           = Rx.variable(cond)
-    var handle: Int = 0
-    handle = dom
-      .window
-      .setInterval(
-        () =>
-          if cond then
-            dom.window.clearInterval(handle)
-            v := true,
-        5
-      )
-    awaitValue(v)(identity)
 
   test("a closed popover returns focus at once and leaves the document after its exit") {
     val open = Rx.variable(false)
@@ -67,7 +52,7 @@ class ExitAnimationTest extends DomTestSupport:
       (ExitAnimation.durationMs(panel) > 0) shouldBe true
       (dom.document.activeElement eq trigger) shouldBe true
       trigger.getAttribute("aria-expanded") shouldBe "false"
-      becomes(find(".uni-popover").isEmpty)
+      eventually("the end of the popover's exit")(find(".uni-popover").isEmpty)
     }
   }
 
@@ -78,7 +63,7 @@ class ExitAnimationTest extends DomTestSupport:
       open := false
       find(".uni-dialog-backdrop").get.getAttribute("data-state") shouldBe "closed"
       find(".uni-dialog").get.getAttribute("data-state") shouldBe "closed"
-      becomes(find(".uni-dialog-backdrop").isEmpty)
+      eventually("the end of the dialog's exit")(find(".uni-dialog-backdrop").isEmpty)
     }
   }
 
@@ -133,7 +118,7 @@ class ExitAnimationTest extends DomTestSupport:
     listed shouldBe Seq.empty
     watch.cancel
     find(".uni-toast").get.getAttribute("data-state") shouldBe "closed"
-    becomes(find(".uni-toast").isEmpty)
+    eventually("the end of the toast's exit")(find(".uni-toast").isEmpty)
   }
 
   test("an exit whose animationend never comes still ends on the timeout") {
@@ -145,7 +130,7 @@ class ExitAnimationTest extends DomTestSupport:
     var done = false
     ExitAnimation.run(el)(() => done = true)
     done shouldBe false
-    becomes(done).map { _ =>
+    eventually("the timeout")(done).map { _ =>
       dom.document.body.removeChild(el)
     }
   }
@@ -169,7 +154,7 @@ class ExitAnimationTest extends DomTestSupport:
       val panel = find(".uni-popover").get
       panel.getAttribute("data-state") shouldBe "closed"
       panel.hasAttribute("inert") shouldBe true
-      becomes(find(".uni-popover").isEmpty)
+      eventually("the end of the popover's exit")(find(".uni-popover").isEmpty)
     }
   }
 
@@ -188,7 +173,7 @@ class ExitAnimationTest extends DomTestSupport:
       backdrop.hasAttribute("inert") shouldBe true
       (opener.closest("[inert]") == null) shouldBe true
       (dom.document.activeElement eq opener) shouldBe true
-      becomes(find(".uni-dialog-backdrop").isEmpty).map { _ =>
+      eventually("the end of the dialog's exit")(find(".uni-dialog-backdrop").isEmpty).map { _ =>
         count("[inert]") shouldBe 0
       }
     }

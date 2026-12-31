@@ -22,7 +22,7 @@ import wvlet.uni.ui.base.Reorder
 
 import scala.language.implicitConversions
 
-class CollectionTest extends DomTestSupport:
+class CollectionTest extends WaitSupport:
 
   // Windowing needs the list to scroll inside its own box, which uni-ui.css sets up
   private val stylesheet = dom.document.createElement("style")
@@ -246,11 +246,6 @@ class CollectionTest extends DomTestSupport:
     }
   }
 
-  private def wait(ms: Int): Rx[Unit] =
-    val p = scala.concurrent.Promise[Unit]()
-    dom.window.setTimeout(() => p.success(()), ms)
-    Rx.future(p.future)(using scala.concurrent.ExecutionContext.parasitic)
-
   private def center(el: dom.Element): (Double, Double) =
     val r = el.getBoundingClientRect()
     (r.left + r.width / 2, r.top + r.height / 2)
@@ -359,12 +354,13 @@ class CollectionTest extends DomTestSupport:
         )
         row.getAttribute("data-dragging") shouldBe "true"
         (dom.document.activeElement eq list) shouldBe true
-        wait(600)
+        // The list scrolls at most 16 pixels per frame. Far enough that the dragged row itself has
+        // left the rendered window
+        eventuallyInFrames("the scroll past the dragged row")(
+          list.scrollTop > 300 && !m.queryAll(".uni-list__row").exists(_.textContent == "Item 1")
+        )
       }
       .map { _ =>
-        // Far enough that the dragged row itself has left the rendered window
-        (list.scrollTop > 300) shouldBe true
-        m.queryAll(".uni-list__row").exists(_.textContent == "Item 1") shouldBe false
         fireEvent.pointerUp(
           dom.window,
           clientX = 0,
@@ -1184,12 +1180,6 @@ class CollectionTest extends DomTestSupport:
   private val numColumns             = Seq(
     Column[Num]("id", "Id", cell = r => span(r.id.toString)).sortBy(_.id)
   )
-
-  // Two animation frames, after which resize observers have run
-  private def frames(): Rx[Unit] =
-    val p = scala.concurrent.Promise[Unit]()
-    dom.window.requestAnimationFrame(_ => dom.window.requestAnimationFrame(_ => p.success(())))
-    Rx.future(p.future)(using scala.concurrent.ExecutionContext.parasitic)
 
   private def heightOf(e: dom.Element): Double = e.getBoundingClientRect().height
 

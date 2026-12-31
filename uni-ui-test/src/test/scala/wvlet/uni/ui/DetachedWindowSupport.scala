@@ -19,7 +19,6 @@ import wvlet.uni.dom.all.given
 import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.Rx
 
-import java.util.concurrent.TimeUnit
 import scala.language.implicitConversions
 import scala.scalajs.js
 
@@ -27,7 +26,7 @@ import scala.scalajs.js
   * Runs components in a Dock panel detached into a real popup window. Its events are built from its
   * own constructors, as a user's keys and pointer would be.
   */
-trait DetachedWindowSupport extends DomTestSupport:
+trait DetachedWindowSupport extends WaitSupport:
 
   private val stylesheet = dom.document.createElement("style")
   stylesheet.textContent = UniUiCss.text
@@ -97,14 +96,5 @@ trait DetachedWindowSupport extends DomTestSupport:
 
   protected def exists(w: dom.Window, selector: String): Boolean =
     Option(find(w, selector)).isDefined
-
-  /** Waits for a window's timer, frame, or observer, and fails rather than waiting forever. */
-  protected def eventually(what: String, attempts: Int = 100)(cond: => Boolean): Rx[Unit] =
-    if cond then
-      Rx.single(())
-    else if attempts == 0 then
-      Rx.exception(AssertionError(s"${what} was not reported"))
-    else
-      Rx.delay(20, TimeUnit.MILLISECONDS).flatMap(_ => eventually(what, attempts - 1)(cond))
 
 end DetachedWindowSupport
