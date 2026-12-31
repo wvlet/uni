@@ -113,7 +113,7 @@ private[http] class DefaultHttpSyncClient(val config: HttpClientConfig, channel:
     val retryContext = config
       .retryContext
       .withResultClassifier[HttpResponse](HttpExceptionClassifier.classifyHttpResponse)
-      .withErrorClassifier(HttpExceptionClassifier.classifyExecutionFailure)
+      .withErrorClassifier(HttpExceptionClassifier.classifyExecutionFailure(_, request))
 
     try
       retryContext.run {
@@ -347,7 +347,7 @@ private[http] class DefaultHttpAsyncClient(val config: HttpClientConfig, channel
     val retryContext = config
       .retryContext
       .withResultClassifier[HttpResponse](HttpExceptionClassifier.classifyHttpResponse)
-      .withErrorClassifier(HttpExceptionClassifier.classifyExecutionFailure)
+      .withErrorClassifier(HttpExceptionClassifier.classifyExecutionFailure(_, request))
 
     retryContext
       .runAsyncWithContext(request) {

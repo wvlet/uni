@@ -95,6 +95,34 @@ object HttpExceptionClassifier:
   )
 
   /**
+    * Classify a failure of `request`, as the HTTP client does before a retry. A read timeout leaves
+    * open whether the server handled the request, so it is retried only for an idempotent one: GET,
+    * HEAD, PUT, and DELETE.
+    */
+  def classifyExecutionFailure(ex: Throwable, request: HttpRequest): Failed =
+    val failed = classifyExecutionFailure(ex)
+    if failed.isRetryable && isReadTimeout(failed.cause) &&
+      !retriedAfterReadTimeout.contains(request.method)
+    then
+      nonRetryableFailure(failed.cause)
+    else
+      failed
+
+  private val retriedAfterReadTimeout = Set(
+    HttpMethod.GET,
+    HttpMethod.HEAD,
+    HttpMethod.PUT,
+    HttpMethod.DELETE
+  )
+
+  private def isReadTimeout(e: Throwable): Boolean =
+    e match
+      case h: HttpException =>
+        h.errorCode == HttpErrorCode.ReadTimeout
+      case _ =>
+        e.isInstanceOf[TimeoutException]
+
+  /**
     * Common exception classifier usable on all platforms (no JVM-specific imports).
     */
   def commonExceptionClassifier: PartialFunction[Throwable, Failed] =

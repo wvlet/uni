@@ -250,9 +250,20 @@ val client = Http.client
   .newSyncClient
 ```
 
-The connect timeout applies on Scala Native. On the JVM and Node.js, the read timeout of the sync
-client also covers connecting. The async client on Scala.js has no timeouts, so use
-[`timeout`](../rx/operators#timeout) on the `Rx` there.
+A timeout of 0 means no limit, except that connecting on Scala Native then ends after the 300 seconds
+of curl. What the read timeout covers depends on the client:
+
+| Client | Read timeout covers |
+|--------|---------------------|
+| JVM, and async on Scala.js | The wait for the status and headers. The body may take longer |
+| Scala Native, and sync on Node.js | The whole call. A streamed response has no limit on Scala Native |
+
+Scala.js can't time connecting by itself, so the read timeout includes it, and the connect timeout
+applies only when the read timeout is 0. To limit a whole call on every platform, use
+[`timeout`](../rx/operators#timeout) on the `Rx`.
+
+A read timeout fails with an `HttpException` whose `errorCode` is `HttpErrorCode.ReadTimeout`. The
+client [retries](./retry#retryable-conditions) it only for GET, HEAD, PUT, and DELETE.
 
 To turn retries off, use `noRetry`:
 

@@ -89,7 +89,8 @@ object CurlBindings:
   final val CURLOPT_SUPPRESS_CONNECT_HEADERS: CInt = 265
 
   // CURLINFO codes
-  final val CURLINFO_RESPONSE_CODE: CInt = 0x200002
+  final val CURLINFO_RESPONSE_CODE: CInt      = 0x200002
+  final val CURLINFO_PRETRANSFER_TIME_T: CInt = 0x600000 + 53
 
   // Multi interface
   final val CURLM_OK: CInt     = 0

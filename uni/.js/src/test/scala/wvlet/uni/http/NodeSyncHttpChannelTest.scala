@@ -66,16 +66,15 @@ class NodeSyncHttpChannelTest extends UniTest:
           .newSyncClient
           .noRetry
       try
-        val start  = System.currentTimeMillis()
-        var thrown = false
-        try
+        val start = System.currentTimeMillis()
+        val e     = intercept[HttpMaxRetryException] {
           client.send(Request(method = HttpMethod.GET, uri = "/slow"))
-        catch
-          case _: Throwable =>
-            thrown = true
+        }
+        e.getCause shouldMatch { case h: HttpException =>
+          h.errorCode shouldBe HttpErrorCode.ReadTimeout
+        }
         val elapsed = System.currentTimeMillis() - start
         debug(s"stalled request aborted after ${elapsed}ms")
-        thrown shouldBe true
         // The worker's own fetch abort fires near 500ms; well before the parent's
         // safety-net wait (readTimeout + grace). A broken timeout would blow past this.
         (elapsed < 4000) shouldBe true

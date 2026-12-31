@@ -52,16 +52,8 @@ class NodeSyncHttpChannel extends HttpChannel:
     val sab       = js.Dynamic.newInstance(SharedArrayBufferCtor)(HeaderBytes + maxResponseBytes)
     val stateWord = Int32Array(sab.asInstanceOf[ArrayBuffer], OffsetState, 1)
 
-    // A single overall request timeout. `fetch`'s AbortController can't separate connect from
-    // read, so mirror JavaHttpChannel (which applies readTimeoutMillis as the request timeout):
-    // prefer readTimeoutMillis, fall back to connectTimeoutMillis, 0 means no timeout.
-    val effectiveTimeoutMillis =
-      (
-        if config.readTimeoutMillis > 0 then
-          config.readTimeoutMillis
-        else
-          config.connectTimeoutMillis
-      ).toInt // A Scala.js Long is an object, not a JS number: raw, the timeouts below do nothing
+    // Covers the whole call, the body included
+    val effectiveTimeoutMillis = FetchChannel.timeoutMillis(config)
 
     val requestData = js
       .Dynamic
@@ -102,7 +94,7 @@ class NodeSyncHttpChannel extends HttpChannel:
     // wait forever (`js.undefined`).
     val waitTimeoutMillis =
       if effectiveTimeoutMillis > 0 then
-        effectiveTimeoutMillis + WorkerGraceMillis
+        effectiveTimeoutMillis.min(Int.MaxValue - WorkerGraceMillis) + WorkerGraceMillis
       else
         0
     val waitTimeout: js.Any =
@@ -121,12 +113,18 @@ class NodeSyncHttpChannel extends HttpChannel:
         .applyDynamic("wait")(stateWord, 0, StatePending, waitTimeout)
         .asInstanceOf[String]
       if waitResult == "timed-out" then
-        throw failed(s"sync HTTP request timed out after ${waitTimeoutMillis} ms")
+        throw FetchChannel.readTimeout(HttpOrigin.hostAndPort(request.fullUri), waitTimeoutMillis)
 
       val state = stateWord(0)
 
       // DataView over the shared buffer for reading the small header (status, lengths).
       val view = DataView(sab.asInstanceOf[ArrayBuffer])
+
+      if state == StateTimeout then
+        throw FetchChannel.readTimeout(
+          HttpOrigin.hostAndPort(request.fullUri),
+          effectiveTimeoutMillis
+        )
 
       if state == StateError then
         val errLen = view.getInt32(OffsetStatusOrErrLen, littleEndian = true)
@@ -174,7 +172,7 @@ object NodeSyncHttpChannel:
 
   // Shared buffer layout (little-endian). The Scala side reads these; the worker writes them.
   // The values are single-sourced into the worker via the constants block in WorkerScript.
-  //   [0..4)   state (i32):          StatePending / StateSuccess / StateError
+  //   [0..4)   state (i32):          StatePending / StateSuccess / StateError / StateTimeout
   //   [4..8)   statusOrErrLen (i32): HTTP status (success) | error-message byte length (error)
   //   [8..12)  headersJsonLen (i32): headers-JSON UTF-8 byte length (success only)
   //   [12..16) bodyLen (i32):        body byte length (success only)
@@ -188,6 +186,7 @@ object NodeSyncHttpChannel:
   private final val StatePending = 0
   private final val StateSuccess = 1
   private final val StateError   = 2
+  private final val StateTimeout = 3
 
   // Extra time granted to the worker beyond its own fetch-abort timeout before the main
   // thread gives up waiting.
@@ -224,6 +223,7 @@ object NodeSyncHttpChannel:
     const OFF_BODY_LEN = ${OffsetBodyLen};
     const STATE_SUCCESS = ${StateSuccess};
     const STATE_ERROR = ${StateError};
+    const STATE_TIMEOUT = ${StateTimeout};
     """ +
       """
     (async () => {
@@ -232,6 +232,8 @@ object NodeSyncHttpChannel:
       const stateView = new Int32Array(sab, 0, 1);
       const ints = new DataView(sab);
       const encoder = new TextEncoder();
+
+      let timedOut = false;
 
       const setI32 = (offset, value) => ints.setInt32(offset, value, true);
 
@@ -261,7 +263,7 @@ object NodeSyncHttpChannel:
         if (timeoutMillis > 0) {
           const controller = new AbortController();
           init.signal = controller.signal;
-          setTimeout(() => controller.abort(), timeoutMillis);
+          setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMillis);
         }
         const resp = await fetch(uri, init);
 
@@ -307,6 +309,11 @@ object NodeSyncHttpChannel:
         Atomics.store(stateView, 0, STATE_SUCCESS);
         Atomics.notify(stateView, 0);
       } catch (e) {
+        if (timedOut) {
+          Atomics.store(stateView, 0, STATE_TIMEOUT);
+          Atomics.notify(stateView, 0);
+          return;
+        }
         // The reason, such as ECONNREFUSED, is in the cause. Deno's message quotes the URL, which can
         // hold credentials, so that is left out.
         const text = (v) => typeof v === 'string' && v !== '' && !v.includes('://') ? v : undefined;

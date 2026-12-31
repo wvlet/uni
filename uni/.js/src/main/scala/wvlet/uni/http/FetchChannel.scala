@@ -95,7 +95,7 @@ class FetchChannel extends HttpAsyncChannel:
     Rx.single(())
       .flatMap { _ =>
         val controller = org.scalajs.dom.AbortController()
-        Rx.future(fetch(request, config, Some(controller.signal)))
+        Rx.future(fetch(request, config, controller))
           .flatMap { resp =>
             try
               read(resp)
@@ -111,25 +111,41 @@ class FetchChannel extends HttpAsyncChannel:
   private def fetch(
       request: HttpRequest,
       config: HttpClientConfig,
-      signal: Option[org.scalajs.dom.AbortSignal] = None
+      controller: org.scalajs.dom.AbortController = org.scalajs.dom.AbortController()
   ): Future[org.scalajs.dom.Response] =
     val init = buildRequestInit(request)
+    init.signal = controller.signal
+    val timeoutMillis = FetchChannel.timeoutMillis(config)
+    var timedOut      = false
+    val timer         =
+      Option.when(timeoutMillis > 0)(
+        js.timers
+          .setTimeout(timeoutMillis.toDouble) {
+            timedOut = true
+            controller.abort()
+          }
+      )
     if FetchChannel.isBrowserFetch && FetchChannel.browserMayFollow(request, config) then
       init.redirect = RequestRedirect.follow
-    signal.foreach(s => init.signal = s)
     org
       .scalajs
       .dom
       .fetch(request.fullUri, init)
       .toFuture
       .map { resp =>
+        timer.foreach(js.timers.clearTimeout)
         if resp.`type`.asInstanceOf[String] == "opaqueredirect" then
           throw FetchChannel.hiddenRedirect(request, config)
         resp
       }
       .recover { case e: js.JavaScriptException =>
+        timer.foreach(js.timers.clearTimeout)
+        if timedOut then
+          throw FetchChannel.readTimeout(FetchChannel.requestTarget(request, init), timeoutMillis)
         throw FetchChannel.nameTarget(request, init, e)
       }
+
+  end fetch
 
   private def readResponseHead(resp: org.scalajs.dom.Response): HttpResponse =
     val headerBuilder = HttpMultiMap.newBuilder
@@ -216,6 +232,24 @@ private[http] object FetchChannel:
     )
 
   end BodySource
+
+  /**
+    * The limit for connecting and waiting for the response, or 0 for none. `fetch` can't tell the
+    * two apart.
+    */
+  def timeoutMillis(config: HttpClientConfig): Int =
+    val millis =
+      if config.readTimeoutMillis > 0 then
+        config.readTimeoutMillis
+      else
+        config.connectTimeoutMillis
+    // A timer takes an Int, and a Scala.js Long is an object, not a JS number
+    millis.max(0L).min(Int.MaxValue.toLong).toInt
+
+  def readTimeout(target: Option[String], timeoutMillis: Int): HttpException = HttpException
+    .readTimeout(
+      s"Request to ${target.getOrElse("the server")} timed out after ${timeoutMillis} ms"
+    )
 
   /** The Fetch standard's limit, which a page can neither lower nor observe */
   private val BrowserMaxRedirects = 20

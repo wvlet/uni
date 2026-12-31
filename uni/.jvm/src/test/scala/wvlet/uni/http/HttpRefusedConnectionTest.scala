@@ -88,6 +88,24 @@ class HttpRefusedConnectionTest extends UniTest:
     failed.cause.getMessage shouldBe expected
   }
 
+  test("limit the time to connect by the connect timeout") {
+    // An address of TEST-NET-1, which no host has. Some networks refuse it at once instead of
+    // dropping the packets, and then there is no timeout to see
+    val config = Http.client.noRetry.withConnectTimeoutMillis(200).withReadTimeoutMillis(20000)
+    val start  = System.nanoTime()
+    intercept[Exception](config.newSyncClient.send(Request.get("http://192.0.2.1:81/")))
+    intercept[Exception](config.newAsyncClient.send(Request.get("http://192.0.2.1:81/")).await)
+    ((System.nanoTime() - start) / 1000000 < 10000) shouldBe true
+  }
+
+  test("each connect timeout has its own JDK client") {
+    val clients = JavaHttpClients()
+    val short   = clients.get(Http.client.withConnectTimeoutMillis(200))
+    short.connectTimeout().get().toMillis shouldBe 200
+    clients.get(Http.client.withConnectTimeoutMillis(0)).connectTimeout().isPresent shouldBe false
+    (clients.get(Http.client.withConnectTimeoutMillis(200)) eq short) shouldBe true
+  }
+
   test("leave other errors as they are") {
     val e = java.io.IOException("closed")
     (named(e) eq e) shouldBe true
