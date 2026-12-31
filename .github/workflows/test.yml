@@ -94,7 +94,9 @@ jobs:
               - '**.sbt'
               - '**.c'
               - '**.conf'
-              - '**.json'
+              # Every JSON file but the version of the agent plugin, which changes with its Markdown
+              - '*.json'
+              - '!(plugins|.claude-plugin)/**/*.json'
               - '**.js'
               - '**.html'
               - '**.css'
