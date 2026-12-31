@@ -111,7 +111,7 @@ portable-scala plugins are not published for sbt 2.x):
 // project/plugins.sbt
 resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 addSbtPlugin("org.scala-js"     % "sbt-scalajs"          % "1.22.0")
-addSbtPlugin("org.scala-native" % "sbt-scala-native"     % "0.5.13")
+addSbtPlugin("org.scala-native" % "sbt-scala-native"     % "0.5.14")
 addSbtPlugin("org.wvlet.uni"    % "sbt-uni-crossproject" % "__UNI_VERSION__")
 ```
 

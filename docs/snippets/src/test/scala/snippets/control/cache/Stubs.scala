@@ -14,3 +14,8 @@ def updateUI(data: Data): Unit    = ()
 def fetchFromPrimary(): Data      = Data("d")
 val defaultValue: Data            = Data("default")
 val cachedFallback: RxCache[Data] = Rx.single(fetchData()).cache
+
+case class User(name: String)
+
+def loadUser(id: String): User = User(id)
+val user: User                 = User("alice")

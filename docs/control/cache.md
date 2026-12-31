@@ -1,7 +1,8 @@
 # Caching
 
 The Rx `cache` operator keeps the last value of a stream. A later subscriber gets that value at
-once, without waiting for the stream, which runs again and sends its new values.
+once, without waiting for the stream, which runs again and sends its new values. To keep many values
+by key, with a size limit and an expiry time, see [Cache values by key](#cache-values-by-key).
 
 ## Cache a value
 
@@ -80,4 +81,51 @@ val robust = Rx.single(fetchFromPrimary())
   }
 ```
 
-For other operators, see [Rx operators](../rx/operators#cache).
+## Cache values by key
+
+`Cache` keeps values in memory by key. This one holds up to 1,000 users, and each for 10 minutes
+after it was stored. When the cache is full, it drops the entry that was not used for the longest
+time:
+
+```scala
+import wvlet.uni.control.cache.Cache
+import java.util.concurrent.TimeUnit
+
+val users = Cache
+  .newBuilder
+  .withMaximumSize(1000)
+  .withExpirationAfterWrite(10, TimeUnit.MINUTES)
+  .build((id: String) => loadUser(id))
+
+users.get("u1")  // Some(user): loads the user at the first call
+users.get("u1")  // Some(user): from the cache
+users.invalidate("u1")
+```
+
+If the loading function throws, `get` throws the same exception and stores nothing. The cache is
+thread-safe. It runs one load at a time, and other calls to the cache wait for it.
+
+To store the values yourself, build a cache without a loading function:
+
+```scala
+val sessions = Cache
+  .newBuilder
+  .withExpirationAfterAccess(30, TimeUnit.MINUTES)
+  .build[String, User]()
+
+sessions.put("s1", user)
+sessions.get("s1")  // Some(user)
+sessions.get("s2")  // None
+```
+
+| Setting | Effect |
+|---|---|
+| `withMaximumSize(n)` | Keep at most `n` entries |
+| `withExpirationAfterWrite(time, unit)` | Drop an entry that was stored longer ago than this |
+| `withExpirationAfterAccess(time, unit)` | Drop an entry that was not read or stored for this long |
+| `withRefreshAfterWrite(time, unit)` | With a loading function, return the old value after this time and load a new one in the background |
+| `withStats` | Count hits, misses, and loads, which `stats` returns |
+
+Without a maximum size, the cache has no limit.
+
+For other Rx operators, see [Rx operators](../rx/operators#cache).
