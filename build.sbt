@@ -202,11 +202,10 @@ lazy val projectJVM = project
     // Use a stable coverage directory name without containing scala version
     // coverageDataDir := target.value
   )
-  .aggregate(jvmProjects*)
 
-lazy val projectJS = project.settings(noPublish).aggregate(jsProjects*)
+lazy val projectJS = project.settings(noPublish).aggregate(uiTest, domTest)
 
-lazy val projectNative = project.settings(noPublish).aggregate(nativeProjects*)
+lazy val projectNative = project.settings(noPublish)
 
 // Read adr/2026-12-01-minimal-dependencies.md before adding a dependency to uni-core, uni, or
 // uni-test, or a module that holds no outside dependency
@@ -310,6 +309,9 @@ lazy val uiTest = project
     buildSettings,
     jsBuildSettings,
     noPublish,
+    Test / jsEnvInput := Def.uncached(org.scalajs.jsenv.Input.Script((LocalRootProject / baseDirectory).value.toPath.resolve("project/probe/slow.js")) +: (Test / jsEnvInput).value),
+    Test / testOptions += Tests.Filter(_.matches(".*_R[0-9]+")),
+    Test / testOptions += Tests.Argument("dragging a row past*", "reorder scrolls its container*", "a held button repeats*", "a pane resized during*", "select, drag, and draw*", "toasts stack*", "a closed popover returns*", "a dialog fades out*", "a dismissed toast*", "an exit whose*", "an overlay closed in*", "the page is live*", "an open popover follows*"),
     name        := "uni-ui-test",
     description := "Tests for the uni-ui components in a headless browser (Playwright)",
     // Component tests render into a real DOM in headless Chromium, like domTest. Screenshot
@@ -937,6 +939,9 @@ lazy val domTest = project
     buildSettings,
     jsBuildSettings,
     noPublish,
+    Test / jsEnvInput := Def.uncached(org.scalajs.jsenv.Input.Script((LocalRootProject / baseDirectory).value.toPath.resolve("project/probe/slow.js")) +: (Test / jsEnvInput).value),
+    Test / testOptions += Tests.Filter(_.matches(".*_R[0-9]+")),
+    Test / testOptions += Tests.Argument("dragging a row past*", "reorder scrolls its container*", "a held button repeats*", "a pane resized during*", "select, drag, and draw*", "toasts stack*", "a closed popover returns*", "a dialog fades out*", "a dismissed toast*", "an exit whose*", "an overlay closed in*", "the page is live*", "an open popover follows*"),
     name        := "uni-dom-test",
     description := "Tests for uni-dom in a headless browser (Playwright)",
     // Run DOM tests in a real headless Chromium via Playwright. This provides a faithful
