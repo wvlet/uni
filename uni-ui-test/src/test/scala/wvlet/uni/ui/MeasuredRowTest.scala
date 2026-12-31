@@ -41,11 +41,6 @@ class MeasuredRowTest extends DetachedWindowSupport:
 
   private val box = "height: 240px; width: 200px; line-height: 17.5px"
 
-  private def frames(): Rx[Unit] =
-    val p = scala.concurrent.Promise[Unit]()
-    dom.window.requestAnimationFrame(_ => dom.window.requestAnimationFrame(_ => p.success(())))
-    Rx.future(p.future)(using scala.concurrent.ExecutionContext.parasitic)
-
   private def html(e: dom.Element): dom.HTMLElement = e.asInstanceOf[dom.HTMLElement]
 
   private def scrollTo(list: dom.HTMLElement, top: Double): Unit =

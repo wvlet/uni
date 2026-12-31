@@ -21,11 +21,10 @@ import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.Rx
 import wvlet.uni.ui.base.{Rect, Side}
 
-import scala.concurrent.{ExecutionContext, Promise}
 import scala.language.implicitConversions
 
 /** Long menus and lists beside a trigger that has little room on either side. */
-class OverlayRoomTest extends DomTestSupport:
+class OverlayRoomTest extends WaitSupport:
 
   private val items = (1 to 60).map(i => s"Item ${i}")
   // Kept free between an overlay and the window edges
@@ -66,14 +65,6 @@ class OverlayRoomTest extends DomTestSupport:
     trigger = Button("Open"),
     entries = items.map(i => MenuItem(i))
   ).withSide(side)
-
-  /** Two frames: an open overlay looks for a moved trigger once per frame. */
-  private def nextFrame(): Rx[Unit] =
-    val p = Promise[Unit]()
-    dom
-      .window
-      .requestAnimationFrame(_ => dom.window.requestAnimationFrame(_ => p.success(())): Unit): Unit
-    Rx.future(p.future)(using ExecutionContext.parasitic)
 
   test("a long select list shrinks to the room beside its trigger and shows the chosen option") {
     val m = mount(midWindow(Select(Rx.variable("Item 40"), items, (s: String) => s)))
@@ -134,7 +125,8 @@ class OverlayRoomTest extends DomTestSupport:
       // A larger trigger halfway down leaves less room on both sides
       m.get("button").asInstanceOf[dom.HTMLElement].style.cssText =
         "height: 300px; margin-top: -150px"
-      nextFrame().map { _ =>
+      // An open overlay looks for a moved trigger once per frame
+      frames().map { _ =>
         (list.offsetHeight < height) shouldBe true
         shouldBeInWindow(list)
         shouldBeInView(row, list)
