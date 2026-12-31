@@ -20,6 +20,7 @@ class S3ParquetTest extends UniTest:
 
   private lazy val config = S3Config
     .minio(endpoint.get)
+    .withConditionalWrites(true)
     .withCredentials(
       Option(System.getenv("UNI_S3_TEST_ACCESS_KEY")).getOrElse("minioadmin"),
       Option(System.getenv("UNI_S3_TEST_SECRET_KEY")).getOrElse("minioadmin")

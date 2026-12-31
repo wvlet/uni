@@ -127,6 +127,7 @@ class JsDatasetTest extends UniTest:
           region = "us-west-2",
           endpoint = "http://localhost:9000/",
           pathStyle = true,
+          conditionalWrites = true,
           credentials = js
             .Dynamic
             .literal(accessKeyId = "AK", secretAccessKey = "SK", sessionToken = "ST")
@@ -136,6 +137,7 @@ class JsDatasetTest extends UniTest:
     s3.region shouldBe Some("us-west-2")
     s3.endpoint shouldBe Some("http://localhost:9000")
     s3.pathStyle shouldBe true
+    s3.conditionalWrites shouldBe true
     s3.credentials.credentials shouldBe Some(AwsCredentials("AK", "SK", Some("ST")))
     JsStorage
       .s3Config(js.Dynamic.literal(credentials = "anonymous"), browser = true)

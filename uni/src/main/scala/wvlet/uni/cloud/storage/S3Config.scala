@@ -31,7 +31,8 @@ import wvlet.uni.http.HttpClientConfig
   *   address buckets as `endpoint/bucket/key` instead of `bucket.endpoint/key`
   * @param conditionalWrites
   *   whether a custom endpoint honors `If-None-Match` and `If-Match`, so a create or swap fails
-  *   when the object changed. AWS S3 does; Delta Lake commits to a custom endpoint need this set
+  *   when the object changed. AWS S3 does; Delta Lake and Iceberg commits by path to a custom
+  *   endpoint need this set
   * @param detectRegion
   *   when AWS S3 answers that a bucket is in another region, send the request again to that region,
   *   and use it for the bucket from then on. Without it, or with a custom endpoint, such a request

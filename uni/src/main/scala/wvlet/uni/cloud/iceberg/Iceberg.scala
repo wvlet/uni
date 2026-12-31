@@ -141,6 +141,7 @@ object Iceberg extends LogSupport:
   )
 
   private[cloud] def expireAt(target: DatasetTarget, retainLast: Int): Int =
+    DatasetWriterCore.checkConditionalWrites(target)
     val layout = DatasetWriterCore.icebergLayout(target)
     DatasetWriterCore.runStepsSync(target, IcebergWrite.expire(layout, retainLast)) match
       case None =>
@@ -456,6 +457,7 @@ object Iceberg extends LogSupport:
   private def commitRowChange(target: DatasetTarget, done: String)(
       prepare: (IcebergWrite.Layout, IcebergWrite.Table, Long) => Option[RowChange]
   ): Long =
+    DatasetWriterCore.checkConditionalWrites(target)
     val layout                     = DatasetWriterCore.icebergLayout(target)
     def load(): IcebergWrite.Table = DatasetWriterCore
       .runStepsSync(target, IcebergWrite.load(layout))
@@ -621,6 +623,7 @@ object Iceberg extends LogSupport:
       target: DatasetTarget,
       options: IcebergCompactionOptions
   ): IcebergCompaction =
+    DatasetWriterCore.checkConditionalWrites(target)
     val layout                             = DatasetWriterCore.icebergLayout(target)
     def attempt(n: Int): IcebergCompaction =
       val t = DatasetWriterCore
@@ -1053,6 +1056,7 @@ object Iceberg extends LogSupport:
 
   private[cloud] def alterAt(target: DatasetTarget, changes: Seq[IcebergTableChange]): Unit =
     require(changes.nonEmpty, "No schema change is given")
+    DatasetWriterCore.checkConditionalWrites(target)
     val layout  = DatasetWriterCore.icebergLayout(target)
     val altered = DatasetWriterCore.runStepsSync(target, IcebergWrite.alter(layout, changes))
     IcebergWrite
