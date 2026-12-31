@@ -3,7 +3,7 @@ deck: true
 title: "Uni: One Scala 3 library for the whole stack"
 description: "A tour of Uni for engineers: one Scala 3 library for RPC and HTTP, cloud data, reactive streams, UI, tests down to Lean proofs, and AI agents."
 author: Taro L. Saito
-date: 2026-12-08
+date: 2026-12-30
 theme: uni
 mode: light
 footer: "Uni · wvlet.org/uni"
@@ -20,7 +20,7 @@ A tour for engineers: runtimes, speed, testing, and APIs for AI agents{.subtitle
 
 **Taro L. Saito**{.meta}
 
-December 8, 2026{.meta}
+December 30, 2026{.meta}
 
 === notes
 The story in one line: write ordinary Scala 3 once with one library, run it on the JVM, in the browser, or as a native binary, keep it correct with layered tests down to Lean proofs, and let AI agents read, write, and call it.
@@ -55,7 +55,7 @@ From the "Introducing Uni" blog post. Left: assemble it yourself, from a tangled
 
 - :plug: **Wiring and logging** `Design` and `LogSupport`
 - :braces: **Data formats** JSON, MessagePack, YAML, CSV, Markdown
-- :radio-tower: **HTTP and RPC** Clients, servers, streaming
+- :radio-tower: **HTTP and RPC** Clients, servers, streaming, login
 - :activity: **Rx** Streams and reactive state
 - :cloud: **Cloud data** Parquet, Iceberg, Delta, Arrow
 - :bot: **AI** LLM APIs and MCP servers
@@ -105,7 +105,7 @@ flowchart LR
   src --> bin[Native binary]:::dark
   jvm --> r1[Peak throughput]
   js --> r2[Node.js and browsers]
-  bin --> r3[Small, nothing to install]:::dark
+  bin --> r3[Small, no JVM to install]:::dark
 ```
 
 === col
@@ -122,7 +122,7 @@ Uni ships its own sbt-uni-crossproject plugin; platform-specific code lives in `
 
 # Pure Scala lets a browser tab read a data lake
 
-```scala
+```scala js reset
 // In the browser: no Hadoop, no SDK
 val rows: Rx[Seq[Event]] = Parquet
   .openUrlAsync("https://example.com/data/events.parquet")
@@ -142,7 +142,7 @@ val dropped: Rx[Seq[Event]] = Parquet
 - **One JVM-only dependency** would rule this out
 
 === notes
-Browser reads need the server to answer Range requests with 206 and allow them through CORS; Uni's StaticFiles does. Iceberg deletes, updates, compaction, and schema changes are not in browsers yet; reads, creates, appends, and overwrites are.
+Browser reads need the server to answer Range requests with 206 and allow them through CORS; Uni's StaticFiles does. Iceberg deletes, updates, compaction, and schema changes are not in browsers yet; reads, creates, appends, and overwrites are, for Iceberg and Delta tables alike.
 
 --- columns 1:1
 
@@ -169,7 +169,7 @@ limit 10
 A complex program, one codebase, four places to run it.{.takeaway}
 
 === notes
-Source for the runtimes list: wvlet.org ("in-process on the JVM, Node.js, browsers, or as a native binary, or compile them to SQL"). TODO: confirm the Wvlet sample query syntax before presenting.
+Source for the runtimes list: wvlet.org ("in-process on the JVM, Node.js, browsers, or as a native binary, or compile them to SQL"). The sample query compiles with Wvlet 2026.12.3.
 
 --- section {show}
 
@@ -180,7 +180,7 @@ Source for the runtimes list: wvlet.org ("in-process on the JVM, Node.js, browse
 # One trait is an RPC API for Scala, HTTP, and AI agents
 
 ### :file-code: 1 · Define the API
-```scala
+```scala reset
 enum Status:
   case Preparing, OutForDelivery, Delivered
 case class Order(id: String, status: Status)
@@ -213,8 +213,8 @@ orders.track("A-1024")
 ### :globe: Over HTTP
 ```http
 POST /shop.OrderService/track
-{"id":"A-1024",
- "status":"OutForDelivery"}
+{"request":{"id":"A-1024"}}
+→ {"id":"A-1024", "status":…}
 ```
 
 === col
@@ -227,22 +227,22 @@ It is out for delivery.
 ```
 
 === notes
-The same example as the top of wvlet.org/uni. `derives Weaver` gives Order its JSON and MessagePack codecs; `RPCRouter.of[OrderService]` turns each method of the trait into an endpoint. The Scala call uses a generated client (next slide); the HTTP call is a POST with a JSON body; the agent's wording is an example. Services are wired with `Design`, and `LogSupport` adds logging with source locations.
+The same example as the top of wvlet.org/uni. `derives Weaver` gives Order its JSON and MessagePack codecs; `RPCRouter.of[OrderService]` turns each method of the trait into an endpoint. The Scala call uses a generated client (next slide); the HTTP call is a POST whose JSON body names the arguments under "request"; the agent's wording is an example. Services are wired with `Design`, and `LogSupport` adds logging with source locations.
 
 --- columns 1:1
 
 # Generated clients call the server like a local method
 
-```scala
+```scala sbt
 // build.sbt: generate clients from the trait
 lazy val app = project
   .enablePlugins(UniPlugin)
   .dependsOn(api)
   .settings(uniHttpClients :=
-    Seq("example.api.OrderService:both"))
+    Seq("shop.OrderService:both"))
 ```
 
-```scala
+```scala reset
 val http = Http.client.withBaseUri(serverUrl)
 
 val sync = OrderServiceClient.SyncClient(http.newSyncClient)
@@ -273,7 +273,7 @@ Client generation runs at build time via sbt-uni; the generated client is ordina
 
 # Return an `RxStream` to stream every value to the client
 
-```scala
+```scala reset
 trait ChatApi:
   def streamReply(prompt: String): RxStream[String]
 
@@ -302,7 +302,7 @@ Model tokens, progress updates, and log lines are the typical use. A plain `call
 
 # `@Endpoint` routes give you REST URLs and OpenAPI
 
-```scala
+```scala reset
 class UserApi:
   @Endpoint(HttpMethod.GET, "/v1/users/:id")
   def getUser(id: String): User = ???
@@ -318,14 +318,14 @@ Http.server
 
 === col
 
-- **Routes from annotations**, checked at compile time
+- **Routes from annotations**, built at compile time
 - **Case classes** in and out
 - **OpenAPI** generated from the routes
 - **RPC** for your clients, **REST** for public URLs
 
 === notes
 Combine controllers with Router.of[A].andThen(Router.of[B]). OpenAPI: OpenAPI.of(Router.of[UserApi], config).toYAML.
-`Http.server` runs with `uni` alone on every platform (JDK 24+ on the JVM; `uni-netty` optional). OpenAPI generation works on the JVM, Scala.js, and Scala Native; it maps `/v1/users/:id` to `/v1/users/{id}`.
+`Http.server` runs with `uni` alone on the JVM, Node.js, and Scala Native (`uni-netty` is optional). On the JVM, Uni needs JDK 24 or later. OpenAPI generation works on the JVM, Scala.js, and Scala Native; it maps `/v1/users/:id` to `/v1/users/{id}`.
 
 --- columns 1:1
 
@@ -577,9 +577,39 @@ Uni on the JVM serves the most requests here; the same code built as a native bi
 
 --- columns 3:2
 
+# `AuthFilter` checks login tokens before your code runs
+
+```scala reset
+case class User(id: String, email: Option[String])
+val Identity = RequestAttribute[User]("identity")
+
+// Finds the provider's signing keys by OpenID Connect discovery
+val verifier = Oidc
+  .verifier("https://dev-123456.okta.com/oauth2/default")
+  .withAudience("api://default")
+
+val auth = AuthFilter(Identity, verifier) { jwt =>
+  User(jwt.subject.getOrElse(""), jwt.stringClaim("email"))
+}.withPublicPaths("/", "/assets", "/health")
+
+Http.server.withFilter(auth).withRPCHandler(router)
+```
+
+=== col
+
+- **Any OpenID provider**: Okta, Auth0, Google, Entra ID, Keycloak
+- **Your own user type** in RPC methods, REST controllers, and MCP tools
+- **Key rotation** needs no restart
+- **Logins** for CLIs and browsers with `OAuthClient`
+
+=== notes
+From docs/http/auth.md (package wvlet.uni.auth). Pure Scala, on the JVM, Scala.js, and Scala Native. An RPC method takes a RequestAttributes parameter and reads Identity from it; the server fills it, so a caller can't set it, and generated clients and MCP tool schemas don't show it. A missing or invalid token gets 401; when the provider's keys can't be fetched the answer is 503, so clients keep their tokens. Signatures: RS256 and ES256 for provider keys, HS256 for keys you hold. OAuthClient has the device flow for CLIs, and BrowserLogin runs the authorization code flow with PKCE. Server filters don't run on WebSocket connections, so AuthFilter doesn't protect WebSocket routes.
+
+--- columns 3:2
+
 # Telemetry goes to Datadog or any OpenTelemetry backend
 
-```scala
+```scala js reset
 val telemetry = Telemetry()
   .withServiceName("orders")
   .withOtlp(OtlpConfig().withEndpoint("http://localhost:4318"))
@@ -615,24 +645,24 @@ From docs/http/telemetry.md and docs/dom/telemetry.md. The Datadog and OpenTelem
 
 ---
 
-# Read a data lake from a service, a CLI, or a browser
+# Read and write a data lake from a service, a CLI, or a browser
 
 - :database: **Object storage** S3, GCS, Azure, R2, MinIO
 - :table: **Parquet** Filters skip files and row groups
-- :snowflake: **Iceberg** Read and write, v1–v3
-- :clock: **Delta Lake** Reads with time travel
+- :snowflake: **Iceberg** Reads v1–v3, writes v2 and v3
+- :clock: **Delta Lake** Read, write, and time travel
 - :arrow-left-right: **Arrow IPC** pyarrow, polars, cuDF
 - :package: **Few dependencies** No Hadoop or cloud SDKs
 {.grid}
 
 === notes
-All in the `uni` artifact under `wvlet.uni.cloud`. Iceberg and Delta reads and Iceberg appends also run in browsers through the async methods.
+All in the `uni` artifact under `wvlet.uni.cloud`. Iceberg and Delta reads, creates, appends, and overwrites also run in browsers through the async methods. Delta writes create, append to, and overwrite tables; they write no deletion vectors.
 
 --- columns 3:2
 
 # An Iceberg table in S3, end to end
 
-```scala
+```scala reset
 case class Order(id: Long, customer: String, dt: LocalDate, amount: Double)
     derives Weaver
 
@@ -640,12 +670,14 @@ val root    = "s3://my-bucket/warehouse/orders/"
 val asTable = ParquetDatasetWriteOptions.default
   .withTableFormat(ParquetTableFormat.Iceberg)
   .withPartitionBy("dt")
+val append  = asTable.withMode(ParquetWriteMode.Append)
 
-Parquet.writeDataset(root, orders, asTable)
-Parquet.writeDataset(root, more, asTable.withMode(ParquetWriteMode.Append))
+Parquet.writeDataset(root, Seq(Order(1, "aina", day, 12.5)), asTable)
+Parquet.writeDataset(root, Seq(Order(2, "leo", day, 40.0)), append)
 
 val large = Parquet.dataset(root)
-  .readAs[Order](ParquetReadOptions.default.withFilter(col("amount") >= 20.0))
+  .readAs[Order](
+    ParquetReadOptions.default.withFilter(col("amount") >= 20.0))
 ```
 
 === col
@@ -658,14 +690,53 @@ val large = Parquet.dataset(root)
 === notes
 Simplified from the Cloud Data page (it closes the dataset with try/finally). `ObjectStore.s3()` finds AWS credentials as the AWS SDK does: env vars, ~/.aws profiles and SSO, and EC2/ECS/EKS metadata. `gs://` and `az://` roots work the same way.
 
+--- columns 3:2
+
+# Write to the tables that a catalog shares with other engines
+
+```scala reset
+// AWS Glue, Polaris, Lakekeeper, ... by Iceberg REST
+val catalog = IcebergRestCatalog(
+  IcebergRestConfig()
+    .withUri("https://catalog.example.com/api/catalog")
+    .withWarehouse("analytics")
+    .withBearerToken(token)
+    .withVendedCredentials
+)
+val visits = IcebergTableId.of("web", "visits")
+catalog.writeDataset(visits, rows, append)
+catalog.deleteRows(visits, col("page") === "/blog")
+
+// Unity Catalog, on Databricks or open source
+val unity = UnityCatalog(
+  UnityCatalogConfig().withUri(uri).withToken(token))
+val orders = unity.dataset("main.sales.orders")
+```
+
+=== col
+
+| Table | Read {nowrap} | Write {nowrap} |
+|---|:-:|:-:|
+| **Iceberg REST** | ✓ | ✓ |
+| **Unity**: managed Iceberg | ✓ | ✓ |
+| **Unity**: external Delta, Parquet | ✓ | ✓ |
+| **Unity**: managed Delta | ✓ | – |
+{.small}
+
+- **Short-lived credentials** come from the catalog
+- **Concurrent commits** retry on the new snapshot
+
+=== notes
+From docs/cloud/iceberg-rest.md and docs/cloud/unity-catalog.md. On the JVM, Scala Native, and Node.js, not in browsers. The Iceberg REST client also creates tables, updates rows, changes schemas, compacts, and expires snapshots. Uni retries an Iceberg commit up to four attempts after a conflict; a Delta append that loses the race commits after the winner, and an overwrite fails if another writer changed the files it replaces. Managed Delta tables take writes through catalog-managed commits, which Uni doesn't support.
+
 --- columns 2:3
 
-# Pure-Scala Iceberg writes are faster than DuckDB's
+# On 8 threads, pure-Scala Iceberg writes are faster than DuckDB's
 
 - **1M rows** of TPC-H `lineitem`, already in memory
-- **Faster in every case**: 8 threads against DuckDB's 18
+- **Faster in every case**, with DuckDB on 18 threads
 - **Verified** by DuckDB and pyiceberg reads
-- **Not yet parallel**: ZSTD compression
+- **On one thread**, DuckDB is ahead with ZSTD
 
 === col
 
@@ -680,7 +751,7 @@ x_axis_title: "ms, lower is better"
 ```
 
 === notes
-From the Uni 2026.3.0 release post. Partitioned by ship mode. Single-threaded: Uni 252/344/452/549 ms vs DuckDB 269/391/313/453 ms. Benchmark and checks live in examples/parquet-bench.
+From the Uni 2026.3.0 release post. Partitioned by ship mode. Single-threaded: Uni 252/344/452/549 ms vs DuckDB 269/391/313/453 ms. Columns are encoded and compressed in parallel. These numbers predate the faster ZSTD compressor of #1582. Benchmark and checks live in examples/parquet-bench.
 
 --- columns 1:1
 
@@ -712,7 +783,7 @@ x_axis_title: "ZSTD decode, TPC-H lineitem pages, MB/s"
 Every codec runs on every platform, the browser included, with **no JNI**.{.takeaway}
 
 === notes
-Chart: lineitem pages written at ZSTD level 3, MB/s of output, best of 25 rounds, median of three JVM runs (PR #1271). From docs/cloud/parquet.md ("What Is Supported") and the decoder PRs: Snappy #1187 and #1291 (two-tag loop, 22-30% faster, ~77-90% of snappy-java), ZSTD #1271 (1.5-1.9x faster, 86-89% of zstd-jni), LZ4 #1270 (2.5-2.8x faster). Apple M5 Pro, JDK 25. On the JVM, adding snappy-java makes SNAPPY pages decode with its native library, about 1.5x faster; set wvlet.uni.snappy.useSnappyJava=false to keep the Scala decoder. GZIP uses zlib on the JVM, Native, and Node.js, so browsers can't write GZIP. ZSTD gives 30-60% smaller files than SNAPPY at its default level 3. Decompressors and protocol readers are fuzzed (#1211, #1214). Not supported: LZO, modular encryption.
+Chart: lineitem pages written at ZSTD level 3, MB/s of output, best of 25 rounds, median of three JVM runs (PR #1271). From docs/cloud/parquet.md ("What Is Supported") and the decoder PRs: Snappy #1187 and #1291 (two-tag loop, 22-30% faster, ~77-90% of snappy-java), ZSTD #1271 (1.5-1.9x faster, 86-89% of zstd-jni), LZ4 #1270 (2.5-2.8x faster). Apple M5 Pro, JDK 25. On the JVM, adding snappy-java makes SNAPPY pages decode with its native library, about 1.5x faster; set wvlet.uni.snappy.useSnappyJava=false to keep the Scala decoder. GZIP uses zlib on the JVM, Native, and Node.js, so browsers can't write GZIP. ZSTD compression at level 3 runs at about 75-79% of zstd-jni (#1582). Decompressors and protocol readers are fuzzed (#1211, #1214). Not supported: LZO, modular encryption, the ALP encoding.
 
 ---
 
@@ -766,7 +837,7 @@ Verified in CaseClassWeaver and PrimitiveWeaver: keys match fields by canonical 
 
 # Standard text formats, decoded by the same `derives Weaver`
 
-```scala
+```scala reset
 case class ServerConfig(name: String, port: Int = 8080)
   derives Weaver
 
@@ -790,7 +861,7 @@ Cron.parse("30 9 * * 1-5").describe
 - **CSV and TSV**, streamed from large files
 - **Cron**: next runs, in plain English
 
-Errors point at the **line and column**.{.takeaway}
+YAML, Markdown, and cron errors point at the **line and column**.{.takeaway}
 
 === notes
 From docs/text/. All in pure Scala on JVM, Scala.js, and Scala Native, with no extra dependencies; the text parsers share wvlet.uni.text.parser (LineReader, ScannerBase). YAML reads into the same JSONValue tree as JSON. Errors are TextParseException with the offset; YAML, Markdown, and cron also show line, column, and a caret.
@@ -932,7 +1003,7 @@ export default function OpsTime() {
 }
 ```
 
-```scala
+```scala reset
 val results = query.debounce(300, TimeUnit.MILLISECONDS).flatMap(q => search(q))
 ```
 
@@ -1003,7 +1074,7 @@ Every stream follows `(OnNext | OnError)* (OnCompletion | OnFailure)?`{.muted}
 
 === col
 
-```scala
+```scala reset
 RxRunner.runContinuously(stream) {
   case OnNext(v)    => show(v)
   case OnError(e)   => warn(e)    // keeps going
@@ -1015,7 +1086,7 @@ RxRunner.runContinuously(stream) {
 RxRunner.run(request) {
   case OnNext(v)    => reply(v)
   case OnCompletion => ()
-  case OnFailure(e) => fail(e)    // no OnError case
+  case OnFailure(e) => refuse(e)  // no OnError case
 }
 ```
 
@@ -1040,7 +1111,7 @@ RxRunner.run(request) {
 
 === row
 
-```scala
+```scala reset
 // One slow request must not end the stream of replies: recover inside flatMap
 val replies = requests.flatMap { r =>
   send(r).timeout(5, TimeUnit.SECONDS)
@@ -1056,7 +1127,7 @@ The key habit for long-running streams: a failure of an inner stream of flatMap 
 
 # Change an `Rx.variable`, and the UI updates
 
-```scala
+```scala js reset
 val count   = Rx.variable(0)
 val doubled = Rx.computed(count)(_ * 2)
 
@@ -1191,6 +1262,37 @@ From docs/dom/gallery.md. Each example is one inline def between `// #region <pa
 
 --- columns 1:1
 
+# A code editor and accessible forms come with `uni-ui`
+
+```scala js reset
+val query = Rx.variable("select * from orders")
+val limit = Rx.variable(100.0)
+val zone  = Rx.variable(Option.empty[String])
+
+div(
+  CodeEditor(query)
+    .withLanguage(Language.sql)
+    .withLineNumbers()
+    .withKeyBinding("Mod-Enter", () => run(query.get)),
+  Field("Limit", NumberInput(limit).withRange(1, 1000)),
+  Field("Time zone", Combobox(zone,
+    options = zones, optionLabel = z => z))
+)
+```
+
+=== col
+
+![The CodeEditor completion list in the UI Gallery](images/code-editor-completion.png){round shadow}
+
+- **`CodeEditor`**: colors, completion, hover, find, folding
+- **Form controls**: `Combobox`, `Slider`, `Switch`, and more
+- **`Field`** ties labels, hints, and errors to a control
+
+=== notes
+From docs/dom/code-editor.md and docs/dom/controls.md. CodeEditor is written in Scala with no JavaScript dependency and draws only the lines near the view, so documents of tens of thousands of lines stay responsive. Completion and hover come from a LanguageSupport that returns an Rx, so the answer can come from a compiler in the page or from a server. Folding is for read-only editors. NumberInput takes an exact number, Slider a rough one; Combobox searches a long list, also one that a server returns. Field links the label, hint, and error to the control for screen readers.
+
+--- columns 1:1
+
 # Electron packages the same UI and RPC services as a desktop app
 
 1. **Renderer**: Scala.js UI
@@ -1198,7 +1300,7 @@ From docs/dom/gallery.md. Each example is one inline def between `// #region <pa
 3. **Main**: RPCRouter
 {.steps}
 
-```scala
+```scala js reset
 // Main process: the router the HTTP server uses
 ElectronRPCServer.serve(ipcMain, RPCRouter.of[Api](impl))
 ```
@@ -1223,7 +1325,7 @@ From docs/http/electron.md (Scala.js only, package wvlet.uni.electron) and examp
 
 # Retry and circuit breakers wrap any call, in plain Scala
 
-```scala
+```scala reset
 import wvlet.uni.control.{Retry, ResultClass, CircuitBreaker}
 
 // Back off and retry only what is worth retrying
@@ -1253,13 +1355,13 @@ flowchart TB
 - **Fail fast** while a dependency is down
 
 === notes
-From the Control Flow pages (wvlet.uni.control). Retry also has `withJitter`; `Http.client` uses the same retry machinery (`withMaxRetry`, `noRetry`). Circuit breaker factories: `CircuitBreaker.default`, `withFailureThreshold`, `withConsecutiveFailures`, `alwaysClosed`; manual control with `open()`, `halfOpen()`, `close()`. A rate limiter is available on the JVM, and TTL/LRU caches round out the package.
+From the Control Flow pages (wvlet.uni.control). Retry also has `withJitter`; `Http.client` uses the same retry machinery (`withMaxRetry`, `noRetry`). Circuit breaker factories: `CircuitBreaker.default`, `withFailureThreshold`, `withConsecutiveFailures`, `alwaysClosed`; manual control with `open()`, `halfOpen()`, `close()`. A rate limiter is available on the JVM. To cache a value, use the Rx `cache` operator, with `expireAfterWrite` for a time limit.
 
 --- columns 3:2
 
 # Fibers, resources, and tasks give concurrency without an effect type
 
-```scala
+```scala reset
 // Plain blocking code, run concurrently
 val (user, orders) = Fiber.par(loadUser(id), loadOrders(id))
 val pages   = Fiber.parMap(urls, maxConcurrency = 16)(fetch)
@@ -1279,13 +1381,13 @@ Control.withResource(openConnection()) { conn => use(conn) }
 === col
 
 - **Ordinary blocking code**: no monad, no plugin
-- **Cheap**: virtual threads on JDK 24+
+- **Cheap**: virtual threads on the JVM
 - **Structured**: a failure cancels the rest
 - **`BackgroundTask`**: progress and cancel
 
 === notes
 On Scala.js, use RxFiber and Rx.parallel, since the browser has one thread. Bodies call ordinary blocking APIs (sync HTTP, JDBC, files).
-Fiber is on the JVM and Scala Native. Fibers run on RxScheduler.blocking, never on the compute pool, so a blocked fiber cannot starve CPU work. On JDK 21–23 a virtual thread blocking inside synchronized pins its carrier, so Uni uses virtual threads only from JDK 24. `fiber.cancel()` interrupts the thread; `join()` then throws FiberCancelledException. Control.withResources closes several resources in reverse order.
+Fiber is on the JVM and Scala Native. Fibers run on RxScheduler.blocking, never on the compute pool, so a blocked fiber cannot starve CPU work. On the JVM each fiber is a virtual thread; Uni requires JDK 24 because on earlier JDKs a virtual thread that blocks inside synchronized pins its carrier. On Scala Native a fiber is a pooled OS thread. `fiber.cancel()` interrupts the thread; `join()` then throws FiberCancelledException. Control.withResources closes several resources in reverse order.
 
 --- section {show}
 
@@ -1313,7 +1415,7 @@ Fiber is on the JVM and Scala Native. Fibers run on RxScheduler.blocking, never 
 
 # Property tests state rules; fuzz tests break parsers
 
-```scala
+```scala reset
 class ListLawsTest extends UniTest:
   test("reverse is an involution") {
     forAll { (xs: List[Int]) =>
@@ -1326,7 +1428,7 @@ Generators make well-formed values. A failure shrinks to the smallest counterexa
 
 === col
 
-```scala
+```scala reset
 class JSONFuzzTest extends UniTest:
   test("rejects invalid JSON cleanly") {
     fuzzString("json-parse")
@@ -1347,7 +1449,7 @@ Fuzz runs in two phases: replay every seed and corpus file, then mutate (bit fli
 
 # UI components are tested in a real browser
 
-```scala
+```scala js reset
 class CounterTest extends DomTestSupport:
   test("clicking +1 increments the counter") {
     val count = Rx.variable(0)
@@ -1377,9 +1479,9 @@ class CounterTest extends DomTestSupport:
 
 # Tests check examples; Lean proofs cover every input
 
-- **14** models of Uni's semantics
-- **259** theorems, checked on every PR
-- **~4,000** generated test cases
+- **16** models of Uni's semantics
+- **270** theorems, checked on every PR
+- **~4,700** generated test cases
 - **0** runtime dependencies
 {.stats}
 
@@ -1390,7 +1492,7 @@ class CounterTest extends DomTestSupport:
 {.steps}
 
 === notes
-Lean 4 (v4.36.0) is a programming language and proof assistant. Here it is a spec and a test oracle, never a dependency: no published artifact and no sbt project uses it, and `./sbt test` replays the checked-in cases without Lean installed. Models cover Rx (completion, nested streams, live variables, the R3 event model), MessagePack bytes, HTTP/1.1 request framing, and DOM rendering.
+Lean 4 is a programming language and proof assistant. Here it is a spec and a test oracle, never a dependency: no published artifact and no sbt project uses it, and `./sbt test` replays the checked-in cases without Lean installed. Models cover Rx (completion, nested streams, live variables, pausing, the R3 event model), MessagePack bytes, the input bounds of decoders, HTTP/1.1 request framing, and DOM rendering.
 
 --- columns 1:1
 
@@ -1446,7 +1548,7 @@ From spec/lean/UniSpec/Rx.lean (lightly trimmed). Other theorems in the same fil
 
 # Lean generates the test cases, and every platform replays them
 
-```scala
+```scala skip
 // Generated by `lake exe gen-rx-cases`
 object RxSpecCases:
   // input events | operators | expected events
@@ -1457,7 +1559,7 @@ object RxSpecCases:
     ...
 ```
 
-```scala
+```scala skip
 class RxSpecTest extends UniTest:
   // feed each input into Rx.queue, apply the operators,
   // and compare with what the model computed
@@ -1467,7 +1569,8 @@ class RxSpecTest extends UniTest:
 
 | Suite {nowrap} | Cases | Runs on |
 |---|--:|---|
-| Rx, nested, live, R3 | 3,226 | JVM, JS, Native |
+| Rx: nested, live, R3, pause | 3,326 | JVM, JS, Native |
+| Decoder input bounds | 618 | JVM, JS, Native |
 | MessagePack bytes | 266 | JVM, JS, Native |
 | HTTP request framing | 169 | JVM, Native |
 | DOM rendering | 370 | Chromium |
@@ -1567,7 +1670,7 @@ Check.lean is the proof gate: it fails the build if any UniSpec declaration depe
 - **18 mutants** of real HTTP parser bugs
 - **Fuzzing alone** caught 8
 - **With the Lean model** as oracle: all 18
-- **Runs nightly**
+- **Fuzzing with the model** runs nightly
 
 === col
 
@@ -1607,11 +1710,11 @@ Plugin: `/plugin marketplace add wvlet/uni` then `/plugin install uni@uni`. Docs
 
 # Call Claude, OpenAI, and Gemini from Scala with typed APIs
 
-```scala
+```scala reset
 val claude = AnthropicClient(AnthropicConfig.fromEnv)
 
 val request = MessagesRequest(
-  model = "claude-sonnet-5-5",
+  model = "claude-sonnet-5-6",
   maxTokens = 1024,
   messages = Seq(Message.user("Name 3 build tools"))
 )
@@ -1641,7 +1744,7 @@ From docs/ai/index.md (package wvlet.uni.ai). Every client implements the vendor
 
 # A Scala trait becomes an MCP server
 
-```scala
+```scala reset
 case class Forecast(city: String, temp: Double, condition: String)
 
 trait WeatherService:
@@ -1670,17 +1773,17 @@ Logs go to stderr, so stdout stays protocol-clean. Defaults and Option parameter
 
 # UiAgent lets an agent use the screen people use
 
-```scala
+```scala js reset
 val form = div(
-  Select(region, options = Seq("tokyo", "oregon"))
-    .withLabel("Region"),
+  Select(region, options = Seq("tokyo", "oregon"),
+    optionLabel = name => name).withLabel("Region"),
   Button("Delete project")
     .danger(UiAgent.confirm("Delete the project?")),
   Input(apiKey).withLabel("API key")(UiAgent.secret)
 )
 
 val agent = UiAgent.install(AgentPolicy.allowAll)
-agent.snapshot()                    // refs, kinds, labels, actions
+agent.snapshot()   // refs, kinds, labels, actions
 agent.act("select:region", "select", Some("oregon"))
 ```
 
