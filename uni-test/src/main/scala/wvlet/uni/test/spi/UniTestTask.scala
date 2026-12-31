@@ -140,8 +140,15 @@ class UniTestTask(
       loggers: Array[sbt.testing.Logger],
       continuation: Array[Task] => Unit
   ): Unit =
-    given ExecutionContext = compat.executionContext
-    runSuite(eventHandler, loggers).foreach { _ =>
+    given ExecutionContext  = compat.executionContext
+    def run(): Future[Unit] = runSuite(eventHandler, loggers)
+    val suite               =
+      // With several threads, the records of a suite can't be told by the thread that starts it
+      if config.logCaptureEnabled && compat.isSingleThreaded then
+        TestLogCapture.withLoggersAsync(loggers)(run())
+      else
+        run()
+    suite.foreach { _ =>
       continuation(Array.empty)
     }
 

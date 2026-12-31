@@ -88,6 +88,18 @@ class PlaywrightEngineTest extends munit.FunSuite:
     assertEquals(messages, texts :+ "done")
   }
 
+  dir.test("the page sees CI of this process, and no other variable") { dir =>
+    val (result, messages) = run(
+      dir,
+      """scalajsCom.init(function() {});
+        |scalajsCom.send(JSON.stringify(globalThis.__uniPlaywright.env));
+        |scalajsCom.send("done");""".stripMargin
+    )
+    assert(result.isSuccess, result)
+    val expected = sys.env.get("CI").map(v => s"""{"CI":"${v}"}""").getOrElse("{}")
+    assertEquals(messages, Seq(expected, "done"))
+  }
+
   // window.open blocks the page while Playwright attaches to the new window. With Playwright 1.49,
   // polls through page.evaluate failed here within a few seconds, and lost messages.
   dir.test("no message is lost or repeated while windows open and close") { dir =>

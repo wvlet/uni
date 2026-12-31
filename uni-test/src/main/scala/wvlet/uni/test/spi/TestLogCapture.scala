@@ -18,6 +18,7 @@ import wvlet.uni.log.Logger
 
 import java.util.function.{Predicate, Supplier}
 import java.util.logging as jl
+import scala.concurrent.{ExecutionContext, Future}
 
 /**
   * Sends log records emitted while a suite runs to the sbt loggers of its task.
@@ -312,6 +313,19 @@ private[test] object TestLogCapture:
     currentLoggers.set(loggers)
     try body
     finally currentLoggers.set(prev)
+
+  /**
+    * Route every log record to `loggers` until the Future of `body` completes. Only for a platform
+    * with one thread, where sbt runs one suite at a time.
+    */
+  def withLoggersAsync[A](loggers: Array[sbt.testing.Logger])(body: => Future[A])(using
+      ExecutionContext
+  ): Future[A] =
+    val prev = currentLoggers.get()
+    currentLoggers.set(loggers)
+    body.andThen { case _ =>
+      currentLoggers.set(prev)
+    }
 
   /**
     * Mark the current thread as running a suite while `body` runs, so its log records stay out of
