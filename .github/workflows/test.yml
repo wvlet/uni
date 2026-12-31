@@ -400,6 +400,14 @@ jobs:
     # A hung test binary otherwise holds the runner for the default 6 hours (one did on Windows)
     timeout-minutes: 45
     steps:
+      # Takes about a minute, so it runs beside the next steps. "Install LLVM" waits for it
+      - name: Start to install LLVM
+        run: |
+          $p = Start-Process choco -ArgumentList "upgrade", "llvm", "-y", "--no-progress" -PassThru `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\llvm-install.log" `
+            -RedirectStandardError "$env:RUNNER_TEMP\llvm-install.err"
+          echo "LLVM_INSTALL_PID=$($p.Id)" >> $env:GITHUB_ENV
+        shell: pwsh
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:
@@ -421,7 +429,16 @@ jobs:
           Set-Content $probe "#include <cstddef>"
           $attempts = 3
           for ($i = 1; $i -le $attempts; $i++) {
-            choco upgrade llvm -y
+            if ($i -eq 1) {
+              $install = Get-Process -Id $env:LLVM_INSTALL_PID -ErrorAction SilentlyContinue
+              if ($install -and -not $install.WaitForExit(600000)) {
+                Write-Host "::warning::The LLVM installation did not end within 10 minutes"
+                $install.Kill($true)
+              }
+              Get-Content "$env:RUNNER_TEMP\llvm-install.log", "$env:RUNNER_TEMP\llvm-install.err"
+            } else {
+              choco upgrade llvm -y --no-progress
+            }
             try {
               clang --version
               clang++ -fsyntax-only $probe
