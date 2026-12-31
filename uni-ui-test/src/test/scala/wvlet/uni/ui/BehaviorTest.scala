@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 import scala.collection.mutable.ArrayBuffer
 import scala.language.implicitConversions
 
-class BehaviorTest extends DomTestSupport:
+class BehaviorTest extends WaitSupport:
 
   private def find(selector: String): dom.HTMLElement = dom
     .document
@@ -396,15 +396,12 @@ class BehaviorTest extends DomTestSupport:
     val (x, y)   = centerY(find("li.item-i1"))
     fireEvent.pointerDown(find("li.item-i1"), clientX = x, clientY = y)
     fireEvent.pointerMove(dom.window, clientX = x, clientY = r.bottom - 1)
-    val p = scala.concurrent.Promise[Unit]()
-    dom.window.setTimeout(() => p.success(()), 200)
-    Rx.future(p.future)(using scala.concurrent.ExecutionContext.parasitic)
-      .map { _ =>
-        (scroller.scrollTop > 0) shouldBe true
-        fireEvent.pointerUp(dom.window, clientX = x, clientY = r.bottom - 1)
-        // Dropped on the row now under the pointer, past the first screenful
-        (order.get.indexOf("i1") > 6) shouldBe true
-      }
+    // Two rows, at most 16 pixels per frame
+    eventuallyInFrames("the scroll")(scroller.scrollTop >= 60).map { _ =>
+      fireEvent.pointerUp(dom.window, clientX = x, clientY = r.bottom - 1)
+      // Dropped on the row now under the pointer, past the first screenful
+      (order.get.indexOf("i1") > 6) shouldBe true
+    }
   }
 
   test("reorder mirrors Alt+ArrowLeft/Right in a right-to-left row") {

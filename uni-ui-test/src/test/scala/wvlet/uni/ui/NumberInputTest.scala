@@ -12,7 +12,7 @@ import wvlet.uni.ui.base.NumberText
 
 import scala.language.implicitConversions
 
-class NumberInputTest extends DomTestSupport:
+class NumberInputTest extends WaitSupport:
 
   private def field(m: Mounted): dom.html.Input = m.get("input").asInstanceOf[dom.html.Input]
 
@@ -148,17 +148,15 @@ class NumberInputTest extends DomTestSupport:
     val more    = m.get("[data-slot=number-input-increase]").asInstanceOf[dom.html.Button]
     fireEvent.pointerDown(more)
     n.get shouldBe 2.0
-    Rx.delay(900, java.util.concurrent.TimeUnit.MILLISECONDS)
-      .map { _ =>
-        try
-          n.get shouldBe 4.0
-          more.disabled shouldBe true
-          history.entries.size shouldBe 1
-          history.undo(history.entries.head)
-          n.get shouldBe 1.0
-        finally
-          history.close()
-      }
+    eventually("the limit")(more.disabled).map { _ =>
+      try
+        n.get shouldBe 4.0
+        history.entries.size shouldBe 1
+        history.undo(history.entries.head)
+        n.get shouldBe 1.0
+      finally
+        history.close()
+    }
   }
 
   test("a held arrow key is one undo entry, and a new press is another") {
