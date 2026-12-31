@@ -1,0 +1,38 @@
+name: Maven Repository Cleanup
+
+# Removes old Uni versions from https://repo.wvlet.org (policy: design/releasing.md). It only reports
+# what it would remove, in the run summary, until the repository variable MAVEN_CLEANUP_DELETE is `true`.
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: maven-repo-cleanup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    name: Remove old Uni versions
+    if: github.repository == 'wvlet/uni' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clean up repo.wvlet.org
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_ENDPOINT_URL: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          DELETE: ${{ vars.MAVEN_CLEANUP_DELETE }}
+        shell: bash # with pipefail, so that `tee` doesn't hide a failure
+        run: |
+          args=()
+          if [ "${DELETE}" = "true" ]; then args+=(--delete); fi
+          python3 .github/scripts/maven_cleanup.py s3://wvlet-maven/maven2 --days 60 \
+            --keep-file .github/scripts/maven-cleanup-keep.txt "${args[@]}" | tee -a "${GITHUB_STEP_SUMMARY}"

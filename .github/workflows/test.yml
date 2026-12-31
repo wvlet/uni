@@ -168,6 +168,8 @@ jobs:
             echo "::error::Write tests as test(\"...\") { ... } instead of test(\"...\"):"
             exit 1
           fi
+      - name: Test the Maven repository scripts
+        run: python3 .github/scripts/maven_cleanup_test.py
       # The sbt plugins are a separate build in sbt-plugins/, which the root scalafmtCheckAll never
       # sees. Their scripted-test jobs are not required status checks, so a scalafmt bump could
       # auto-merge with unformatted plugin code and leave main red (#654, #655). Check them here,

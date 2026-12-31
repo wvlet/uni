@@ -1,0 +1,4 @@
+# Uni versions that the cleanup of repo.wvlet.org never removes, one per line.
+# Add a version here when a project outside this repository still builds with it.
+2026.3.18  # worxbend/obsctl-gateway
+2026.4.3   # w0rxbend/chillmate
