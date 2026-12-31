@@ -1082,6 +1082,40 @@ object RxTest extends UniTest:
     }
   }
 
+  test("recover keeps the type of the successful values") {
+    // Inferring None.type from the recovery alone made flatMap fail with a ClassCastException
+    def length(rx: Rx[Option[String]]) = rx.flatMap(x => Rx.single(x.map(_.length)))
+    val ok                             = Rx.single("abc").map(Option(_))
+    val failed                         = ok.map(_ => throw IllegalStateException("test error"))
+
+    val recovered = ok.recover { case _: IllegalStateException =>
+      None
+    }
+    eval(recovered.flatMap(x => Rx.single(x.map(_.length)))) shouldBe
+      Seq(OnNext(Some(3)), OnCompletion)
+    eval(
+      length(
+        failed.recover { case _: IllegalStateException =>
+          None
+        }
+      )
+    ) shouldBe Seq(OnNext(None), OnCompletion)
+
+    val recoveredWith = ok.recoverWith { case _: IllegalStateException =>
+      Rx.single(None)
+    }
+    eval(recoveredWith.flatMap(x => Rx.single(x.map(_.length)))) shouldBe
+      Seq(OnNext(Some(3)), OnCompletion)
+  }
+
+  test("reject a recovered type that leaves out the successful values") {
+    import scala.compiletime.testing.typeChecks
+    typeChecks("""Rx.single("a").recover[Int] { case _: Exception => 0 }""") shouldBe false
+    typeChecks("""Rx.single("a").recoverWith[Int] { case _: Exception => Rx.single(0) }""") shouldBe
+      false
+    typeChecks("""Rx.single("a").recover[Any] { case _: Exception => 0 }""") shouldBe true
+  }
+
   test("recover in the middle") {
     val rx = Rx
       .sequence(1, 2, 3)

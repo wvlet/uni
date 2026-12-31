@@ -2593,7 +2593,7 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
         store
           .getAsync(ObjectUri.parse(path))
           .map(Option(_))
-          .recover[Option[Array[Byte]]] {
+          .recover {
             case e if isNotFound(e) =>
               None
           }
