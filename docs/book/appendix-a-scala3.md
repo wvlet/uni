@@ -92,9 +92,8 @@ value.
 
 Scala 3 lets you construct a class by calling it like a function, so the
 book writes `StringBuilder()` and `FakeDatabase()`, not `new
-StringBuilder()`. You'll only see `new` in this book for the rare
-anonymous-class case (overriding methods inline, as with a
-`WebSocketHandler`). If you wrote Scala 2, dropping `new` is the habit to
+StringBuilder()`. `new` remains for anonymous classes, which override
+methods inline, as with a `WebSocketHandler`; this book needs none. If you wrote Scala 2, dropping `new` is the habit to
 unlearn first.
 
 [← 16. Capstone — A Bookmarks Service](./ch16-00-capstone) | [Next → Appendix B: Uni and Airframe](./appendix-b-airframe)

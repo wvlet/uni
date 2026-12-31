@@ -22,7 +22,7 @@ import wvlet.uni.control.Retry
 val result = Retry
   .withBackOff(maxRetry = 3)
   .run {
-    callFlakyService()   // runs up to 4 times: 1 try + 3 retries
+    callFlakyService()   // runs up to 3 times: 1 try + 2 retries
   }
 ```
 
@@ -51,8 +51,8 @@ key, an upsert), *then* retry it.
 ## Stop calling a backend that's down
 
 Retry handles a blip. It is exactly the wrong tool when a backend is
-*actually* down: now every request retries four times before failing, so
-you've quadrupled the load on a service that's already on the floor, and
+*actually* down: now every request makes three calls before failing, so
+you've tripled the load on a service that's already on the floor, and
 every caller waits through the full backoff to get an error it could have
 had instantly.
 
@@ -76,12 +76,14 @@ catch
 ```
 
 It runs a small state machine: **closed** (calls pass through), **open**
-(calls fail instantly), and **half-open** (after a cooldown, it lets one
-trial call through to see if the backend recovered). The point is to
+(calls fail instantly), and **half-open** (after a cooldown, it lets
+calls through again, and the first result closes or reopens it). The point is to
 *fail fast* while a dependency is down — protecting both the caller, who
 gets an immediate answer, and the backend, which gets room to recover
 instead of a retry storm. `withConsecutiveFailures(5)` trips after five
-failures in a row; `withFailureThreshold` trips on a failure *rate*. See
+failures in a row, `withFailureThreshold(5, 10)` after five failures in
+the last ten calls, and `withFailureRate(0.5)` on a failure *rate* over a
+time window. See
 the [circuit breaker reference](/control/circuit-breaker) for the states
 and recovery policy.
 

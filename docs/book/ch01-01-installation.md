@@ -65,6 +65,9 @@ val scala3Version = "__SCALA_VERSION__"
 
 ThisBuild / scalaVersion := scala3Version
 
+// Every Uni release is published here; only some are copied to Maven Central
+ThisBuild / resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
+
 lazy val hello = project
   .in(file("."))
   .settings(
@@ -106,13 +109,16 @@ portable-scala plugins are not published for sbt 2.x):
 
 ```scala
 // project/plugins.sbt
+resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 addSbtPlugin("org.scala-js"     % "sbt-scalajs"          % "1.22.0")
-addSbtPlugin("org.scala-native" % "sbt-scala-native"     % "0.5.13")
+addSbtPlugin("org.scala-native" % "sbt-scala-native"     % "0.5.14")
 addSbtPlugin("org.wvlet.uni"    % "sbt-uni-crossproject" % "__UNI_VERSION__")
 ```
 
 ```scala
 // build.sbt
+ThisBuild / resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
+
 lazy val hello = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .in(file("."))
@@ -150,7 +156,9 @@ everyone shares lives at the module root under `src/main/scala` and
 
 > **With Uni, you rarely have to.** Uni's public API — `Design`,
 > `Logger`, `Http`, `Rx`, `JSON`, `MessagePack` — is the same on every
-> platform. Where a platform difference exists (filesystem access,
+> platform, except for calls that block, such as `Rx.await` on Scala.js
+> or the synchronous HTTP client in a browser.
+> Where a platform difference exists (filesystem access,
 > timers, threading), Uni exposes one abstraction that resolves to the
 > right implementation under the covers. For a typical Uni
 > application, *all* of your code can live in the shared

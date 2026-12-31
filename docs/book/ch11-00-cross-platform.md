@@ -9,15 +9,17 @@ things that genuinely can't be shared.
 
 ## One build, three targets
 
-A cross-platform module is declared once with `crossProject`:
+A cross-platform module is declared once with `crossProject`, from the
+plugin you added in [Chapter 1](./ch01-01-installation):
 
 ```scala
 // build.sbt
-import sbtcrossproject.CrossPlugin.autoImport.{crossProject, CrossType}
+ThisBuild / resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 
 lazy val app = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .settings(
+    scalaVersion := "__SCALA_VERSION__",
     libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__"
   )
 ```
@@ -67,8 +69,8 @@ platform-specific pieces behind cross-platform APIs:
 - The [HTTP client](./ch09-00-http) resolves to `java.net.http`, the
   Fetch API, or libcurl depending on the runtime, behind one
   `Http.client`.
-- `Rx`, `Design`, and `Weaver` are pure Scala with no platform
-  assumptions.
+- `Rx`, `Design`, and `Weaver` have the same API on every platform, and
+  Uni keeps the few differences inside.
 
 Because your business logic talks to these abstractions instead of to JDK
 classes directly, it lands in the shared folder and compiles everywhere
@@ -104,8 +106,8 @@ when `appJS` won't compile. The type system, not a test matrix, keeps the
 three builds honest.
 
 ::: tip A few things are inherently platform-bound
-Browsers have no synchronous HTTP and no filesystem; native binaries
-have no DOM. Uni surfaces these honestly — for example, the sync HTTP
+Browsers have no synchronous HTTP, and a page can't reach the user's disk
+(Uni's `IO` keeps files in memory there); native binaries have no DOM. Uni surfaces these honestly — for example, the sync HTTP
 client throws in the browser rather than pretending. When a capability
 only exists on one platform, keep the code that uses it in that platform's
 folder.

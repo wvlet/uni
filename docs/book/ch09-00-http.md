@@ -78,13 +78,16 @@ Http
   }
   .start { server =>
     println(s"listening on ${server.localPort}")
+    server.awaitTermination()
   }
 ```
 
 `start { server => … }` runs the server for the duration of the block and
 shuts it down cleanly when the block ends — the same lifecycle shape as
-`Design.build`. The same code runs on Scala.js and Native: `Http.server`
-picks Node.js or the native socket server there.
+`Design.build`. `awaitTermination()` keeps the block, and so the server,
+running. The same code runs on Scala Native. On Scala.js, `Http.server`
+picks Node.js, which can't block and binds its port asynchronously, so
+call `start()` without a block there.
 
 ## Routing without a switch statement
 
@@ -111,7 +114,10 @@ Http
   .server
   .withPort(8080)
   .withRxHandler(RouterHandler(router))
-  .start { _ => /* serve */ }
+  .start { server =>
+    println(s"listening on ${server.localPort}")
+    server.awaitTermination()
+  }
 ```
 
 `Router.of[UserController]` reads the annotations at compile time and
@@ -149,7 +155,7 @@ You can now build both ends of an HTTP exchange:
 - **`Http.client.newSyncClient`** for blocking calls,
   **`newAsyncClient`** for `Rx[HttpResponse]`.
 - A **server** from a functional handler (every platform) or an
-  **annotation router** (`@Endpoint` + `Router.of`, JVM).
+  **annotation router** (`@Endpoint` + `Router.of`).
 - The same client source runs on JVM, Scala.js, and Native.
 
 Next, [Chapter 10](./ch10-00-rpc) removes the hand-written URLs and JSON

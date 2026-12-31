@@ -7,7 +7,8 @@ about writing tests that way — and why it produces tests you can trust.
 
 ## A first test
 
-Extend `UniTest`, declare cases with `test`, and assert with `shouldBe`:
+With `uni-test` in your build ([Chapter 2](./ch02-00-cli-app)), extend
+`UniTest`, declare cases with `test`, and assert with `shouldBe`:
 
 ```scala
 import wvlet.uni.test.UniTest
@@ -26,8 +27,9 @@ class CalculatorTest extends UniTest:
 ```bash
 $ sbt test
 [info] CalculatorTest:
-[info]  - adds two numbers
-[info]  - a list contains a value
+[info]   + adds two numbers (12ms)
+[info]   + a list contains a value (1ms)
+[info]   2 tests, 2 passed (20ms)
 ```
 
 `test("name") { … }` is a case; the block is the body. There is no
@@ -47,12 +49,15 @@ swaps in exactly one piece.
 import wvlet.uni.design.Design
 import wvlet.uni.test.UniTest
 
+class FakeDatabase extends Database:
+  override def query(sql: String): Seq[String] = Seq("Alice")
+
 class UserServiceTest extends UniTest:
   // appDesign is the real production wiring from Chapter 3.
   addDesign(_ + appDesign + Design.newDesign.bindInstance[Database](FakeDatabase()))
 
-  test("looks up a user by id") { (users: UserService) =>
-    users.findUser("123") shouldBe Some("Alice")
+  test("lists users") { (users: UserService) =>
+    users.listUsers() shouldBe Seq("Alice")
   }
 ```
 

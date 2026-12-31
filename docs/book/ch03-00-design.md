@@ -27,6 +27,7 @@ class UserService(db: Database):
   val design = Design.newDesign
     .bindSingleton[Database]
     .bindSingleton[UserService]
+    .noLifeCycleLogging
 
   design.build[UserService] { users =>
     println(users.listUsers())
@@ -137,8 +138,9 @@ class Server:
 
 val design = Design.newDesign
   .bindSingleton[Server]
-  .onStart(_.start())     // when the session starts
+  .onStart(_.start())     // right after the Server is created
   .onShutdown(_.stop())   // when the session ends — even on exception
+  .noLifeCycleLogging
 
 design.build[Server] { server =>
   // server.start() has already run here
@@ -164,8 +166,9 @@ lists every hook and the order they fire in.
 ```text
 design.build[App] { app => … }
    │
-   ├─ construct the graph (dependencies first)
-   ├─ onStart hooks run
+   ├─ session starts
+   ├─ construct the graph (dependencies first);
+   │  each onStart hook runs right after its object is created
    │
    ├──▶  your block runs            (the body of build { })
    │

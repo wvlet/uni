@@ -10,7 +10,7 @@ closes resources, and runs blocking work in the background.
 | [Retry](./retry) | Retry a call with backoff or jitter |
 | [Circuit Breaker](./circuit-breaker) | Stop calls to a failing service |
 | [Rate Limiter](./rate-limiter) | Limit operations per second (JVM) |
-| [Cache](./cache) | Cache an Rx value, with an optional expiry time |
+| [Cache](./cache) | Cache an Rx value, or many values by key, with an optional expiry time |
 | [Resource](./resource) | Close resources after use |
 | [Background Task](./background-task) | Run a background worker that you can cancel and read progress from |
 | [Fiber](./fiber) | Run plain blocking code concurrently with `join`, `parMap`, `race`, and scopes (JVM, Native) |

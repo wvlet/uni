@@ -18,8 +18,7 @@ are, and the Book links into them when you need depth.
 
 - Work from Part I to the end of Part II in order. Everything that
   follows assumes the mental model built in those two parts.
-- Each part opens with a short intro page; each chapter ends with a
-  *"what you have, what comes next"* recap. If the recap doesn't feel
+- Chapters end with a recap of what you have and what comes next. If the recap doesn't feel
   true yet, re-read the chapter before moving on.
 - Type the examples. Reading them is not the same exercise.
 

@@ -154,23 +154,28 @@ static (`.a`):
 import scala.scalanative.build.BuildTarget
 
 // Dynamic library: libmylib.so / libmylib.dylib
-lazy val mylib = project
-  .enablePlugins(ScalaNativePlugin)
+lazy val mylib = crossProject(JVMPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
   .settings(
-    libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__",
+    scalaVersion := "__SCALA_VERSION__",
+    libraryDependencies += "org.wvlet.uni" %% "uni" % "__UNI_VERSION__"
+  )
+  .nativeSettings(
     nativeConfig ~= {
       _.withBuildTarget(BuildTarget.libraryDynamic).withBaseName("mylib")
     }
   )
 ```
 
-The `uni` dependency is the same line as any Native project from
-[Chapter 11](./ch11-00-cross-platform) — Weaver and logging compile into
+`crossProject` and the `uni` dependency are the same as in
+[Chapter 11](./ch11-00-cross-platform), so sbt finds both `src/` and
+`.native/` — Weaver and logging compile into
 the library like any other Scala code. Swap `libraryDynamic` for
 `BuildTarget.libraryStatic` to get a static `libmylib.a` instead.
 
-`sbt mylib/nativeLink` then emits the shared library, and Scala Native
-also generates a C header declaring your exported functions.
+`sbt mylibNative/nativeLink` then emits the shared library. No C header comes with
+it, so callers declare the exported functions themselves, as you will see
+below.
 
 One initialization rule: the Scala Native runtime must start before the
 first exported call. A *dynamic* library does this itself — Scala Native
@@ -214,9 +219,10 @@ directory and naming the lib, then run it with the shared library on
 the loader's path:
 
 ```bash
-$ sbt mylib/nativeLink
-$ rustc -L target/scala-3.x -lmylib test.rs -o test
-$ LD_LIBRARY_PATH=target/scala-3.x ./test    # DYLD_LIBRARY_PATH on macOS
+$ sbt mylibNative/nativeLink
+$ LIB=target/out/native0.5/scala-__SCALA_VERSION__/mylib
+$ rustc -L $LIB -lmylib test.rs -o test
+$ LD_LIBRARY_PATH=$LIB ./test    # DYLD_LIBRARY_PATH on macOS
 {"product":"keyboard","quantity":3,"total":29.97}
 ```
 
@@ -245,7 +251,7 @@ int main() {
 ```
 
 ```bash
-$ gcc -L target/scala-3.x -lmylib test.c -o test   # g++ for C++
+$ gcc test.c -L $LIB -lmylib -o test   # g++ for C++
 ```
 
 Wvlet ships its query compiler this way, in exactly the JSON-in/JSON-out
@@ -287,7 +293,7 @@ You can now ship Uni-powered Scala to the systems world:
 - **JSON strings are the boundary contract**: `Weaver.fromJson` inside
   the service on the way in, `Weaver.toJson` on the way out.
 - **`BuildTarget.libraryDynamic` / `libraryStatic`** + `nativeLink`
-  produce a `.so` / `.dylib` / `.a` and a C header; static libraries
+  produce a `.so` / `.dylib` / `.a`; static libraries
   need one **`ScalaNativeInit()`** call before use.
 - **`-L<dir> -l<name>`** links it from Rust, C, or C++ alike.
 

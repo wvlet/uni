@@ -32,5 +32,5 @@ This page owns the traps of shared code that compiles everywhere but fails on on
 
 ## CI jobs
 
-- PRs run the Windows Native job only when `.native` sources, C files, or `test.yml` change (the `native` filter in `.github/workflows/test.yml`). For shared code that shells out, handles paths, or does anything Windows-specific, dispatch it on the branch: `gh workflow run test.yml --ref <branch>`.
+- PRs run the Windows Native job only when `.native` sources, C files, `project/`, `test.yml`, or one of the shared files listed in the `native` filter of `.github/workflows/test.yml` changes. For other shared code that shells out, handles paths, or does anything Windows-specific, dispatch it on the branch: `gh workflow run test.yml --ref <branch>`.
 - The Native test binary is a slow debug build, and the JVM job already runs shared checks in full. Trim them on Native with `isScalaNative` (fewer samples, or skip) rather than splitting the Native job, since every split job would compile `uni` again.

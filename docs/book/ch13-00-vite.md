@@ -22,16 +22,20 @@ import org.scalajs.linker.interface.ModuleKind
 lazy val app = project
   .enablePlugins(ScalaJSPlugin)
   .settings(
+    scalaVersion := "__SCALA_VERSION__",
+    scalaJSUseMainModuleInitializer := true,
     scalaJSLinkerConfig ~= { _.withModuleKind(ModuleKind.ESModule) }
   )
 ```
 
-This is the one setting that makes the whole chain work. Without it,
+The module kind is the setting that makes the whole chain work. Without it,
 Scala.js can't emit the `import { marked } from "marked"` that Vite needs
 to see. (Uni's own JS builds use exactly this setting.)
+`scalaJSUseMainModuleInitializer` makes the output call your `main` method
+when it loads.
 
 `sbt app/fastLinkJS` then produces a folder of ES modules under
-`target/scala-3.x/app-fastopt/`, with `main.js` as the entry. The
+`target/out/sjs1/scala-__SCALA_VERSION__/app/app-fastopt/`, with `main.js` as the entry. The
 production command is `app/fullLinkJS`, which emits an optimized build
 under `app-opt/`.
 
@@ -68,7 +72,7 @@ the Scala.js output to start your app:
 import './style.css'
 
 // Start the Scala.js application (the fastLinkJS output entry module)
-import('./target/scala-3.x/app-fastopt/main.js')
+import('./target/out/sjs1/scala-__SCALA_VERSION__/app/app-fastopt/main.js')
 ```
 
 When Scala.js code runs and hits your `Marked.parse(...)` facade, the

@@ -16,6 +16,8 @@ The API is an ordinary trait. The server implements it; the client will
 call it.
 
 ```scala
+import wvlet.uni.weaver.Weaver
+
 case class User(id: Long, name: String, email: String) derives Weaver
 
 trait UserService:
@@ -48,10 +50,14 @@ Http
   .server
   .withPort(8080)
   .withRPCHandler(router)
-  .start { _ => /* serving */ }
+  .start { server =>
+    println(s"listening on ${server.localPort}")
+    server.awaitTermination()
+  }
 ```
 
-Each method becomes a `POST /UserService/{methodName}` endpoint. You
+Each method becomes a `POST /{serviceName}/{methodName}` endpoint, where
+the service name is the full name of the trait, including its package. You
 never chose those paths — they fall out of the trait, which is the point:
 there is no path for the client and server to disagree about.
 
@@ -61,8 +67,8 @@ there is no path for the client and server to disagree about.
      RPCRouter.of[T](impl)      generated client
          (server side)            (caller side)
                  ╲                 ╱
-            POST /UserService/getUser
-             (MessagePack on the wire)
+       POST /com.example.UserService/getUser
+                (JSON on the wire)
 ```
 
 ## Call it like a local method
@@ -93,16 +99,31 @@ error.
 ## What crosses the wire
 
 Arguments and return values are serialized with [Weaver](./ch06-00-data),
-the same derivation you met in Chapter 6 — which is why `User` has
-`derives Weaver`. Over the wire RPC uses MessagePack by default: it is
-compact and fast, and since both ends were generated from one trait,
-there is no human reading the bytes who would prefer JSON. The encoding
-is an internal detail you mostly never see.
+which you met in Chapter 6. RPC finds the codec from the type, so
+`derives Weaver` isn't required here; it lets you use the same class with
+`Weaver.toJson` directly. Over the wire, a call is a JSON request and a
+JSON response, so you can read it with ordinary HTTP tools when you debug.
+Methods that stream their results send each value as MessagePack instead.
+The encoding is an internal detail you mostly never see.
 
-Errors cross the boundary as data too. When the server throws, the client
-sees a `ServiceException` carrying a structured `ServiceStatus` — a typed code
-like `NOT_FOUND` or `INVALID_ARGUMENT` — rather than a bare HTTP number
-you have to interpret. The [RPC reference](/http/rpc#rpc-status-codes)
+Errors cross the boundary as data too. When the server throws a
+`ServiceException`, the response carries its structured `ServiceStatus` — a
+typed code like `NOT_FOUND_U5` or `INVALID_ARGUMENT_U2`. The client call
+fails with an `HttpException`, and `ServiceException.fromResponse` reads the
+typed status from it, so you don't have to interpret a bare HTTP number:
+
+```scala
+import wvlet.uni.http.{HttpException, ServiceException}
+
+try client.getUser(42)
+catch
+  case e: HttpException if e.response.isDefined =>
+    val status = ServiceException.fromResponse(e.response.get).status
+    println(s"The call failed with ${status}")
+```
+
+For an error that is worth retrying, the HTTP client retries first and then
+fails with an `HttpMaxRetryException`. The [RPC reference](/http/rpc#rpc-status-codes)
 lists the status categories.
 
 ## When RPC, when REST
@@ -126,7 +147,7 @@ You can now connect two services without hand-written glue:
   a client, checked by the compiler on both sides.
 - **`RPCRouter.of[T](impl)` + `withRPCHandler`** serves it;
   **`sbt-uni`** generates the typed client.
-- Payloads ride **Weaver/MessagePack**; errors arrive as typed
+- Payloads ride **Weaver** as JSON; errors carry a typed
   **`ServiceStatus`**.
 - Reach for RPC when you own both ends, REST at the public edge.
 

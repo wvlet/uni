@@ -25,9 +25,10 @@ object curl:
   @name("curl_easy_init")
   def easyInit(): Ptr[Byte] = extern
 
-  @name("curl_easy_setopt")
+  @name("my_curl_setopt_str")
   def easySetOpt(handle: Ptr[Byte], option: CInt, value: CString): CInt = extern
 
+  @blocking
   @name("curl_easy_perform")
   def easyPerform(handle: Ptr[Byte]): CInt = extern
 
@@ -41,7 +42,7 @@ object curl:
 val CURLOPT_URL: CInt = 10002
 ```
 
-Four pieces, mirroring the JavaScript facade from Chapter 12:
+Five pieces, mostly mirroring the JavaScript facade from Chapter 12:
 
 - **`@link("curl")`** tells the linker to link `libcurl` into the binary —
   the native equivalent of `npm install`.
@@ -51,6 +52,23 @@ Four pieces, mirroring the JavaScript facade from Chapter 12:
   symbol, so your Scala name can be idiomatic while the binding still
   finds `curl_easy_init`.
 - **`= extern`** is the body you don't write, because C already did.
+- **`@blocking`** marks a call that can wait for a long time, here on the
+  network. Without it, a garbage collection in another thread has to wait
+  until the call returns.
+
+One function needs a detour. `curl_easy_setopt` is *variadic* in C (its last
+parameter is `...`), and Scala Native can't call such functions reliably:
+curl may read garbage instead of your value. So give it a fixed-arity
+wrapper in C, which Scala Native compiles along with your code:
+
+```c
+// src/main/resources/scala-native/curl_shim.c
+#include <curl/curl.h>
+
+int my_curl_setopt_str(CURL *handle, int option, const char *value) {
+  return curl_easy_setopt(handle, (CURLoption) option, value);
+}
+```
 
 You declare only the handful of functions you call, exactly as with a JS
 facade. `libcurl` exports hundreds; a working HTTP client needs a dozen.
@@ -197,11 +215,11 @@ On the JVM, reaching a C library means JNI: a separate C shim, a build
 step, and a marshaling layer between the JVM and native code. Scala
 Native removes the gap — your Scala compiles to native code already, so
 an `@extern` call is a direct call, with no bridge and no per-call
-overhead.
+overhead. Only a variadic function needs the few lines of C you saw above.
 
 This is not a toy capability. Uni's Scala Native HTTP client *is* a
-`libcurl` binding written exactly this way — the same `@link` / `@extern`
-/ `Zone` pattern above, in production, behind the same `Http.client` API
+`libcurl` binding — the same `@link` / `@extern` / `Zone` pattern above,
+with C wrappers for the variadic functions, in production, behind the same `Http.client` API
 you used on the JVM in [Chapter 9](./ch09-00-http). The cross-platform
 client works on Native because someone wrote this facade once; you can
 wrap any C library the same way.

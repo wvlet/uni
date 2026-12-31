@@ -6,14 +6,14 @@ with the core stack — a service that saves and lists bookmarks — so you
 can see how the pieces fit into a single program.
 
 By the end you'll have a typed RPC service, wired with Design, hardened
-with a retry, and tested without a network. Nothing here is new; the
+with retries, and tested without a network. Nothing here is new; the
 point is the *assembly*.
 
 ## The data and the contract
 
 Start with the data — a `Bookmark` — and the contract clients call, a
-trait. Both `derive Weaver` so they cross the wire as [Chapter
-6](./ch06-00-data) showed:
+trait. `Bookmark` derives `Weaver`, as [Chapter 6](./ch06-00-data)
+showed; the trait needs nothing:
 
 ```scala
 import wvlet.uni.weaver.Weaver
@@ -97,19 +97,20 @@ A generated `BookmarkServiceClient` (set up as in
 ## Hardening one call
 
 Suppose `add` should fetch the page title when the caller omits it. That's
-a network call, and network calls fail — so wrap it in a retry
-([Chapter 8](./ch08-00-control)), and only for this idempotent GET:
+a network call, and network calls fail. `Http.client` already retries
+transient failures and gives up at once on errors such as a 404
+([Chapter 9](./ch09-00-http)), so tune its retry instead of wrapping the
+call in another one. This is a GET, so it is safe to repeat:
 
 ```scala
-import wvlet.uni.control.Retry
-import wvlet.uni.http.{Http, Request}
+import wvlet.uni.http.{HttpSyncClient, Request}
 
-class TitleFetcher(client: wvlet.uni.http.HttpSyncClient):
+class TitleFetcher(client: HttpSyncClient):
+  private val http = client.withMaxRetry(5)
+
   def titleOf(url: String): String =
-    Retry.withBackOff(maxRetry = 3).run {
-      val html = client.send(Request.get(url)).contentAsString.getOrElse("")
-      extractTitle(html).getOrElse(url)
-    }
+    val html = http.send(Request.get(url)).contentAsString.getOrElse("")
+    extractTitle(html).getOrElse(url)
 
   private def extractTitle(html: String): Option[String] =
     val open = html.indexOf("<title>")
@@ -158,7 +159,7 @@ In one chapter you assembled the whole core stack into a working service:
 - **Data + contract** as `derives Weaver` case classes and a trait.
 - **Design** for the dependency graph, shared by production and tests.
 - **RPC + `Http.server`** to serve the trait, with a generated typed client.
-- **Retry** around the one call that touches the network.
+- **Retries** tuned for the one call that touches the network.
 - **UniTest + Design override** to test the real logic without a network.
 
 That is the shape of a Uni application — *parse, wire, do, clean up* from

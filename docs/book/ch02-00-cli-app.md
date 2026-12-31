@@ -76,12 +76,12 @@ and a separate tool (`Launcher`) populates them.
 "this flag is optional". `url = ""` is a sentinel we will check below.
 
 **`Launcher.execute[FetchArgs](args)` does two things.** It parses, and
-it constructs — returning a `FetchArgs` ready to use. If you passed
-malformed flags, it prints help and exits; if the user passed `--help`
-(or invoked the program with no arguments, which is the default help
-trigger) `Launcher` prints the annotation-derived usage text and returns
+it constructs — returning a `FetchArgs` ready to use. If the user passed
+`--help`, `Launcher` prints the annotation-derived usage text and returns
 `null`. The `if parsed == null then return` line is how you let that
-help-message path out of your `main`.
+help-message path out of your `main`. With no arguments you get the
+defaults, which is why we will check for an empty `url`. An unknown flag
+is ignored, and an extra argument throws an `IllegalArgumentException`.
 
 > **Why annotate the fields instead of calling a builder?**
 > The annotation form keeps the case class *the* source of truth for
@@ -111,8 +111,8 @@ class UrlFetcher(client: HttpSyncClient) extends LogSupport:
 A few things to notice.
 
 `Http.client.newSyncClient` (which we will call in the next step)
-produces a client with sensible defaults: connection pooling, JSON
-content negotiation, and — importantly — a retry policy. If
+produces a client with sensible defaults: timeouts, redirect handling,
+and — importantly — a retry policy. If
 `httpbin.org` returns a 5xx or the TCP connection flakes, the client
 retries with exponential backoff before giving up. We lean on that in
 Chapter 8.
@@ -162,6 +162,7 @@ class UrlFetcher(client: HttpSyncClient) extends LogSupport:
     .bindInstance[HttpSyncClient](Http.client.newSyncClient)
     .onShutdown(_.close())
     .bindSingleton[UrlFetcher]
+    .noLifeCycleLogging
 
   design.build[UrlFetcher] { fetcher =>
     fetcher.fetch(parsed.url, parsed.showBody)
@@ -172,7 +173,7 @@ Run the real thing:
 
 ```bash
 $ sbt "runMain fetch https://httpbin.org/get"
-info [UrlFetcher] GET https://httpbin.org/get  - (Fetch.scala:15)
+2026-04-18 09:00:00.000-0700  info [UrlFetcher] GET https://httpbin.org/get  - (Fetch.scala:15)
 200 OK  (https://httpbin.org/get)
 ```
 
@@ -210,7 +211,14 @@ ten does not scatter construction logic across the codebase.
 
 ## Step 4: A test, without the network
 
-Add `src/test/scala/FetchTest.scala`:
+UniTest is a separate module. Add it to the `settings` in `build.sbt`:
+
+```scala
+libraryDependencies += "org.wvlet.uni" %% "uni-test" % "__UNI_VERSION__" % Test,
+testFrameworks += TestFramework("wvlet.uni.test.Framework")
+```
+
+Then add `src/test/scala/FetchTest.scala`:
 
 ```scala
 import wvlet.uni.cli.launcher.Launcher
@@ -229,7 +237,7 @@ class FetchTest extends UniTest:
   }
 
   test("treats missing URL as empty string") {
-    val args = Launcher.execute[FetchArgs](Array.empty)
+    val args = Launcher.execute[FetchArgs](Array.empty[String])
     args.url shouldBe ""
   }
 ```
@@ -239,9 +247,10 @@ Run it:
 ```bash
 $ sbt test
 [info] FetchTest:
-[info]  - parses --show-body and URL
-[info]  - defaults showBody to false
-[info]  - treats missing URL as empty string
+[info]   + parses --show-body and URL (41ms)
+[info]   + defaults showBody to false (1ms)
+[info]   + treats missing URL as empty string (0ms)
+[info]   3 tests, 3 passed (54ms)
 ```
 
 No network, no mocks, no fixtures. The arg-parsing layer is a pure
@@ -249,9 +258,9 @@ function from `Array[String]` to `FetchArgs`, and Uni keeps it that
 way.
 
 For testing `UrlFetcher` itself *without* the network, we would
-replace its HTTP client with a stand-in via a test-only `Design`. We
-will do exactly that in Chapter 4 once we have met `Design`'s
-override mechanism.
+replace its HTTP client with a stand-in via a test-only `Design`.
+Chapter 4 shows that technique with a database, once we have met
+`Design`'s override mechanism.
 
 ## What you have, what comes next
 
