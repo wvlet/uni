@@ -17,18 +17,18 @@ class Ch04TestingTest extends UniTest:
 
   // Substitute, don't mock: take the real wiring and override one binding.
   class Database:
-    def lookup(id: String): Option[String] = None
+    def query(sql: String): Seq[String] = Seq("alice", "bob")
 
   class FakeDatabase extends Database:
-    override def lookup(id: String): Option[String] = Some("Alice")
+    override def query(sql: String): Seq[String] = Seq("Alice")
 
   class UserService(db: Database):
-    def findUser(id: String): Option[String] = db.lookup(id)
+    def listUsers(): Seq[String] = db.query("select name from users")
 
   private val appDesign = Design.newDesign.bindSingleton[Database].bindSingleton[UserService]
 
   addDesign(_ + appDesign + Design.newDesign.bindInstance[Database](FakeDatabase()))
 
-  test("looks up a user via a Design override") { (users: UserService) =>
-    users.findUser("123") shouldBe Some("Alice")
+  test("lists users via a Design override") { (users: UserService) =>
+    users.listUsers() shouldBe Seq("Alice")
   }

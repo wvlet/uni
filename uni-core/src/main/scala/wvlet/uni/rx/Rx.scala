@@ -156,7 +156,8 @@ trait RxOps[+A]:
   def subscribe[U](subscriber: A => U = Rx.doNothing): Cancelable = runContinuously(subscriber)
 
   /**
-    * Await the completion of the first Rx result. This method is available only in Scala JVM.
+    * Await the completion of the first Rx result. This method is available on the JVM and Scala
+    * Native. On Scala.js, it throws UnsupportedOperationException.
     *
     * Note: Generally speaking, blocking operations should be avoided in reactive programming. Use
     * this method only for testing purpose. Both airframe-http and AirSpec supports evaluating Rx[X]
