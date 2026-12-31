@@ -298,6 +298,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
       case _: java.nio.file.NoSuchFileException =>
         // Deleted after the directory read
         None
+      // On Windows, a file that is being deleted denies access
+      case _: java.nio.file.AccessDeniedException if IOPath.isWindows && !Files.exists(nioPath) =>
+        None
       case e: java.io.IOException =>
         throw FileErrors.toUni(e, path, forWrite = false, opensFile = false)
 

@@ -432,6 +432,10 @@ private[io] object FileSystemJS extends FileSystemBase:
             case _: NoSuchFileException =>
               // Deleted after the directory read
               None
+            // On Windows, a file that is being deleted denies access
+            case e: IOOperationException
+                if e.code == FileErrorCode.PermissionDenied && IOPath.isWindows && !exists(child) =>
+              None
         }
     else if isBrowserEnv then
       BrowserFileSystem.listInfo(path)

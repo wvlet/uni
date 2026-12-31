@@ -34,7 +34,7 @@ import scalanative.posix.unistd
 import scalanative.unsafe.*
 import scalanative.unsigned.*
 import scalanative.windows.{CWString, WChar}
-import scalanative.windows.ErrorCodes.ERROR_NO_MORE_FILES
+import scalanative.windows.ErrorCodes.*
 import scalanative.windows.ErrorHandlingApi.GetLastError
 import scalanative.windows.FileApi.*
 import scalanative.windows.FileApiExt.*
@@ -386,7 +386,14 @@ private[io] object FileSystemNative extends FileSystemBase:
     val data    = stackalloc[Win32FindDataW]()
     val handle  = FindFirstFileW(pattern, data)
     if handle == INVALID_HANDLE_VALUE then
-      Seq.empty
+      val err     = GetLastError()
+      val missing =
+        err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND || err == ERROR_DIRECTORY
+      // A folder that is being deleted denies access, and has no attributes
+      if missing || !toJavaFile(dir).isDirectory then
+        Seq.empty
+      else
+        throw windowsListError(dir, err)
     else
       try
         val names = Seq.newBuilder[String]
@@ -398,11 +405,19 @@ private[io] object FileSystemNative extends FileSystemBase:
           found = FindNextFileW(handle, data)
         val err = GetLastError()
         if err != ERROR_NO_MORE_FILES then
-          throw IOOperationException(s"Failed to list: ${dir.path} (error ${err})")
+          throw windowsListError(dir, err)
         names.result()
       finally
         FindClose(handle)
   }
+
+  private def windowsListError(dir: IOPath, err: UInt): IOOperationException = IOOperationException(
+    s"Failed to list: ${dir.path} (error ${err})",
+    if err == ERROR_ACCESS_DENIED then
+      FileErrorCode.PermissionDenied
+    else
+      FileErrorCode.Other
+  )
 
   // Not from the data of FindNextFileW, whose size and time are stale for a file that is open or
   // was changed through another hard link. None for a file deleted after the listing
