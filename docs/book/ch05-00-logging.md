@@ -20,7 +20,7 @@ class OrderService extends LogSupport:
 
 ```bash
 $ sbt run
-2024-01-15 10:30:45.123+0900  info [OrderService] Placing order A-100 - (OrderService.scala:5)
+2024-01-15 10:30:45.123+0900  info [OrderService] Placing order A-100  - (OrderService.scala:5)
 ```
 
 Look at the end of that line: `(OrderService.scala:5)`. The log tells
@@ -66,7 +66,7 @@ debug(s"State dump: ${expensiveSnapshot()}")
 
 The level methods are `inline` macros, so the argument is only evaluated
 when the level is enabled. If `debug` is off, `expensiveSnapshot()` never
-runs and there is no allocation — the call compiles down to nothing. The
+runs and no message is built — all that is left is a level check. The
 guard is built in, so the readable form is also the fast form. See
 [zero-overhead logging](/core/logging#zero-overhead-logging-with-scala-macros)
 for what the macro expands to.
@@ -132,7 +132,7 @@ Logging is now a one-line, zero-ceremony tool:
   and a logger named after it.
 - Every message carries its **`(file:line)`**, captured at compile time.
 - Level methods are **macros**, so unguarded `debug(...)` calls cost
-  nothing when disabled.
+  only a level check when disabled.
 - Logs are **human context** by design; `error(msg, e)` keeps the cause
   attached.
 

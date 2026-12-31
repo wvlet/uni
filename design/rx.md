@@ -11,7 +11,7 @@ This page owns the shape of Rx's public API and its delivery model. User-facing 
 
 ## Delivery
 
-- `RxVar` can be ephemeral: it does not guarantee that subscribers see every change, and concurrent `update(_ + 1)` can lose an increment. Don't add locking or a delivery queue to it without a real bug; locking updates added deadlocks.
+- `RxVar` can be ephemeral: it does not guarantee that subscribers see every change, and concurrent `update(_ + 1)` can lose an increment. Its lock covers only storing the value and claiming the delivery, and its queue keeps only the latest of the waiting writes. Don't run the updater or subscribers under the lock, or queue every change, without a real bug; locking updates added deadlocks.
 - Each `RxVar`, and each `merge`, `parFlatMap`, `join`, and `zip` (through `OwnerDelivery`), delivers on one owner thread at a time, outside its lock. Deliveries of one variable never overlap, which `v.join(v.map(f))` relies on. A source that notifies while holding its own monitor can still deadlock: a subclass that writes under its own lock, as `SettingStore` does, stores the value there with `RxVar.store` and runs the returned delivery after releasing the lock.
 - After a nested failure, `flatMap` and `transformRx` cancel their input at its next event, not at once, so a source that sends a value and then completes (`Rx.future`) is not cut between the two; an end waits for another thread's delivery in progress.
 - `RxScheduler.blocking` (and so `Fiber`) uses virtual threads on the JVM. This is why Uni requires JDK 24: on JDK 21 to 23, a virtual thread that blocks inside `synchronized` pins its carrier thread, and a few pinned threads stall the rest. Fibers never run on `RxScheduler.default`, so a blocked fiber can't starve CPU work.

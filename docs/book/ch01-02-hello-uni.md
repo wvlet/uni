@@ -75,7 +75,7 @@ object Main extends LogSupport:
 Output:
 
 ```
-info [Greeter] Hello, Uni!  - (Main.scala:5)
+2026-04-18 09:00:00.000-0700  info [Greeter] Hello, Uni!  - (Main.scala:5)
 ```
 
 Two things changed. The logger name shifted to `[Greeter]` (because the
@@ -114,7 +114,10 @@ class Greeter extends LogSupport:
   }
 ```
 
-Run it again — same output, but now something structural has changed.
+Run it again. You see the same greeting, now between log lines from
+`LifeCycleManager` that show a session starting and stopping. Call
+`.noLifeCycleLogging` on the design to hide those lines, as the next
+chapters do. Something structural has changed too.
 
 - `Design.newDesign` gives you an empty, immutable wiring
   configuration.
@@ -151,7 +154,7 @@ your `main` methods will have from here on.
 You can now:
 
 - Print log lines from a Scala 3 program with source locations.
-- Construct one object, then three, using `Design` instead of by hand.
+- Construct an object using `Design` instead of by hand.
 - Read a Uni-idiomatic `main` method and recognize its shape.
 
 The [next chapter](./ch02-00-cli-app) takes these primitives and

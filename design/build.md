@@ -10,7 +10,7 @@ This page owns how Uni's modules are laid out, the settings a new module needs, 
 
 ## sbt plugins
 
-- `sbt-uni` loads Uni in process from a release pinned to the Scala of sbt 2.0.x's metabuild (3.8), separate from the Uni and Scala versions of the user's project. A user who adds `uni` to `project/plugins.sbt` replaces that pinned Uni with one the metabuild can't load, so the plugin guide tells users to declare `uni` only in `build.sbt`.
+- `sbt-uni` doesn't depend on Uni, since the Scala of sbt's metabuild may be older than the one Uni is built with. Client and OpenAPI generation fork a JVM instead. The client generator runs the Uni release in the app's `libraryDependencies` (or `uniHttpCodegenVersion`), so generated clients match the app's Uni. Don't call Uni classes from the plugin itself.
 - CI runs `./sbt` or `../sbt`, never `sbt/setup-sbt`. Its `sbt` leaves a server running that still changes files when the job ends, and its post step then hashes `**/*.sbt` and fails a job whose tests passed.
 - `minimizeScaladoc` patches `scripts/ux.js` in the jar with the side-menu link fix of [scala/scala3#27403](https://github.com/scala/scala3/pull/27403) (Scaladoc up to 3.10 breaks the links when docs aren't served from the host root, as on javadoc.io), and warns once a Scaladoc version no longer needs the patch.
 
