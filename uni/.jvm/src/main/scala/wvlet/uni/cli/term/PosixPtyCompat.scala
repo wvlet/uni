@@ -278,7 +278,7 @@ private[term] class JvmPtyOps(isMac: Boolean) extends PosixPtyOps:
       cwd: Option[String],
       cols: Int,
       rows: Int
-  ): (Int, Int) =
+  ): SpawnedPty =
     val arena = Arena.ofConfined()
     try
       val state  = arena.allocate(stateLayout)
@@ -368,13 +368,13 @@ private[term] class JvmPtyOps(isMac: Boolean) extends PosixPtyOps:
           if err != 0 then
             fail(s"Failed to start ${file} in a PTY", err)
           started = true
-          (pid.get(JAVA_INT, 0), master)
+          SpawnedPty(pid.get(JAVA_INT, 0), master, Option.when(isMac)(slaveFd))
         finally
           actionsDestroy.invokeWithArguments(actions)
           attrDestroy.invokeWithArguments(attr)
         end try
       finally
-        if slaveFd >= 0 then
+        if slaveFd >= 0 && !(started && isMac) then
           close(slaveFd)
         if !started then
           close(master)

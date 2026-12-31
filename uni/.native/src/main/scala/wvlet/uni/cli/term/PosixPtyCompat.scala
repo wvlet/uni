@@ -30,7 +30,7 @@ private[term] object PtyShim:
       cwd: CString,
       cols: CInt,
       rows: CInt,
-      masterFd: Ptr[CInt]
+      fds: Ptr[CInt]
   ): CInt = extern
 
   /**
@@ -75,7 +75,7 @@ private[term] object NativePtyOps extends PosixPtyOps:
       cwd: Option[String],
       cols: Int,
       rows: Int
-  ): (Int, Int) = Zone.acquire { implicit z =>
+  ): SpawnedPty = Zone.acquire { implicit z =>
     def strings(values: Seq[String]): Ptr[CString] =
       val arr = alloc[CString](values.size + 1)
       values
@@ -85,21 +85,21 @@ private[term] object NativePtyOps extends PosixPtyOps:
         }
       arr(values.size) = null
       arr
-    val masterFd = alloc[CInt](1)
-    val pid      = PtyShim.uni_pty_spawn(
+    val fds = alloc[CInt](2)
+    val pid = PtyShim.uni_pty_spawn(
       toCString(file),
       strings(argv),
       strings(env),
       cwd.map(toCString(_)).orNull,
       cols,
       rows,
-      masterFd
+      fds
     )
     if pid < 0 then
       throw IOException(
         s"Failed to start ${file} in a PTY: ${fromCString(PtyShim.uni_pty_strerror(-pid))}"
       )
-    (pid, !masterFd)
+    SpawnedPty(pid, fds(0), Option.when(fds(1) >= 0)(fds(1)))
   }
 
   override def read(fd: Int, buf: Array[Byte], timeoutMillis: Int): Int = PtyShim.uni_pty_read(

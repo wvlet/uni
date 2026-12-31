@@ -67,11 +67,11 @@ object PosixPty:
       options: PtyOptions = PtyOptions()
   ): PtyProcess =
     unsupportedReason.foreach(reason => throw UnsupportedOperationException(reason))
-    val env       = (sys.env ++ options.env) + ("TERM" -> options.termName)
-    val ops       = PosixPtyCompat.ops
-    val cols      = math.max(1, options.cols)
-    val rows      = math.max(1, options.rows)
-    val (pid, fd) = ops.spawn(
+    val env  = (sys.env ++ options.env) + ("TERM" -> options.termName)
+    val ops  = PosixPtyCompat.ops
+    val cols = math.max(1, options.cols)
+    val rows = math.max(1, options.rows)
+    val pty  = ops.spawn(
       file,
       file +: args,
       env.map((k, v) => s"${k}=${v}").toSeq,
@@ -79,16 +79,25 @@ object PosixPty:
       cols,
       rows
     )
-    PosixPtyProcess(ops, pid, fd, file)
+    PosixPtyProcess(ops, pty, file)
 
 end PosixPty
+
+/**
+  * A started program and the master side of its PTY.
+  *
+  * `slave` is set on macOS, which discards unread output about 0.6 seconds after the last slave end
+  * closes. With this one open, the program's exit waits until its output is read, and reading still
+  * ends at the exit. On Linux, which keeps the output, an open slave would hide that end.
+  */
+private[term] case class SpawnedPty(pid: Int, master: Int, slave: Option[Int] = None)
 
 /**
   * The libc calls a PTY needs, implemented through FFM on the JVM and a C shim on Scala Native
   */
 private[term] trait PosixPtyOps:
   /**
-    * Open a PTY of the given size and start `file` in it. Returns (pid, master fd).
+    * Open a PTY of the given size and start `file` in it
     */
   def spawn(
       file: String,
@@ -97,7 +106,7 @@ private[term] trait PosixPtyOps:
       cwd: Option[String],
       cols: Int,
       rows: Int
-  ): (Int, Int)
+  ): SpawnedPty
 
   /**
     * Wait up to `timeoutMillis` for output. Returns the number of bytes read, 0 on timeout, or -1
@@ -145,10 +154,13 @@ private[term] object PosixPtyOps:
   * thread, and `PtyProcess.connect` writes the terminal's replies from there: a blocking write
   * would stop the reader while the program waits for its output to be read.
   */
-private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, name: String)
+private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: String)
     extends PtyProcess
     with LogSupport:
   import PosixPtyProcess.*
+
+  private val processId = pty.pid
+  private val fd        = pty.master
 
   private val ioLock = Object()
   // Set under ioLock once the master fd is closed, so its number is never reused by mistake
@@ -261,6 +273,7 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
     writer.join()
     ioLock.synchronized {
       closed = true
+      pty.slave.foreach(ops.close)
       ops.close(fd)
     }
     val handlers = exitLock.synchronized {
@@ -327,10 +340,10 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
 end PosixPtyProcess
 
 private[term] object PosixPtyProcess:
-  private final val ReadBufferSize     = 8192
-  private final val PollMillis         = 100
-  private[term] final val DrainMillis  = 500L
-  private[term] final val MaxLateBytes = 1024 * 1024
+  private final val ReadBufferSize = 8192
+  private final val PollMillis     = 100
+  private final val DrainMillis    = 500L
+  private final val MaxLateBytes   = 1024 * 1024
   // One write can go over it, so that a large paste is never refused by itself
   private[term] final val MaxQueuedBytes = 16L * 1024 * 1024
   // Queued to wake the writer thread when the program exits

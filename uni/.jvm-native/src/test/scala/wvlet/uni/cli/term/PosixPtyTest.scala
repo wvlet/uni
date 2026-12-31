@@ -15,7 +15,6 @@ package wvlet.uni.cli.term
 
 import wvlet.uni.test.UniTest
 
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -154,56 +153,45 @@ class PosixPtyTest extends UniTest:
     r.text shouldContain "early"
   }
 
-  /** A program that has already exited, and whose output is read by `next` */
-  private class ExitedOps(next: Array[Byte] => Int) extends PosixPtyOps:
-    override def spawn(
-        file: String,
-        argv: Seq[String],
-        env: Seq[String],
-        cwd: Option[String],
-        cols: Int,
-        rows: Int
-    ): (Int, Int) = (0, 0)
-
-    override def read(fd: Int, buf: Array[Byte], timeoutMillis: Int): Int     = next(buf)
-    override def write(fd: Int, buf: Array[Byte], off: Int, len: Int, t: Int) = len
-    override def resize(fd: Int, cols: Int, rows: Int): Unit                  = ()
-    override def waitFor(pid: Int): Int                                       = 0
-    override def signal(pid: Int, sig: Int): Unit                             = ()
-    override def close(fd: Int): Unit                                         = ()
-
   test("deliver the output of an exited program to a slow listener") {
-    val chunks    = Iterator("a", "b", "c")
-    val listening = CountDownLatch(1)
-    val ops       = ExitedOps { buf =>
-      listening.await()
-      if chunks.hasNext then
-        buf(0) = chunks.next().charAt(0).toByte
-        1
-      else
-        0
-    }
-    val p      = PosixPtyProcess(ops, 0, 0, "test")
+    PosixPty.unsupportedReason.foreach(reason => skip(reason))
+    val p      = PosixPty.spawn("sh", Seq("-c", "echo a; sleep 0.2; echo b"))
     val output = StringBuffer()
     p.onData { d =>
       if output.length == 0 then
-        // Longer than the time that the program's exit leaves for reading
-        Thread.sleep(PosixPtyProcess.DrainMillis * 2)
+        // Longer than macOS keeps unread output, and than the reader waits after the exit
+        Thread.sleep(2000)
       output.append(d)
     }
-    listening.countDown()
     val exit = AtomicReference[Option[String]](None)
     p.onExit(_ => exit.set(Some(output.toString)))
     await("the exit")(exit.get.isDefined)
-    exit.get shouldBe Some("abc")
+    exit.get shouldBe Some("a\r\nb\r\n")
   }
 
   test("report the exit while a background job keeps writing") {
-    val ops = ExitedOps { buf =>
-      Thread.sleep(1)
-      buf.length
-    }
-    val p = PosixPtyProcess(ops, 0, 0, "test")
+    val ops =
+      new PosixPtyOps:
+        override def spawn(
+            file: String,
+            argv: Seq[String],
+            env: Seq[String],
+            cwd: Option[String],
+            cols: Int,
+            rows: Int
+        ): SpawnedPty = SpawnedPty(0, 0)
+
+        override def read(fd: Int, buf: Array[Byte], timeoutMillis: Int): Int =
+          Thread.sleep(1)
+          buf.length
+
+        override def write(fd: Int, buf: Array[Byte], off: Int, len: Int, t: Int) = len
+        override def resize(fd: Int, cols: Int, rows: Int): Unit                  = ()
+        override def waitFor(pid: Int): Int                                       = 0
+        override def signal(pid: Int, sig: Int): Unit                             = ()
+        override def close(fd: Int): Unit                                         = ()
+
+    val p = PosixPtyProcess(ops, ops.spawn("test", Nil, Nil, None, 80, 24), "test")
     p.onData(_ => ())
     val exit = AtomicReference[Option[Int]](None)
     p.onExit(code => exit.set(Some(code)))
