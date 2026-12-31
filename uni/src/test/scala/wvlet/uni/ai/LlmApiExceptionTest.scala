@@ -1,7 +1,6 @@
 package wvlet.uni.ai
 
 import wvlet.uni.http.HttpException
-import wvlet.uni.http.HttpHeader
 import wvlet.uni.http.HttpStatus
 import wvlet.uni.http.Response
 import wvlet.uni.test.UniTest
