@@ -24,6 +24,9 @@ ThisBuild / publishTo := {
     localStaging.value
 }
 
+// Up to this many test suites at once, across the projects. Only uniNative runs its suites in parallel
+Global / concurrentRestrictions += Tags.limit(Tags.Test, 3)
+
 // Publishing command aliases
 addCommandAlias("publishSnapshots", s"projectJVM/publish; projectJS/publish; projectNative/publish")
 addCommandAlias("publishJSSigned", s"projectJS/publishSigned")
@@ -256,7 +259,17 @@ lazy val uni = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     Compile / packageBin / mainClass := None
   )
   .jsSettings(jsBuildSettings, minimizeJavadoc)
-  .nativeSettings(nativeBuildSettings, jvmNativeSharedSources, minimizeJavadoc)
+  .nativeSettings(
+    nativeBuildSettings,
+    jvmNativeSharedSources,
+    minimizeJavadoc,
+    // Each sbt thread that runs suites starts a test process of its own, so suites share no state
+    Test / parallelExecution := true,
+    // Three of these and sbt fit into the 16 GB of a CI runner. Tests of corrupt files need over 1 GB
+    Test / nativeConfig ~= {
+      _.withGarbageCollectorConfig(_.withMaxHeapSize(scala.scalanative.build.MemorySize.mb(2048)))
+    }
+  )
   .dependsOn(core, test % Test)
 
 lazy val npmPackage = taskKey[File]("Stage the @wvlet/uni npm package under target/npm")

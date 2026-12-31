@@ -16,16 +16,14 @@ package wvlet.uni.http
 import wvlet.uni.test.UniTest
 
 import java.net.ConnectException
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.net.http.HttpConnectTimeoutException
 
 class HttpRefusedConnectionTest extends UniTest:
 
-  private val port: Int =
-    val socket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
-    try socket.getLocalPort
-    finally socket.close()
+  private val refused = RefusedPort()
+  private val port    = refused.port
+
+  override protected def afterAll: Unit = refused.close()
 
   private val config: HttpClientConfig = Http.client.withBaseUri(s"http://127.0.0.1:${port}")
   private val request                  = Request.get("/secret-path?sig=secret-sig")

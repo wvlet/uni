@@ -126,7 +126,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install elan
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          curl -sSfL --retry 8 --retry-max-time 180 https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       # Builds the model, which checks every proof, and the case generator. Check.lean fails the
       # build on sorry, native_decide, or an axiom; --wfail fails it on any warning.
@@ -211,7 +211,7 @@ jobs:
           VGW_VERSION: v1.11.0
           VGW_SHA256: 1f075c9dc92fef232f5b3c7465711ddc5e1b062b2b6df4a3bd246a4be5b35b52
         run: |
-          curl -sSfL -o /tmp/vgw.tar.gz "https://github.com/versity/versitygw/releases/download/${VGW_VERSION}/versitygw_${VGW_VERSION}_Linux_x86_64.tar.gz"
+          curl -sSfL --retry 8 --retry-all-errors --retry-max-time 180 -o /tmp/vgw.tar.gz "https://github.com/versity/versitygw/releases/download/${VGW_VERSION}/versitygw_${VGW_VERSION}_Linux_x86_64.tar.gz"
           echo "${VGW_SHA256}  /tmp/vgw.tar.gz" | sha256sum -c -
           mkdir -p /tmp/vgw && tar xzf /tmp/vgw.tar.gz -C /tmp/vgw --strip-components=1
           mkdir -p /tmp/vgw-data/uni-test
@@ -227,7 +227,7 @@ jobs:
           FGCS_VERSION: 1.56.1
           FGCS_SHA256: 0f2f9f6884417acd5cc27126a9aa237ccc627372a4aa5008b399641de6db9469
         run: |
-          curl -sSfL -o /tmp/fgcs.tar.gz "https://github.com/fsouza/fake-gcs-server/releases/download/v${FGCS_VERSION}/fake-gcs-server_${FGCS_VERSION}_Linux_amd64.tar.gz"
+          curl -sSfL --retry 8 --retry-all-errors --retry-max-time 180 -o /tmp/fgcs.tar.gz "https://github.com/fsouza/fake-gcs-server/releases/download/v${FGCS_VERSION}/fake-gcs-server_${FGCS_VERSION}_Linux_amd64.tar.gz"
           echo "${FGCS_SHA256}  /tmp/fgcs.tar.gz" | sha256sum -c -
           mkdir -p /tmp/fgcs /tmp/fgcs-data/uni-test && tar xzf /tmp/fgcs.tar.gz -C /tmp/fgcs
           nohup /tmp/fgcs/fake-gcs-server -scheme http -host 127.0.0.1 -port 4443 \
@@ -488,11 +488,6 @@ jobs:
       - name: Scala Native test
         run: JVM_OPTS=-Xmx4g ./sbt "projectNative/test"
         shell: bash
-      # The JVM reads links and file attributes on Windows with its own code
-      - name: Link, watch, and StaticFiles tests on the JVM
-        if: ${{ !cancelled() }}
-        run: JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest *io.Windows* *IOWatchLinkTest"
-        shell: bash
       - name: Publish Test Report
         uses: mikepenz/action-junit-report@v6
         if: always() # always run even if the previous step fails
@@ -501,12 +496,42 @@ jobs:
           check_name: Test Report Scala Native (Windows)
           annotate_only: true
           detailed_summary: true
+      - name: Download the dependencies of the Scala 3 (Windows) job
+        if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
+        run: ./sbt "coreJVM/compile; uniJVM/Test/update"
+        shell: bash
       - name: Save the dependencies
         if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.deps.outputs.path }}
           key: ${{ steps.deps.outputs.key }}
+  test_jvm_windows:
+    name: Scala 3 (Windows)
+    needs: changes
+    if: ${{ needs.changes.outputs.native == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+      - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-deps
+      # The JVM reads links and file attributes on Windows with its own code
+      - name: Link, watch, and StaticFiles tests on the JVM
+        run: JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest *io.Windows* *IOWatchLinkTest"
+        shell: bash
+      - name: Publish Test Report
+        uses: mikepenz/action-junit-report@v6
+        if: always() # always run even if the previous step fails
+        with:
+          report_paths: '**/target/test-reports/TEST-*.xml'
+          check_name: Test Report Scala 3 (Windows)
+          annotate_only: true
+          detailed_summary: true
   package_src:
     name: Verify packageSrc
     needs: changes
