@@ -46,8 +46,22 @@ case class HttpClientConfig(
   def withBaseUri(uri: String): HttpClientConfig = copy(baseUri = Some(uri))
   def noBaseUri: HttpClientConfig                = copy(baseUri = None)
 
+  /**
+    * Limit the time to connect on the JVM and Scala Native. With 0, the JVM has no limit, and curl
+    * on Scala Native uses its own, 300 seconds. `fetch` on Scala.js can't tell connecting from
+    * waiting, so the read timeout covers both there, and this is the limit only when that is 0.
+    */
   def withConnectTimeoutMillis(millis: Long): HttpClientConfig = copy(connectTimeoutMillis = millis)
-  def withReadTimeoutMillis(millis: Long): HttpClientConfig    = copy(readTimeoutMillis = millis)
+
+  /**
+    * Limit the wait for a response (0: no limit). The JVM and the async client on Scala.js wait
+    * this long for the status and headers, and the body may take longer. Scala Native and the sync
+    * client on Node.js limit the whole call. A streamed response has no limit on Scala Native.
+    *
+    * A read timeout fails with [[HttpErrorCode.ReadTimeout]]. The client retries it for GET, HEAD,
+    * PUT, and DELETE only, since the server may have handled the request.
+    */
+  def withReadTimeoutMillis(millis: Long): HttpClientConfig = copy(readTimeoutMillis = millis)
 
   def withFollowRedirects: HttpClientConfig = copy(followRedirects = true)
   def noFollowRedirects: HttpClientConfig   = copy(followRedirects = false)

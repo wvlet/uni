@@ -49,7 +49,7 @@ class CurlChannel extends HttpChannel:
     withTransfer(request, config) { (curl, bodyBuffer, headerBuffer) =>
       val result = curl_easy_perform(curl)
       if result != CURLE_OK then
-        throwCurlError(result, request)
+        throwCurlError(curl, result, request)
       val head = readHead(curl, headerBuffer)
       head.withContent(toContent(getBufferData(bodyBuffer), head))
     }
@@ -141,7 +141,7 @@ class CurlChannel extends HttpChannel:
 
           result.foreach { code =>
             if code != CURLE_OK then
-              throwCurlError(code, request)
+              throwCurlError(curl, code, request)
             if head == null then
               deliverHead()
             drainBody()
@@ -284,7 +284,7 @@ class CurlChannel extends HttpChannel:
   private def toContent(bytes: Array[Byte], head: HttpResponse): HttpContent = HttpContent
     .fromBytes(bytes, head.headers)
 
-  private def throwCurlError(result: CInt, request: HttpRequest): Nothing =
+  private def throwCurlError(curl: CURL, result: CInt, request: HttpRequest): Nothing =
     val errorMsg = fromCString(curl_easy_strerror(result))
     val target   = HttpOrigin.hostAndPort(request.fullUri).getOrElse("the server")
     result match
@@ -299,13 +299,26 @@ class CurlChannel extends HttpChannel:
       case CURLE_COULDNT_CONNECT =>
         throw HttpException.connectionFailed(s"Failed to connect to ${target}: ${errorMsg}")
       case CURLE_OPERATION_TIMEDOUT =>
-        throw HttpException.connectionTimeout(s"Connection to ${target} timed out: ${errorMsg}")
+        if isConnected(curl) then
+          throw HttpException.readTimeout(s"Request to ${target} timed out: ${errorMsg}")
+        else
+          throw HttpException.connectionTimeout(s"Connection to ${target} timed out: ${errorMsg}")
       case CURLE_SSL_CONNECT_ERROR | CURLE_PEER_FAILED_VERIFICATION =>
         throw HttpException.sslError(s"SSL error from ${target}: ${errorMsg}")
       case _ =>
         throw HttpException.connectionFailed(
           s"Request to ${target} failed: ${errorMsg} (curl code: ${result})"
         )
+
+  /**
+    * True once curl was ready to send the request. A libcurl before 7.61 can't tell, so this is
+    * true: the server may have got the request.
+    */
+  private def isConnected(curl: CURL): Boolean =
+    // A curl_off_t, which has 64 bits on every platform
+    val micros = stackalloc[Long]()
+    !micros = 0L
+    curl_easy_getinfo_long(curl, CURLINFO_PRETRANSFER_TIME_T, micros) != CURLE_OK || !micros > 0L
 
   private def checkMultiError(code: CInt, operation: String): Unit =
     if code != CURLM_OK then

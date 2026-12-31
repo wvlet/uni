@@ -44,7 +44,8 @@ The HTTP client retries on:
 | Condition | Description |
 |-----------|-------------|
 | Connection errors | `EOFException`, and on the JVM connection refused, closed channel, and protocol errors |
-| Timeouts | Connect timeouts on the JVM, and connect and read timeouts on Scala Native. A read timeout on the JVM or Node.js is not retried |
+| Connect timeouts | On the JVM and Scala Native, for every request |
+| Read timeouts | For GET, HEAD, PUT, and DELETE. The server may have handled the request, so POST and PATCH, and with them RPC calls, are not retried |
 | 5xx server errors | All 5xx statuses. 503 adds an extra wait |
 | 408, 410, 429, 499 | Request timeout, gone, rate limiting, client closed request |
 

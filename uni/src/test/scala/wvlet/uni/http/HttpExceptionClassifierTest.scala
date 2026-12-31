@@ -185,4 +185,25 @@ class HttpExceptionClassifierTest extends UniTest:
     result.isRetryable shouldBe true
   }
 
+  test("retry a read timeout only for idempotent requests") {
+    val timeouts = Seq(HttpException.readTimeout("slow"), java.util.concurrent.TimeoutException())
+    def retried(e: Throwable): Set[HttpMethod] =
+      Seq(
+        HttpMethod.GET,
+        HttpMethod.HEAD,
+        HttpMethod.PUT,
+        HttpMethod.DELETE,
+        HttpMethod.POST,
+        HttpMethod.PATCH
+      ).filter(m =>
+          HttpExceptionClassifier.classifyExecutionFailure(e, Request(m, "/")).isRetryable
+        )
+        .toSet
+    timeouts.foreach { e =>
+      retried(e) shouldBe Set(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.PUT, HttpMethod.DELETE)
+    }
+    // The request was never sent
+    retried(HttpException.connectionTimeout("slow")).contains(HttpMethod.POST) shouldBe true
+  }
+
 end HttpExceptionClassifierTest
