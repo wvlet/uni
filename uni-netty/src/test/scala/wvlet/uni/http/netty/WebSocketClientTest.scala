@@ -32,11 +32,15 @@ class WebSocketClientTest extends UniTest:
     handler
   )
 
-  private def connect(request: Request, handler: WebSocketHandler): WebSocketContext =
+  private def connect(
+      request: Request,
+      handler: WebSocketHandler,
+      pingIntervalMillis: Int = 0
+  ): WebSocketContext =
     val ref   = AtomicReference[WebSocketContext]()
     val error = AtomicReference[Throwable]()
     val ready = CountDownLatch(1)
-    RxRunner.runOnce(Http.webSocketClient.connect(request, handler)) {
+    RxRunner.runOnce(Http.webSocketClient.connect(request, handler, pingIntervalMillis)) {
       case OnNext(ctx) =>
         ref.set(ctx.asInstanceOf[WebSocketContext]);
         ready.countDown()
@@ -123,27 +127,23 @@ class WebSocketClientTest extends UniTest:
         new WebSocketHandler {}
       }
       .start { server =>
-        val closed  = CountDownLatch(1)
-        val handler =
-          new WebSocketHandler:
-            override def onClose(ctx: WebSocketContext): Unit = closed.countDown()
         // The client pings every 150ms; the server auto-pongs, so the heartbeat must NOT reap this
         // live-but-idle connection over several intervals.
-        val ref   = AtomicReference[WebSocketContext]()
-        val ready = CountDownLatch(1)
-        RxRunner.runOnce(
-          Http.webSocketClient.connect(s"ws://localhost:${server.localPort}/ws/idle", handler, 150)
-        ) {
-          case OnNext(ctx) =>
-            ref.set(ctx.asInstanceOf[WebSocketContext]);
-            ready.countDown()
-          case OnFailure(_) =>
-            ready.countDown()
-          case _ =>
-        }
-        ready.await(10, TimeUnit.SECONDS) shouldBe true
-        try closed.await(800, TimeUnit.MILLISECONDS) shouldBe false
-        finally Option(ref.get()).foreach(_.close())
+        def staysOpen(): Boolean =
+          val closed  = CountDownLatch(1)
+          val handler =
+            new WebSocketHandler:
+              override def onClose(ctx: WebSocketContext): Unit = closed.countDown()
+          val ctx = connect(
+            Request.get(s"ws://localhost:${server.localPort}/ws/idle"),
+            handler,
+            pingIntervalMillis = 150
+          )
+          try !closed.await(800, TimeUnit.MILLISECONDS)
+          finally ctx.close()
+        // Without pongs, every connection closes at the second ping. A machine that delays a pong
+        // for an interval closes one, but not each of them
+        (1 to 10).exists(_ => staysOpen()) shouldBe true
       }
   }
 

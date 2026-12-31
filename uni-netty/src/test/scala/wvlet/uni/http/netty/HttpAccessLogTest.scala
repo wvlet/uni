@@ -190,8 +190,7 @@ class HttpAccessLogTest extends UniTest:
         val base = s"http://127.0.0.1:${server.localPort}"
         get(s"${base}/empty").statusCode() shouldBe 404
         get(s"${base}/many").body() shouldBe "first"
-        Thread.sleep(200)
-        w.entries.map(e => (e("path"), e("status_code"))) shouldBe
+        awaitEntries(w, 2).map(e => (e("path"), e("status_code"))) shouldBe
           Seq(("/empty", 404), ("/many", 200))
       finally
         server.stop()

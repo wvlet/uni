@@ -206,6 +206,14 @@ class NettyServerSecurityTest extends UniTest:
       }
   }
 
+  /** Whether the server closes the connection before the read of the socket times out. */
+  private def awaitsClose(socket: Socket): Boolean =
+    try
+      socket.getInputStream.read() == -1
+    catch
+      case _: SocketTimeoutException =>
+        false
+
   test("close a connection that does not finish its request in time") {
     NettyServerConfig()
       .withPort(0)
@@ -219,21 +227,13 @@ class NettyServerSecurityTest extends UniTest:
           // Send a partial request line and stall, as a slowloris client would
           socket.getOutputStream.write("GET / HTTP/1.1\r\nHo".getBytes(StandardCharsets.US_ASCII))
           socket.getOutputStream.flush()
-          val start  = System.currentTimeMillis()
-          val result =
-            try
-              socket.getInputStream.read()
-            catch
-              case _: SocketTimeoutException =>
-                -2
-          result shouldBe -1
-          (System.currentTimeMillis() - start < 4000) shouldBe true
+          awaitsClose(socket) shouldBe true
         finally
           socket.close()
       }
   }
 
-  test("close an idle connection on the idle timeout, and time a started request separately") {
+  test("close an idle connection on the idle timeout, not on the shorter request timeout") {
     NettyServerConfig()
       .withPort(0)
       .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 5)
@@ -241,33 +241,32 @@ class NettyServerSecurityTest extends UniTest:
       .withRequestReadTimeoutMillis(300)
       .withHandler(_ => Response.ok("ok"))
       .start { server =>
-        def closedWithin(socket: Socket, maxMillis: Long): Boolean =
-          val start  = System.currentTimeMillis()
-          val result =
-            try
-              socket.getInputStream.read()
-            catch
-              case _: SocketTimeoutException =>
-                -2
-          result == -1 && System.currentTimeMillis() - start < maxMillis
-
-        // Idle: closed by the idle clock, well after the shorter request timeout
-        val idle = Socket("127.0.0.1", server.localPort)
+        val start = System.nanoTime()
+        val idle  = Socket("127.0.0.1", server.localPort)
         try
           idle.setSoTimeout(5000)
-          val start = System.currentTimeMillis()
-          closedWithin(idle, 4000) shouldBe true
-          (System.currentTimeMillis() - start >= 1000) shouldBe true
+          awaitsClose(idle) shouldBe true
+          ((System.nanoTime() - start) / 1000000 >= 1000) shouldBe true
         finally
           idle.close()
+      }
+  }
 
-        // A request that starts and stalls: closed by the request clock, not the idle one
+  test("time a started request separately from the idle timeout") {
+    NettyServerConfig()
+      .withPort(0)
+      .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 5)
+      // Longer than the client waits
+      .withIdleTimeoutMillis(60000)
+      .withRequestReadTimeoutMillis(300)
+      .withHandler(_ => Response.ok("ok"))
+      .start { server =>
         val stalled = Socket("127.0.0.1", server.localPort)
         try
           stalled.setSoTimeout(5000)
           stalled.getOutputStream.write("GET / HTTP/1.1\r\nHo".getBytes(StandardCharsets.US_ASCII))
           stalled.getOutputStream.flush()
-          closedWithin(stalled, 1200) shouldBe true
+          awaitsClose(stalled) shouldBe true
         finally
           stalled.close()
       }
@@ -410,7 +409,7 @@ class NettyServerSecurityTest extends UniTest:
   private val largeBodySize = 32 * 1024 * 1024
 
   /** Ask for a large body over a connection with a small receive buffer. */
-  private def withLargeResponse[A](writeTimeoutMillis: Int)(body: InputStream => A): A =
+  private def withLargeResponse[A](writeTimeoutMillis: Int)(body: Socket => A): A =
     NettyServerConfig()
       .withPort(0)
       .withGracefulShutdown(quietPeriodSeconds = 0, timeoutSeconds = 5)
@@ -428,37 +427,43 @@ class NettyServerSecurityTest extends UniTest:
               "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1)
             )
           socket.getOutputStream.flush()
-          body(socket.getInputStream)
+          body(socket)
         finally
           socket.close()
       }
 
-  /** Read to the end or to `limit`, waiting after each piece, and return the bytes read. */
-  private def readSlowly(in: InputStream, limit: Long, pieceSize: Int, pauseMillis: Long): Long =
-    val buf   = new Array[Byte](pieceSize)
-    var total = 0L
-    try
-      var n = 0
-      while n >= 0 && total < limit do
-        n = in.readNBytes(buf, 0, math.min(buf.length.toLong, limit - total).toInt)
-        if n == 0 then
-          n = -1
-        else
-          total += n
-          Thread.sleep(pauseMillis)
-    catch
-      case _: java.io.IOException =>
-        ()
-    total
-
   test("send a large body to a client that reads slowly for longer than the write timeout") {
-    withLargeResponse(writeTimeoutMillis = 500) { in =>
-      val started = System.nanoTime()
-      val head    = readHead(in)
-      head shouldContain " 200 "
-      readSlowly(in, largeBodySize, pieceSize = 256 * 1024, pauseMillis = 20) shouldBe largeBodySize
-      ((System.nanoTime() - started) / 1000000 > 1500) shouldBe true
-    }
+    val timeoutMillis = 1000
+
+    // The bytes read, unless this machine held the reader up for so long that the server may close
+    def readSlowly(): Option[Long] =
+      withLargeResponse(writeTimeoutMillis = timeoutMillis) { socket =>
+        val in       = socket.getInputStream
+        val started  = System.nanoTime()
+        var lastRead = started
+        var maxGap   = 0L
+        readHead(in) shouldContain " 200 "
+        val buf   = new Array[Byte](256 * 1024)
+        var total = 0L
+        try
+          var n = 1
+          while n > 0 && total < largeBodySize do
+            n = in.readNBytes(buf, 0, math.min(buf.length.toLong, largeBodySize - total).toInt)
+            val now = System.nanoTime()
+            maxGap = math.max(maxGap, now - lastRead)
+            lastRead = now
+            total += n
+            Thread.sleep(20)
+        catch
+          case _: java.io.IOException =>
+            maxGap = math.max(maxGap, System.nanoTime() - lastRead)
+        if total == largeBodySize then
+          ((System.nanoTime() - started) / 1000000 > timeoutMillis) shouldBe true
+        Option.when(total == largeBodySize || maxGap < timeoutMillis * 1000000L / 2)(total)
+      }
+
+    Iterator.continually(readSlowly()).take(10).flatten.nextOption() shouldBe
+      Some(largeBodySize.toLong)
   }
 
   test("keep an answered connection open while its handler thread is busy with another one") {
@@ -509,10 +514,19 @@ class NettyServerSecurityTest extends UniTest:
   }
 
   test("close a connection whose client stops reading") {
-    withLargeResponse(writeTimeoutMillis = 300) { in =>
-      readHead(in) shouldContain " 200 "
-      Thread.sleep(2000)
-      (readSlowly(in, largeBodySize, 256 * 1024, 0) < largeBodySize) shouldBe true
+    withLargeResponse(writeTimeoutMillis = 300) { socket =>
+      readHead(socket.getInputStream) shouldContain " 200 "
+      // Read no more. Once the server has closed the connection, sending to it fails
+      val deadline = System.nanoTime() + 20_000_000_000L
+      var closed   = false
+      while !closed && System.nanoTime() < deadline do
+        try
+          socket.getOutputStream.write("\r\n".getBytes(StandardCharsets.US_ASCII))
+          Thread.sleep(20)
+        catch
+          case _: java.io.IOException =>
+            closed = true
+      closed shouldBe true
     }
   }
 

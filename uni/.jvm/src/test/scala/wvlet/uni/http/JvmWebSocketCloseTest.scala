@@ -17,7 +17,7 @@ import wvlet.uni.rx.{OnCompletion, OnFailure, OnNext, RxRunner}
 import wvlet.uni.test.UniTest
 
 import java.io.{BufferedReader, InputStreamReader}
-import java.net.ServerSocket
+import java.net.{ServerSocket, Socket}
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.{CountDownLatch, LinkedBlockingQueue, TimeUnit}
@@ -45,6 +45,25 @@ class JvmWebSocketCloseTest extends UniTest:
     if error.get() != null then
       throw error.get()
     ref.get()
+
+  /** Accept one client and answer its handshake */
+  private def acceptWebSocket(listener: ServerSocket): Socket =
+    val socket = listener.accept()
+    val in   = BufferedReader(InputStreamReader(socket.getInputStream, StandardCharsets.ISO_8859_1))
+    var key  = ""
+    var line = in.readLine()
+    while line != null && line.nonEmpty do
+      if line.toLowerCase.startsWith("sec-websocket-key:") then
+        key = line.substring(line.indexOf(':') + 1).trim
+      line = in.readLine()
+    val response =
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        s"Sec-WebSocket-Accept: ${WebSocketFrame.acceptKey(key)}\r\n\r\n"
+    socket.getOutputStream.write(response.getBytes(StandardCharsets.ISO_8859_1))
+    socket.getOutputStream.flush()
+    socket
+
+  end acceptWebSocket
 
   private class CloseRecorder extends WebSocketHandler:
     val status   = LinkedBlockingQueue[(Int, String)]()
@@ -143,19 +162,7 @@ class JvmWebSocketCloseTest extends UniTest:
     val listener = ServerSocket(0)
     listener.setReceiveBufferSize(4096)
     val accepted = Thread(() =>
-      val socket = listener.accept()
-      val in = BufferedReader(InputStreamReader(socket.getInputStream, StandardCharsets.ISO_8859_1))
-      var key  = ""
-      var line = in.readLine()
-      while line != null && line.nonEmpty do
-        if line.toLowerCase.startsWith("sec-websocket-key:") then
-          key = line.substring(line.indexOf(':') + 1).trim
-        line = in.readLine()
-      val response =
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-          s"Sec-WebSocket-Accept: ${WebSocketFrame.acceptKey(key)}\r\n\r\n"
-      socket.getOutputStream.write(response.getBytes(StandardCharsets.ISO_8859_1))
-      socket.getOutputStream.flush()
+      acceptWebSocket(listener)
       // Hold the socket open without reading until the listener closes
       Thread.sleep(60000)
     )
@@ -172,6 +179,64 @@ class JvmWebSocketCloseTest extends UniTest:
       client.status.poll(30, TimeUnit.SECONDS) shouldBe (1013, "send buffer full")
     finally
       listener.close()
+  }
+
+  test("wait a whole interval for a pong after the client's timer was held up") {
+    val intervalMillis = 300
+
+    // Whether the client sent a second ping, which it does only after the answer to the first
+    def pingsTwice(): Boolean =
+      val listener = ServerSocket(0)
+      val events   = LinkedBlockingQueue[String]()
+      val server   = Thread { () =>
+        try
+          val socket  = acceptWebSocket(listener)
+          val decoder = WebSocketFrameDecoder(1024, expectMasked = true)
+          val buf     = new Array[Byte](1024)
+          var open    = true
+          while open do
+            val n = socket.getInputStream.read(buf)
+            open =
+              n > 0 &&
+                decoder.feed(java.util.Arrays.copyOf(buf, n)) {
+                  case WsEvent.Ping(data) =>
+                    events.add("ping")
+                    Thread.sleep(50)
+                    socket
+                      .getOutputStream
+                      .write(WebSocketFrame.encodeFrame(WebSocketFrame.OpPong, data))
+                    socket.getOutputStream.flush()
+                  case _ =>
+                }
+        catch
+          case _: java.io.IOException =>
+        finally
+          events.add("closed")
+      }
+      server.setDaemon(true)
+      server.start()
+      val ready = CountDownLatch(1)
+      RxRunner.runOnce(
+        Http
+          .webSocketClient
+          .connect(
+            s"ws://localhost:${listener.getLocalPort}/ws",
+            new WebSocketHandler {},
+            intervalMillis
+          )
+      )(_ => ready.countDown())
+      ready.await(10, TimeUnit.SECONDS) shouldBe true
+      // Several ticks fall due meanwhile
+      JavaWebSocketClient.heartbeatScheduler.execute(() => Thread.sleep(intervalMillis * 4))
+      try
+        events.poll(10, TimeUnit.SECONDS) shouldBe "ping"
+        events.poll(10, TimeUnit.SECONDS) == "ping"
+      finally
+        listener.close()
+    end pingsTwice
+
+    // A machine that delays the pong for an interval closes one connection, but not each of them
+    (1 to 10).exists(_ => pingsTwice()) shouldBe true
   }
 
 end JvmWebSocketCloseTest
