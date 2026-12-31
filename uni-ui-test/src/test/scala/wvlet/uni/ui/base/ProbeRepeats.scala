@@ -1,0 +1,12 @@
+package wvlet.uni.ui.base
+
+class DockModelTest_R1 extends DockModelTest
+class AnchoredTest_R1 extends AnchoredTest
+class CollectionModelTest_R1 extends CollectionModelTest
+class BehaviorModelTest_R1 extends BehaviorModelTest
+class RovingFocusTest_R1 extends RovingFocusTest
+class DockModelTest_R2 extends DockModelTest
+class AnchoredTest_R2 extends AnchoredTest
+class CollectionModelTest_R2 extends CollectionModelTest
+class BehaviorModelTest_R2 extends BehaviorModelTest
+class RovingFocusTest_R2 extends RovingFocusTest

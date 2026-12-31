@@ -1,0 +1,4 @@
+package wvlet.uni.util.settings
+
+class LocalStorageBackendTest_R1 extends LocalStorageBackendTest
+class LocalStorageBackendTest_R2 extends LocalStorageBackendTest

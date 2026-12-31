@@ -1,0 +1,10 @@
+package example.dom
+
+class AllExportsTest_R1 extends AllExportsTest
+class RxComponentImportTest_R1 extends RxComponentImportTest
+class SvgAttrsImportTest_R1 extends SvgAttrsImportTest
+class StyleAttrTest_R1 extends StyleAttrTest
+class AllExportsTest_R2 extends AllExportsTest
+class RxComponentImportTest_R2 extends RxComponentImportTest
+class SvgAttrsImportTest_R2 extends SvgAttrsImportTest
+class StyleAttrTest_R2 extends StyleAttrTest

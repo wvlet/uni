@@ -1,0 +1,10 @@
+package wvlet.uni.dom.testing
+
+class AriaPatternTest_R1 extends AriaPatternTest
+class TestkitTest_R1 extends TestkitTest
+class QueryTest_R1 extends QueryTest
+class InteractionTest_R1 extends InteractionTest
+class AriaPatternTest_R2 extends AriaPatternTest
+class TestkitTest_R2 extends TestkitTest
+class QueryTest_R2 extends QueryTest
+class InteractionTest_R2 extends InteractionTest

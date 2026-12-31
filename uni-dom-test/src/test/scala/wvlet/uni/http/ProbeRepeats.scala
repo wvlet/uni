@@ -1,0 +1,4 @@
+package wvlet.uni.http
+
+class BrowserRedirectTest_R1 extends BrowserRedirectTest
+class BrowserRedirectTest_R2 extends BrowserRedirectTest
