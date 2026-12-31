@@ -111,7 +111,7 @@ Unclosed quote. Use withLenient to read it as text (line 2, column 3)
 Expected 2 fields, but found 3. Use withRaggedRows to accept rows of different lengths (line 2, column 1)
 ```
 
-A row that can't be decoded into the target type is reported with its line too.
+An empty or duplicate header name, and a row that can't be decoded into the target type, are reported with the line only.
 
 To read files with stray quotes, as DuckDB and spreadsheets do, turn on `withLenient()`. Well-formed fields read as before, and malformed ones are kept as text:
 

@@ -59,7 +59,7 @@ f.body            // "# Instructions\n"
 
 When the text has no frontmatter, `data` is `None` and `body` is the whole text.
 
-To change the header, pass the new value to `update` and write the text back with `toText`. Only the changed parts of the header are rewritten, so its comments and formatting stay. The body is unchanged:
+To change the header, pass the whole new value to `update` and write the text back with `toText`. Keys missing from the new value are removed. Only the changed parts of the header are rewritten, so its comments and formatting stay. The body is unchanged:
 
 ```scala
 import wvlet.uni.json.JSON

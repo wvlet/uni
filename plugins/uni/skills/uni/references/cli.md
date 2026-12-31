@@ -85,7 +85,9 @@ spinner.succeed("Loaded")                  // also fail, warn, info, stop
 ```
 
 Progress bars and spinners write to `System.err`; use `.withStream(out)` to
-redirect and `.withEnabled(false)` in non-interactive runs.
+redirect (on Node.js, the animation always goes to stderr). They don't animate in a
+non-interactive run or with `.withEnabled(false)`: a bar then prints nothing, and a
+spinner prints its text and result as plain lines.
 
 ## Terminal emulator
 
@@ -102,7 +104,7 @@ assert(term.screen.text == "hello\nworld")
 assert(term.screen.lineText(0) == "hello")
 
 // Keys typed into the terminal, encoded for the program
-term.onData(bytes => ())                   // connect to a PTY's input
+term.onData(text => ())                    // connect to a PTY's input
 term.sendKey("ArrowUp")                    // W3C KeyboardEvent.key names
 
 // Shell integration (OSC 133): the shell marks prompts, commands, and exit codes
@@ -137,7 +139,7 @@ val view = TerminalView(term, TerminalViewConfig().withFontSize(13))
 view.onResize((cols, rows) => pty.resize(cols, rows))
 view.setTheme(TerminalTheme.uniLight)      // e.g. follow the app's light mode
 view.onLinkClick(uri => openInBrowser(uri)) // Electron: shell.openExternal in main
-PtyProcess.connect(term, pty)               // pty: NodePty.spawn(nodePty, shell, ...)
+PtyProcess.connect(term, pty)               // pty: a PtyProcess, e.g. one that forwards to NodePty in Electron's main process over IPC
 div(styleAttr -> "height: 400px", view)
 ```
 
@@ -157,7 +159,7 @@ def runShell(): Unit =
   if PosixPty.isSupported then
     val terminal = TerminalEmulator(TerminalConfig(cols = 80, rows = 24))
     val shell    = PosixPty.spawn("bash", Seq("-l"), PtyOptions().withSize(80, 24))
-    PtyProcess.connect(terminal, shell) // connect before output can be missed
+    PtyProcess.connect(terminal, shell) // output from before this is delivered too
     shell.onExit(code => println(s"exit ${code}")) // 128 + signal if killed
     shell.resize(100, 30)                          // the program gets SIGWINCH
     shell.kill()                                   // SIGHUP, like closing a window

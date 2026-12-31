@@ -159,7 +159,8 @@ def ticksAfter300ms: Seq[Long] =
 `RxTracker().trace { ... }` records the subscriptions a block leaves active
 (`activeSubscriptions`, each with an `origin` stack frame);
 `RxTracker.startGlobal()` watches the whole process. In a `UniTest`,
-`assertNoRxLeaks { ... }` fails on a subscription that is never cancelled.
+`assertNoRxLeaks { ... }` fails when a subscription that its block started on
+this thread is still active (not ended or cancelled) when the block returns.
 
 Completion is terminal: `filter` does not complete on a rejected value,
 `flatMap` completes only after its nested stream, and `take(n)` cancels its
@@ -168,8 +169,9 @@ upstream after the nth value.
 ## Concurrency primitives
 
 `RxRef`, `RxDeferred`, `RxSemaphore`, `RxBoundedQueue`, fibers, and `RxParallel`
-are in the `uni` module (not `uni-core`). Every operation returns an `Rx`; nothing
-happens until it runs.
+are in the `uni` module (not `uni-core`). Every operation returns an `Rx`, and nothing
+happens until it runs, except that `RxBoundedQueue.offer` and `take` act at the call
+when they don't have to wait, so call them inside `flatMap`.
 
 ```scala
 import wvlet.uni.rx.*
@@ -200,7 +202,7 @@ Rx.fromSeq(1 to 3).parFlatMap(2)(i => Rx.fromSeq(Seq(i, i * 10))) // <= 2 nested
 Rx.fromSeq(Seq(1, 2)).merge(Rx.single(3))     // interleaved; completes after both
 
 val res = RxResource.make(Rx.single("conn"))(c => Rx.single(println(s"close ${c}")))
-res.use(c => Rx.single(c.length))          // release runs after use, even on error
+res.use(c => Rx.single(c.length))          // release runs after the value or error of the body's Rx
 ```
 
 A fiber takes the first value of its `Rx`; an `Rx` that completes empty fails

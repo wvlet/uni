@@ -69,8 +69,8 @@ def main(): Unit = TodoApp().renderTo("app") // mounts into <div id="app">
 
 ## uni-ui components
 
-uni-ui components are immutable `RxElement`s. Builder methods return a copy, options are
-`withXXX`, and callbacks are `onXXX`. They read `Rx` values and write to the `RxVar`s you pass in.
+uni-ui components are immutable `RxElement`s. Builder methods return a copy (but `onChange` on
+`TabList` and `Splitter` sets the handler in place), options are `withXXX`, and callbacks are `onXXX`. They read `Rx` values and write to the `RxVar`s you pass in.
 Apply extra attributes with a second call: `Button("Save")(cls += "w-full", data("testid") -> "save")`.
 
 ```scala
@@ -94,7 +94,7 @@ val composer = div(
   Button("Send").primary.withDisabled(busy).onClick(() => send(message.get)),
   IconButton("Close", closeIcon).onClick(() => busy := false),
   TabList(view, label = "Views", tabs = Seq(Tab("chat", "Chat"), Tab("logs", "Logs"))),
-  Select(region, options = Seq("tokyo", "oregon"), optionLabel = r => r.capitalize),
+  Select(region, options = Seq("tokyo", "oregon"), optionLabel = r => r.capitalize).withLabel("Region"),
   Tooltip(
     "More actions",
     trigger = Menu(
@@ -121,24 +121,25 @@ methods.
 |-------|------------|
 | Controls | `Button` (`.primary`, `.ghost`, `.danger`, `.small`), `IconButton(label, icon)`, `Input(rxVar)`, `Textarea(rxVar)`, `Select(rxVar, options = Seq(...), optionLabel = a => text)` |
 | Forms | `Field("Email", Input(rxVar)).withDescription(hint).withError(rxOptionString)` (visible label, hint, and error, connected to one control), `Checkbox(boolVar, label = "...")` (`.withMixed(rx)`), `Switch(boolVar, label = "...")`, `RadioGroup(rxVar, options = Seq(...), optionLabel = a => text)` (`.horizontal`), `Slider(doubleVar)` (`.withRange(min, max)`, `.withStep(s)`, `.withValueText(f)`), `NumberInput(doubleVar)` (exact number with buttons: `.withRange(min, max)`, `.withMin(m)`, `.withStep(s)`, `.withDecimals(n)`, `.withUnit("GB")`; `NumberInput.optional(optionDoubleVar)` may be empty), `Combobox(optionVar, options = Seq(...), optionLabel = a => text)` (searchable long list, bound to an `RxVar[Option[A]]`), `Combobox.search(optionVar, optionLabel = f)(text => rx)` (options from a server as `Rx[Seq[A]]`) |
-| Navigation and layout | `Stack(content*)` / `Stack.row(content*)` (`.withGap(px)`, `.withAlign(Alignment.Center)`, `.withJustify(Justify.Between)`, `.withWrap(true)`), `Grid(content*)` (`.withColumns(n)` or `.withMinColumnWidth(px)` for responsive columns, `.withGap(px)`) with `GridItem(content*).withColumnSpan(n)`, `Separator()` (`.vertical`, `.decorative`), `TabList(rxVar, label = "...", tabs = Seq(Tab(value, content*)))`, `TabPanel(tabs, render = a => element)`, `FoldablePane(open, width = w, edge = e, content = element).withSplitter(splitter)`, `Splitter(size, range, edge, label)`, `Dock(layoutVar, label = "...", panels = Seq(DockPanel(id, title = "...", content = element)))` (groups float over the grid as `DockLayout(root, floating = Seq(DockFloat.of(DockBox(x, y, w, h), ids*)))`; `.withDetach(true)` opens a panel in its own window; `dock.maximize(id)` / `dock.restore()` make a grid group fill the dock, saved as `DockLayout.maximized`) |
+| Navigation and layout | `Stack(content*)` / `Stack.row(content*)` (`.withGap(px)`, `.withAlign(Alignment.Center)`, `.withJustify(Justify.Between)`, `.withWrap(true)`), `Grid(content*)` (`.withColumns(n)` or `.withMinColumnWidth(px)` for responsive columns, `.withGap(px)`) with `GridItem(content*).withColumnSpan(n)`, `Separator()` (`.vertical`, `.decorative`), `TabList(rxVar, label = "...", tabs = Seq(Tab(value, content*)))`, `TabPanel(tabs, render = a => element)`, `FoldablePane(open, width = w, edge = e, content = element).withSplitter(splitter)`, `Splitter(size, range, edge, label)`, `Dock(layoutVar, label = "...", panels = Seq(DockPanel(id, title = "...", content = element)))` (groups float over the grid as `DockLayout(root, floating = Seq(DockFloat.of(DockBox(x, y, w, h), ids*)))`; `.withDetach(true)` lets people open a panel in its own window, as `dock.detach(id)` does; `dock.maximize(id)` / `dock.restore()` make a grid group fill the dock, saved as `DockLayout.maximized`) |
 | Display | `Badge`, `Kbd`, `StatusBar` |
 | Overlays | `Popover(open, trigger = element, content = element)`, `Tooltip(text, trigger = element)`, `Menu(open, trigger = element, entries = Seq(MenuItem(...), ...))`, `ContextMenu(target, entries = Seq(...))`, `Dialog(open, content = element)`, `AlertDialog(open, title = "...")`, `Toaster()` with `.info`/`.success`/`.error`. `.withInline(true)` renders a `Dialog`, `AlertDialog`, or `Popover` in place (a dialog blocks only its `position: relative` panel; CSS places an inline popover) |
-| Collections (windowed; `.withRowHeights(row => px)` for rows of different heights, `.withMeasuredRowHeights()` for wrapped text) | `VirtualList(itemsRx, rowHeight = 24, key = a => k, render = a => node)`, `Tree(rootsRx, children = a => Seq(...), key = a => k, render = a => node)`, `DataTable(rowsRx, key = a => k, columns = Seq(Column(id, header, cell = a => node), ...))`, `CommandPalette(open, commandsRx)` |
+| Collections (windowed, except `CommandPalette`; `.withRowHeights(row => px)` for rows of different heights, `.withMeasuredRowHeights()` for wrapped text) | `VirtualList(itemsRx, rowHeight = 24, key = a => k, render = a => node)`, `Tree(rootsRx, children = a => Seq(...), key = a => k, render = a => node)`, `DataTable(rowsRx, key = a => k, columns = Seq(Column(id, header, cell = a => node), ...))`, `CommandPalette(open, commandsRx)` (a dialog with the best 50 matches; `.withLimit(n)`) |
 | Theme | `ColorScheme.bind(rxVar)` with `ColorScheme.System`/`Light`/`Dark` |
 
 Overlays render at the end of `<body>` and share one behavior:
 - Escape closes the top overlay only. A press outside closes every overlay above the pressed one, up
   to a dialog.
-- Focus moves into the overlay on open and back to the trigger on close.
+- Focus moves into a popover, menu, select, or dialog on open, and back to where it was on close (or
+  onward, if that element is gone). A tooltip or toast doesn't take focus.
 - Anchored overlays flip and shift to stay in the window, and follow a moving trigger.
 - A dialog makes the rest of the page `inert` (except toasts), so pointers and `UiAgent` reach
   only the dialog; closing it closes the overlays opened inside it (`onChange` reason
   `parent-close`).
 - To close one from code, set its `open := false`.
 
-Collections are one tab stop. They track the highlighted row with `aria-activedescendant`, and
-render only the rows in view, so give them a bounded height (or, on a table,
+Collections are one tab stop. They track the highlighted row with `aria-activedescendant`. Lists,
+trees, and tables render only the rows in view, so give them a bounded height (or, on a table,
 `.withAutoHeight(maxRows)`).
 
 ```scala
@@ -170,7 +171,8 @@ val table = DataTable(
   // .withGridStyle() draws cell lines, shades the header, and fits each column to its content
   // Drag a row or press Alt+ArrowUp/Down to move it; selected rows move together. The new order
   // goes to `calls` through onChange (key "order"); off while a column sort is applied. On touch,
-  // drags start only from a Reorder.grip in the row (e.g. a Column cell = _ => Reorder.grip)
+  // a long press drags a row. With a Reorder.grip in the row (e.g. a Column cell = _ => Reorder.grip),
+  // drags start only from the grip, without the long press
   .withReorder(calls)(styleAttr += "height: 320px")
 
 val palette = CommandPalette(
@@ -184,7 +186,8 @@ Keyboard.bind("meta+k", () => paletteOpen := true)
 ## Watching and refusing changes
 
 `onChange` on a component sees each change it is about to make to an `RxVar` you passed in
-(`open`, `selected`, text `value`, `expanded`, `sort`, `order`, `size`, `layout`). `d.cancel()`
+(`open`, `selected`, `selectedCell`, `selectedCells`, `checked`, `value`, `expanded`, `sort`,
+`order`, `size`, `layout`). `d.cancel()`
 keeps the old value. `d.source` is `Pointer`, `Keyboard`, `Programmatic`, or `Agent`. Inside `onClick`,
 `onSelect`, and similar callbacks, `ChangeCause.current` gives the same reason and source.
 
@@ -198,8 +201,9 @@ val agentSafeRegion = Select(region, options = Seq("tokyo", "oregon"), optionLab
   if d.source == ChangeSource.Agent then d.cancel()
 }
 
-// Changes made inside this block report ChangeSource.Agent
-ChangeSource.withSource(ChangeSource.Agent)(menuOpen := false)
+// Changes that components make inside the block report ChangeSource.Agent
+def agentClick(el: org.scalajs.dom.HTMLElement): Unit =
+  ChangeSource.withSource(ChangeSource.Agent)(el.click())
 ```
 
 Writes the app makes itself (`open := false`) are not reported.
@@ -237,7 +241,8 @@ agent.installWebMcp()                              // WebMCP tools where the bro
   or `DataTable`; otherwise by the `.withTypeahead` text (lists and trees), then the key's `toString`.
   `withRowLabel` doesn't turn on typeahead.
 - A `Dock` is a `dock` node with its panels' components inside, including those of panels
-  detached into their own windows. It offers `maximize` (a panel title) and `restore`.
+  detached into their own windows. It offers `maximize`, `restore`, `move`, `split`, `float`,
+  and `dock` when they apply.
 - `agent.api` is `wvlet.uni.ui.agent.UiAgentApi` (JSON text; every method returns `Rx[String]`), so
   `MCPServer().withTools[UiAgentApi](agent.api)` serves it as MCP tools. In Electron, serve it to
   the main process with `ElectronRenderer.serve(RPCRouter.of[UiAgentApi](agent.api))` (see
@@ -258,8 +263,8 @@ changeLog.entries.map(_.describe)                    // "Agent set Region to ore
 
 - Undo writes back through the current owner's `onChange` with `ChangeReason.Undo` (cancelable)
   and is not recorded as a new change. Dock layouts and splitter sizes are undoable; one drag is
-  one entry, and a drag cancelled with Escape (which puts the size back) leaves none. Presses and app callbacks are not recorded; `open` and secret values report
-  `unsupported`; an unmounted component reports `missing`. A standalone `Reorder` is undone
+  one entry, and a drag cancelled with Escape (which puts the size back) leaves none. Presses and app callbacks are not recorded; `open`, `expanded`, and secret values
+  report `unsupported`; an unmounted component reports `missing`. A standalone `Reorder` is undone
   through its own `onChange`.
 
 ## Recording which components people use
@@ -329,7 +334,8 @@ Announce.polite("Response complete")  // screen readers only
   `typeahead.joinsSearch(e)`, send Space to `onKey` rather than selecting, so "new york" works.
 - `FocusRecovery.within("li")` on a list keeps focus in it when the focused item is removed.
 - `RovingFocus`, `ListNavigation`, `FocusTrap`/`FocusReturn`, `Dismiss`, `Anchored`, `Windowing`.
-- Right-to-left (`dir="rtl"`): uni-ui widgets mirror ArrowLeft/ArrowRight on their own. For your
+- Right-to-left (`dir="rtl"`): uni-ui widgets mirror ArrowLeft/ArrowRight on their own,
+  except `Splitter`, whose keys follow its fixed side. For your
   own keys, `RovingFocus.nextIndex(e.key, i, n, rtl = TextDirection.mirrors(e))`, or
   `TextDirection.logicalKey(e.key, rtl)`.
 - `OnMount(el => cancelable)` (uni-dom) binds your own behavior to any element.
@@ -347,10 +353,10 @@ Announce.polite("Response complete")  // screen readers only
   every `--uni-code-*` color of CodeEditor and SyntaxHighlighter, in light and dark.
 - `data-theme="light"` or `"dark"` on `<html>` forces a scheme. With no attribute, the OS setting
   decides.
-- Every part has `data-slot`: the component name for its root (`button`, `menu`, `data-table`)
+- The root and the main parts have `data-slot`: the component name for its root (`button`, `menu`, `data-table`)
   and `<component>-<part>` inside (`menu-item`, `dialog-title`, `dock-tab`). Target those in CSS
   and tests. Classes follow `uni-<component>` and `uni-<component>--<variant>` (for example
-  `uni-button--primary`). Overlays carry `data-state="open"`/`"closed"` and `data-side`. Style
+  `uni-button--primary`). Overlays carry `data-state="open"`/`"closed"`, and anchored ones `data-side`. Style
   those instead of adding Scala code.
 - Animations: a closing overlay keeps `data-state="closed"` until its CSS exit animation ends. With
   `animation: none` it unmounts at once.

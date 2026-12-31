@@ -158,7 +158,8 @@ For the other vendors, use `ResponsesConverter`, `ChatCompletionsConverter`, and
 `GeminiConverter`. Each has a `StreamDecoder` and a `StreamEncoder`.
 
 The converters map token usage, stop reasons, reasoning signatures, and tool ids between vendors.
-`ReasoningOptions` becomes an effort or a token budget, whichever the model takes. Claude 4.7 and
+`ReasoningOptions` becomes an effort for OpenAI and for Claude 4.6 and later, and a token budget for
+Gemini and older Claude models. Claude 4.7 and
 later reject `temperature`, `top_p`, and `top_k`, so these are not sent to them.
 Blocks that only one vendor understands, such as server tool results, pass through as
 `LlmPart.Raw` and `LlmTool.Provider`, and reach only the vendor they came from.
