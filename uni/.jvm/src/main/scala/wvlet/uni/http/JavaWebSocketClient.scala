@@ -236,6 +236,12 @@ private class JavaWebSocketListener(
       deliver(() => handler.onBinaryMessage(ctx, message))
     null
 
+  // The JDK answers the ping itself
+  override def onPing(webSocket: WebSocket, message: ByteBuffer): CompletionStage[?] =
+    if heartbeat != null then
+      heartbeat.onActivity()
+    null
+
   override def onPong(webSocket: WebSocket, message: ByteBuffer): CompletionStage[?] =
     if heartbeat != null then
       heartbeat.onActivity()

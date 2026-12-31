@@ -28,11 +28,15 @@ import java.util.concurrent.{CountDownLatch, LinkedBlockingQueue, TimeUnit}
   */
 class JvmWebSocketCloseTest extends UniTest:
 
-  private def connect(request: Request, handler: WebSocketHandler): WebSocketContext =
+  private def connect(
+      request: Request,
+      handler: WebSocketHandler,
+      pingIntervalMillis: Int = 0
+  ): WebSocketContext =
     val ref   = AtomicReference[WebSocketContext]()
     val error = AtomicReference[Throwable]()
     val ready = CountDownLatch(1)
-    RxRunner.runOnce(Http.webSocketClient.connect(request, handler)) {
+    RxRunner.runOnce(Http.webSocketClient.connect(request, handler, pingIntervalMillis)) {
       case OnNext(ctx) =>
         ref.set(ctx.asInstanceOf[WebSocketContext])
         ready.countDown()
@@ -82,6 +86,53 @@ class JvmWebSocketCloseTest extends UniTest:
       body(server)
     finally
       server.stop()
+
+  /** The opcodes of the short frames that the client sends within `millis` */
+  private def opcodesReceived(socket: Socket, millis: Int): Seq[Int] =
+    val deadline = System.nanoTime() + millis * 1000000L
+    val in       = java.io.DataInputStream(socket.getInputStream)
+    val opcodes  = List.newBuilder[Int]
+    try
+      while true do
+        socket.setSoTimeout(((deadline - System.nanoTime()) / 1000000L).toInt.max(1))
+        opcodes += in.readUnsignedByte() & 0x0f
+        // The length, then a masking key of 4 bytes
+        in.readFully(new Array[Byte]((in.readUnsignedByte() & 0x7f) + 4))
+    catch
+      case _: java.net.SocketTimeoutException | _: java.io.EOFException =>
+        ()
+    opcodes.result()
+
+  test("pings of the server keep a connection open when its pongs don't arrive") {
+    val listener = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+    val accepted = AtomicReference[Socket]()
+    // Never answers the client's pings
+    val server = Thread(() =>
+      try
+        val socket = acceptWebSocket(listener)
+        accepted.set(socket)
+        val ping = Array[Byte](0x89.toByte, 0)
+        while true do
+          socket.getOutputStream.write(ping)
+          socket.getOutputStream.flush()
+          Thread.sleep(50)
+      catch
+        case _: java.io.IOException =>
+          () // The test is over
+    )
+    server.setDaemon(true)
+    server.start()
+    try
+      val client = CloseRecorder()
+      connect(Request.get(s"ws://127.0.0.1:${listener.getLocalPort}/ws"), client, 500)
+      // Without the pings, the heartbeat sends a close frame after two or three intervals. The
+      // client's onClose would wait for the server's answer, so look at the frames instead
+      opcodesReceived(accepted.get(), 2500).contains(0x8) shouldBe false
+      client.status.isEmpty shouldBe true
+    finally
+      Option(accepted.get()).foreach(_.close())
+      listener.close()
+  }
 
   test("send request headers with the upgrade to the built-in server") {
     withServer(
