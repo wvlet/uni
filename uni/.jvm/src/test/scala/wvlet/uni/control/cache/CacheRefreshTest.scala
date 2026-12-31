@@ -16,33 +16,38 @@ package wvlet.uni.control.cache
 import wvlet.uni.control.Ticker
 import wvlet.uni.test.UniTest
 
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
-  * JVM-only tests for refreshAfterWrite (requires Thread.sleep for timing).
+  * JVM-only tests for refreshAfterWrite, which loads on a background thread.
   */
 class CacheRefreshTest extends UniTest:
 
+  private def awaitValue(cache: LoadingCache[String, String], key: String, value: String): Unit =
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while cache.get(key) != Some(value) && System.nanoTime() < deadline do
+      Thread.sleep(1)
+    cache.get(key) shouldBe Some(value)
+
   test("refreshAfterWrite triggers background refresh") {
     val ticker    = Ticker.manualTicker
-    var loadCount = 0
+    val loadCount = AtomicInteger(0)
     val cache     = Cache
       .newBuilder
       .withRefreshAfterWrite(1, TimeUnit.MINUTES)
       .withTicker(ticker)
-      .build((key: String) =>
-        loadCount += 1
-        s"${key}-v${loadCount}"
-      )
+      .build((key: String) => s"${key}-v${loadCount.incrementAndGet()}")
 
     // Initial load
     cache.get("a") shouldBe Some("a-v1")
-    loadCount shouldBe 1
+    loadCount.get shouldBe 1
 
     // Access before refresh period - should return cached value
     ticker.tick(TimeUnit.SECONDS.toNanos(30))
     cache.get("a") shouldBe Some("a-v1")
-    loadCount shouldBe 1
+    loadCount.get shouldBe 1
 
     // Advance past refresh period
     ticker.tick(TimeUnit.SECONDS.toNanos(31))
@@ -50,44 +55,42 @@ class CacheRefreshTest extends UniTest:
     // Access returns stale value immediately, triggers background refresh
     cache.get("a") shouldBe Some("a-v1")
 
-    // Wait for background refresh to complete
-    Thread.sleep(100)
-
-    // Now should have refreshed value
-    cache.get("a") shouldBe Some("a-v2")
-    loadCount shouldBe 2
+    awaitValue(cache, "a", "a-v2")
+    loadCount.get shouldBe 2
   }
 
   test("refreshAfterWrite does not duplicate refresh") {
-    val ticker    = Ticker.manualTicker
-    var loadCount = 0
-    val cache     = Cache
+    val ticker  = Ticker.manualTicker
+    val loads   = AtomicInteger(0)
+    val release = CountDownLatch(1)
+    val cache   = Cache
       .newBuilder
       .withRefreshAfterWrite(1, TimeUnit.MINUTES)
       .withTicker(ticker)
-      .build((key: String) =>
-        loadCount += 1
-        Thread.sleep(50) // Simulate slow load
-        s"${key}-v${loadCount}"
-      )
+      .build { (key: String) =>
+        if key == "a" then
+          val n = loads.incrementAndGet()
+          if n == 2 then
+            release.await()
+          s"a-v${n}"
+        else
+          s"${key}-after-${loads.get}"
+      }
 
-    // Initial load
-    cache.get("a")
-    loadCount shouldBe 1
+    cache.get("a") shouldBe Some("a-v1")
+    cache.get("b") shouldBe Some("b-after-1")
 
     // Advance past refresh period
     ticker.tick(TimeUnit.MINUTES.toNanos(2))
 
-    // Multiple rapid accesses should only trigger one refresh
-    cache.get("a")
-    cache.get("a")
-    cache.get("a")
+    // The refresh can't finish before the last access
+    (1 to 3).foreach(_ => cache.get("a") shouldBe Some("a-v1"))
+    // Refreshes run in order, so this one runs after every refresh of "a"
+    cache.get("b")
+    release.countDown()
 
-    // Wait for refresh to complete
-    Thread.sleep(150)
-
-    // Should only have loaded twice (initial + one refresh)
-    loadCount shouldBe 2
+    awaitValue(cache, "b", "b-after-2")
+    cache.get("a") shouldBe Some("a-v2")
   }
 
 end CacheRefreshTest

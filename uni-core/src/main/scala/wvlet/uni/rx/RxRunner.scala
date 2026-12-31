@@ -266,9 +266,11 @@ object RxRunner extends LogSupport:
     * time.
     */
   private class EarlySources(parent: EarlySources):
-    private var open    = true
-    private var fired   = false
-    private val sources = mutable.Set.empty[Cancelable]
+    private var open  = true
+    private var fired = false
+    // In subscription order, so that fire() cancels an input before the nested stream it feeds.
+    // Otherwise a thread that the nested stream releases goes on to the input's next value
+    private val sources = mutable.LinkedHashSet.empty[Cancelable]
 
     /** Register a source before reading from it */
     def add(c: Cancelable): Unit =

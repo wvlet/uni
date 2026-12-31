@@ -152,9 +152,13 @@ class FiberTest extends UniTest:
   test("parMap runs at most maxConcurrency bodies at a time") {
     val running = AtomicInteger(0)
     val peak    = AtomicInteger(0)
+    // The first two bodies wait for each other
+    val pair = CountDownLatch(2)
     Fiber.parMap(1 to 40, maxConcurrency = 4) { i =>
       val n = running.incrementAndGet()
       peak.accumulateAndGet(n, math.max)
+      pair.countDown()
+      pair.await(5, TimeUnit.SECONDS)
       Thread.sleep(5)
       running.decrementAndGet()
       i
@@ -314,14 +318,13 @@ class FiberTest extends UniTest:
 
   test("a fork started after the block throws is cancelled") {
     val lateFinished = AtomicBoolean(false)
-    val start        = System.nanoTime()
     intercept[IllegalArgumentException] {
       Fiber.scope { s =>
         forkAfterCancel(s, lateFinished)
         throw IllegalArgumentException("block")
       }
     }
-    ((System.nanoTime() - start) / 1000000 < 10000) shouldBe true
+    // The scope waits for its forks, so an uncancelled one would have finished
     lateFinished.get() shouldBe false
   }
 
@@ -335,12 +338,10 @@ class FiberTest extends UniTest:
       }
     }
     forked.await(5, TimeUnit.SECONDS) shouldBe true
-    val start = System.nanoTime()
     outer.cancel()
     intercept[FiberCancelledException] {
       outer.join()
     }
-    ((System.nanoTime() - start) / 1000000 < 10000) shouldBe true
     lateFinished.get() shouldBe false
   }
 

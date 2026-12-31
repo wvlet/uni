@@ -15,6 +15,9 @@ package wvlet.uni.rx
 
 import wvlet.uni.test.UniTest
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -22,21 +25,33 @@ import java.util.concurrent.atomic.AtomicInteger
   */
 class RxParallelTest extends UniTest:
 
-  // Runs `body` while counting how many calls overlap
-  private class Overlap:
+  // Runs `body` while counting how many calls overlap. The first `meeting` calls wait for each other
+  private class Overlap(meeting: Int = 1):
+    private val met             = CountDownLatch(meeting)
     private val active          = AtomicInteger(0)
     val max                     = AtomicInteger(0)
     def apply[A](body: => A): A =
       val n = active.incrementAndGet()
       max.accumulateAndGet(n, math.max)
       try
+        met.countDown()
+        met.await(10, TimeUnit.SECONDS)
+        // Let a call over the limit overlap, too
         Thread.sleep(20)
         body
       finally
         active.decrementAndGet()
 
+  end Overlap
+
+  private def awaitPending(time: ManualTimeProvider, tasks: Int): Unit =
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while time.pendingTasks != tasks && System.nanoTime() < deadline do
+      Thread.sleep(1)
+    time.pendingTasks shouldBe tasks
+
   test("parFlatMap subscribes at most `parallelism` nested streams at a time") {
-    val overlap = Overlap()
+    val overlap = Overlap(meeting = 2)
     // lastOption emits after completion, so await waits for every nested stream
     val all =
       Rx.fromSeq(1 to 12)
@@ -50,14 +65,14 @@ class RxParallelTest extends UniTest:
   }
 
   test("parMapN runs the function in parallel") {
-    val overlap = Overlap()
-    val seen    = java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    // The default scheduler has one thread per CPU
+    val expected = math.min(2, RxScheduler.default.parallelism)
+    val overlap  = Overlap(meeting = expected)
+    val seen     = java.util.concurrent.ConcurrentLinkedQueue[Int]()
     Rx.fromSeq(1 to 8).parMapN(4)(i => overlap(i * 2)).tap(seen.add).lastOption.toRx.await
     seen.size shouldBe 8
     (overlap.max.get <= 4) shouldBe true
-    // The default scheduler has one thread per CPU
-    if RxScheduler.default.parallelism >= 2 then
-      (overlap.max.get >= 2) shouldBe true
+    (overlap.max.get >= expected) shouldBe true
   }
 
   test("parFlatMap drains a long queue of synchronous nested streams without deep recursion") {
@@ -81,54 +96,72 @@ class RxParallelTest extends UniTest:
   }
 
   test("race cancels the slower computation") {
-    val slowFinished = AtomicInteger(0)
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val slowFinished               = AtomicInteger(0)
+    val fast                       = RxDeferred[Int]()
+    val winners                    = LinkedBlockingQueue[Int]()
     RxParallel
       .race(
-        Rx.single(1),
-        Rx.delay(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+        fast.get,
+        Rx.delay(300, TimeUnit.MILLISECONDS)
           .map { _ =>
             slowFinished.incrementAndGet()
             2
           }
       )
-      .await shouldBe 1
-    Thread.sleep(400)
+      .run(winners.add)
+    awaitPending(time, 1)
+    fast.complete(1).run()
+    winners.poll(10, TimeUnit.SECONDS) shouldBe 1
+    awaitPending(time, 0)
+    time.advance(300)
     slowFinished.get shouldBe 0
   }
 
   test("parSequence cancels running computations after the first error") {
-    val finished = AtomicInteger(0)
-    intercept[IllegalStateException] {
-      RxParallel
-        .parSequence(
-          Seq(
-            Rx.delay(50, java.util.concurrent.TimeUnit.MILLISECONDS)
-              .flatMap(_ => Rx.exception[Int](IllegalStateException("bad"))),
-            Rx.delay(300, java.util.concurrent.TimeUnit.MILLISECONDS)
-              .map { _ =>
-                finished.incrementAndGet()
-                2
-              }
-          )
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val finished                   = AtomicInteger(0)
+    val failures                   = LinkedBlockingQueue[Throwable]()
+    RxRunner.run(
+      RxParallel.parSequence(
+        Seq(
+          Rx.delay(50, TimeUnit.MILLISECONDS)
+            .flatMap(_ => Rx.exception[Int](IllegalStateException("bad"))),
+          Rx.delay(300, TimeUnit.MILLISECONDS)
+            .map { _ =>
+              finished.incrementAndGet()
+              2
+            }
         )
-        .await
+      )
+    ) {
+      case OnFailure(e) =>
+        failures.add(e)
+      case _ =>
     }
-    Thread.sleep(400)
+    awaitPending(time, 2)
+    time.advance(50)
+    failures.poll(10, TimeUnit.SECONDS) shouldMatch { case _: IllegalStateException =>
+    }
+    awaitPending(time, 0)
+    time.advance(300)
     finished.get shouldBe 0
   }
 
   test("cancelling a race subscription cancels every computation") {
-    val finished              = AtomicInteger(0)
-    def slow(v: Int): Rx[Int] = Rx
-      .delay(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+    given time: ManualTimeProvider = RxTimeProvider.manual()
+    val finished                   = AtomicInteger(0)
+    def slow(v: Int): Rx[Int]      = Rx
+      .delay(300, TimeUnit.MILLISECONDS)
       .map { _ =>
         finished.incrementAndGet()
         v
       }
     val c = RxParallel.race(slow(1), slow(2)).run()
-    Thread.sleep(50)
+    awaitPending(time, 2)
     c.cancel
-    Thread.sleep(400)
+    awaitPending(time, 0)
+    time.advance(300)
     finished.get shouldBe 0
   }
 
