@@ -6,7 +6,8 @@ is copied by hand: `project/MarkdownSnippets.scala` generates one Scala file per
 Markdown file at compile time.
 
 Covered today, all compiled on the JVM: the `uni` skill (`plugins/uni/skills/uni/**/*.md`),
-`docs/index.md`, `docs/guide/index.md`, `docs/guide/uni-vs-scala-toolkit.md`, the UniTest
+`docs/index.md`, `docs/guide/index.md`, `docs/guide/principles.md`,
+`docs/guide/uni-vs-scala-toolkit.md`, the UniTest
 pages (`docs/unitest/`), `docs/core/settings.md`, `docs/core/canvas.md`,
 `docs/http/telemetry.md`, `docs/http/auth.md`, the Cloud Data pages (`docs/cloud/`),
 `docs/rx/events.md`, the AI pages (`docs/ai/`), and the blog posts (`docs/blog/`). Mark a

@@ -137,6 +137,7 @@ own. The groups match the cards on the [home page](/). [All Modules](/modules) l
 | [HTTP Client](/http/client) | Sync and async clients with automatic [retry](/http/retry) and streaming |
 | [REST Server](/http/server) | A built-in server on every platform (or Netty on the JVM), with an annotation [router](/http/router) |
 | [RPC](/http/rpc) | Scala traits as remote services, with [type-safe clients generated](/http/rpc#generating-a-client) at build time |
+| [Authentication](/http/auth) | Protect a server with tokens from your identity provider, and log users in from CLIs and browsers |
 | [OpenAPI](/http/openapi) | OpenAPI 3.0 documents from `@Endpoint` routes |
 | [Telemetry](/http/telemetry) | Traces and metrics for Datadog or any OpenTelemetry backend |
 | [Server-Sent Events](/http/sse) and [WebSocket](/http/websocket) | Server-to-client streaming and bidirectional connections |
@@ -147,9 +148,10 @@ own. The groups match the cards on the [home page](/). [All Modules](/modules) l
 |--------|-------------|
 | [Object Storage](/cloud/storage) | S3, R2, MinIO, Google Cloud Storage, and Azure Blob without the cloud SDKs |
 | [Parquet](/cloud/parquet) | Read and write Parquet files and partitioned datasets |
-| [Iceberg](/cloud/iceberg) and [Delta Lake](/cloud/delta) | Read, write, update, and compact Iceberg tables. Read Delta Lake tables |
+| [Iceberg](/cloud/iceberg) and [Delta Lake](/cloud/delta) | Read, write, update, and compact Iceberg tables. Read, append to, and overwrite Delta Lake tables |
+| [Iceberg REST](/cloud/iceberg-rest) and [Unity Catalog](/cloud/unity-catalog) | Read and write the tables of a catalog, shared with other engines |
 | [MPC1](/cloud/plazma) | Read and write the column-oriented files of PlazmaDB |
-| [Arrow IPC](/cloud/arrow) | Send column batches to pyarrow, polars, and Arrow JS |
+| [Arrow IPC](/cloud/arrow) | Exchange column batches with pyarrow, polars, and Arrow JS |
 
 #### AI
 

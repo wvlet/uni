@@ -59,9 +59,9 @@ libraryDependencies += "org.wvlet.uni" %%% "uni-test" % "__UNI_VERSION__" % Test
 On sbt 2.x, `%%` resolves the platform-specific artifact for all
 platforms, so `%%%` is not needed.
 
-::: tip Scala Native and libcurl
-A Scala Native binary that uses Uni needs no system libraries, except libcurl
-when it uses the HTTP client. See
+::: tip System libraries on Scala Native
+A Scala Native binary needs libcurl when it uses the HTTP client, and zlib when
+it uses gzip, file logging, the HTTP server, or Parquet and table files. See
 [Linking libcurl on Scala Native](../http/client.md#linking-libcurl-on-scala-native).
 :::
 

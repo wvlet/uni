@@ -68,7 +68,8 @@ ECS / EKS Pod Identity endpoint, then EC2 IMDSv2. A profile may use
 errors are `wvlet.uni.cloud.CloudException`, the parent of `StorageException`.
 
 Redirects are never followed (signed headers must not go to another host); a
-bucket in another region fails with code `WrongRegion` naming the region.
+bucket in another region fails with code `WrongRegion` naming the region, unless
+`S3Config.withDetectRegion(true)` lets the store send the request to that region (AWS only).
 
 ## Uploads and presigned URLs
 

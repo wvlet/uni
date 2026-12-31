@@ -85,8 +85,8 @@ val newMd = Frontmatter.parse(md).update(JSON.parse("""{"name":"review-pr"}"""))
 `Markdown.toHtml` renders CommonMark with GitHub Flavored Markdown extensions (tables, task
 lists, strikethrough, autolinks, footnotes). Raw HTML is escaped and `javascript:` links are dropped unless
 you pass `MarkdownConfig().withRawHtml(true)` for trusted input. A leading `---` YAML header is
-read in the same pass into `frontmatter` and not rendered (`withFrontmatter(false)` for strict
-CommonMark). `doc.toMarkdown` writes the document back: unchanged nodes print their source
+read in the same pass into `frontmatter` and not rendered. For strict CommonMark, use
+`MarkdownConfig().withGfm(false).withFrontmatter(false)`. `doc.toMarkdown` writes the document back: unchanged nodes print their source
 byte for byte (whitespace, `\r\n`, frontmatter), and nodes changed with `copy` are rewritten in
 their original style. A changed `frontmatter` is written back too, keeping the header's comments.
 
@@ -172,7 +172,7 @@ finally reader.close()
 
 ## Persisted settings (SettingStore)
 
-An `RxVar` saved as `{"version", "state"}` JSON on every change: `~/.config/<app>/<fileName>` on
+An `RxVar` saved as `{"version", "state"}` JSON on every change: `~/.config/<app>/<fileName>` (or under `$XDG_CONFIG_HOME`) on
 the JVM, Native, and Node.js, and `localStorage` in a browser. Missing fields take case-class
 defaults (and the starting value is built from them; `withDefault(v)` overrides it); raise `withVersion` and convert old JSON in `withMigrate` when renaming fields.
 

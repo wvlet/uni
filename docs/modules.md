@@ -48,8 +48,10 @@ available unless a row says otherwise.
 | [Object Storage](./cloud/storage) | Read and write S3, R2, MinIO, Google Cloud Storage, and Azure Blob objects without the AWS, Google, or Azure SDKs |
 | [Parquet](./cloud/parquet) | Pure-Scala Apache Parquet reader and writer: files, datasets, bytes, and HTTP ranges, from and to case classes |
 | [Iceberg Tables](./cloud/iceberg) | Read, write, update, delete, compact, and alter Apache Iceberg tables |
-| [Delta Lake Tables](./cloud/delta) | Read Delta Lake tables with time travel |
-| [Arrow IPC](./cloud/arrow) | Pure-Scala Apache Arrow IPC writer: stream and file formats from column batches, for pyarrow, polars, and Arrow JS clients |
+| [Iceberg REST Catalogs](./cloud/iceberg-rest) | Read and write the tables of AWS Glue, S3 Tables, Polaris, and other Iceberg REST catalogs |
+| [Delta Lake Tables](./cloud/delta) | Read, create, append to, and overwrite Delta Lake tables, with time travel |
+| [Unity Catalog](./cloud/unity-catalog) | List, read, and write Unity Catalog tables with short-lived credentials |
+| [Arrow IPC](./cloud/arrow) | Read and write Apache Arrow IPC streams and files as column batches, to exchange data with pyarrow, polars, and Arrow JS |
 | [MPC1 Files](./cloud/plazma) | Read and write MPC1, the column-oriented MessagePack format of PlazmaDB partitions |
 
 ## Reactive Streams (Rx)
@@ -86,11 +88,11 @@ available unless a row says otherwise.
 | [RPC](./http/rpc) | Scala traits as remote services, with generated clients |
 | [OpenAPI](./http/openapi) | OpenAPI 3.0 documents from `@Endpoint` routes |
 | [Server-Sent Events](./http/sse) | One-way server-to-client streaming |
-| [Authentication](./http/auth) | Verify tokens from OpenID Connect providers and JWTs (RS256, ES256, HS256) |
+| [Authentication](./http/auth) | Log users in from CLIs and browsers, protect a server with `AuthFilter`, and verify JWTs |
 | [WebSocket Client](./http/websocket) | Cross-platform bidirectional WebSocket client |
 | [HTTP Retry Strategies](./http/retry) | Automatic retry for transient HTTP failures |
 | [Telemetry](./http/telemetry) | Traces and metrics for Datadog or any OpenTelemetry backend |
-| [MCP Server (stdio)](./mcp/) | A Scala trait as an MCP server that AI agents call as tools |
+| [MCP Server](./mcp/) | A Scala trait as an MCP server (stdio or HTTP) that AI agents call as tools, and an MCP client |
 
 ## AI
 
@@ -137,4 +139,5 @@ available unless a row says otherwise.
 ## Web UI (Scala.js)
 
 Browser and desktop UIs have their own section: start at [Web UI](./dom/), which covers
-uni-dom, the uni-ui components, and [Electron desktop apps](./http/electron).
+uni-dom, the uni-ui components, and [Electron desktop apps](./http/electron)
+([tutorial](./http/electron-tutorial)).

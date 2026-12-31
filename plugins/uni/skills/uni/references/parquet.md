@@ -377,8 +377,8 @@ def typedDataset(root: String) = Parquet.dataset(
   snapshot; v3 row IDs are kept. In a table with a sort order, the rewritten rows are sorted by
   it (`noSorting()` turns that off; `withMaxSortBytes` is the memory budget). `withRepartitioning(true)` moves files of older
   partition specs to the current one. It returns an `IcebergCompaction` with the counts.
-  Identity partitions on string, int, long, or date only; overwrite modes, other transforms,
-  schema changes, and catalog-owned tables (`00003-<uuid>.metadata.json`) fail by name.
+  `OverwritePartitions` and catalog-owned tables (`00003-<uuid>.metadata.json`; write them through
+  `IcebergRestCatalog`) fail by name.
 
 ## Write a partitioned dataset
 

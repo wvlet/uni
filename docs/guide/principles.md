@@ -40,6 +40,9 @@ run time.
 Uni uses Scala 3's type system to catch errors at compile time:
 
 ```scala
+import wvlet.uni.design.Design
+import wvlet.uni.surface.Surface
+
 // Object wiring is type-safe
 val design = Design.newDesign
   .bindImpl[UserRepository, PostgresUserRepository]
@@ -53,6 +56,10 @@ val surface = Surface.of[User]
 Small, focused utilities that combine well:
 
 ```scala
+import wvlet.uni.control.Retry
+import wvlet.uni.rx.Rx
+import java.util.concurrent.TimeUnit
+
 // Combine retry with HTTP client
 val response = Retry
   .withBackOff(maxRetry = 3)
@@ -60,7 +67,7 @@ val response = Retry
     httpClient.send(request)
   }
 
-// Combine Rx with resource management
+// Fetch data once a second, ten times
 Rx.interval(1, TimeUnit.SECONDS)
   .take(10)
   .map(i => fetchData(i))
@@ -71,7 +78,9 @@ Rx.interval(1, TimeUnit.SECONDS)
 
 Design sessions start and close resources:
 
-```scala
+```scala reset
+import wvlet.uni.design.Design
+
 val design = Design.newDesign
   .bindSingleton[DatabasePool]
   .onStart(_.connect())
@@ -94,13 +103,15 @@ Uni follows functional programming patterns:
 - Pattern matching over type checks
 
 ```scala
-// Transform with pattern matching
-json.transform {
-  case Success(value) => processValue(value)
-  case Failure(error) => handleError(error)
-}
+import wvlet.uni.rx.Rx
+import wvlet.uni.util.Result
 
-// Functional error handling
+// Handle a failure as a value
+Result(parseConfig(text)) match
+  case Result.Success(config) => start(config)
+  case Result.Failure(error)  => reportError(error)
+
+// Handle a failure in a stream
 Rx.single(riskyOperation())
   .recover { case e: NetworkError => fallbackValue }
   .subscribe(handleResult)
@@ -110,19 +121,21 @@ Rx.single(riskyOperation())
 
 Config classes use a `withXXX` pattern for immutable updates:
 
-```scala
+```scala reset
+import wvlet.uni.http.HttpClientConfig
+
 val config = HttpClientConfig()
-  .withConnectTimeout(5000)
-  .withReadTimeout(30000)
-  .withMaxRetries(3)
+  .withConnectTimeoutMillis(5000)
+  .withReadTimeoutMillis(30000)
+  .withMaxRedirects(3)
 ```
 
 Optional fields support `noXXX` methods:
 
 ```scala
-val config = HttpClientConfig()
-  .noRetry          // Disable retry
-  .noLogging        // Disable request logging
+val noRetryConfig = config
+  .noRetry            // Disable retry
+  .noFollowRedirects  // Don't follow redirects
 ```
 
 ## No Try[A] return types
@@ -130,7 +143,7 @@ val config = HttpClientConfig()
 Instead of returning `Try[A]`, Uni uses:
 
 - Direct exceptions for programming errors
-- `Either[Error, A]` for expected failures
+- [`Result[A]`](/core/result) for failures that callers must handle as a value
 - `Rx[A]` for async operations with error handling
 
-Error handling stays explicit, and results are not wrapped.
+Error handling stays explicit.

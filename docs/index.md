@@ -159,11 +159,12 @@ on their own. [All Modules](/modules) lists every page.
   [background tasks](/control/background-task)
 - **HTTP & RPC:** [client](/http/client) with [retry](/http/retry),
   [server](/http/server), [router](/http/router), [RPC](/http/rpc) with
-  [client generation](/http/rpc#generating-a-client),
+  [client generation](/http/rpc#generating-a-client), [authentication](/http/auth),
   [OpenAPI](/http/openapi), [Server-Sent Events](/http/sse),
   [WebSocket](/http/websocket), and [telemetry](/http/telemetry)
 - **Cloud Data:** [object storage](/cloud/storage) (S3, GCS, Azure Blob),
   [Parquet](/cloud/parquet), [Iceberg](/cloud/iceberg),
+  [Iceberg REST catalogs](/cloud/iceberg-rest), [Unity Catalog](/cloud/unity-catalog),
   [Delta Lake](/cloud/delta), [Arrow IPC](/cloud/arrow), and [MPC1](/cloud/plazma)
 - **AI:** typed [LLM APIs](/ai/) (Anthropic, OpenAI, Gemini),
   [MCP servers](/mcp/), and [UiAgent](/dom/agents)

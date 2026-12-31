@@ -29,9 +29,9 @@ Maven Central. Uni facts are from the current source.
 | HTTP client | [sttp client4](https://sttp.softwaremill.com/): JVM, Scala.js, Native | [`Http.client`](../http/client): sync and async, retries on by default. JVM, Scala.js (sync on Node.js only), Native (libcurl) |
 | HTTP server | Not in the artifact. The Toolkit tutorials add [Cask](https://docs.scala-lang.org/toolkit/web-server-intro.html) separately, JVM only | [REST Server](../http/server): a built-in server on the JVM and Scala Native, Netty on the JVM with `uni-netty`, and Node.js on Scala.js. Request handlers, the annotation router (`@Endpoint`), and RPC work on all three |
 | RPC | Not included | [Typed RPC](../http/rpc) from a Scala trait (`RPCRouter`, `RPCClient`) |
-| MCP servers | Not included | [`uni.mcp`](../mcp/): a stdio MCP server on all three platforms |
+| MCP servers | Not included | [`MCP`](../mcp/): MCP servers over stdio or HTTP on all three platforms, and a client |
 | Reactive streams | Not included | [Rx](../rx/): `Rx.variable`, `Rx.single`, `map`/`flatMap` |
-| CLI | No argument parser. os-lib runs subprocesses | [Command Launcher](../cli/launcher) for arguments and sub-commands, plus terminal colors, progress bars, and spinners. No subprocess API |
+| CLI | No argument parser. os-lib runs subprocesses | [Command Launcher](../cli/launcher) for arguments and sub-commands, plus terminal colors, progress bars, and spinners. Subprocesses with [`IO.run`](../core/io#subprocess-execution) |
 | File I/O | [os-lib](https://github.com/com-lihaoyi/os-lib): JVM and Native. **Not in the Scala.js artifact** | [`IO`](../core/filesystem): JVM, Scala.js (Node.js, and [`Opfs`](../core/filesystem#origin-private-file-system) in browsers), Native |
 | Testing | [MUnit](https://scalameta.org/munit/) via `toolkit-test`: `assertEquals` | [UniTest](../unitest/): `shouldBe`, `shouldMatch`, property checks |
 | Scala versions | Scala 3 (built on 3.3 LTS) and Scala 2.13 | Scala 3.9 or later only |
@@ -47,7 +47,8 @@ Maven Central. Uni facts are from the current source.
   a large user base, many Stack Overflow answers, and broad coverage in AI training
   data. Uni is newer and has a smaller community.
 - **You need Scala 2.13 or a Scala 3 version before 3.9.** Uni requires Scala 3.9.
-- **You run shell commands.** os-lib's subprocess API has no Uni equivalent.
+- **Your script is mostly shell commands.** os-lib is made for this. Uni's
+  [`IO.run`, `IO.call`, and `IO.spawn`](../core/io#subprocess-execution) cover the basics.
 - **You only need a few of these features.** Adding one Toolkit library, such as
   uPickle, is a smaller change than adopting a new library's conventions.
 
@@ -56,7 +57,7 @@ Maven Central. Uni facts are from the current source.
 - **You build an application or service, not a script.** Uni covers the parts
   the Toolkit leaves out: object wiring with lifecycle hooks, logging, an HTTP
   server, typed RPC, and Rx, all following one set of conventions.
-- **You build tools for AI agents.** [`uni.mcp`](../mcp/) turns a Scala trait
+- **You build tools for AI agents.** [`MCP.server`](../mcp/) turns a Scala trait
   into an MCP server. Compiled with Scala Native, it becomes a single binary
   that starts instantly.
 - **The same code must run everywhere.** The HTTP client, file I/O, MCP, and
@@ -171,7 +172,7 @@ Common combinations:
 - **Keep MUnit, add Uni.** Test Uni services with your existing MUnit suites,
   and register UniTest too (`testFrameworks += new TestFramework("wvlet.uni.test.Framework")`
   in sbt) only if you want its matchers.
-- **Keep os-lib for subprocesses** in a Uni application.
+- **Keep os-lib for files and subprocesses** in a Uni application.
 - **Pick one JSON library per type.** Having both is possible, but two codecs
   for the same case class are two things to keep in sync. If you use Uni's HTTP
   server or RPC, use Weaver, because they encode with it.
