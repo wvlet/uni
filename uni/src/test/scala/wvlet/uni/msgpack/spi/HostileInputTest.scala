@@ -60,6 +60,16 @@ class HostileInputTest extends UniTest:
     intercept[InsufficientBufferException](MessagePack.newUnpacker(bytes).unpackValue)
   }
 
+  test("a declared string length doesn't reserve memory the bytes can't fill") {
+    // STR32 of Int.MaxValue - 2 bytes with no bytes after it. With two quotes added, that is more
+    // than the largest array of the JVM
+    val bytes = Array(0xdb, 0x7f, 0xff, 0xff, 0xfd).map(_.toByte)
+    intercept[InsufficientBufferException](MsgPackJson.toJson(MessagePack.newUnpacker(bytes)))
+    intercept[InsufficientBufferException](
+      JsonByteWriter().toJsonBytes(MessagePack.newUnpacker(bytes))
+    )
+  }
+
   test("skipping a huge ext or map fails instead of moving backwards") {
     // EXT32 of Int.MaxValue bytes: length + 1 overflowed to Int.MinValue before
     val ext = Array(0xc9, 0x7f, 0xff, 0xff, 0xff, 0x01).map(_.toByte)
