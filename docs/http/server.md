@@ -41,8 +41,8 @@ Http
   }
 ```
 
-On Node.js, call `.start()` without the block. `awaitTermination()` returns at once there, so the
-block form would stop the server immediately.
+On Node.js, call `.start()` without the block. The block form throws an
+`UnsupportedOperationException` there, since it would stop the server before it listens.
 
 ## Cross-platform servers
 
@@ -64,7 +64,7 @@ block form would stop the server immediately.
 .withRxHandler(f: Request => Rx[Response])  // async handler
 .withRPCHandler(router: RPCRouter)          // RPC methods of a service trait
 .withFilter(filter)                         // RxHttpFilter
-.start { server => ... }                    // stops when the block returns. Don't use on Node.js
+.start { server => ... }                    // stops when the block returns. Fails on Node.js
 .startAndAwait { server => rx }             // stops when the Rx completes, on every platform
 .start()                                    // returns the HttpServer
 ```
@@ -504,7 +504,7 @@ server.isRunning  // false
 
 `stop()` waits up to `withShutdownTimeoutMillis` (30 s) for in-flight requests.
 The block form `start { server => ... }` stops the server when the block returns.
-On Node.js, that is before the server starts to listen, since it listens only after `start()` returns. Use `startAndAwait { server => rx }`
+It fails on Node.js, where a server listens only after `start()` returns. Use `startAndAwait { server => rx }`
 or `server.whenReady` there before you read `localPort` or `isRunning`.
 
 ## Static files

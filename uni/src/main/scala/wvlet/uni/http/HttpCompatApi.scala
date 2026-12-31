@@ -33,6 +33,9 @@ private[http] trait HttpCompatApi:
   /** Start a [[HttpServerConfig]] on this platform's HTTP server backend. */
   def startServer(config: HttpServerConfig): HttpServer
 
+  /** Throws on a platform whose servers aren't listening yet when `start()` returns */
+  def requireSynchronousBind(): Unit = ()
+
   /**
     * Platform-specific SSL exception classifier for retry logic. JVM provides full SSL exception
     * handling; Native/JS return empty classifier since javax.net.ssl is not available.
