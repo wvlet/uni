@@ -24,7 +24,8 @@ runs:
   steps:
     - id: cache
       run: |
-        echo "key=sbt-deps-${RUNNER_OS}-$(.github/scripts/sbt-deps-key.sh)" >> "${GITHUB_OUTPUT}"
+        hash=$(.github/scripts/sbt-deps-key.sh)
+        echo "key=sbt-deps-${RUNNER_OS}-${hash}" >> "${GITHUB_OUTPUT}"
         if [ "${RUNNER_OS}" = Windows ]; then
           echo "path=~/AppData/Local/Coursier/Cache" >> "${GITHUB_OUTPUT}"
         else

@@ -13,11 +13,5 @@ cd "$(dirname "$0")/../.."
 (cd sbt-plugins && ../sbt "update; scalafmtCheckAll; scalafmtSbtCheck")
 (cd examples/electron-app && ../../sbt scalafmtCheckAll)
 
-# The builds of the scripted tests resolve their dependencies only when the tests run
-.github/scripts/sbt-uni-scripted.sh
-(cd sbt-plugins && ../sbt "sbtUniCrossProject/publishLocal; sbtUniCrossProject/scripted; \
-  sbtUniJavadoc/publishLocal; sbtUniJavadoc/scripted; \
-  jsenv/publishLocal; sbtUniPlaywright/publishLocal; sbtUniPlaywright/scripted")
-
 # What the jobs would otherwise download, by the check that they use
 .github/scripts/report-sbt-downloads.sh

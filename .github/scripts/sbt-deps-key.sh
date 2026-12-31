@@ -9,10 +9,12 @@ cd "$(dirname "$0")/../.."
 {
   git ls-files -- '*.sbt' | LC_ALL=C sort | while IFS= read -r file; do
     echo "${file}"
-    grep -vE '^[[:space:]]*//' "${file}" | grep -iE '%|version|scala_|platform|resolver' || true
+    grep -vE '^[[:space:]]*//' "${file}" | grep -iE '%|version|scala|platform|resolver' || true
   done
   git ls-files -- '*build.properties' | LC_ALL=C sort | while IFS= read -r file; do
     cat "${file}"
   done
-  cat .scalafmt.conf .github/scripts/fill-sbt-deps.sh
+  # The commands that resolve the dependencies, in the scripted tests too
+  cat .scalafmt.conf .github/scripts/{fill-sbt-deps,fill-scripted-deps,sbt-uni-scripted}.sh
+  git ls-files -z -- 'sbt-plugins/*/sbt-test/*/test' | LC_ALL=C sort -z | xargs -0 cat
 } | tr -d '\r' | git hash-object --stdin
