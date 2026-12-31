@@ -21,6 +21,7 @@ import wvlet.uni.cloud.storage.ObjectStore
 import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.cloud.storage.S3ObjectStore
 import wvlet.uni.rx.Rx
+import wvlet.uni.util.UUIDv4
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.WeaverConfig
 import wvlet.uni.weaver.codec.PrimitiveWeaver
@@ -2371,14 +2372,8 @@ private[cloud] object DatasetWriterCore:
           false
     )
 
-  /** 8 random hex characters, so files of different writes never collide */
-  private def newWriteId(): String =
-    val sb = StringBuilder()
-    var i  = 0
-    while i < 8 do
-      sb.append(Hex(scala.util.Random.nextInt(16)))
-      i += 1
-    sb.result().toLowerCase
+  /** A random UUID, so that the files of two writes never have the same name */
+  private def newWriteId(): String = UUIDv4.newUUID().toString
 
   private def pad(n: Int): String =
     val s = n.toString

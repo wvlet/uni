@@ -410,7 +410,7 @@ val day     = LocalDate.parse("2026-11-20")
 val visits  = Seq(Visit(1L, "aina", day, "JP"), Visit(2L, "leo", day, "US"))
 val options = ParquetDatasetWriteOptions.default.withPartitionBy("dt", "country")
 val written = Parquet.writeDataset("s3://my-bucket/visits/", visits, options)
-// dt=2026-11-20/country=JP/part-3f9a01c2-00000.parquet, ...
+// dt=2026-11-20/country=JP/part-3f9a01c2-5b7e-4d21-9c60-8a1f2e3d4c5b-00000.parquet, ...
 written.foreach(f => println(s"${f.path} ${f.partitions} ${f.numRows} rows"))
 ```
 
