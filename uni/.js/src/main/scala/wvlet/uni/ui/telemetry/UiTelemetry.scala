@@ -143,7 +143,9 @@ class UiTelemetry private (config: UiTelemetryConfig):
   private var pendingTimer: Cancelable                                 = Cancelable.empty
   // When each open component and selected tab started, by binding
   private val opened = js.Map.empty[AgentBinding, (String, String, Long)]
-  private val views  = js.Map.empty[AgentBinding, (String, Option[String], Long)]
+  // The watch on the state of each component of `openStateKinds` that is open
+  private val openStates = js.Map.empty[AgentBinding, Cancelable]
+  private val views      = js.Map.empty[AgentBinding, (String, Option[String], Long)]
   // The components that show several views at once, such as a dock
   private val multiViews = js.Map.empty[AgentBinding, MultiView]
 
@@ -256,6 +258,7 @@ class UiTelemetry private (config: UiTelemetryConfig):
           d.value match
             case true =>
               opening(en.binding, en.binding.kind, AgentRegistry.refOf(en))
+              closeWith(en.binding, r.target)
             case _ =>
               closing(en.binding)
         else if config.includeProgrammatic || d.source != ChangeSource.Programmatic then
@@ -295,10 +298,24 @@ class UiTelemetry private (config: UiTelemetryConfig):
       opened(b) = (kind, ref, now)
       add(UiEvent("ui.open", now, Map("ui.kind" -> kind, "ui.ref" -> ref)))
 
+  // The app's code can set the state to closed, which no component reports
+  private def closeWith(b: AgentBinding, open: Rx[Any]): Unit =
+    // The write lands after the change is reported, so the first value can still be false
+    var wasOpen = false
+    openStates.remove(b).foreach(_.cancel)
+    openStates(b) = open.run {
+      case true =>
+        wasOpen = true
+      case _ =>
+        if wasOpen then
+          closing(b)
+    }
+
   private def closing(b: AgentBinding): Unit = opened
     .get(b)
     .foreach { (kind, ref, since) =>
       opened.remove(b)
+      openStates.remove(b).foreach(_.cancel)
       add(
         UiEvent(
           "ui.close",

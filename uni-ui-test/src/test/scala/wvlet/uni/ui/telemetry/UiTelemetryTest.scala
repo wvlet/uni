@@ -297,6 +297,32 @@ class UiTelemetryTest extends DomTestSupport:
     }
   }
 
+  test("record the close of a menu that the app's code closes") {
+    val r    = Recorder()
+    val open = Rx.variable(false)
+    val time = RxTimeProvider.manual()
+    mount(div(Menu(open, trigger = Button("Actions"), entries = Seq(MenuItem("Copy")))))
+    val t = install(r, time)
+    pointerClick(find("button"))
+    open := false
+    // The close was reported by now, so its duration can't include the time until the next open
+    val closedAt = js.Date.now().toLong
+    while js.Date.now().toLong <= closedAt + 20 do
+      (
+    )
+    pointerClick(find("button"))
+    open := false
+    t.uninstall()
+    val events = r.events.filter(e => e.name == "ui.open" || e.name == "ui.close")
+    events.map(_.name) shouldBe Seq("ui.open", "ui.close", "ui.open", "ui.close")
+    (events(1).timeMillis <= closedAt) shouldBe true
+    events
+      .grouped(2)
+      .foreach { pair =>
+        pair(1).attributes("duration.ms") shouldBe pair(1).timeMillis - pair(0).timeMillis
+      }
+  }
+
   test("attribute an agent's press to the agent") {
     val r = Recorder()
     mount(Button("Save"))
