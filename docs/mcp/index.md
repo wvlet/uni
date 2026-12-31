@@ -304,8 +304,8 @@ JSON-RPC errors and HTTP failures throw `MCPClientException(code, message)`. The
 
 - The JSON-RPC error code, such as `-32602`.
 - The HTTP status of an error response, such as `401`.
-- `MCPClientException.NoResponse` (`0`) when no response arrives, such as when the
-  connection is refused.
+- `MCPClientException.NoResponse` (`0`) when the client gets no usable response, such
+  as when the connection is refused.
 
 A failing tool returns `MCPToolResult(isError = true)` and does not throw.
 

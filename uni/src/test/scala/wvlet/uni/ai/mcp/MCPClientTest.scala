@@ -251,7 +251,10 @@ class MCPClientTest extends UniTest:
   }
 
   /** Connect, then ping a server that answers the ping with `onPing` */
-  private def pingError(onPing: => Response): Rx[MCPClientException] =
+  private def pingError(
+      onPing: => Response,
+      http: HttpClientConfig = Http.client
+  ): Rx[MCPClientException] =
     val server  = newServer
     val handler = RxHttpHandler { request =>
       if request.content.asString.exists(_.contains("\"ping\"")) then
@@ -261,7 +264,7 @@ class MCPClientTest extends UniTest:
     }
     val config = MCP
       .client
-      .withHttpClientConfig(Http.client.withChannelFactory(InMemoryChannelFactory(handler)))
+      .withHttpClientConfig(http.withChannelFactory(InMemoryChannelFactory(handler)))
     RxResource
       .fromAutoCloseable(config.connect("http://test/mcp"))
       .use { client =>
@@ -284,6 +287,25 @@ class MCPClientTest extends UniTest:
         }
       }
     }
+  }
+
+  test("a redirect that the client doesn't follow is an MCPClientException with the status") {
+    val redirect = Response(HttpStatus.Found_302).addHeader("Location", "http://test/login")
+    pingError(redirect, Http.client.noFollowRedirects).map(_.code shouldBe 302)
+  }
+
+  test("a notification answered with an error status fails") {
+    val handler = RxHttpHandler(_ => Rx.single(Response(HttpStatus.NotModified_304)))
+    val config  = MCP
+      .client
+      .withHttpClientConfig(Http.client.withChannelFactory(InMemoryChannelFactory(handler)))
+    MCPClient(config, config.newHttpClient, "http://test/mcp")
+      .notifyInitialized()
+      .map[Int](_ => 0)
+      .recover { case e: MCPClientException =>
+        e.code
+      }
+      .map(_ shouldBe 304)
   }
 
   test("a call without a response is an MCPClientException with the cause") {

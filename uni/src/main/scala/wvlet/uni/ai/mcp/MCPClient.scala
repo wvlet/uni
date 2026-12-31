@@ -82,13 +82,16 @@ case class MCPServerInfo(
   *
   * @param code
   *   a JSON-RPC error code (negative), the HTTP status of an error response (such as 401), or
-  *   [[MCPClientException.NoResponse]] when no HTTP response arrived. For the last two, `getCause`
-  *   is the error of the HTTP client.
+  *   [[MCPClientException.NoResponse]] when the HTTP client got no usable response. For the last
+  *   two, `getCause` is the error of the HTTP client.
   */
 case class MCPClientException(code: Int, message: String) extends Exception(message)
 
 object MCPClientException:
-  /** The code of a call that got no HTTP response, such as a refused connection or a timeout */
+  /**
+    * The code of a call that got no usable HTTP response, such as a refused connection, a timeout,
+    * or a redirect loop
+    */
   val NoResponse: Int = 0
 
 /**
@@ -140,9 +143,13 @@ class MCPClient private[mcp] (
       protocolVersion.fold(request)(v => request.addHeader(MCPHttpHandler.ProtocolVersionHeader, v))
     debug(s"Sending MCP request to ${serverUri}: ${message}")
     try
-      httpClient.send(
+      val response = httpClient.send(
         sessionId.fold(withVersion)(id => withVersion.addHeader(MCPClient.SessionIdHeader, id))
       )
+      // The HTTP client returns a redirect that it doesn't follow, and a 304
+      if !response.status.isSuccessful then
+        throw HttpException.fromResponse(response)
+      response
     catch
       // Retries are off, so the wrapper of a retryable error only adds "Reached max retry count 0/0"
       case e: HttpMaxRetryException =>
@@ -177,7 +184,7 @@ class MCPClient private[mcp] (
         case e: JsonRpc.JsonRpcParseException =>
           throw MCPClientException(e.code, e.message)
 
-  /** Report an error status or a missing HTTP response as an [[MCPClientException]]. */
+  /** Report an error status or a failed HTTP request as an [[MCPClientException]]. */
   private def httpFailure(e: Throwable): MCPClientException =
     val error =
       e match
@@ -188,7 +195,7 @@ class MCPClient private[mcp] (
         case _ =>
           MCPClientException(
             MCPClientException.NoResponse,
-            s"No response from the MCP server: ${ErrorMessage.of(e)}"
+            s"No usable response from the MCP server: ${ErrorMessage.of(e)}"
           )
     error.initCause(e)
     error
