@@ -161,7 +161,7 @@ A replaced scalar keeps its quoting style and the comment after it. New values a
 `YAML.parseDocument` reads a single document. For a `---`-separated stream, such as Kubernetes manifests, `YAML.parseDocuments` returns one `YAMLDocument` per document. Edit any of them, and `YAML.writeStream` writes them all back. The documents you didn't change are written byte for byte:
 
 ```scala
-val docs = YAML.parseDocuments("""# Deployment
+val manifests = YAML.parseDocuments("""# Deployment
 kind: Deployment
 replicas: 1
 ---
@@ -169,7 +169,7 @@ replicas: 1
 kind: Service
 """)
 
-YAML.writeStream(docs.updated(0, docs(0).set(Seq("replicas"), 3)))
+YAML.writeStream(manifests.updated(0, manifests(0).set(Seq("replicas"), 3)))
 // # Deployment
 // kind: Deployment
 // replicas: 3

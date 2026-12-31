@@ -44,8 +44,8 @@ import wvlet.uni.log.{Logger, LogLevel}
 // Set global default
 Logger.setDefaultLogLevel(LogLevel.DEBUG)
 
-// Set for specific logger
-Logger("MyService").setLogLevel(LogLevel.TRACE)
+// Set for one class. LogSupport names its logger after the full class name
+Logger("com.example.MyService").setLogLevel(LogLevel.TRACE)
 ```
 
 ### Creating named loggers
@@ -68,7 +68,7 @@ debug(s"Result: ${expensiveComputation()}")
 
 ## Source location
 
-Each log message ends with its source location:
+By default, each log message ends with its source location:
 
 ```
 2024-01-15 10:30:45.123+0900  info [MyService] Processing: data - (MyService.scala:14)
@@ -88,7 +88,7 @@ val handler = FileLogHandler("app.log")
 Logger.setDefaultHandler(handler)
 ```
 
-By default, `FileLogHandler` rotates the file daily and when it exceeds 100 MB. It keeps the
+By default, `FileLogHandler` rotates the file daily, at midnight UTC, and when it exceeds 100 MB. It keeps the
 newest 100 rotated files and compresses each one with gzip. Rotated files are named
 `{stem}-YYYY-MM-DD.{index}.log.gz`, in the folder of the active log.
 
@@ -105,7 +105,7 @@ val config =
     .withMaxNumberOfFiles(30)             // keep 30 rotated files
     .withCompressRotated(true)            // gzip rotated files
 
-val handler = FileLogHandler(config)
+val rotatingHandler = FileLogHandler(config)
 ```
 
 `FileLogHandlerConfig` has these options:
@@ -119,14 +119,14 @@ val handler = FileLogHandler(config)
 | `withLogFileExt(ext)` | Override the active-log extension (default `".log"`). |
 | `withCompressRotated(b)` | Toggle gzip of rotated files. Default `true`. |
 | `noCompression` | Disable gzip. Rotated files keep their configured extension (default `.log`). |
-| `noRotation` | Disable the size and count limits, and write a single file. |
+| `noRotation` | Disable rotation, and write a single file. |
 
 ### Writing without rotation
 
 To write one file with no rotation, such as a debug log of a short-lived CLI, use `noRotation`:
 
 ```scala
-val handler = FileLogHandler(
+val debugHandler = FileLogHandler(
   FileLogHandlerConfig("debug.log").noRotation
 )
 ```
@@ -162,8 +162,8 @@ Each handler has its own `LogFormatter`. Uni has these formatters:
 
 | Formatter | Output | Use |
 |-----------|-------|-------------|
-| `AppLogFormatter` | Color, timestamp, level, logger | Default for interactive consoles. |
-| `SourceCodeLogFormatter` | Adds the `(file:line)` source location | Log files you search later. |
+| `AppLogFormatter` | Color, timestamp, level, logger | Command-line tools. The default of `FileLogHandler`. |
+| `SourceCodeLogFormatter` | Adds the `(file:line)` source location | The default console output on the JVM and Scala Native. |
 | `IntelliJLogFormatter` | Renders source as an IntelliJ-clickable link | Local dev runs inside IntelliJ. |
 | `PlainSourceCodeLogFormatter` | `SourceCodeLogFormatter` without ANSI color | Files and CI logs that don't show ANSI color. |
 | `SimpleLogFormatter` | Level and message | Smoke tests and prototypes. |

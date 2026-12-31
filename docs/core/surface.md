@@ -20,8 +20,6 @@ println(surface.fullName)   // "com.example.User"
 ## Inspecting parameters
 
 ```scala
-val surface = Surface.of[User]
-
 for param <- surface.params do
   println(s"${param.name}: ${param.surface.name}")
 // id: Long
@@ -43,13 +41,14 @@ println(mapSurface.name)   // "Map[String,Int]"
 
 ## Type aliases
 
-A type alias resolves to its underlying type:
+The `Surface` of a type alias keeps the name of the alias. `dealias` gives the underlying type:
 
 ```scala
 type UserId = Long
 
-val surface = Surface.of[UserId]
-println(surface.name)  // "Long"
+val userId = Surface.of[UserId]
+println(userId.name)          // "UserId"
+println(userId.dealias.name)  // "Long"
 ```
 
 ## Methods
@@ -64,8 +63,8 @@ trait UserService:
 val methods = Surface.methodsOf[UserService]
 for m <- methods do
   println(s"${m.name}(${m.args.map(_.name).mkString(", ")}): ${m.returnType.name}")
-// findUser(id): Option[User]
 // createUser(name, email): User
+// findUser(id): Option[User]
 ```
 
 ## Zero values
@@ -87,7 +86,7 @@ Zero.zeroOf(Surface.of[Map[String, Int]]) // Map.empty
 `Surface` records annotations and their literal arguments on parameters, methods, and classes
 with a public constructor:
 
-```scala
+```scala reset
 import scala.annotation.StaticAnnotation
 
 class label(val value: String) extends StaticAnnotation

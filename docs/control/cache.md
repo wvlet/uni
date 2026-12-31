@@ -1,7 +1,7 @@
 # Caching
 
-The Rx `cache` operator keeps the last value of a stream, so later subscribers reuse it instead of
-running the computation again.
+The Rx `cache` operator keeps the last value of a stream. A later subscriber gets that value at
+once, without waiting for the stream, which runs again and sends its new values.
 
 ## Cache a value
 
@@ -9,33 +9,33 @@ running the computation again.
 import wvlet.uni.rx.Rx
 import java.util.concurrent.TimeUnit
 
-// Cache the result of an expensive operation
+// Keep the last result of an expensive operation
 val cached = Rx.single(expensiveComputation())
   .cache
 
-// Multiple subscriptions reuse the cached value
-cached.subscribe(println)  // Computes
-cached.subscribe(println)  // Uses cached
+cached.subscribe(println)  // Computes and prints the value
+cached.subscribe(println)  // Prints the cached value, then computes and prints a new one
 ```
+
+To compute a value only once, see [Share one load](#share-one-load).
 
 ## Expire after a time
 
-`expireAfterWrite` recomputes the value once it is older than the given time:
+`expireAfterWrite` stops sending the cached value to new subscribers once it is older than the given
+time. They then wait for the new value:
 
 ```scala
-val cached = Rx.single(fetchData())
+val expiring = Rx.single(fetchData())
   .cache
   .expireAfterWrite(5, TimeUnit.MINUTES)
-
-// Value is recomputed after 5 minutes
 ```
 
 ## Read the cached value
 
-```scala
-val cached = Rx.single(fetchData()).cache
+`getCurrent` returns the last value without running the stream. It is `None` until a subscriber has
+received a value, and it also returns a value that has expired:
 
-// Check current cached value
+```scala
 cached.getCurrent match
   case Some(value) => println(s"Cached: ${value}")
   case None => println("No cached value")
@@ -43,18 +43,16 @@ cached.getCurrent match
 
 ## Refresh periodically
 
-Combine `Rx.interval` with `cache`:
+Combine `Rx.interval` with `cache`. Each subscriber runs its own interval, and `cache` gives a new
+subscriber the last value without waiting for the first tick:
 
 ```scala
-import java.util.concurrent.TimeUnit
-
 // Refresh data every 30 seconds
 val refreshing = Rx
   .interval(30, TimeUnit.SECONDS)
   .flatMap(_ => Rx.single(fetchLatestData()))
   .cache
 
-// Subscribers always get the latest cached value
 refreshing.subscribe { data =>
   updateUI(data)
 }
@@ -62,13 +60,14 @@ refreshing.subscribe { data =>
 
 ## Share one load
 
-Return the same cached `Rx` from a service, so callers share one load:
+To load a value once and share it with every caller, keep it in a `lazy val`:
 
 ```scala
 class DataService:
-  private val cache = Rx.single(loadData()).cache
+  // Loaded when the first caller subscribes
+  private lazy val data: Data = loadData()
 
-  def getData: Rx[Data] = cache
+  def getData: Rx[Data] = Rx.single(data)
 ```
 
 ## Fall back to the cached value
@@ -79,7 +78,6 @@ val robust = Rx.single(fetchFromPrimary())
     case _: NetworkException =>
       cachedFallback.getCurrent.getOrElse(defaultValue)
   }
-  .cache
 ```
 
 For other operators, see [Rx operators](../rx/operators#cache).

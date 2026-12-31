@@ -18,6 +18,7 @@ It has these features:
 
 ```scala
 import wvlet.uni.cli.*
+import wvlet.uni.rx.Rx
 
 val reader = LineReader(
   LineReaderConfig()
@@ -93,7 +94,7 @@ the prompt.
 val files = Completer.word(delimiters = "'\"") { prefix =>
   listFiles(prefix).map { f =>
     // Keep typing into directories: no trailing space
-    Candidate(f.path, complete = !f.isDirectory)
+    Candidate(f.path.path, complete = !f.isDirectory)
   }
 }
 ```
@@ -128,7 +129,7 @@ handler on the terminal:
 
 ```scala
 val cancel = reader.terminal.onInterrupt(() => task.cancel())
-try task.await
+try task.await()
 finally cancel.cancel
 ```
 

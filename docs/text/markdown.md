@@ -138,9 +138,9 @@ import wvlet.uni.weaver.Weaver
 
 case class Post(title: String, tags: Seq[String] = Nil) derives Weaver
 
-val doc  = Markdown.parse("---\ntitle: Hello\n---\nThe *body*\n")
-val post = doc.frontmatterAs[Post]   // Post(Hello, List())
-val html = doc.toHtml()              // <p>The <em>body</em></p>
+val page = Markdown.parse("---\ntitle: Hello\n---\nThe *body*\n")
+val post = page.frontmatterAs[Post]   // Post(Hello, List())
+val html = page.toHtml()              // <p>The <em>body</em></p>
 ```
 
 If the header isn't a YAML mapping, as in `---\nSome text\n---`, or the YAML is invalid, the lines stay Markdown. Parsing never fails. `MarkdownConfig().withFrontmatter(false)` turns the header off and gives strict CommonMark, where a leading `---` is a thematic break. To read only the header, use [`Frontmatter`](./yaml#frontmatter).

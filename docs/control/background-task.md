@@ -25,11 +25,8 @@ println(result.getOrElse(0))    // 5050
 
 ## Start a task
 
-`BackgroundTask.start` takes a body `TaskContext[P] => A` and returns a handle at once:
-
-```scala
-def start[A, P](body: TaskContext[P] => A): BackgroundTask[A, P]
-```
+`BackgroundTask.start[A, P]` takes a body `TaskContext[P] => A` and returns a handle, a
+`BackgroundTask[A, P]`, at once.
 
 On the JVM and Scala Native, the body runs on a daemon thread, so the caller can poll, cancel, and
 wait at the same time. Scala.js has no threads, so the body runs during `start` and has finished
@@ -53,7 +50,7 @@ A call blocked in native or FFI code can't check a flag. For such a call, regist
 hook. The hook runs on the thread that calls `cancel()`:
 
 ```scala
-val task = BackgroundTask.start[QueryResult, Unit] { ctx =>
+val query = BackgroundTask.start[QueryResult, Unit] { ctx =>
   val handle = nativeQuery.start()
   ctx.onCancel(() => nativeQuery.interrupt(handle))  // e.g. duckdb_interrupt
   nativeQuery.awaitResult(handle)
@@ -109,7 +106,7 @@ The stream holds only the latest value, so an unread `progressStream` doesn't co
 
 ## Cancellation
 
-```scala
+```scala reset
 val task = BackgroundTask.start[Unit, Int] { ctx =>
   while !ctx.isCancelled do
     doOneStep()

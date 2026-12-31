@@ -20,10 +20,12 @@ schema changes are on `Iceberg` in `wvlet.uni.cloud.iceberg`.
 | Create, append, overwrite (`writeDataset`, `writeDatasetAsync`) | Yes | Yes | Yes | Yes, async |
 | Delete, update, compact, alter, expire, rename, drop (`Iceberg`) | Yes | Yes | Yes | No |
 
-Uni commits to Hadoop tables, which keep `metadata/vN.metadata.json` and need no catalog. You can
-read a table that a catalog such as Glue, REST, Hive, or SQL owns by passing the catalog's current
-metadata file, or through [an Iceberg REST catalog](./iceberg-rest). Commit to such a table through its catalog, for example with Spark, Trino, Flink,
-or pyiceberg. See [When to use another engine](#when-to-use-another-engine).
+By path, Uni commits to Hadoop tables, which keep `metadata/vN.metadata.json` and need no catalog.
+For a table in an Iceberg REST catalog, read and commit through
+[`IcebergRestCatalog`](./iceberg-rest). You can also read a table that another catalog, such as
+Glue, Hive, or SQL, owns by passing the catalog's current metadata file. Commit to such a table
+through its catalog, for example with Spark, Trino, Flink, or pyiceberg. See
+[When to use another engine](#when-to-use-another-engine).
 
 The examples below share this setup:
 
@@ -61,8 +63,9 @@ val catalogVersion = Parquet.dataset(
 )
 ```
 
-- **Which metadata file.** The reader uses the version in `metadata/version-hint.text`, or else
-  the newest `.metadata.json` file. The table's catalog decides which file is current. When that
+- **Which metadata file.** The reader starts from the version in `metadata/version-hint.text` and
+  uses the newest `vN.metadata.json` from there on. Without a hint, it uses the newest
+  `.metadata.json` file. The table's catalog decides which file is current. When that
   matters, pass the catalog's metadata file as the root, as above.
   A table can be read while another writer commits to it: the read sees the table before or after
   the commit.
@@ -74,7 +77,8 @@ val catalogVersion = Parquet.dataset(
     the table's current columns, and a tag with those of its snapshot.
 - **Columns** and the fields of structs follow the table schema and match data files by Iceberg
   field ID. A renamed column or field reads under its new name from every file, a dropped one is
-  hidden, and one that a file lacks reads as null. A widened type, such as a decimal of a larger
+  hidden, and one that a file lacks reads as null, or as its `initial-default` in a format version 3
+  table. A widened type, such as a decimal of a larger
   precision, applies to older files too.
 - **Partitions.** An identity partition on a `string`, `int`, `long`, or `date` column becomes a
   partition column, so filters on it skip files. `ds.bucketCounts` and each file's `buckets` expose
@@ -112,6 +116,8 @@ Parquet.writeDataset(
   the table and retries. Readers see either the old snapshot or the new one. A failed write keeps
   the previous snapshot. An `Overwrite` that retries also replaces the rows that the other writer
   added. To avoid that, [expect the snapshot you read](#writing-rows-made-from-the-table).
+  This needs a store that honors `If-None-Match`. S3, GCS, and Azure do. Some S3-compatible services
+  ignore it, and Uni doesn't check this for Iceberg tables.
 - **Modes.** `ErrorIfExists`, the default, creates the table and fails if one exists. `Append` adds
   a snapshot. `Overwrite` commits a snapshot that replaces every row. Both create the table when
   there is none. `OverwritePartitions` isn't supported. Under the default
@@ -429,7 +435,10 @@ platform, with no extra dependencies.
 
 Uni doesn't support these:
 
-- Commits to catalog-owned tables (`NNNNN-<uuid>.metadata.json`) and to format version 1 tables.
+- Commits by path to tables that a catalog owns (`NNNNN-<uuid>.metadata.json`). Commit through the
+  catalog, with [`IcebergRestCatalog`](./iceberg-rest) if it speaks the Iceberg REST protocol.
+- Commits to format version 1 tables.
+- Writing `variant`, `geometry`, and `geography` columns. Uni reads them.
 - Appends to tables with two partition fields on one column, or with a transform on a column type
   that [Partition transforms](#partition-transforms) doesn't list, such as `truncate` of a decimal.
   Uni reads and compacts such tables.

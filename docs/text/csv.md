@@ -53,7 +53,7 @@ The header comes from the field names. A field is quoted only when it holds the 
 
 `writeRecords` writes lines of strings. `writeFile` and `writeRecordsFile` write to a file in chunks.
 
-If people open the file in a spreadsheet, turn on `withFormulaEscape()`. A field that starts with `=`, `+`, `-`, or `@` then gets a leading `'`, so the spreadsheet doesn't run it as a formula. Numbers such as `-5` are written as they are.
+If people open the file in a spreadsheet, turn on `withFormulaEscape()`. A field that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return then gets a leading `'`, so the spreadsheet doesn't run it as a formula. Numbers such as `-5` are written as they are.
 
 ## TSV
 

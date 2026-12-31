@@ -142,12 +142,13 @@ def totalRows(in: java.io.InputStream): Long =
 
 - The batches hold the vectors that `reader.schema.toParquet` describes, as in
   [Write from your own vectors](#write-from-your-own-vectors). `getValue` gives Scala values, such
-  as a `BigDecimal` for a decimal or an `Instant` for a UTC timestamp.
+  as a `BigDecimal` for a decimal or an `Instant` for a UTC timestamp in milliseconds,
+  microseconds, or nanoseconds.
 - The reader decompresses ZSTD and LZ4 bodies.
-- The reader supports the types that the writer writes. A column of another type, such as date64,
+- The reader supports the types that the writer writes, except `interval(month_day_nano)`. A column of another type, such as date64,
   large_list, or a dictionary-encoded column, throws `ArrowException` when the reader opens.
-- One batch can hold up to 2 GB of values per string or binary column, also for large_utf8 and view
-  columns. Views that share a value are copied per row. A batch that needs over 512 MB for such
+- One record batch can hold up to 2 GB in its body, and up to 2 GB of values per string or binary
+  column, also for large_utf8 and view columns. Views that share a value are copied per row. A batch that needs over 512 MB for such
   copies or for unused compressed data throws `ArrowException`.
 - Corrupt data throws `ArrowException`. A stream that ends between batches reads as the batches it
   holds. When you need a complete result, check `sawEndOfStream`.

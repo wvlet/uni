@@ -20,7 +20,7 @@ val back = Weaver.fromJson[Person](json)         // Person(Alice,30)
 The compiler derives a `Weaver[A]` for case classes, enums, and sealed traits.
 For types you own, add a `derives` clause. For other types, define a `given`:
 
-```scala
+```scala reset
 // derives clause, for types you own
 case class Person(name: String, age: Int) derives Weaver
 
@@ -34,7 +34,7 @@ Most methods take the `Weaver[A]` as a `using` parameter.
 
 The methods of the `Weaver` companion object find the `Weaver[A]` in scope:
 
-```scala
+```scala reset
 import wvlet.uni.weaver.Weaver
 
 case class User(name: String, age: Int) derives Weaver
@@ -155,7 +155,7 @@ Every method takes an optional last `WeaverConfig` argument. The default is `Wea
 import wvlet.uni.weaver.WeaverConfig
 
 val config = WeaverConfig().withDiscriminatorFieldName("type")
-val json   = Weaver.toJson(shape, config)
+Weaver.toJson[Shape](Circle(1.0), config)  // {"type":"Circle","radius":1.0}
 ```
 
 ## Runtime weavers from Surface

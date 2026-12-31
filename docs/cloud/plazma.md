@@ -142,5 +142,6 @@ separately.
 
 ## Platforms
 
-Reading works on every platform, including browsers. Writing gzip files needs a gzip codec, which
+Reading a file held in memory works on every platform, including browsers. Local paths, `openUrl`,
+and the object store readers need the JVM, Scala Native, or Node.js. Writing gzip files needs a gzip codec, which
 the JVM, Scala Native, and Node.js have. In browsers, write with `MPC1Compression.NONE`.

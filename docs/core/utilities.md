@@ -22,7 +22,7 @@ val recovered = UUIDv7.fromBase62(short)
 
 ### Timestamps and conversion
 
-```scala
+```scala reset
 val id = UUIDv7.newUUIDv7()
 
 // Extract timestamp
@@ -38,7 +38,7 @@ val parsed = UUIDv7.fromString("019078e5-3f6a-7b1c-8d4e-2f9a0b1c3d5e")
 
 ### Custom generator
 
-```scala
+```scala reset
 // Create an independent generator, such as for tests
 val gen = UUIDv7.createGenerator()
 val id = gen.newUUIDv7()
@@ -51,7 +51,7 @@ val gen2 = UUIDv7.createGenerator(new scala.util.Random(42))
 
 `UUIDv4.newUUID()` generates a random UUID from the secure random generator of the platform. Use it for IDs that must not reveal creation time or order. In code that also runs on Scala Native, use it in place of `java.util.UUID.randomUUID()`, which does not link there.
 
-```scala
+```scala reset
 import wvlet.uni.util.UUIDv4
 
 val id: java.util.UUID = UUIDv4.newUUID()
@@ -65,7 +65,7 @@ val id: java.util.UUID = UUIDv4.newUUID()
 
 `Base62` encodes a 128-bit value as a 22-character, URL-safe string in the `0-9A-Za-z` alphabet. The encoded strings sort in the same order as the values. For UUIDv7 IDs, call `UUIDv7.toBase62` and `UUIDv7.fromBase62`.
 
-```scala
+```scala reset
 import wvlet.uni.util.{Base62, UUIDv7}
 
 // Most common usage: via UUIDv7
@@ -85,7 +85,7 @@ Base62.isValid("0K9mFb3xYz1Qw5Rv8NpJ2a")  // true
 
 `CrockfordBase32` encodes values in [Crockford's Base32](https://www.crockford.com/base32.html), the case-insensitive alphabet that [ULID](#ulid) uses. It leaves out `I`, `L`, `O`, and `U`, which readers confuse with other characters.
 
-```scala
+```scala reset
 import wvlet.uni.util.CrockfordBase32
 
 // Encode / decode a 128-bit value (26 characters)
@@ -105,7 +105,7 @@ To generate IDs, use [ULID](#ulid) or [Base62](#base62) instead.
 
 `NanoId` generates short, URL-safe random IDs with no time order. Use it for user-facing tokens, short links, or external keys that map to an internal UUIDv7.
 
-```scala
+```scala reset
 import wvlet.uni.util.NanoId
 
 // Generate a default NanoId (21 chars, A-Za-z0-9_-)
@@ -128,7 +128,7 @@ Use UUIDv7 as the internal primary key. For user-facing URLs and APIs, do one of
 
 `ULID` generates 128-bit, sortable IDs as 26-character Crockford Base32 strings. For new projects, use UUIDv7.
 
-```scala
+```scala reset
 import wvlet.uni.util.ULID
 
 // Generate a new ULID
@@ -142,7 +142,7 @@ println(id)  // e.g., "01arz3ndektsv4rrffq69g5fav"
 
 `PrefixedULID` adds a type prefix to a [ULID](#ulid), such as `user:01arz3ndektsv4rrffq69g5fav`. The string form is `<prefix>:<ulid>`. Values sort by prefix, then by the ULID timestamp.
 
-```scala
+```scala reset
 import wvlet.uni.util.PrefixedULID
 
 // Generate
@@ -161,7 +161,7 @@ val parsed = PrefixedULID.fromString("user:01arz3ndektsv4rrffq69g5fav")
 
 `DataSize` parses, converts, and prints data sizes such as `"128MB"`.
 
-```scala
+```scala reset
 import wvlet.uni.util.DataSize
 
 // Parse from string
@@ -177,7 +177,7 @@ println(succinct)  // "1.46MB"
 
 ### Unit conversion
 
-```scala
+```scala reset
 val size = DataSize("2.5GB")
 
 size.toBytes                              // 2684354560L
@@ -192,7 +192,7 @@ The units are `B`, `kB`, `MB`, `GB`, `TB`, and `PB`, in steps of 1,024.
 
 `Count` parses, converts, and prints large numbers such as `"1.5M"`.
 
-```scala
+```scala reset
 import wvlet.uni.util.Count
 
 // Parse from string
@@ -208,7 +208,7 @@ count.toLong  // 1500000L
 
 ### Unit conversion
 
-```scala
+```scala reset
 val count = Count(2500000L)
 
 count.mostSuccinctCount                // Count(2.50, MILLION)
@@ -222,7 +222,7 @@ The unit symbols are `K`, `M`, `B`, `T`, and `Q`, in steps of 1,000.
 
 `ElapsedTime` parses, converts, and prints durations such as `"30s"`.
 
-```scala
+```scala reset
 import wvlet.uni.util.ElapsedTime
 
 // Parse from string
@@ -246,7 +246,7 @@ println(elapsed)  // e.g., "42.30ms"
 
 ### Unit conversion
 
-```scala
+```scala reset
 val duration = ElapsedTime("90s")
 
 duration.toMillis                                       // 90000.0
@@ -260,7 +260,7 @@ The unit symbols are `ns`, `us`, `ms`, `s`, `m`, `h`, and `d`.
 
 `StopWatch` measures elapsed time. It starts when you create it and reports seconds as a `Double`.
 
-```scala
+```scala reset
 import wvlet.uni.util.StopWatch
 
 val sw = StopWatch()
@@ -277,7 +277,7 @@ println(sw.reportElapsedTime)             // e.g. "0.42 sec."
 
 To compare code blocks in a micro-benchmark, extend the `Timer` trait and wrap the code in `time` and nested `block` calls. `repeat` runs the blocks several times. The returned `TimeReport` holds the total and per-block timings.
 
-```scala
+```scala reset
 import wvlet.uni.util.Timer
 
 class Benchmark extends Timer:

@@ -170,8 +170,8 @@ def manage(catalog: IcebergRestCatalog): Unit =
   `withOAuth2ServerUri(uri)` names. `withOAuth2Scope(scope)` sets the scope (default `catalog`).
   The client fetches a new token a minute before the old one expires, and once more when the
   catalog answers 401.
-- SigV4 takes credentials from the default AWS chain (environment, profiles with SSO or roles,
-  containers, instance metadata), or from the provider you pass as the third argument.
+- SigV4 takes credentials from the default AWS chain (environment, web identity, profiles with
+  SSO or roles, containers, instance metadata), or from the provider you pass as the third argument.
 - Tokens go only over HTTPS, or plain HTTP to a loopback address. They never appear in
   `toString`, logs, or error messages.
 
@@ -191,12 +191,14 @@ reads the table's files with them, and writes create files with them:
 - When the catalog vends nothing (or you leave the option off), the table is read and written with
   the default store for its scheme, which uses your own cloud credentials. The catalog's
   `s3.endpoint` is then ignored, so your credentials go only to AWS or to an `s3.endpoint` you set
-  yourself with `withProperty("s3.endpoint", ...)`.
+  yourself with `withProperty("s3.endpoint", ...)`. An `abfss://` table has no default store, so
+  without a vended SAS token it can't be read.
 - `withVendedWritesOnly` refuses a write, with `NoCredentials`, when the catalog vends no
   credentials for the table, instead of writing with your own. Reads are unchanged. The catalogs
   that the [Unity Catalog client](./unity-catalog) creates turn it on.
-- `catalog.objectStore(table)` returns the store made from vended credentials, for reading other
-  files of the table yourself. Close it when you are done.
+- `catalog.objectStore(table)` returns the store made from the catalog's storage settings, for
+  reading other files of the table yourself, or `None` when the catalog sent none and for Azure
+  tables. Close it when you are done.
 
 ## Catalog examples
 

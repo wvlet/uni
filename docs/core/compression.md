@@ -36,7 +36,7 @@ their checksums. `compress` writes no checksum. Data over `maxSize` fails with
 
 ## Gzip
 
-```scala
+```scala reset
 import wvlet.uni.io.Gzip
 
 // In-memory compression
@@ -50,7 +50,7 @@ Gzip.compressFile("large.txt", "large.txt.gz")
 Gzip.decompressFile("large.txt.gz", "large.txt")
 ```
 
-`Gzip.decompress` has no size limit. Corrupt data fails with an `IOException`.
+For untrusted data, pass a size limit: `Gzip.decompress(data, maxSize)`. Data over the limit and corrupt data fail with an `IOException`.
 `compressFile` and `decompressFile` can't write a file onto itself: they fail with an `IOOperationException` and keep the file.
 
 ## Codecs by format

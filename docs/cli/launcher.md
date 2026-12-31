@@ -17,9 +17,10 @@ case class MyApp(
   verbose: Boolean = false
 )
 
-// Parse command-line arguments
+// Parse command-line arguments. The result is null when --help showed the help
 val app = Launcher.execute[MyApp](args)
-println(s"Hello, ${app.name}! (${app.count} times)")
+if app != null then
+  println(s"Hello, ${app.name}! (${app.count} times)")
 ```
 
 Command line:
@@ -42,7 +43,7 @@ Hello, Bob! (2 times)
 `@argument` marks a positional argument:
 
 ```scala
-case class App(
+case class FileApp(
   @option(prefix = "-v,--verbose", description = "Verbose")
   verbose: Boolean = false,
   @argument(name = "file", description = "Input file")
@@ -91,6 +92,9 @@ On the class, `description` appears under the usage line of the top-level help. 
 
 ```scala
 @command(description = "Git-like CLI", usage = "git [options] <command>")
+class GitTool:
+  @command(description = "Show the status")
+  def status(): String = "clean"
 ```
 
 ## Argument types
@@ -101,7 +105,7 @@ when present.
 ### Optional values
 
 ```scala
-case class App(
+case class ServerApp(
   @option(prefix = "-c,--config", description = "Config file")
   config: Option[String] = None,
   @option(prefix = "-p,--port", description = "Port")
@@ -112,7 +116,7 @@ case class App(
 ### Repeated options
 
 ```scala
-case class App(
+case class TagApp(
   @option(prefix = "-f,--file", description = "Input files")
   files: Seq[String] = Seq.empty,
   @option(prefix = "-t,--tag", description = "Tags")
@@ -126,7 +130,7 @@ $ app -f a.txt -f b.txt -t foo -t bar
 ### Key-value options
 
 ```scala
-case class App(
+case class PropsApp(
   @option(prefix = "-D", description = "System property")
   props: Seq[KeyValue] = Seq.empty
 )
@@ -148,7 +152,7 @@ case class GlobalOptions(
   config: Option[String] = None
 )
 
-case class App(
+case class DeployApp(
   global: GlobalOptions,
   @argument(name = "target", description = "Target")
   target: String = ""
@@ -166,8 +170,8 @@ The launcher accepts these forms:
 ```bash
 $ app --count 100           # Long option with space
 $ app --count=100           # Long option with equals
-$ app -n 100                # Short option with space
-$ app -n100                 # Short option without space
+$ app -c 100                # Short option with space
+$ app -c=100                # Short option with equals
 ```
 
 ## Help
@@ -185,29 +189,27 @@ A help flag applies to the command it follows. `app --help` prints the top-level
 ## Configuration
 
 ```scala
-val launcher = Launcher.of[MyApp]
+val configured = Launcher.of[MyApp]
   .withHelpPrefixes(Seq("-h", "--help", "-?"))
   .withShowHelpOnNoArgs(true)
 ```
 
 ## Run a command
 
-```scala
-// Simple execution - returns parsed instance
-val app = Launcher.execute[MyApp](args)
+`Launcher.execute[A](args)` returns the parsed instance. `Launcher.of[A].execute(args)` also tells
+whether the help was shown and which command method ran:
 
-// Full control with result
-val launcher = Launcher.of[MyApp]
-val result = launcher.execute(args)
+```scala
+val result = Launcher.of[MyApp].execute(args)
 
 if result.showedHelp then
   System.exit(0)
 
 // For commands with methods
-val result = Launcher.of[GitCommand].execute(Array("init", "myrepo"))
-result.executedMethod match
-  case Some((name, returnValue)) =>
-    println(s"Executed ${name}: ${returnValue}")
+val gitResult = Launcher.of[GitCommand].execute(Array("init", "myrepo"))
+gitResult.executedMethod match
+  case Some((method, returnValue)) =>
+    println(s"Executed ${method.name}: ${returnValue}")
   case None =>
     println("No method executed")
 ```

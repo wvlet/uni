@@ -21,7 +21,7 @@ bar.finish()
 
 ### Style the bar
 
-```scala
+```scala reset
 import wvlet.uni.cli.{ProgressBar, Tint}
 
 val bar = ProgressBar(total = 1000)
@@ -36,7 +36,7 @@ val bar = ProgressBar(total = 1000)
 
 ### Update progress
 
-```scala
+```scala reset
 val bar = ProgressBar(total = 100).start()
 
 // Set to specific value
@@ -55,7 +55,7 @@ if bar.isComplete then
 
 ### Finish or fail
 
-```scala
+```scala reset
 val bar = ProgressBar(total = 100).start()
 
 try
@@ -103,7 +103,7 @@ spinner.stop()
 
 ### Spinner options
 
-```scala
+```scala reset
 import wvlet.uni.cli.{Spinner, SpinnerStyle, Tint}
 
 val spinner = Spinner()
@@ -128,7 +128,7 @@ Spinner().withSpinner(SpinnerStyle.Line)
 
 ### Succeed or fail
 
-```scala
+```scala reset
 val spinner = Spinner().withText("Processing...").start()
 
 // Mark as successful with message
@@ -140,13 +140,13 @@ spinner.fail("Error occurred")
 
 ### Turn off the spinner or its color
 
-```scala
+```scala reset
 // Disable spinner completely
 val spinner = Spinner().noSpinner.start("Test")
 spinner.stop()
 
 // Disable color output
-val spinner = Spinner().noColor
+val plain = Spinner().noColor
 ```
 
 ## Turn off progress output
@@ -154,7 +154,7 @@ val spinner = Spinner().noColor
 In a non-interactive environment, such as CI, pass `withEnabled(false)`. The calls stay the same
 but print nothing:
 
-```scala
+```scala reset
 val isInteractive = System.console() != null
 
 val bar = ProgressBar(total = 100)

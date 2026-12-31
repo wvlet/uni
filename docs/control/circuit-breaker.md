@@ -9,7 +9,7 @@ A circuit breaker is in one of three states:
 
 - **Closed.** Calls run as usual.
 - **Open.** Calls fail at once with `CircuitBreakerOpenException`.
-- **Half-open.** A few calls run to test whether the service has recovered.
+- **Half-open.** Calls run to test whether the service has recovered. A success closes the circuit, and a failure opens it again.
 
 ```
      ┌─────────┐
@@ -52,8 +52,8 @@ val result = cb.run {
 
 To open the circuit when too many recent calls fail, use `withFailureThreshold`:
 
-```scala
-// Open when 2 out of 5 recent calls fail
+```scala reset
+// Open when 2 out of the last 5 calls fail. It stays closed for the first 4 calls
 val cb = CircuitBreaker.withFailureThreshold(2, 5)
 
 val result = cb.run {
@@ -65,7 +65,7 @@ val result = cb.run {
 
 To open the circuit after a number of failures in a row, use `withConsecutiveFailures`:
 
-```scala
+```scala reset
 // Open after 2 consecutive failures
 val cb = CircuitBreaker.withConsecutiveFailures(2)
 
@@ -78,13 +78,13 @@ val result = cb.run {
 
 To turn the circuit breaker off, for example in tests, use `alwaysClosed`:
 
-```scala
+```scala reset
 val cb = CircuitBreaker.alwaysClosed
 ```
 
 ## Handle an open circuit
 
-```scala
+```scala reset
 import wvlet.uni.control.{CircuitBreaker, CircuitBreakerOpenException}
 
 val cb = CircuitBreaker.withFailureThreshold(1, 2)
@@ -101,7 +101,7 @@ catch
 
 ## Read the state
 
-```scala
+```scala reset
 val cb = CircuitBreaker.default
 
 // Check state
@@ -120,7 +120,7 @@ if cb.isConnected then
 
 ### Set the state
 
-```scala
+```scala reset
 val cb = CircuitBreaker.default
 
 // Manually open the circuit
@@ -137,7 +137,7 @@ cb.close()
 
 To use the circuit breaker without `run`, check the connection and record each result:
 
-```scala
+```scala reset
 val cb = CircuitBreaker.default
 
 // Verify connection before making request
@@ -157,7 +157,7 @@ catch
 
 Put `cb.run` inside a [`Retry`](./retry):
 
-```scala
+```scala reset
 import wvlet.uni.control.{CircuitBreaker, Retry}
 
 val cb = CircuitBreaker.withFailureThreshold(5, 10)
