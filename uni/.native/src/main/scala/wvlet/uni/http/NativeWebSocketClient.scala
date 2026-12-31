@@ -89,7 +89,7 @@ class NativeWebSocketClient(
         if !NativeSocket.sendAll(fd, head.getBytes(StandardCharsets.ISO_8859_1)) then
           throw HttpException.connectionFailed("Failed to send the WebSocket upgrade request")
 
-        val handshake = NativeWebSocketClient.readHandshake(fd, deadline)
+        val handshake = NativeWebSocketClient.readHandshake(fd, deadline, target)
         if handshake.status != 101 then
           if handshake.status > 0 then
             throw HttpException(
@@ -229,33 +229,18 @@ object NativeWebSocketClient:
     if uri.indexOf('\r') >= 0 || uri.indexOf('\n') >= 0 then
       throw HttpException.connectionFailed("Invalid characters in WebSocket URI")
     if !uri.startsWith("ws://") then
-      throw HttpException.connectionFailed(
-        s"Only ws:// URLs are supported by the Native client: ${uri}"
-      )
-    val rest      = uri.stripPrefix("ws://")
-    val slash     = rest.indexOf('/')
-    val authority =
-      if slash >= 0 then
-        rest.substring(0, slash)
-      else
+      throw HttpException.connectionFailed("The Native client supports only ws:// URLs")
+    val hostAndPort = HttpOrigin
+      .hostAndPort(uri)
+      .getOrElse(throw HttpException.connectionFailed("Invalid host or port in the WebSocket URL"))
+    val colon = hostAndPort.lastIndexOf(':')
+    val rest  = uri.stripPrefix("ws://").dropWhile(c => c != '/' && c != '?' && c != '#')
+    val path  =
+      if rest.startsWith("/") then
         rest
-    val path =
-      if slash >= 0 then
-        rest.substring(slash)
       else
-        "/"
-    val colon = authority.indexOf(':')
-    val host  =
-      if colon >= 0 then
-        authority.substring(0, colon)
-      else
-        authority
-    val port =
-      if colon >= 0 then
-        authority.substring(colon + 1).toInt
-      else
-        80
-    Target(host, port, path)
+        s"/${rest}"
+    Target(hostAndPort.substring(0, colon), hostAndPort.substring(colon + 1).toInt, path)
 
   end parse
 
@@ -263,7 +248,7 @@ object NativeWebSocketClient:
     * Read the HTTP upgrade response up to the header terminator; retain any frame bytes that
     * follow.
     */
-  private def readHandshake(fd: Int, deadline: Deadline): Handshake =
+  private def readHandshake(fd: Int, deadline: Deadline, target: Target): Handshake =
     val buf = mutable.ArrayBuffer.empty[Byte]
     var end = -1
     while end < 0 do
@@ -273,7 +258,9 @@ object NativeWebSocketClient:
       NativeSocket.waitReadable(fd, deadline.waitMillis()) match
         case 1 =>
         case 0 =>
-          throw HttpException.connectionTimeout("Timed out during the WebSocket handshake")
+          throw HttpException.connectionTimeout(
+            s"WebSocket connect to ${target.host}:${target.port} timed out"
+          )
         case _ =>
           throw HttpException.connectionFailed("Connection closed during the WebSocket handshake")
       val chunk = NativeSocket.recvChunk(fd)

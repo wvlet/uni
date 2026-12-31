@@ -21,7 +21,14 @@ class HttpOriginHostAndPortTest extends UniTest:
     HttpOrigin.hostAndPort("http://127.0.0.1:7999/a?sig=x#f") shouldBe Some("127.0.0.1:7999")
     HttpOrigin.hostAndPort("https://user:p@example.com/a@b") shouldBe Some("example.com:443")
     HttpOrigin.hostAndPort("http://[::1]:80?sig=x") shouldBe Some("[::1]:80")
+    HttpOrigin.hostAndPort("ws://user:p@example.com/a?token=x") shouldBe Some("example.com:80")
+    HttpOrigin.hostAndPort("wss://example.com?token=x") shouldBe Some("example.com:443")
     HttpOrigin.hostAndPort("/a?sig=x") shouldBe None
+  }
+
+  test("only http and https have an origin that credentials may go to") {
+    HttpOrigin.of("ws://example.com") shouldBe None
+    HttpOrigin.of("wss://example.com") shouldBe None
   }
 
 end HttpOriginHostAndPortTest

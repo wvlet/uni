@@ -28,8 +28,9 @@ import scala.util.control.NonFatal
   */
 @js.native
 @JSGlobal("WebSocket")
-private class JsWebSocket(url: String, options: js.UndefOr[js.Object] = js.undefined)
+private class JsWebSocket(address: String, options: js.UndefOr[js.Object] = js.undefined)
     extends js.Object:
+  val url: String                               = js.native
   var binaryType: String                        = js.native
   var onopen: js.Function1[js.Any, Unit]        = js.native
   var onmessage: js.Function1[js.Dynamic, Unit] = js.native
@@ -82,9 +83,22 @@ class JSWebSocketClient(
         throw IllegalArgumentException(
           "Browsers can't send headers on a WebSocket upgrade; pass a token in the URL query instead"
         )
-    val uri    = request.fullUri
     val opened = Promise[WebSocketContext]()
-    val ws     = new JsWebSocket(uri, options)
+    val ws     =
+      try
+        new JsWebSocket(request.fullUri, options)
+      catch
+        case e: js.JavaScriptException =>
+          // The runtime's message quotes the URL, which can hold a token
+          val name =
+            e.exception match
+              case error: js.Error =>
+                s" (${error.name})"
+              case _ =>
+                ""
+          throw IllegalArgumentException(s"Invalid WebSocket request${name}")
+    // ws.url is absolute, also when a page connects to a relative URL
+    val target = HttpOrigin.hostAndPort(ws.url).getOrElse("the server")
     ws.binaryType = "arraybuffer"
     val closeState = WebSocketCloseState()
     val ctx        = JSWebSocketContext(ws, request, closeState)
@@ -97,7 +111,7 @@ class JSWebSocketClient(
         js.timers
           .setTimeout(math.min(connectTimeoutMillis, Int.MaxValue).toDouble) {
             if opened.tryFailure(
-                HttpException.connectionTimeout(s"WebSocket connect timed out: ${uri}")
+                HttpException.connectionTimeout(s"WebSocket connect to ${target} timed out")
               )
             then
               closeState.record(WebSocketClose.AbnormalClosure, "connect timed out")
@@ -111,7 +125,7 @@ class JSWebSocketClient(
     def notifyClose(): Unit =
       clearTimer()
       // A close before open (e.g. a rejected upgrade) fails the connect too, so it always completes
-      opened.tryFailure(HttpException.connectionFailed(s"WebSocket connection failed: ${uri}"))
+      opened.tryFailure(HttpException.connectionFailed(s"WebSocket connection to ${target} failed"))
       closeState.notifyClose(handler, ctx)
 
     def deliver(action: () => Unit): Unit =

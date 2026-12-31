@@ -16,57 +16,58 @@ package wvlet.uni.http
 /** The origin (scheme, host, and port) of an HTTP URI, which decides where credentials may go */
 private[uni] object HttpOrigin:
 
+  private val httpPorts      = Map("http" -> 80, "https" -> 443)
+  private val webSocketPorts = Map("ws" -> 80, "wss" -> 443)
+
   /**
     * `scheme://host:port` in lower case with the default port filled in, or None when `uri` is not
     * an absolute `http` or `https` URI
     */
-  def of(uri: String): Option[String] =
+  def of(uri: String): Option[String] = originOf(uri, httpPorts)
+
+  private def originOf(uri: String, defaultPorts: Map[String, Int]): Option[String] =
     val sep = uri.indexOf("://")
     if sep <= 0 then
       None
     else
-      val scheme      = uri.substring(0, sep).toLowerCase
-      val defaultPort =
-        scheme match
-          case "http" =>
-            Some(80)
-          case "https" =>
-            Some(443)
-          case _ =>
-            None
-      defaultPort.flatMap { default =>
-        val authority    = uri.substring(sep + 3).takeWhile(c => c != '/' && c != '?' && c != '#')
-        val hostPort     = authority.substring(authority.lastIndexOf('@') + 1).toLowerCase
-        val (host, rest) =
-          if hostPort.startsWith("[") then
-            val end = hostPort.indexOf(']')
-            if end < 0 then
-              ("", "")
+      val scheme = uri.substring(0, sep).toLowerCase
+      defaultPorts
+        .get(scheme)
+        .flatMap { default =>
+          val authority    = uri.substring(sep + 3).takeWhile(c => c != '/' && c != '?' && c != '#')
+          val hostPort     = authority.substring(authority.lastIndexOf('@') + 1).toLowerCase
+          val (host, rest) =
+            if hostPort.startsWith("[") then
+              val end = hostPort.indexOf(']')
+              if end < 0 then
+                ("", "")
+              else
+                hostPort.splitAt(end + 1)
             else
-              hostPort.splitAt(end + 1)
-          else
-            hostPort.span(_ != ':')
-        val port =
-          if rest.isEmpty || rest == ":" then
-            Some(default)
-          else if rest.startsWith(":") then
-            rest.substring(1).toIntOption
-          else
+              hostPort.span(_ != ':')
+          val port =
+            if rest.isEmpty || rest == ":" then
+              Some(default)
+            else if rest.startsWith(":") then
+              rest.substring(1).toIntOption
+            else
+              None
+          if host.isEmpty then
             None
-        if host.isEmpty then
-          None
-        else
-          port.map(p => s"${scheme}://${host}:${p}")
-      }
+          else
+            port.map(p => s"${scheme}://${host}:${p}")
+        }
     end if
 
-  end of
+  end originOf
 
   /**
-    * `host:port` of an absolute `http` or `https` URI, for error messages. It leaves out the path,
-    * query, and user info, which can hold credentials.
+    * `host:port` of an absolute `http`, `https`, `ws`, or `wss` URI, for error messages. It leaves
+    * out the path, query, and user info, which can hold credentials.
     */
-  def hostAndPort(uri: String): Option[String] = of(uri).map(o => o.substring(o.indexOf("://") + 3))
+  def hostAndPort(uri: String): Option[String] = originOf(uri, httpPorts ++ webSocketPorts).map(o =>
+    o.substring(o.indexOf("://") + 3)
+  )
 
   /**
     * True when `location`, as found in a redirect from `from`, stays on the origin of `from`. A

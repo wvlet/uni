@@ -292,6 +292,35 @@ class NodeWebSocketRelayTest extends UniTest:
     }
   }
 
+  test("a refused connection names the host and port") {
+    // A stopped server's port refuses the connection
+    NodeServerConfig()
+      .withPort(0)
+      .startAndAwait(server => Rx.single(server.localPort))
+      .flatMap { port =>
+        Rx.future(
+            tryConnect(Request.get(s"ws://127.0.0.1:${port}/secret?token=secret"), Recorder())
+          )
+          .map {
+            _ shouldMatch { case Left(e: HttpException) =>
+              e.errorCode shouldBe HttpErrorCode.ConnectionFailed
+              e.getMessage shouldBe s"WebSocket connection to 127.0.0.1:${port} failed"
+            }
+          }
+      }
+  }
+
+  test("an invalid URL fails without quoting it") {
+    Rx.future(
+      tryConnect(Request.get("ws://127.0.0.1:secret/a?token=secret"), Recorder()).map {
+        _ shouldMatch { case Left(e: IllegalArgumentException) =>
+          e.getMessage shouldContain "Invalid WebSocket request"
+          e.getMessage.contains("secret") shouldBe false
+        }
+      }
+    )
+  }
+
   test("bound the client's connect by its connect timeout") {
     val client = Http.webSocketClient
     client.connectTimeoutMillis shouldBe WebSocketClient.DefaultConnectTimeoutMillis
@@ -300,13 +329,14 @@ class NodeWebSocketRelayTest extends UniTest:
       val start = System.currentTimeMillis()
       Rx.future(
         tryConnect(
-          Request.get(s"ws://127.0.0.1:${port}/x"),
+          Request.get(s"ws://127.0.0.1:${port}/x?token=secret"),
           Recorder(),
           client.withConnectTimeoutMillis(300)
         ).map { result =>
           val elapsedMillis = System.currentTimeMillis() - start
           result shouldMatch { case Left(e: HttpException) =>
             e.errorCode shouldBe HttpErrorCode.ConnectionTimeout
+            e.getMessage shouldBe s"WebSocket connect to 127.0.0.1:${port} timed out"
           }
           (elapsedMillis >= 250) shouldBe true
           (elapsedMillis < 5000) shouldBe true

@@ -15,7 +15,7 @@ package wvlet.uni.http
 
 import wvlet.uni.rx.Rx
 
-import java.net.URI
+import java.net.{URI, URISyntaxException}
 import java.net.http.{HttpClient, HttpTimeoutException, WebSocket}
 import java.time.Duration
 import java.nio.ByteBuffer
@@ -59,22 +59,30 @@ class JavaWebSocketClient(
     val opened   = Promise[WebSocketContext]()
     val listener = JavaWebSocketListener(handler, request, opened, pingIntervalMillis)
     val builder  = JavaWebSocketClient.sharedHttpClient.newWebSocketBuilder()
-    try
-      WebSocketClient.upgradeHeaders(request).foreach((name, value) => builder.header(name, value))
-    catch
-      case e: IllegalArgumentException =>
-        return Rx.exception(e)
+    val uri      =
+      try
+        WebSocketClient
+          .upgradeHeaders(request)
+          .foreach((name, value) => builder.header(name, value))
+        JavaWebSocketClient.parse(request.fullUri)
+      catch
+        case e: IllegalArgumentException =>
+          return Rx.exception(e)
     // Bounds the TCP connect and the upgrade response; the JDK closes the connection when it fires.
     if connectTimeoutMillis > 0 then
       builder.connectTimeout(Duration.ofMillis(connectTimeoutMillis))
     builder
-      .buildAsync(URI.create(request.fullUri), listener)
+      .buildAsync(uri, listener)
       .exceptionally { e =>
         // buildAsync wraps the cause in a CompletionException.
-        opened.tryFailure(JavaWebSocketClient.handshakeError(Option(e.getCause).getOrElse(e)))
+        opened.tryFailure(
+          JavaWebSocketClient.handshakeError(request, Option(e.getCause).getOrElse(e))
+        )
         null
       }
     Rx.future(opened.future)
+
+  end connect
 
 end JavaWebSocketClient
 
@@ -91,12 +99,29 @@ object JavaWebSocketClient:
       t
     }
 
+  /** The URI to connect to. The JDK's own errors for an invalid one quote the whole URL. */
+  private def parse(uri: String): URI =
+    def invalid(reason: String) = IllegalArgumentException(s"Invalid WebSocket URL: ${reason}")
+    val parsed                  =
+      try
+        URI(uri)
+      catch
+        case e: URISyntaxException =>
+          throw invalid(e.getReason)
+    if !Seq("ws", "wss").exists(_.equalsIgnoreCase(parsed.getScheme)) then
+      throw invalid("the scheme must be ws or wss")
+    if parsed.getHost == null then
+      throw invalid("it has no valid host")
+    if parsed.getFragment != null then
+      throw invalid("it must not have a fragment")
+    parsed
+
   /**
     * A rejected upgrade as an [[HttpException]] carrying the response status, and a timed-out
     * connect as a [[HttpErrorCode.ConnectionTimeout]], as on Native, so a caller such as
-    * [[WebSocketRelay]] can report them.
+    * [[WebSocketRelay]] can report them. A failed connect names the host and port.
     */
-  private def handshakeError(e: Throwable): Throwable =
+  private def handshakeError(request: Request, e: Throwable): Throwable =
     e match
       case h: java.net.http.WebSocketHandshakeException if h.getResponse != null =>
         val code = h.getResponse.statusCode()
@@ -111,9 +136,10 @@ object JavaWebSocketClient:
           cause = h
         )
       case t: HttpTimeoutException =>
-        HttpException.connectionTimeout(s"WebSocket connect timed out: ${t.getMessage}", t)
+        val target = HttpOrigin.hostAndPort(request.fullUri).getOrElse("the server")
+        HttpException.connectionTimeout(s"WebSocket connect to ${target} timed out", t)
       case other =>
-        other
+        JavaHttpChannelHelper.nameTarget(request, other)
 
 end JavaWebSocketClient
 
