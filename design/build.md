@@ -11,15 +11,16 @@ This page owns how Uni's modules are laid out, the settings a new module needs, 
 ## sbt plugins
 
 - `sbt-uni` loads Uni in process from a release pinned to the Scala of sbt 2.0.x's metabuild (3.8), separate from the Uni and Scala versions of the user's project. A user who adds `uni` to `project/plugins.sbt` replaces that pinned Uni with one the metabuild can't load, so the plugin guide tells users to declare `uni` only in `build.sbt`.
-- CI jobs that build `sbt-plugins/` restore their own Coursier cache (`.github/actions/sbt-plugin-deps`, keyed per job) instead of the shared one. A new job that runs `../sbt` in `sbt-plugins/` adds the action after `sbt-launcher`.
 - CI runs `./sbt` or `../sbt`, never `sbt/setup-sbt`. Its `sbt` leaves a server running that still changes files when the job ends, and its post step then hashes `**/*.sbt` and fails a job whose tests passed.
 - `minimizeScaladoc` patches `scripts/ux.js` in the jar with the side-menu link fix of [scala/scala3#27403](https://github.com/scala/scala3/pull/27403) (Scaladoc up to 3.10 breaks the links when docs aren't served from the host root, as on javadoc.io), and warns once a Scaladoc version no longer needs the patch.
 
 ## CI dependency cache
 
-- Linux jobs that run the root build restore one shared Coursier cache (`.github/actions/sbt-deps`, after `sbt-launcher`) and never save it. The "sbt dependencies" workflow fills it on `main`, with the commands in `.github/scripts/fill-sbt-deps.sh`. Don't use setup-java's `cache: sbt` there: every job shares its key, and the first to finish saves a cache without the other jobs' dependencies, which then come from Maven Central on every run and fail with HTTP 429.
-- sbt doesn't log its downloads. The CI step "List the dependencies missing from the cache" does; for an unchanged build it must say 0. If it lists files, add the command that resolves them to `fill-sbt-deps.sh`.
-- GitHub keeps 10 GB of caches per repository and evicts the least recently used, so check `gh api repos/wvlet/uni/actions/cache/usage` before adding a cache, and don't save large ones from pull requests.
+- Linux jobs restore one shared Coursier cache (`.github/actions/sbt-deps`, after `sbt-launcher`) and never save it. The "sbt dependencies" workflow fills it on `main`, with the commands in `.github/scripts/fill-sbt-deps.sh` and, for the scripted tests of `sbt-plugins/`, `fill-scripted-deps.sh`. Don't use setup-java's `cache: sbt`: every job shares its key, and the first to finish saves a cache without the other jobs' dependencies, which then come from Maven Central on every run and fail with HTTP 429. It also saves from pull requests, and restores nothing after a build edit.
+- The Scala Native (Windows) job saves the Windows cache, on `main` only.
+- The key hashes the lines of the build files that can change a dependency (`.github/scripts/sbt-deps-key.sh`), so that other edits store no new copy. A build file that names a dependency in another way needs a wider pattern there.
+- sbt doesn't log its downloads. The CI step "List the dependencies missing from the cache" does; for an unchanged build it must say 0. If it lists files, add the command that resolves them to one of those scripts.
+- GitHub keeps 10 GB of caches per repository and evicts the least recently used, so check `gh api repos/wvlet/uni/actions/cache/usage` before adding a cache, and save large ones only when `github.ref` is `refs/heads/main`: a dispatched run on a branch saves too.
 
 ## Compiler traps
 

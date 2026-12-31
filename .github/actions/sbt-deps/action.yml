@@ -3,7 +3,8 @@ description: >-
   Restore the Coursier cache that the "sbt dependencies" workflow fills on main with what every CI
   job resolves. Jobs only read it, so an incomplete cache is never saved, and pull requests add
   nothing to the repository's cache limit. A pull request that edits the build starts from the
-  latest cache on main and downloads only what it changed.
+  latest cache on main and downloads only what it changed. The Windows cache is separate, and the
+  Scala Native (Windows) job saves it on main.
 inputs:
   lookup-only:
     description: Only check whether the cache of this exact build exists
@@ -14,17 +15,30 @@ outputs:
     value: ${{ steps.restore.outputs.cache-hit }}
   key:
     description: The key of this build's cache
-    value: ${{ steps.restore.outputs.cache-primary-key }}
+    value: ${{ steps.cache.outputs.key }}
+  path:
+    description: The path that the cache holds
+    value: ${{ steps.cache.outputs.path }}
 runs:
   using: composite
   steps:
+    - id: cache
+      run: |
+        hash=$(.github/scripts/sbt-deps-key.sh)
+        echo "key=sbt-deps-${RUNNER_OS}-${hash}" >> "${GITHUB_OUTPUT}"
+        if [ "${RUNNER_OS}" = Windows ]; then
+          echo "path=~/AppData/Local/Coursier/Cache" >> "${GITHUB_OUTPUT}"
+        else
+          echo "path=~/.cache/coursier" >> "${GITHUB_OUTPUT}"
+        fi
+      shell: bash
     - uses: actions/cache/restore@v6
       id: restore
       with:
-        path: ~/.cache/coursier
-        key: sbt-deps-${{ runner.os }}-${{ hashFiles('build.sbt', 'project/*.sbt', 'project/build.properties', '.scalafmt.conf', 'sbt-plugins/build.sbt', 'sbt-plugins/project/*.sbt', 'examples/electron-app/build.sbt', 'examples/electron-app/project/*.sbt', 'examples/electron-app/project/build.properties', '.github/scripts/fill-sbt-deps.sh') }}
-        restore-keys: |
-          sbt-deps-${{ runner.os }}-
+        path: ${{ steps.cache.outputs.path }}
+        key: ${{ steps.cache.outputs.key }}
+        # Empty where the job saves what it restored, so dependencies that the build dropped don't pile up
+        restore-keys: ${{ !(runner.os == 'Windows' && github.ref == 'refs/heads/main') && format('sbt-deps-{0}-', runner.os) || '' }}
         lookup-only: ${{ inputs.lookup-only }}
     # report-sbt-downloads.sh lists the files that came after this one
     - run: touch "${RUNNER_TEMP}/sbt-deps-restored"
