@@ -2,7 +2,7 @@ package wvlet.uni.ai.anthropic
 
 import wvlet.uni.ai.*
 import wvlet.uni.http.HttpAsyncClient
-import wvlet.uni.json.JSON
+import wvlet.uni.http.Request
 import wvlet.uni.json.JSON.*
 import wvlet.uni.rx.Rx
 import wvlet.uni.cloud.GoogleCredentialsProvider
@@ -12,7 +12,7 @@ enum AnthropicHost:
   /** The Anthropic API (`/v1/messages`) */
   case Direct(apiKey: String, baseUrl: String = "https://api.anthropic.com")
 
-  /** Claude on Vertex AI (`:rawPredict`); `region` may be `global` */
+  /** Claude on Vertex AI (`:rawPredict`); `region` may be `global`, `us`, or `eu` */
   case Vertex(
       projectId: String,
       region: String,
@@ -71,46 +71,66 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
     with AutoCloseable:
   import AnthropicHost.*
 
-  private def body(r: MessagesRequest, stream: Boolean): JSONValue =
-    val json = JsonCodec[MessagesRequest].encode(
-      r.copy(stream =
-        if stream then
-          Some(true)
-        else
-          None
-      )
-    )
+  private def body(r: MessagesRequest, stream: Boolean): JSONObject =
+    val json =
+      JsonObj(
+        JsonCodec[MessagesRequest].encode(
+          r.copy(stream =
+            if stream then
+              Some(true)
+            else
+              None
+          )
+        )
+      ).value
     config.host match
       case _: Direct | _: Bedrock =>
         json
       case _: Vertex =>
-        // The model goes in the URL; the version in the body
-        withoutKeys(json, Set("model")) :+ ("anthropic_version" -> JSONString("vertex-2023-10-16"))
+        // The version goes in the body
+        json :+ ("anthropic_version" -> JSONString("vertex-2023-10-16"))
 
   extension (o: JSONObject)
     private def :+(kv: (String, JSONValue)): JSONObject = JSONObject(o.v :+ kv)
 
-  private def withoutKeys(v: JSONValue, keys: Set[String]): JSONObject =
-    v match
-      case JSONObject(fs) =>
-        JSONObject(fs.filterNot(f => keys.contains(f._1)))
-      case _ =>
-        JSONObject.empty
+  private def withoutKeys(o: JSONObject, keys: Set[String]): JSONObject = JSONObject(
+    o.v.filterNot(f => keys.contains(f._1))
+  )
 
   private def betaHeaders: Seq[(String, String)] =
     Option.when(config.betas.nonEmpty)("anthropic-beta" -> config.betas.mkString(",")).toSeq
 
-  private def vertexUrl(v: Vertex, model: String, method: String): String =
+  private def vertexUrl(v: Vertex, method: String): String =
     val host =
-      if v.region == "global" then
-        "aiplatform.googleapis.com"
-      else
-        s"${v.region}-aiplatform.googleapis.com"
+      v.region match
+        case "global" =>
+          "aiplatform.googleapis.com"
+        case "us" | "eu" =>
+          // The multi-region endpoints
+          s"aiplatform.${v.region}.rep.googleapis.com"
+        case region =>
+          s"${region}-aiplatform.googleapis.com"
     s"https://${host}/v1/projects/${v.projectId}/locations/${v
-        .region}/publishers/anthropic/models/${model}:${method}"
+        .region}/publishers/anthropic/models/${method}"
 
-  private def request(r: MessagesRequest, stream: Boolean, path: String = "/v1/messages") =
+  private def messagesRequest(r: MessagesRequest, stream: Boolean): Request =
     val b = body(r, stream)
+    config.host match
+      case _: Vertex =>
+        val method =
+          if stream then
+            "streamRawPredict"
+          else
+            "rawPredict"
+        // The model goes in the URL
+        request("", s"${r.model}:${method}", withoutKeys(b, Set("model")))
+      case _ =>
+        request("/v1/messages", "", b)
+
+  /**
+    * A request to `path` of the Messages API, which Vertex AI serves under `vertexMethod` instead
+    */
+  private def request(path: String, vertexMethod: String, b: JSONObject): Request =
     config.host match
       case Direct(key, baseUrl) =>
         LlmHttp.jsonRequest(
@@ -120,13 +140,8 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
             config.headers
         )
       case v: Vertex =>
-        val method =
-          if stream then
-            "streamRawPredict"
-          else
-            "rawPredict"
         LlmHttp.jsonRequest(
-          vertexUrl(v, r.model, method),
+          vertexUrl(v, vertexMethod),
           b,
           Seq("Authorization" -> s"Bearer ${LlmHttp.googleToken(v.credentials)}") ++ betaHeaders ++
             config.headers
@@ -166,8 +181,9 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
 
   /** Send a request and wait for the whole message */
   def messages(r: MessagesRequest): Rx[MessagesResponse] =
-    LlmTelemetry.traced(http, operation(r, stream = false), request(r, stream = false)) { req =>
-      LlmHttp.postJson(http, req).map(JsonCodec[MessagesResponse].decode)
+    LlmTelemetry.traced(http, operation(r, stream = false), messagesRequest(r, stream = false)) {
+      req =>
+        LlmHttp.postJson(http, req).map(JsonCodec[MessagesResponse].decode)
     } { (trace, m) =>
       trace.response(m.id, m.model)
       trace.setUsage(AnthropicConverter.toLlmUsage(m.usage))
@@ -176,8 +192,9 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
 
   /** Send a request and receive the message as stream events */
   def stream(r: MessagesRequest): Rx[StreamEvent] =
-    LlmTelemetry.traced(http, operation(r, stream = true), request(r, stream = true)) { req =>
-      LlmHttp.postSSE(http, req).filter(e => e.data.nonEmpty).map(StreamEvent.fromServerSentEvent)
+    LlmTelemetry.traced(http, operation(r, stream = true), messagesRequest(r, stream = true)) {
+      req =>
+        LlmHttp.postSSE(http, req).filter(e => e.data.nonEmpty).map(StreamEvent.fromServerSentEvent)
     } {
       // message_start carries the input usage, message_delta the cumulative output usage
       var usage = Usage()
@@ -200,8 +217,8 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
     }
 
   /**
-    * Count the input tokens of a request (Anthropic API only; Bedrock documents `count_tokens` only
-    * on its deprecated mantle endpoint)
+    * Count the input tokens of a request on the Anthropic API or Vertex AI. It fails on Bedrock,
+    * which documents `count_tokens` only on its deprecated mantle endpoint.
     */
   def countTokens(r: MessagesRequest): Rx[CountTokensResponse] =
     config.host match
@@ -210,27 +227,23 @@ class AnthropicClient(val config: AnthropicConfig, http: HttpAsyncClient = LlmHt
           UnsupportedOperationException("countTokens is not available for Claude on Bedrock")
         )
       case _ =>
-        countTokensOnAnthropic(r)
-
-  private def countTokensOnAnthropic(r: MessagesRequest): Rx[CountTokensResponse] =
-    val req = request(r, stream = false, "/v1/messages/count_tokens")
-    // The endpoint rejects fields that only matter for generating a reply
-    val json = withoutKeys(
-      JSON.parseAny(req.content.asString.getOrElse("{}")),
-      Set(
-        "max_tokens",
-        "metadata",
-        "service_tier",
-        "stop_sequences",
-        "stream",
-        "temperature",
-        "top_k",
-        "top_p"
-      )
-    )
-    LlmHttp
-      .postJson(http, req.withJsonContent(json.toJSON))
-      .map(JsonCodec[CountTokensResponse].decode)
+        // The endpoint rejects fields that only matter for generating a reply
+        val json = withoutKeys(
+          body(r, stream = false),
+          Set(
+            "max_tokens",
+            "metadata",
+            "service_tier",
+            "stop_sequences",
+            "stream",
+            "temperature",
+            "top_k",
+            "top_p"
+          )
+        )
+        LlmHttp
+          .postJson(http, request("/v1/messages/count_tokens", "count-tokens:rawPredict", json))
+          .map(JsonCodec[CountTokensResponse].decode)
 
   override def generate(request: LlmRequest): Rx[LlmResponse] = messages(
     AnthropicConverter.fromLlmRequest(request)
