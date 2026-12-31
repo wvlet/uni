@@ -941,10 +941,11 @@ lazy val docSnippets = project
               exclude = Set(base / "plugins/uni/skills/uni/references/ui.md")
             ) ++
               MarkdownSnippets.generate(
-                Seq(base / "slides/uni-for-engineers" -> "snippets.slides"),
+                MarkdownSnippets.deckFolders(base / "slides").map(_ -> "snippets.slides"),
                 base,
                 (Test / sourceManaged).value / "slide-snippets",
-                imports = slideImports
+                imports = slideImports,
+                js = Some(false)
               )
           )
         }
@@ -978,11 +979,11 @@ lazy val docSnippetsJS = project
               (Test / sourceManaged).value / "markdown-snippets"
             ) ++
               MarkdownSnippets.generate(
-                Seq(base / "slides/uni-for-engineers" -> "snippets.slides"),
+                MarkdownSnippets.deckFolders(base / "slides").map(_ -> "snippets.slides"),
                 base,
                 (Test / sourceManaged).value / "slide-snippets",
                 imports = slideJSImports,
-                jsOnly = true
+                js = Some(true)
               )
           )
         }

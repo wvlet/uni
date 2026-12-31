@@ -31,9 +31,13 @@ for (const deck of decks) {
   const source = readFileSync(page, 'utf8').match(/<script type="application\/json" id="deck-source">(.*?)<\/script>/s)
   if (!source) throw new Error(`${page}: the embedded deck source is missing`)
   const { files, media, theme, themeFolder } = JSON.parse(source[1])
+  const localCss = join(slides, deck, 'theme.css')
   const stale = [
     ...differences(join(slides, deck), files, media),
-    ...differences(join(slides, theme), themeFolder.files, themeFolder.media)
+    // Only a deck whose theme is a folder embeds it
+    ...(themeFolder ? differences(join(slides, theme), themeFolder.files, themeFolder.media) : []),
+    // treasure-deck picks this file up without a reference in the Markdown
+    ...(existsSync(localCss) && !('theme.css' in files) ? [localCss] : [])
   ]
   if (stale.length > 0) {
     failed = true
