@@ -19,4 +19,4 @@ Add a page when an area first needs one, and give it a row here.
 | [Authentication](auth.md) | Safe defaults of JWT verification, keeping secrets out of output, and `AuthFilter`'s answers and path rules |
 | [Agent docs](agent-docs.md) | `for-ai-agents.md`, the `uni` skill, and their snippet checks |
 
-test("probe"):
+test("probe") { ... }
