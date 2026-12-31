@@ -1,11 +1,13 @@
 package wvlet.uni.cloud.parquet
 
 import wvlet.uni.cloud.parquet.ParquetFilter.*
+import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
 
 import java.time.LocalDate
+import java.util.concurrent.TimeUnit
 
 case class AsyncSale(id: Long, amount: Double, dt: LocalDate, country: String) derives Weaver
 
@@ -102,6 +104,23 @@ class AsyncDatasetWriterTest extends UniTest:
 
   test("delete uploaded files when an upload fails") {
     val store = MemoryObjectStore(failPuts = Some(2))
+    Parquet
+      .writeDatasetAsync(store, root, sales, byDtCountry.withMaxRowsPerFile(3))
+      .transform { result =>
+        result.isFailure shouldBe true
+        store.size shouldBe 0
+      }
+  }
+
+  test("delete a file whose upload finishes after another upload failed") {
+    // The first two puts store their object, and complete after the other puts of the batch failed
+    val store =
+      new MemoryObjectStore(failPuts = Some(2)):
+        override def putAsync(uri: ObjectUri, content: Array[Byte], contentType: String): Rx[Unit] =
+          super
+            .putAsync(uri, content, contentType)
+            .flatMap(_ => Rx.delay(50, TimeUnit.MILLISECONDS))
+            .map(_ => ())
     Parquet
       .writeDatasetAsync(store, root, sales, byDtCountry.withMaxRowsPerFile(3))
       .transform { result =>

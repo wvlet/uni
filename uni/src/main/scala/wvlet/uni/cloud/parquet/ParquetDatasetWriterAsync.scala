@@ -193,6 +193,10 @@ private[parquet] final class AsyncDatasetDriver(
             .flatMap(_ => loop(rest))
     loop(uploads.grouped(AsyncDatasetDriver.UploadParallelism).toList)
 
+  /**
+    * Fails only after every upload of the batch ended. A failure inside `parSequenceN` would cancel
+    * the others, and a file stored by a cancelled upload would never be deleted.
+    */
   private def uploadBatch(uploads: Seq[Upload]): Rx[Unit] = RxParallel
     .parSequenceN(AsyncDatasetDriver.UploadParallelism)(
       uploads.map { u =>
@@ -208,11 +212,12 @@ private[parquet] final class AsyncDatasetDriver(
                       ()
                     }
               }
+              .materialize
           case Committed.LocalFile(p) =>
-            Rx.exception[Unit](IllegalStateException(s"A local file is not uploaded: ${p}"))
+            Rx.exception(IllegalStateException(s"A local file is not uploaded: ${p}"))
       }
     )
-    .map(_ => ())
+    .map(_.foreach(_.get))
 
   private def runAll(actions: Seq[RootAction]): Rx[Unit] =
     actions.foldLeft(Rx.single(()))((acc, a) => acc.flatMap(_ => run(a)))
