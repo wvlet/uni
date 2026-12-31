@@ -216,7 +216,8 @@ object Anchored:
         roomAt(chosen, anchor, viewport, offset, padding)
       else
         viewport.height - 2 * padding
-    overlay.style.setProperty("--uni-overlay-room", s"${math.max(0, room)}px")
+    // Whole pixels: offsetHeight rounds, so a list 207.5px high would be placed as 208px
+    overlay.style.setProperty("--uni-overlay-room", s"${math.max(0, math.floor(room))}px")
     val p = placeNow()
     if overlay.scrollTop != scrolled then
       overlay.scrollTop = scrolled

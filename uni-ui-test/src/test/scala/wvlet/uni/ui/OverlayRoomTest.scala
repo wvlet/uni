@@ -22,6 +22,7 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.ui.base.{Rect, Side}
 
 import scala.language.implicitConversions
+import scala.scalajs.js
 
 /** Long menus and lists beside a trigger that has little room on either side. */
 class OverlayRoomTest extends WaitSupport:
@@ -43,10 +44,15 @@ class OverlayRoomTest extends WaitSupport:
     content
   )
 
-  private def open(selector: String): dom.HTMLElement = dom
-    .document
-    .querySelector(s"${selector}:not([data-state='closed'])")
-    .asInstanceOf[dom.HTMLElement]
+  /** The open overlay, at its place: the enter animation, which shifts it, is over. */
+  private def open(selector: String): dom.HTMLElement =
+    val overlay = dom.document.querySelector(s"${selector}:not([data-state='closed'])")
+    overlay
+      .asInstanceOf[js.Dynamic]
+      .getAnimations()
+      .asInstanceOf[js.Array[js.Dynamic]]
+      .foreach(_.finish())
+    overlay.asInstanceOf[dom.HTMLElement]
 
   private def shouldBeInWindow(list: dom.Element): Unit =
     val r = Rect.of(list)
