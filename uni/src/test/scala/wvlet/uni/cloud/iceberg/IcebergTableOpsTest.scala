@@ -10,6 +10,9 @@ import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
 import wvlet.uni.cloud.parquet.ParquetFilter.*
 import wvlet.uni.cloud.parquet.format.Repetition
+import wvlet.uni.cloud.storage.ObjectStore
+import wvlet.uni.cloud.storage.ObjectUri
+import wvlet.uni.cloud.storage.S3Config
 import wvlet.uni.rx.Rx
 import wvlet.uni.test.UniTest
 import wvlet.uni.weaver.Weaver
@@ -825,6 +828,60 @@ class IcebergTableOpsTest extends UniTest:
     FileSystem.exists(root) shouldBe true
     FileSystem.exists(s"${root}-y") shouldBe false
     sales(root) shouldBe first
+  }
+
+  test("refuse commits by path to an S3 endpoint that hasn't opted in to conditional writes") {
+    val config = S3Config().withEndpoint("http://127.0.0.1:9").withPathStyle(true).noCredentials
+    val root   = "s3://lake/sales"
+    val store  = ObjectStore.s3(config)
+    val change = IcebergTableChange.SetProperty("k", "v")
+    def refused(body: => Any): Unit =
+      intercept[ParquetException](body).getMessage shouldContain
+        "S3Config.withConditionalWrites(true)"
+    try
+      for s <- Seq(store, ObjectStore.cached(store)) do
+        refused(Parquet.writeDataset(s, root, first, asIceberg))
+        refused(Iceberg.newFileCommit(s, root, ParquetSchema.of[IcebergSale], asIceberg))
+        refused(Iceberg.alterTable(s, root, change))
+        refused(Iceberg.expireSnapshots(s, root, 1))
+        refused(Iceberg.deleteRows(s, root, col("id") === 1L))
+        refused(Iceberg.updateRows(s, root, col("id") === 1L)(identity))
+        refused(Iceberg.compactTable(s, root))
+    finally store.close()
+
+    def check(s: ObjectStore, catalog: Option[IcebergCatalogTable]): Unit = DatasetWriterCore
+      .checkConditionalWrites(
+        DatasetTarget.Objects(s, ObjectUri.parse(root), ownsStore = false, catalog)
+      )
+    refused(check(store, None))
+    check(ObjectStore.s3(config.withConditionalWrites(true)), None)
+    // A catalog commits its own tables
+    check(
+      store,
+      Some(
+        new IcebergCatalogTable:
+          def name: String                         = "db.t"
+          def load(): Option[(String, JSONObject)] = None
+          def commit(base: Option[JSONObject], metadata: JSONObject): IcebergCatalogTable.Outcome =
+            throw IllegalStateException("Not used")
+      )
+    )
+  }
+
+  test("refuse an async write to an S3 endpoint that hasn't opted in to conditional writes") {
+    val store = ObjectStore.s3(
+      S3Config().withEndpoint("http://127.0.0.1:9").withPathStyle(true).noCredentials
+    )
+    Parquet
+      .writeDatasetAsync(store, "s3://lake/sales", first, asIceberg)
+      .map(_ => "written")
+      .recover { case e: ParquetException =>
+        e.getMessage
+      }
+      .map { m =>
+        store.close()
+        m shouldContain "S3Config.withConditionalWrites(true)"
+      }
   }
 
 end IcebergTableOpsTest

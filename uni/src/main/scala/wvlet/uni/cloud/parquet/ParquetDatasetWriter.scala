@@ -195,7 +195,7 @@ private[cloud] final class DatasetWriterCore private (
     else
       options.maxFileSize
 
-  if options.tableFormat == ParquetTableFormat.Delta then
+  if DatasetWriterCore.writesTable(options) then
     DatasetWriterCore.checkConditionalWrites(target)
 
   /** The root listing before this write, including `_` files */
@@ -1346,8 +1346,7 @@ private[cloud] final class DatasetWriterCore private (
     if iceberg.isDefined || !DatasetWriterCore.isDeltaWrite(listedRoot, options) then
       None
     else
-      if options.tableFormat != ParquetTableFormat.Delta then
-        DatasetWriterCore.checkConditionalWrites(target)
+      DatasetWriterCore.checkConditionalWrites(target)
       val layout = DatasetWriterCore.deltaLayout(target)
       val base   =
         prefetched match
@@ -1401,6 +1400,7 @@ private[cloud] final class DatasetWriterCore private (
         )
       None
     else
+      DatasetWriterCore.checkConditionalWrites(target)
       val base =
         (update, prefetched) match
           case (Some(u), _) =>
@@ -1925,6 +1925,11 @@ private[cloud] object DatasetWriterCore:
       case ParquetTableFormat.Auto =>
         !hasDeltaLog(listing) && IcebergTable.isTable(listing)
 
+  /** Whether the options alone say that the write goes to a Delta or Iceberg table */
+  def writesTable(options: ParquetDatasetWriteOptions): Boolean =
+    options.tableFormat == ParquetTableFormat.Delta ||
+      options.tableFormat == ParquetTableFormat.Iceberg
+
   /** Whether the write goes to a Delta table, from the options and the root listing */
   def isDeltaWrite(
       listing: Seq[ParquetDataset.Listed],
@@ -2007,21 +2012,22 @@ private[cloud] object DatasetWriterCore:
   )
 
   /**
-    * A Delta commit is safe only where creating a log version fails when it exists. S3-compatible
-    * services at a custom endpoint may ignore `If-None-Match`, so they opt in.
+    * A commit to a Delta or Iceberg table by path is safe only where creating a version fails when
+    * it exists. S3-compatible services at a custom endpoint may ignore `If-None-Match`, so they opt
+    * in. A catalog commits its tables itself.
     */
   def checkConditionalWrites(target: DatasetTarget): Unit =
     val origin =
       target match
-        case DatasetTarget.Objects(store, _, _, _) =>
+        case DatasetTarget.Objects(store, _, _, None) =>
           Some(CachedObjectStore.originOf(store))
         case _ =>
           None
     origin match
       case Some(s: S3ObjectStore) if s.config.endpoint.isDefined && !s.config.conditionalWrites =>
         throw ParquetException(
-          s"Uni commits to the Delta table ${target
-              .rootName} by creating a log file only if it is absent, which the S3 endpoint ${s
+          s"Uni commits to the table ${target
+              .rootName} by creating its next version only if it is absent, which the S3 endpoint ${s
               .config
               .endpoint
               .get} may not enforce. If it honors If-None-Match, set S3Config.withConditionalWrites(true)"

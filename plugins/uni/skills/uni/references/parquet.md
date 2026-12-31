@@ -348,7 +348,7 @@ def typedDataset(root: String) = Parquet.dataset(
   Iceberg table (Hadoop table, format v2; `withTableProperties(Map("format-version" -> "3"))`
   for v3 with row lineage and nanosecond timestamps): `ErrorIfExists` creates it, `Append` commits a
   snapshot atomically (`ObjectStore.putIfAbsent` on `metadata/vN.metadata.json`, retrying a lost
-  race). Data goes under `data/` with the partition columns and field IDs kept; manifests carry
+  race). By path, S3 at a custom endpoint (MinIO, R2) needs `S3Config.withConditionalWrites(true)`. Data goes under `data/` with the partition columns and field IDs kept; manifests carry
   column stats. Under the default `Auto`, a write to an existing Iceberg root goes to the table.
   `withPartitionTransform("time", IcebergTransform.Day)` partitions a new table by a transform
   (`Year`, `Month`, `Day`, `Hour`, `Bucket(n)`, `Truncate(w)`; `withBucketBy(c, n)` is a shorthand);

@@ -116,8 +116,11 @@ Parquet.writeDataset(
   the table and retries. Readers see either the old snapshot or the new one. A failed write keeps
   the previous snapshot. An `Overwrite` that retries also replaces the rows that the other writer
   added. To avoid that, [expect the snapshot you read](#writing-rows-made-from-the-table).
-  This needs a store that honors `If-None-Match`. S3, GCS, and Azure do. Some S3-compatible services
-  ignore it, and Uni doesn't check this for Iceberg tables.
+- **S3-compatible stores** such as MinIO or R2 may ignore the conditional create that a commit
+  uses, and two writers could then overwrite each other's commits. By path, a write, a row change,
+  or another table commit to an S3 store with an endpoint fails unless you set
+  `S3Config.withConditionalWrites(true)` for an endpoint that honors `If-None-Match`. Tables in a
+  [catalog](./iceberg-rest) don't need it, since the catalog commits them.
 - **Modes.** `ErrorIfExists`, the default, creates the table and fails if one exists. `Append` adds
   a snapshot. `Overwrite` commits a snapshot that replaces every row. Both create the table when
   there is none. `OverwritePartitions` isn't supported. Under the default

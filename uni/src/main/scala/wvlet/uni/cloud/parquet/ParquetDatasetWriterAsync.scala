@@ -290,7 +290,7 @@ private[parquet] object AsyncDatasetDriver:
       options.mode == ParquetWriteMode.Append ||
         options.mode == ParquetWriteMode.OverwritePartitions
     val checked =
-      if options.tableFormat == ParquetTableFormat.Delta then
+      if DatasetWriterCore.writesTable(options) then
         Rx.single(DatasetWriterCore.checkConditionalWrites(target))
       else
         Rx.single(())
@@ -312,9 +312,11 @@ private[parquet] object AsyncDatasetDriver:
                   Rx.single(None)
             val table: Rx[Option[Option[IcebergWrite.Table]]] =
               if DatasetWriterCore.isIcebergWrite(listing, options, target.rootName) then
-                runSteps(store, IcebergWrite.load(DatasetWriterCore.icebergLayout(target))).map(
-                  Some(_)
-                )
+                Rx.single(DatasetWriterCore.checkConditionalWrites(target))
+                  .flatMap(_ =>
+                    runSteps(store, IcebergWrite.load(DatasetWriterCore.icebergLayout(target)))
+                  )
+                  .map(Some(_))
               else
                 Rx.single(None)
             val delta: Rx[Option[Option[DeltaLog.Snapshot]]] =
