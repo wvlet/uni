@@ -695,7 +695,7 @@ Simplified from the Cloud Data page (it closes the dataset with try/finally). `O
 # Write to the tables that a catalog shares with other engines
 
 ```scala reset
-// AWS Glue, Polaris, Lakekeeper, ... by Iceberg REST
+// Any Iceberg REST catalog, such as Lakekeeper
 val catalog = IcebergRestCatalog(
   IcebergRestConfig()
     .withUri("https://catalog.example.com/api/catalog")
@@ -718,7 +718,7 @@ val orders = unity.dataset("main.sales.orders")
 | Table | Read {nowrap} | Write {nowrap} |
 |---|:-:|:-:|
 | **Iceberg REST** | ✓ | ✓ |
-| **Unity**: managed Iceberg | ✓ | ✓ |
+| **Databricks**: managed Iceberg | ✓ | ✓ |
 | **Unity**: external Delta, Parquet | ✓ | ✓ |
 | **Unity**: managed Delta | ✓ | – |
 {.small}
@@ -727,7 +727,7 @@ val orders = unity.dataset("main.sales.orders")
 - **Concurrent commits** retry on the new snapshot
 
 === notes
-From docs/cloud/iceberg-rest.md and docs/cloud/unity-catalog.md. On the JVM, Scala Native, and Node.js, not in browsers. The Iceberg REST client also creates tables, updates rows, changes schemas, compacts, and expires snapshots. Uni retries an Iceberg commit up to four attempts after a conflict; a Delta append that loses the race commits after the winner, and an overwrite fails if another writer changed the files it replaces. Managed Delta tables take writes through catalog-managed commits, which Uni doesn't support.
+From docs/cloud/iceberg-rest.md and docs/cloud/unity-catalog.md. On the JVM, Scala Native, and Node.js, not in browsers. A bearer token suits Lakekeeper, R2, and Unity Catalog; Polaris takes withOAuth2, and AWS Glue and S3 Tables take withSigV4. Open-source Unity Catalog serves its Iceberg endpoint read-only, so managed Iceberg writes need Databricks. The Iceberg REST client also creates tables, updates rows, changes schemas, compacts, and expires snapshots. Uni retries an Iceberg commit up to four attempts after a conflict; a Delta append that loses the race commits after the winner, and an overwrite fails if another writer changed the files it replaces. Managed Delta tables take writes through catalog-managed commits, which Uni doesn't support.
 
 --- columns 2:3
 
@@ -861,10 +861,10 @@ Cron.parse("30 9 * * 1-5").describe
 - **CSV and TSV**, streamed from large files
 - **Cron**: next runs, in plain English
 
-YAML, Markdown, and cron errors point at the **line and column**.{.takeaway}
+Syntax errors point at the **line and column**.{.takeaway}
 
 === notes
-From docs/text/. All in pure Scala on JVM, Scala.js, and Scala Native, with no extra dependencies; the text parsers share wvlet.uni.text.parser (LineReader, ScannerBase). YAML reads into the same JSONValue tree as JSON. Errors are TextParseException with the offset; YAML, Markdown, and cron also show line, column, and a caret.
+From docs/text/. All in pure Scala on JVM, Scala.js, and Scala Native, with no extra dependencies; the text parsers share wvlet.uni.text.parser (LineReader, ScannerBase). YAML reads into the same JSONValue tree as JSON. Text parsers throw TextParseException with the offset, and the message gives the line and column; YAML and cron also show the source line with a caret. Parsing Markdown never fails.
 
 --- section {show}
 
