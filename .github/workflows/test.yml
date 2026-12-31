@@ -27,6 +27,7 @@ jobs:
       src: ${{ steps.full.outputs.run || steps.filter.outputs.src }}
       native: ${{ steps.full.outputs.run || steps.filter.outputs.native }}
       lean: ${{ steps.full.outputs.run || steps.filter.outputs.lean }}
+      markdown: ${{ steps.full.outputs.run || steps.filter.outputs.markdown }}
     steps:
       - uses: actions/checkout@v7
       - name: Run every job, unless the daily run already passed on this commit
@@ -86,6 +87,8 @@ jobs:
               - 'uni/src/test/scala/wvlet/uni/rx/RxPauseSpecCases.scala'
               - 'uni/.jvm-native/src/test/scala/wvlet/uni/http/HttpReaderSpecCases.scala'
               - 'uni-dom-test/src/test/scala/wvlet/uni/dom/DomRenderSpecCases.scala'
+            markdown:
+              - '**.md'
             src:
               - '.github/workflows/test.yml'
               - '.github/scripts/**'
@@ -104,7 +107,7 @@ jobs:
               - 'pnpm-lock.yaml'
               - SCALA_VERSION
               # Markdown is not listed: when only Markdown changes, the "Build docs" job of doc.yml
-              # compiles its snippets
+              # compiles its snippets, and Code format runs only its check of Markdown
               # The read-back checks of the JVM job
               - '**.py'
               - 'uni/scripts/**'
@@ -147,36 +150,44 @@ jobs:
   code_format:
     name: Code format
     needs: changes
-    if: ${{ needs.changes.outputs.src == 'true' }}
+    if: ${{ needs.changes.outputs.src == 'true' || needs.changes.outputs.markdown == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - name: Brace-style test blocks
+        run: .github/scripts/check-test-braces.sh
+      # Only this check applies to Markdown, so the steps below run for source changes
       - uses: actions/setup-java@v6
+        if: needs.changes.outputs.src == 'true'
         with:
           distribution: 'temurin'
           java-version: '25'
       - uses: ./.github/actions/sbt-launcher
+        if: needs.changes.outputs.src == 'true'
       - uses: ./.github/actions/sbt-deps
+        if: needs.changes.outputs.src == 'true'
       - name: scalafmt
+        if: needs.changes.outputs.src == 'true'
         run: ./sbt "scalafmtCheckAll; scalafmtSbtCheck"
-      - name: Brace-style test blocks
-        run: .github/scripts/check-test-braces.sh
       - name: Test the Maven repository scripts
+        if: needs.changes.outputs.src == 'true'
         run: python3 .github/scripts/maven_cleanup_test.py
       # The sbt plugins are a separate build in sbt-plugins/, which the root scalafmtCheckAll never
       # sees. Their scripted-test jobs are not required status checks, so a scalafmt bump could
       # auto-merge with unformatted plugin code and leave main red (#654, #655). Check them here,
       # inside the required Code format check.
       - name: scalafmt (sbt-plugins build)
+        if: needs.changes.outputs.src == 'true'
         run: (cd sbt-plugins && ../sbt "scalafmtCheckAll; scalafmtSbtCheck")
       # The electron-app example is a standalone sbt build too, with its own .scalafmt.conf
       # symlink; the root scalafmtCheckAll never sees it. Check it here so the required Code
       # format check covers the example as well.
       - name: scalafmt (electron-app example)
+        if: needs.changes.outputs.src == 'true'
         run: (cd examples/electron-app && ../../sbt scalafmtCheckAll)
       - name: List the dependencies missing from the cache
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.changes.outputs.src == 'true' }}
         run: .github/scripts/report-sbt-downloads.sh
   test_scala_3:
     name: Scala 3

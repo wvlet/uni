@@ -74,9 +74,7 @@ jobs:
       # covers main, so a broken snippet doesn't hold back a deployment.
       - name: Compile the snippets
         if: ${{ github.event_name == 'pull_request' }}
-        run: |
-          .github/scripts/check-test-braces.sh
-          JVM_OPTS=-Xmx4g ./sbt "docSnippets/test; docSnippetsJS/test"
+        run: JVM_OPTS=-Xmx4g ./sbt "docSnippets/test; docSnippetsJS/test"
       - name: List the dependencies missing from the cache
         if: ${{ !cancelled() }}
         run: .github/scripts/report-sbt-downloads.sh
