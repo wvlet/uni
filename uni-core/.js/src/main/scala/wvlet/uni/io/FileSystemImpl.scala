@@ -416,7 +416,7 @@ private[io] object FileSystemJS extends FileSystemBase:
       names
         .toSeq
         .flatMap { name =>
-          val child = path.resolve(name)
+          val child = IOPath(path.segments :+ name, path.isAbsolute)
           try
             val stats = NodeErrors.wrap(NodeFSModule.lstatSync(child.path))
             Some(
@@ -431,6 +431,10 @@ private[io] object FileSystemJS extends FileSystemBase:
           catch
             case _: NoSuchFileException =>
               // Deleted after the directory read
+              None
+            // On Windows, a file that is being deleted denies access
+            case e: IOOperationException
+                if e.code == FileErrorCode.PermissionDenied && IOPath.isWindows && !exists(child) =>
               None
         }
     else if isBrowserEnv then

@@ -251,7 +251,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
     scala.util.Sorting.quickSort(names)
     val result = Seq.newBuilder[FileInfo]
     names.foreach { name =>
-      listedInfo(path.resolve(name), nioPath.resolve(name)).foreach(result += _)
+      listedInfo(IOPath(path.segments :+ name, path.isAbsolute), nioPath.resolve(name)).foreach(
+        result += _
+      )
     }
     result.result()
 
@@ -295,6 +297,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
     catch
       case _: java.nio.file.NoSuchFileException =>
         // Deleted after the directory read
+        None
+      // On Windows, a file that is being deleted denies access
+      case _: java.nio.file.AccessDeniedException if IOPath.isWindows && !Files.exists(nioPath) =>
         None
       case e: java.io.IOException =>
         throw FileErrors.toUni(e, path, forWrite = false, opensFile = false)

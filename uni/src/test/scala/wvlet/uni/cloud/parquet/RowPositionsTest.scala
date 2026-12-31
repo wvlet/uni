@@ -1,6 +1,5 @@
 package wvlet.uni.cloud.parquet
 
-import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.ParquetFilter.*
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.FileSystemInit
@@ -68,32 +67,24 @@ class RowPositionsTest extends UniTest:
     try body(f)
     finally f.close()
 
-  /** The rows of the batches with their values and dictionary entries, as comparable strings */
-  private def describe(batches: Iterator[ColumnBatch]): IndexedSeq[String] =
-    batches
-      .flatMap { b =>
-        (0 until b.numRows).map { i =>
-          b.columns
-            .map { v =>
-              val entry =
-                v match
-                  case c: BinaryColumn =>
-                    s"#${c.dictionaryIndex(i)}"
-                  case _ =>
-                    ""
-              s"${v.name}=${ParquetJson.fromRow(Map("v" -> v.getValue(i))).toJSON}${entry}"
-            }
-            .mkString(",")
-        }
-      }
-      .toIndexedSeq
+  /** The rows of the batches with their values and dictionary entries */
+  private def describe(batches: Iterator[ColumnBatch]): IndexedSeq[ReadRow] = ReadRow.all(
+    batches,
+    dictionarySizes = false
+  )
 
   /** Shows only the first difference */
-  private def same(found: Seq[String], expected: Seq[String], context: String): Unit =
-    val i = found.zip(expected).indexWhere(_ != _)
-    if i >= 0 then
-      s"${context}, row ${i}: ${found(i)}" shouldBe s"${context}, row ${i}: ${expected(i)}"
+  private def same(
+      found: IndexedSeq[ReadRow],
+      expected: IndexedSeq[ReadRow],
+      context: String
+  ): Unit =
     s"${context}: ${found.size} rows" shouldBe s"${context}: ${expected.size} rows"
+    ReadRow
+      .firstDifference(found, expected)
+      .foreach { i =>
+        fail(s"${context}, row ${i}: ${found(i)} is not ${expected(i)}")
+      }
 
   private val all = ParquetReadOptions.default
 

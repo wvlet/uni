@@ -8,7 +8,6 @@ import wvlet.uni.io.IOPath
 import wvlet.uni.io.CopyGuard
 import wvlet.uni.io.FileInfo
 import wvlet.uni.io.FileType
-import wvlet.uni.io.ListOptions
 import wvlet.uni.io.NoSuchFileException
 import wvlet.uni.json.JSON.JSONObject
 import wvlet.uni.cloud.parquet.ColumnVector.*
@@ -1773,8 +1772,8 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
     else if !FileSystem.isDirectory(root) then
       Seq.empty
     else
-      localFiles(root, behindLink = false, Nil).flatMap { (p, behindLink) =>
-        existingInfo(p).map(i => Listed(p.path, i.size, p.relativeTo(root).segments, behindLink))
+      localFiles(root, behindLink = false, Nil).map { (f, behindLink) =>
+        Listed(f.path.path, f.size, f.path.relativeTo(root).segments, behindLink)
       }
 
   /** None for a file that a writer deleted while its folder was listed */
@@ -1799,27 +1798,28 @@ object ParquetDataset extends wvlet.uni.log.LogSupport:
       dir: IOPath,
       behindLink: Boolean,
       entered: List[String]
-  ): Seq[(IOPath, Boolean)] =
-    val (files, others) = FileSystem
-      .list(dir, ListOptions.default.withRecursive(true).withIncludeHidden(true))
-      .partition(FileSystem.isFile)
-    files.map(_ -> behindLink) ++
-      others
-        .filter(isFolderLink)
-        .flatMap { link =>
-          val target  = FileSystem.realPath(link).path
-          val folders = FileSystem.realPath(link.parent.getOrElse(dir)).path :: entered
-          if folders.exists(CopyGuard.isWithin(_, target)) then
+  ): Seq[(FileInfo, Boolean)] =
+    // Not info for each file, which checks the access rights: several slow calls on Windows
+    FileSystem
+      .listInfo(dir)
+      .flatMap { entry =>
+        entry.fileType match
+          case FileType.File =>
+            Seq(entry -> behindLink)
+          case FileType.Directory =>
+            localFiles(entry.path, behindLink, entered)
+          case _ if FileSystem.isFile(entry.path) =>
+            existingInfo(entry.path).map(_ -> behindLink)
+          case _ if FileSystem.isDirectory(entry.path) =>
+            val target  = FileSystem.realPath(entry.path).path
+            val folders = FileSystem.realPath(dir).path :: entered
+            if folders.exists(CopyGuard.isWithin(_, target)) then
+              Seq.empty
+            else
+              localFiles(entry.path, behindLink = true, folders)
+          case _ =>
             Seq.empty
-          else
-            localFiles(link, behindLink = true, folders)
-        }
-
-  private def isFolderLink(p: IOPath): Boolean =
-    FileSystem.isDirectory(p) && {
-      val fileType = FileSystem.info(p).fileType
-      fileType == FileType.SymbolicLink || fileType == FileType.Other
-    }
+      }
 
   /** Builds the dataset from a listing: skip rules, sorting, and partition columns */
   private[parquet] def build(

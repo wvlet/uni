@@ -78,19 +78,16 @@ class IcebergRepartitionTest extends UniTest with IcebergTableFixtures:
     finally ds.close()
 
   // The rows of each live file, with its partition record
-  private def partitions(root: String): Seq[(Map[String, Any], Seq[RepartitionRow])] = liveFiles(
-    root
-  ).map { f =>
-    val name = f("file_path").toString
-    val ds   = Parquet.dataset(root)
-    try
-      // Local paths have `\` separators on Windows, and the manifest's have `/`
-      val file = ds.files.find(x => name.endsWith(x.path.replace('\\', '/'))).get
-      f("partition").asInstanceOf[Map[String, Any]] ->
-        ds.withFiles(Seq(file)).readAs[RepartitionRow]().toSeq
-    finally
-      ds.close()
-  }
+  private def partitions(root: String): Seq[(Map[String, Any], Seq[RepartitionRow])] =
+    val ds = Parquet.dataset(root)
+    try liveFiles(root).map { f =>
+        val name = f("file_path").toString
+        // Local paths have `\` separators on Windows, and the manifest's have `/`
+        val file = ds.files.find(x => name.endsWith(x.path.replace('\\', '/'))).get
+        f("partition").asInstanceOf[Map[String, Any]] ->
+          ds.withFiles(Seq(file)).readAs[RepartitionRow]().toSeq
+      }
+    finally ds.close()
 
   test("move files to the current spec, with each row in its partition") {
     // Two fields on one column, which a write to the table refuses

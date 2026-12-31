@@ -34,11 +34,14 @@ import scalanative.posix.unistd
 import scalanative.unsafe.*
 import scalanative.unsigned.*
 import scalanative.windows.{CWString, WChar}
+import scalanative.windows.ErrorCodes.*
+import scalanative.windows.ErrorHandlingApi.GetLastError
 import scalanative.windows.FileApi.*
 import scalanative.windows.FileApiExt.*
 import scalanative.windows.FileApiOps.*
 import scalanative.windows.HandleApi.CloseHandle
 import scalanative.windows.HandleApiExt.INVALID_HANDLE_VALUE
+import scalanative.windows.MinWinBaseApiOps.FileTimeOps
 
 /**
   * Scala Native implementation of FileSystem. Uses java.io APIs which are well-supported in Scala
@@ -171,12 +174,16 @@ private[io] object FileSystemNative extends FileSystemBase:
   private def windowsFileType(file: File): FileType = Zone {
     val path       = windowsApiPath(file)
     val attributes = GetFileAttributesW(path)
-
-    def has(attribute: UInt): Boolean = (attributes & attribute) != 0.toUInt
-
     if attributes == INVALID_FILE_ATTRIBUTES then
       FileType.NotFound
-    else if has(FILE_ATTRIBUTE_REPARSE_POINT) then
+    else
+      windowsFileType(path, attributes)
+  }
+
+  private def windowsFileType(path: CWString, attributes: UInt): FileType =
+    def has(attribute: UInt): Boolean = (attributes & attribute) != 0.toUInt
+
+    if has(FILE_ATTRIBUTE_REPARSE_POINT) then
       if reparseTag(path).contains(IO_REPARSE_TAG_SYMLINK) then
         FileType.SymbolicLink
       else
@@ -185,7 +192,8 @@ private[io] object FileSystemNative extends FileSystemBase:
       FileType.Directory
     else
       FileType.File
-  }
+
+  end windowsFileType
 
   // File.length follows a link; the link itself has no size
   private def windowsSize(file: File, fileType: FileType): Long =
@@ -302,7 +310,12 @@ private[io] object FileSystemNative extends FileSystemBase:
   // IOPath.resolve would read a file name such as `a:b` as a path on a drive
   private def childPaths(dir: IOPath): Seq[IOPath] = listFilesOrEmpty(toJavaFile(dir))
     .toSeq
-    .map(f => IOPath(dir.segments :+ f.getName, dir.isAbsolute))
+    .map(f => childPath(dir, f.getName))
+
+  private def childPath(dir: IOPath, name: String): IOPath = IOPath(
+    dir.segments :+ name,
+    dir.isAbsolute
+  )
 
   override def list(path: IOPath, options: ListOptions): Seq[IOPath] =
     val dir = toJavaFile(path)
@@ -362,18 +375,74 @@ private[io] object FileSystemNative extends FileSystemBase:
   override def listInfo(path: IOPath): Seq[FileInfo] =
     val entries =
       if LinktimeInfo.isWindows then
-        childPaths(path)
-          .map(windowsListedInfo)
-          // Deleted after the listing
-          .filter(_.fileType != FileType.NotFound)
+        windowsNames(path).flatMap(name => windowsListedInfo(childPath(path, name)))
       else
         posixListInfo(path)
     entries.sortBy(_.fileName)
 
-  private def windowsListedInfo(path: IOPath): FileInfo =
-    val file     = toJavaFile(path)
-    val fileType = windowsFileType(file)
-    FileInfo.listed(path, fileType, windowsSize(file, fileType), file.lastModified(), None)
+  // Not File.list, which first checks the access rights of the folder, a slow call on Windows
+  private def windowsNames(dir: IOPath): Seq[String] = Zone {
+    val pattern = windowsApiPath(File(s"${toJavaFile(dir).getAbsolutePath}\\*"))
+    val data    = stackalloc[Win32FindDataW]()
+    val handle  = FindFirstFileW(pattern, data)
+    if handle == INVALID_HANDLE_VALUE then
+      val err     = GetLastError()
+      val missing =
+        err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND || err == ERROR_DIRECTORY
+      // A folder that is being deleted denies access, and has no attributes
+      if missing || !toJavaFile(dir).isDirectory then
+        Seq.empty
+      else
+        throw windowsListError(dir, err)
+    else
+      try
+        val names = Seq.newBuilder[String]
+        var found = true
+        while found do
+          val name = fromCWideString(data.fileName, StandardCharsets.UTF_16LE)
+          if name != "." && name != ".." then
+            names += name
+          found = FindNextFileW(handle, data)
+        val err = GetLastError()
+        if err != ERROR_NO_MORE_FILES then
+          throw windowsListError(dir, err)
+        names.result()
+      finally
+        FindClose(handle)
+  }
+
+  private def windowsListError(dir: IOPath, err: UInt): IOOperationException = IOOperationException(
+    s"Failed to list: ${dir.path} (error ${err})",
+    if err == ERROR_ACCESS_DENIED then
+      FileErrorCode.PermissionDenied
+    else
+      FileErrorCode.Other
+  )
+
+  // Not from the data of FindNextFileW, whose size and time are stale for a file that is open or
+  // was changed through another hard link. None for a file deleted after the listing
+  private def windowsListedInfo(path: IOPath): Option[FileInfo] = Zone {
+    val apiPath = windowsApiPath(toJavaFile(path))
+    val data    = stackalloc[Win32FileAttributeData]()
+    if !GetFileAttributesExW(apiPath, GetFileExInfoStandard, data) then
+      None
+    else
+      val fileType = windowsFileType(apiPath, data.fileAttributes)
+      val size     =
+        if fileType == FileType.SymbolicLink || fileType == FileType.Directory then
+          0L
+        else
+          (data._5.toLong << 32) | data._6.toLong
+      Some(
+        FileInfo.listed(
+          path,
+          fileType,
+          size,
+          FileTimeOps.toUnixEpochMillis(data.lastWriteTime),
+          None
+        )
+      )
+  }
 
   private def posixListInfo(path: IOPath): Seq[FileInfo] =
     import scalanative.posix.dirent
@@ -400,7 +469,7 @@ private[io] object FileSystemNative extends FileSystemBase:
     val result = ArrayBuffer.empty[FileInfo]
     val buf    = stackalloc[statMod.stat]()
     names.foreach { name =>
-      val child = path.resolve(name)
+      val child = childPath(path, name)
       // errno is read before the Zone frees its memory
       val err = Zone {
         if statMod.lstat(toCString(child.path), buf) == 0 then
