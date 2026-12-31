@@ -140,7 +140,7 @@ val response = Retry
   .withBackOff(maxRetry = 5)
   .beforeRetry { ctx =>
     ctx.lastError match
-      case e: HttpMaxRetryException if e.statusCode == 429 && ctx.canContinue =>
+      case e: HttpMaxRetryException if e.statusCode == 429 =>
         // Wait longer for rate limits
         Thread.sleep(ctx.retryCount * 1000L)
       case _ =>

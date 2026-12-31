@@ -130,39 +130,63 @@ class RetryTest extends UniTest:
   }
 
   test("add extra wait") {
+    var checked = 0
     intercept[MaxRetryException] {
       Retry
         .withBackOff(initialIntervalMillis = 10)
-        .withMaxRetry(1)
+        .withMaxRetry(2)
         .withErrorClassifier { case e: TimeoutException =>
           ResultClass.retryableFailure(e).withExtraWaitMillis(100)
         }
         .beforeRetry { (ctx: RetryContext) =>
           debug(s"${ctx.retryCount} ${ctx.nextWaitMillis}")
           ctx.nextWaitMillis shouldBe 10 + 100
+          checked += 1
         }
         .run {
           throw new TimeoutException()
         }
     }
+    checked shouldBe 1
   }
 
   test("add extra wait factor") {
+    var checked = 0
     intercept[MaxRetryException] {
       Retry
         .withBackOff(initialIntervalMillis = 10)
-        .withMaxRetry(1)
+        .withMaxRetry(2)
         .withErrorClassifier { case e: TimeoutException =>
           ResultClass.retryableFailure(e).withExtraWaitFactor(0.2)
         }
         .beforeRetry { (ctx: RetryContext) =>
           debug(s"${ctx.retryCount} ${ctx.nextWaitMillis}")
           ctx.nextWaitMillis shouldBe 10 + 2
+          checked += 1
         }
         .run {
           throw new TimeoutException()
         }
     }
+    checked shouldBe 1
+  }
+
+  test("run the beforeRetry action only when a retry follows") {
+    val attempts = List.newBuilder[Int]
+    val retry    = Retry
+      .withBackOff(maxRetry = 3, initialIntervalMillis = 1)
+      .beforeRetry(ctx => attempts += ctx.retryCount)
+    intercept[MaxRetryException] {
+      retry.run(throw IllegalStateException("fail"))
+    }
+    attempts.result() shouldBe List(1, 2)
+    attempts.clear()
+    retry
+      .runAsyncWithContext("async")(Rx.exception(IllegalStateException("fail")))
+      .map[Unit](_ => fail("The last failure should be thrown"))
+      .recover { case _: MaxRetryException =>
+        attempts.result() shouldBe List(1, 2)
+      }
   }
 
   // A long backoff that a test must never wait for

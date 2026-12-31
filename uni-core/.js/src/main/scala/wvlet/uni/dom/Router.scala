@@ -177,7 +177,7 @@ object Router:
     )
     val rxVar = Rx.variable(initial)
 
-    // Listen for browser navigation (back/forward buttons)
+    // Back and forward buttons. The page has one location, so this listens until the page unloads
     val handler: js.Function1[dom.PopStateEvent, Unit] =
       _ =>
         rxVar :=

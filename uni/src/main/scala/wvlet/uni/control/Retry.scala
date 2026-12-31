@@ -159,7 +159,8 @@ object Retry extends LogSupport:
     def canContinue: Boolean = retryCount < maxRetry
 
     /**
-      * Update the retry context, including retry count, last error, next wait time, etc.
+      * Update the retry context, including retry count, last error, next wait time, etc., and run
+      * the `beforeRetry` action if another attempt is allowed.
       *
       * @param retryReason
       * @return
@@ -173,7 +174,8 @@ object Retry extends LogSupport:
         baseWaitMillis = retryWaitStrategy.updateBaseWait(baseWaitMillis),
         extraWaitMillis = 0
       )
-      beforeRetryAction(nextRetryCtx)
+      if nextRetryCtx.canContinue then
+        beforeRetryAction(nextRetryCtx)
       nextRetryCtx
 
     def withExtraWait(extraWait: ExtraWait): RetryContext =
@@ -186,6 +188,7 @@ object Retry extends LogSupport:
       retryWaitStrategy = newRetryWaitStrategy
     )
 
+    /** Set how many times to run the code, the first attempt included */
     def withMaxRetry(newMaxRetry: Int): RetryContext = this.copy(maxRetry = newMaxRetry)
 
     def noRetry: RetryContext = this.copy(maxRetry = 0)
@@ -217,6 +220,11 @@ object Retry extends LogSupport:
     def withErrorClassifier(errorClassifier: Throwable => ResultClass.Failed): RetryContext = this
       .copy(errorClassifier = errorClassifier)
 
+    /**
+      * Run `handler` after a failure that will be retried, before the wait. It replaces the default
+      * action, which logs a warning. It doesn't run after the last failure, which `run` throws as a
+      * [[MaxRetryException]].
+      */
     def beforeRetry[U](handler: RetryContext => U): RetryContext = this.copy(beforeRetryAction =
       handler
     )

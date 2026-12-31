@@ -127,7 +127,7 @@ val result = retry.run {
 
 ## Run code before each retry
 
-`beforeRetry` replaces the default log message. It runs after every retryable failure, including the last one:
+`beforeRetry` replaces the default log message. It runs after each failure that is retried, so not after the last one:
 
 ```scala reset
 import wvlet.uni.control.Retry.RetryContext
