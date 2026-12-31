@@ -299,8 +299,15 @@ completes or fails. Each call sends a blocking HTTP POST when its `Rx` runs, so
 
 The client never retries, because a retried `tools/call` could run a tool twice.
 
-JSON-RPC errors throw `MCPClientException(code, message)`. A failing tool returns
-`MCPToolResult(isError = true)` and does not throw.
+JSON-RPC errors and HTTP failures throw `MCPClientException(code, message)`. The
+`code` is one of these:
+
+- The JSON-RPC error code, such as `-32602`.
+- The HTTP status of an error response, such as `401`.
+- `MCPClientException.NoResponse` (`0`) when the client gets no usable response, such
+  as when the connection is refused.
+
+A failing tool returns `MCPToolResult(isError = true)` and does not throw.
 
 ## Scope
 
