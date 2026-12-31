@@ -77,7 +77,7 @@ catch
 
 It runs a small state machine: **closed** (calls pass through), **open**
 (calls fail instantly), and **half-open** (after a cooldown, it lets
-calls through again, and the first result closes or reopens it). The point is to
+one trial call through, and its result closes or reopens the circuit). The point is to
 *fail fast* while a dependency is down — protecting both the caller, who
 gets an immediate answer, and the backend, which gets room to recover
 instead of a retry storm. `withConsecutiveFailures(5)` trips after five
