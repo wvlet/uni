@@ -35,7 +35,7 @@ sequenceDiagram
 Create three Scala.js modules: a shared `api`, the `main` process, and the `renderer`. All three emit
 ES modules for Vite to bundle, and export functions instead of running a `main`:
 
-```scala
+```scala sbt
 // build.sbt
 val uniVersion = sys.props.getOrElse("uni.version", "__UNI_VERSION__")
 val scala3     = "__SCALA_VERSION__"
@@ -46,6 +46,7 @@ lazy val commonSettings = Seq(
   scalaVersion := scala3,
   scalaJSLinkerConfig ~= { _.withModuleKind(ModuleKind.ESModule) },
   scalaJSUseMainModuleInitializer := false,
+  resolvers += "wvlet" at "https://repo.wvlet.org/maven2",
   libraryDependencies += "org.wvlet.uni" %%% "uni" % uniVersion
 )
 
@@ -54,7 +55,7 @@ lazy val main     = project.in(file("main")).enablePlugins(ScalaJSPlugin).settin
 lazy val renderer = project.in(file("renderer")).enablePlugins(ScalaJSPlugin).settings(commonSettings).dependsOn(api)
 ```
 
-```scala
+```scala sbt
 // project/plugins.sbt
 addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.22.0")
 ```
@@ -258,6 +259,7 @@ export default defineConfig({
 // package.json
 {
   "name": "uni-electron-example",
+  "version": "0.1.0",
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
@@ -298,7 +300,7 @@ pnpm package   # → installers under dist/
   `index.mjs`. Point `preload:` at `../preload/index.mjs`, and set `sandbox: false`. An ESM preload
   does not load in a sandboxed renderer, and `contextIsolation` still isolates the renderer.
 
-- **Async calls only.** A sandboxed renderer has no synchronous IPC, so use
+- **Async calls only.** The Electron channel has no synchronous calls, so use
   `Http.client.newAsyncClient`. `newSyncClient` throws.
 
 ## Where to go next

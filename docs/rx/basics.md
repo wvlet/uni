@@ -122,7 +122,7 @@ Equality (`==`) decides whether a value changed, so keep state immutable.
 Keep such state in one variable. An update is one value, so subscribers see the fields change
 together:
 
-```scala
+```scala reset
 case class Order(price: Int = 10, quantity: Int = 1)
 
 val order = Rx.variable(Order())
@@ -149,7 +149,7 @@ val cancelable = Rx.fromSeq(1 to 5).subscribe { value =>
 
 ### Cancel a subscription
 
-```scala
+```scala reset
 val cancelable = stream.subscribe(println)
 
 // Later...
@@ -165,7 +165,7 @@ stream.run { value =>
 }
 ```
 
-### Await the result (JVM only)
+### Await the result (JVM and Native)
 
 ```scala
 val result = Rx.single(computeValue()).await

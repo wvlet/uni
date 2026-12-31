@@ -26,7 +26,7 @@ package wvlet.uni.http.codegen
   * @param clientType
   *   Whether to generate sync, async, or both client classes
   * @param targetPackage
-  *   Package for generated code (defaults to apiClassName's package + ".client")
+  *   Package for generated code (defaults to apiClassName's package)
   */
 case class CodegenConfig(
     apiClassName: String,

@@ -106,7 +106,7 @@ to 4999, so it sends other codes as 1000.
 
 Override `onClose(ctx, statusCode, reason)` to see why a connection closed:
 
-```scala
+```scala reset
 val handler = new WebSocketHandler:
   override def onClose(ctx: WebSocketContext, statusCode: Int, reason: String): Unit =
     if statusCode == 4401 then println("not signed in")
@@ -116,7 +116,7 @@ The status is that of the first close frame sent or received. It is 1006 when
 the connection ended without a close frame, and 1013 ("try again later") when
 this side dropped a peer that stopped reading.
 
-Codes a Uni server sends on its own:
+Besides the standard 1002, 1007, 1009, and 1011, a Uni server sends these codes on its own:
 
 | Code | Meaning |
 |------|---------|
@@ -206,7 +206,7 @@ from your application instead.
 |----------|---------|-----------|-------|
 | **JVM** | `JavaWebSocketClient` | `java.net.http.WebSocket` (Java 11+) | `ws://` and `wss://`, with heartbeat |
 | **Scala.js** | `JSWebSocketClient` | global `WebSocket` | browsers or Node.js 22 or later. `pingIntervalMillis` is ignored |
-| **Scala Native** | `NativeWebSocketClient` | raw POSIX socket | `ws://` only, without TLS. The host must be an IP address or `localhost`, without DNS. Max frame 1 MB |
+| **Scala Native** | `NativeWebSocketClient` | raw POSIX socket | `ws://` only, without TLS. The host must be an IPv4 address or `localhost`, without DNS. Max frame 1 MB |
 
 `Http.webSocketClient` picks the backend for the platform.
 

@@ -5,10 +5,16 @@ Uni RPC serves the methods of a Scala trait over HTTP and calls them from a type
 ```scala
 import wvlet.uni.http.rpc.*
 
+case class User(id: Long, name: String, email: String)
+
 // Define a service trait
 trait UserService:
   def getUser(id: Long): User
   def createUser(name: String, email: String): User
+
+class UserServiceImpl extends UserService:
+  def getUser(id: Long): User                       = User(id, "Alice", "alice@example.com")
+  def createUser(name: String, email: String): User = User(1L, name, email)
 
 // Create a router from the implementation
 val router = RPCRouter.of[UserService](UserServiceImpl())
@@ -19,7 +25,7 @@ val router = RPCRouter.of[UserService](UserServiceImpl())
 
 Define your service API as a Scala trait, then write an implementation:
 
-```scala
+```scala reset
 case class User(id: Long, name: String, email: String)
 
 trait UserService:
@@ -51,7 +57,7 @@ trait AsyncUserService:
 
 `RPCRouter.of[T]` reads the methods of `T` at compile time and builds the routes:
 
-```scala
+```scala reset
 val impl = UserServiceImpl()
 val router = RPCRouter.of[UserService](impl)
 
@@ -77,7 +83,7 @@ Every public method of `T` becomes an endpoint, including methods from your own 
 Methods from library traits, such as `scala.*`, `java.*`, and `LogSupport`, are never exposed.
 Annotate a method with `@rpcIgnore` to keep it out of the RPC endpoints:
 
-```scala
+```scala reset
 trait UserService:
   def getUser(id: Long): User
   @rpcIgnore
@@ -105,6 +111,8 @@ Parameter names match in any case style, so `userId`, `user_id`, and `user-id` m
 A `RequestAttributes` parameter is not part of the request body. The server fills it from the request, e.g. with the identity that [`AuthFilter`](./auth#identity-in-rpc-methods) stored:
 
 ```scala
+import wvlet.uni.http.RequestAttributes
+
 trait ProjectApi:
   def listProjects(attrs: RequestAttributes, limit: Int): Seq[Project]
 ```
@@ -124,7 +132,14 @@ Http
   .withRPCHandler(router)
   .start { server =>
     println(s"RPC server on ${server.localAddress}")
+    server.awaitTermination()
   }
+```
+
+On Node.js, start it without the block, since `awaitTermination()` returns at once there:
+
+```scala
+Http.server.withPort(8080).withRPCHandler(router).start()
 ```
 
 `withRPCHandler(router)` is a shortcut for `withRxHandler(RPCHandler(router))`. Use `RPCHandler` (`wvlet.uni.http.rpc`) directly to configure it or to combine it with other handlers. `RPCHandler` wraps `RPCDispatcher`, which also serves [Electron IPC](./electron).
@@ -133,7 +148,7 @@ Http
 
 To change how arguments and results are written as JSON, give the router a [`WeaverConfig`](../core/weaver#configuration). For example, name the field that tells the cases of a sealed trait or an enum apart, or leave out `None` fields:
 
-```scala
+```scala reset
 import wvlet.uni.weaver.WeaverConfig
 
 val config = WeaverConfig()
@@ -149,7 +164,7 @@ val router = RPCRouter.of[UserService](impl).withWeaverConfig(config)
 ## Generating a client
 
 Generate a typed client from the service trait with the `sbt-uni` plugin. The
-generated client has the trait's methods, so the compiler checks every call.
+generated client has the trait's abstract methods, so the compiler checks every call.
 
 ::: tip JVM build-time only
 Client generation runs in sbt on the JVM. The generated client is ordinary code
@@ -160,7 +175,7 @@ that compiles for any platform that the trait supports.
 
 In `project/plugins.sbt`:
 
-```scala
+```scala sbt
 // project/plugins.sbt
 resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 addSbtPlugin("org.wvlet.uni" % "sbt-uni" % "__UNI_VERSION__")
@@ -170,12 +185,12 @@ In `build.sbt`, enable `UniPlugin` on the project that should contain the
 generated client, depend on the project that defines the service trait, and list
 your generation targets:
 
-```scala
+```scala sbt
 lazy val app = project
   .enablePlugins(UniPlugin)
   .dependsOn(api) // project containing UserService
   .settings(
-    uniHttpClients := Seq("com.example.api.UserService:rpc")
+    uniHttpClients := Seq("com.example.api.UserService:both:com.example.client")
   )
 ```
 
@@ -188,9 +203,9 @@ Each entry is `"fullyQualifiedTrait:clientType[:targetPackage]"`:
 | Part | Values | Notes |
 |------|--------|-------|
 | `clientType` | `sync`, `async`, `both`, `rpc` | `rpc` is an alias for `sync` |
-| `targetPackage` | optional | defaults to the trait's package + `.client` |
+| `targetPackage` | optional | defaults to the trait's package |
 
-```scala
+```scala sbt
 uniHttpClients := Seq(
   "com.example.api.UserService:rpc",                       // SyncClient, default package
   "com.example.api.OrderService:both:com.example.client"   // Sync + Async clients
@@ -235,7 +250,7 @@ holds the method codecs for `T`, and `newSyncClient(http)` or
 followed by its arguments in declaration order, leaving out `RequestAttributes`
 parameters. A wrong number of arguments fails the call:
 
-```scala
+```scala reset
 import wvlet.uni.http.{Http, HttpSyncClient}
 import wvlet.uni.http.rpc.RPCClient
 
@@ -251,7 +266,7 @@ val client = UserServiceClient(Http.client.withBaseUri("http://localhost:8080").
 
 The async form returns `Rx[A]`:
 
-```scala
+```scala reset
 val rpc = RPCClient
   .of[UserService]
   .newAsyncClient(Http.client.withBaseUri("http://localhost:8080").newAsyncClient)
@@ -267,7 +282,7 @@ Declare it with the return type `RxStream[A]` (`wvlet.uni.rx.RxStream`), an `Rx`
 method as streaming. Call it with `stream` instead of `call`, and the client receives each value
 as the server emits it:
 
-```scala
+```scala reset
 import wvlet.uni.rx.{Rx, RxStream}
 
 trait ChatApi:
@@ -381,7 +396,7 @@ val http = Http.client
 
 The return type tells the [generated](#generating-a-client) `AsyncClient` which call to make:
 
-```scala
+```scala reset
 trait ChatApi:
   def listConversations(): Rx[Seq[Conversation]] // call: one value
   def streamReply(prompt: String): RxStream[String] // stream: every value
@@ -399,7 +414,7 @@ replies this way, in Electron and in the browser.
 | Category | HTTP Status | Retryable | Description |
 |----------|-------------|-----------|-------------|
 | `SUCCESS` (S) | 2xx | — | Request completed successfully |
-| `USER_ERROR` (U) | 4xx | No | Client error |
+| `USER_ERROR` (U) | 4xx, or 501 for `UNIMPLEMENTED_U8` | No | Client error |
 | `INTERNAL_ERROR` (I) | 5xx | Yes | Server error |
 | `RESOURCE_EXHAUSTED` (R) | 429 | Yes (with backoff) | Rate/quota limits exceeded |
 
@@ -429,15 +444,15 @@ ServiceStatus.EXCEEDED_RATE_LIMIT_R2 // 429 - Rate limited
 
 ### Throwing RPC errors
 
-```scala
+```scala reset
 import wvlet.uni.http.{ServiceException, ServiceStatus}
 
-class UserServiceImpl extends UserService:
-  def getUser(id: Long): User =
-    if id <= 0 then
-      throw ServiceStatus.INVALID_ARGUMENT_U2
-        .newException(s"Invalid user id: ${id}")
-    // ...
+// In the implementation of the service
+def getUser(id: Long): User =
+  if id <= 0 then
+    throw ServiceStatus.INVALID_ARGUMENT_U2
+      .newException(s"Invalid user id: ${id}")
+  User(id, "Alice", "alice@example.com")
 ```
 
 ### ServiceException
@@ -478,7 +493,7 @@ In detailed mode, `UNAUTHENTICATED_U13` and `PERMISSION_DENIED_U14` errors still
 throw ServiceStatus.INVALID_ARGUMENT_U2.newException("Invalid input").noStackTrace
 ```
 
-Without detailed errors, other exceptions from a handler become `INTERNAL_ERROR_I0` with no message or stack trace. On the client, `ServiceException.fromJson`, `fromMsgPack`, and `fromResponse` restore the frames when the body has a `stackTrace` field.
+Without detailed errors, other exceptions from a handler become `INTERNAL_ERROR_I0` with the message `Internal error` and no stack trace. On the client, `ServiceException.fromJson`, `fromMsgPack`, and `fromResponse` restore the frames when the body has a `stackTrace` field.
 
 ## Tips
 

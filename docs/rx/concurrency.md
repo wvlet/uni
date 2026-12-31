@@ -71,10 +71,7 @@ deferred.completeWithError(Exception("failed"))  // Rx[Boolean]
 val result = RxDeferred[Int]()
 
 // Producer
-val producer = Rx {
-  val value = computeExpensiveResult()
-  result.complete(value)
-}
+val producer = Rx.single(computeExpensiveResult()).flatMap(value => result.complete(value))
 
 // Consumer (suspends until producer completes)
 val consumer = result.get.map { value =>
@@ -88,10 +85,10 @@ val consumer = result.get.map { value =>
 OS thread.
 
 ```scala
-import wvlet.uni.rx.{Rx, RxFiber}
+import wvlet.uni.rx.*
 
 // Fork a computation
-val fiber: Rx[RxFiber[Int]] = Rx {
+val fiber: Rx[RxFiber[Int]] = Rx.single {
   expensiveComputation()
 }.start
 
@@ -113,9 +110,9 @@ fiber.flatMap(_.isCancelled)  // Rx[Boolean]
 Use `evalOnBlocking` for file I/O, network calls, and other blocking work:
 
 ```scala
-import wvlet.uni.rx.Rx
+import wvlet.uni.rx.*
 
-val computation = Rx { heavyWork() }
+val computation = Rx.single(heavyWork())
 
 // Fork to default scheduler
 computation.start              // Rx[RxFiber[A]]
@@ -143,12 +140,12 @@ val sem = RxSemaphore(3)
 
 // Bracket pattern (recommended)
 sem.withPermit {
-  Rx { accessSharedResource() }
+  Rx.single(accessSharedResource())
 }  // Rx[A] — acquire before, release after (even on error)
 
 // Multiple permits
 sem.withPermitN(2) {
-  Rx { heavyOperation() }
+  Rx.single(heavyOperation())
 }
 
 // Manual acquire/release
@@ -166,15 +163,18 @@ sem.waiting      // Rx[Int] — number of waiting acquires
 ### Example: limit concurrent requests
 
 ```scala
+import wvlet.uni.http.Request
+
 val limiter = RxSemaphore(5) // Max 5 concurrent requests
 
-def fetchUrl(url: String): Rx[String] =
+// httpClient is an async client: Http.client.newAsyncClient
+def fetchUrl(url: String): Rx[Option[String]] =
   limiter.withPermit {
-    Rx { httpClient.get(url) }
+    httpClient.send(Request.get(url)).map(_.contentAsString)
   }
 
 // All URLs are fetched with at most 5 concurrent requests
-val results = urls.map(fetchUrl)
+val results: Rx[Seq[Option[String]]] = Rx.parallel.parTraverse(urls)(fetchUrl)
 ```
 
 ## Parallel operators
@@ -250,4 +250,4 @@ periodic.cancel
 |----------|------------------|--------------------|
 | JVM | Work-stealing thread pool | A virtual thread per task |
 | Scala.js | Microtask queue | Same as the default. Scala.js has one thread |
-| Scala Native | Fixed-size thread pool | Fixed-size thread pool |
+| Scala Native | Fixed-size thread pool | Thread pool that grows as needed |

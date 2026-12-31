@@ -4,7 +4,8 @@ The [HTTP client](./client) retries transient failures by default. This page cov
 
 ## Default retry behavior
 
-The client retries up to 3 times with exponential backoff.
+The client sends a request up to 3 times: the first attempt and 2 retries, with exponential backoff
+between them.
 
 ```scala
 import wvlet.uni.http.{Http, HttpRequest}
@@ -18,17 +19,17 @@ val response = client.send(request)
 
 ## Configuring retries
 
-```scala
-// Set max retry count for every request from this client
+```scala reset
+// Send each request of this client up to 5 times, the first attempt included
 val client = Http.client.withMaxRetry(5).newSyncClient
 
-// Or derive a client with a different retry count
+// Or derive a client with a different limit
 val response = client.withMaxRetry(3).send(request)
 ```
 
 ## Disabling retry
 
-```scala
+```scala reset
 // Disable for specific request
 val response = client.noRetry.send(request)
 
@@ -43,7 +44,7 @@ The HTTP client retries on:
 | Condition | Description |
 |-----------|-------------|
 | Connection errors | `EOFException`, and on the JVM connection refused, closed channel, and protocol errors |
-| Timeouts | `TimeoutException`, and `SocketTimeoutException` on the JVM |
+| Timeouts | Connect timeouts on the JVM, and connect and read timeouts on Scala Native. A read timeout on the JVM or Node.js is not retried |
 | 5xx server errors | All 5xx statuses. 503 adds an extra wait |
 | 408, 410, 429, 499 | Request timeout, gone, rate limiting, client closed request |
 
@@ -75,9 +76,9 @@ HttpExceptionClassifier.classifyExecutionFailure(exception).isRetryable match
 
 The default client uses exponential backoff without jitter:
 
-1. First retry: 1s
-2. Second retry: 1.5s
-3. Third retry: ~2.3s
+1. Before the second attempt: 1s
+2. Before the third attempt: 1.5s
+3. Before a fourth attempt, with `withMaxRetry(4)` or more: ~2.3s
 4. Each later wait grows 1.5x, up to 30s
 
 ## Handling max retry exceeded
@@ -91,7 +92,7 @@ try
   val response = client.send(request)
 catch
   case e: HttpMaxRetryException =>
-    println(s"Failed after ${e.retryContext.retryCount} retries")
+    println(s"Failed after ${e.retryContext.retryCount} attempts")
     println(s"Last error: ${e.getCause.getMessage}")
     // Use fallback or fail
 ```
@@ -103,7 +104,7 @@ around a `noRetry` client. A `noRetry` client reports each retryable failure,
 such as a connection error, 429, or 5xx, as an `HttpMaxRetryException` whose
 cause is the original error:
 
-```scala
+```scala reset
 import java.io.IOException
 import wvlet.uni.control.{ResultClass, Retry}
 import wvlet.uni.http.HttpMaxRetryException
@@ -131,7 +132,7 @@ val response = Retry
 
 Wait longer before a retry after a 429:
 
-```scala
+```scala reset
 import wvlet.uni.control.Retry
 import wvlet.uni.http.HttpMaxRetryException
 
@@ -139,7 +140,7 @@ val response = Retry
   .withBackOff(maxRetry = 5)
   .beforeRetry { ctx =>
     ctx.lastError match
-      case e: HttpMaxRetryException if e.statusCode == 429 =>
+      case e: HttpMaxRetryException if e.statusCode == 429 && ctx.canContinue =>
         // Wait longer for rate limits
         Thread.sleep(ctx.retryCount * 1000L)
       case _ =>
@@ -152,7 +153,7 @@ val response = Retry
 
 ## Combining with a circuit breaker
 
-```scala
+```scala reset
 import wvlet.uni.control.CircuitBreaker
 
 val breaker = CircuitBreaker.withConsecutiveFailures(5)

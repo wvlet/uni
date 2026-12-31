@@ -36,9 +36,13 @@ Http
   .withRxHandler(handler)
   .start { server =>
     println(s"Server running on port ${server.localPort}")
-    // Server runs until the block completes
+    // The server stops when this block returns
+    server.awaitTermination()
   }
 ```
+
+On Node.js, call `.start()` without the block. `awaitTermination()` returns at once there, so the
+block form would stop the server immediately.
 
 ## Cross-platform servers
 
@@ -52,7 +56,7 @@ Http
 
 `Http.server` takes these builder methods on every platform:
 
-```scala
+```scala skip
 .withPort(8080)                       // 0 picks a random free port
 .withHost("0.0.0.0")                  // default 127.0.0.1 (loopback only)
 .withName("my-server")
@@ -60,13 +64,13 @@ Http
 .withRxHandler(f: Request => Rx[Response])  // async handler
 .withRPCHandler(router: RPCRouter)          // RPC methods of a service trait
 .withFilter(filter)                         // RxHttpFilter
-.start { server => ... }                    // block form, auto-stops
+.start { server => ... }                    // stops when the block returns. Don't use on Node.js
+.startAndAwait { server => rx }             // stops when the Rx completes, on every platform
 .start()                                    // returns the HttpServer
 ```
 
 Add `uni-netty` to use Netty's own options, such as native transport and
-handler executor threads, or to run on a JDK older than 24. Handlers, routers,
-and filters stay the same:
+handler executor threads. Handlers, routers, and filters stay the same:
 
 ```scala sbt
 // Optional: serve Http.server on Netty (JVM only; pulls in uni transitively)
@@ -112,14 +116,19 @@ val serverDesign = Design
     Http.server.withPort(8080).withHandler(_ => Response.ok("ok")).withBackend(options).start()
   }
   .onShutdown(_.stop())
+```
 
+```scala
 // .jvm/src/main/scala
 import wvlet.uni.http.netty.Netty
 val platformDesign = Design
   .newDesign
   .bindInstance[ServerOptions](Netty.options.withHandlerExecutorThreads(8).withShutdownHook)
+```
 
+```scala skip
 // .native/src/main/scala
+import wvlet.uni.design.Design
 import wvlet.uni.http.Native
 val platformDesign = Design
   .newDesign
@@ -149,6 +158,7 @@ Netty
   .withHandler(_ => Response.ok("ok"))
   .start { server =>
     println(s"Listening on ${server.localAddress}")
+    server.awaitTermination()
   }
 ```
 
@@ -205,7 +215,7 @@ class ChatController:
   def rename(id: String, name: String, tags: Seq[String]): Project = ???
 ```
 
-- A single non-primitive parameter takes the whole body. With several, the body must be a JSON object, and each parameter reads the field of its name.
+- A single non-primitive parameter takes the whole body. A collection or map does so only when it is the only body parameter. Otherwise the body must be a JSON object, and each parameter reads the field of its name.
 - Content types: JSON (`application/json`, `*+json`, or no `Content-Type`) and MessagePack (`application/msgpack`, `application/x-msgpack`).
 - For a custom codec, put a `given Weaver[A]` in `A`'s companion object, or import it where you call `Router.of`.
 - `RouterHandler(router).withWeaverConfig(config)` sets the [`WeaverConfig`](../core/weaver#configuration) for request bodies and returned values, for example to name the discriminator field of sealed traits. Give an OpenAPI document the same name with `OpenAPIConfig.withDiscriminatorFieldName`.
@@ -216,6 +226,7 @@ class ChatController:
 `Response.byteStream` sends a body while an `Rx` produces it, so the body can be larger than memory:
 
 ```scala
+import wvlet.uni.http.ContentType
 import wvlet.uni.rx.Rx
 
 val response = Response.byteStream(
@@ -263,11 +274,14 @@ Http
   .start()
 ```
 
+The built-in JVM server and Scala Native read from the socket as the handler reads:
+
 - The predicate sees the request head before the server reads any body bytes.
 - Filters run before the server reads the body, so a filter that rejects the request stops it before the upload starts.
 - A broken-off body answers 400 (malformed chunks), 408 (`withStreamingRequestTimeoutMillis`, default 1 hour), or 413 (`withMaxStreamingRequestSize`, default 1 GiB).
 - Streamed bodies are not decompressed, and each upload takes a `withMaxStreamingConnections` slot while its handler runs.
-- The built-in JVM server and Scala Native read from the socket as the handler reads. Netty and Node.js buffer the body within `withMaxContentLength` first, so the same handler works on every backend.
+
+Netty and Node.js buffer the body within `withMaxContentLength` first. The same handler works there, but the streaming limits don't apply.
 
 ## Request and response
 
@@ -277,7 +291,7 @@ request.uri                 // Full URI string
 request.path                // Path portion of URI
 request.headers             // HttpHeaders
 request.content             // HttpContent (request body)
-request.getQueryParam(name) // Option[String]
+request.getQueryParam("q")  // Option[String]
 ```
 
 ```scala
@@ -303,8 +317,9 @@ Controller methods may return:
 | Return Type | Conversion |
 |-------------|------------|
 | `Response` | Returned as-is |
-| `Rx[Response]` | Async response |
+| `Rx[T]` | Async response. `T` is converted as in this table |
 | `String` | 200 OK with text/plain |
+| `Array[Byte]` | 200 OK with application/octet-stream |
 | `Seq[T]` | 200 OK with JSON array |
 | `Map[K, V]` | 200 OK with JSON object |
 | `Option[T]` | Value or 204 No Content |
@@ -374,7 +389,7 @@ object Auth:
       case None       => Rx.single(Response.unauthorized)
   }
 
-class ApiController:
+class ProfileController:
   @Endpoint(HttpMethod.GET, "/me")
   def me(request: Request): User = request.attribute(Auth.Identity).get
 
@@ -409,7 +424,7 @@ HttpAccessLogFilter.addEntry(request, "user_id", user.id)
 
 - The log shows credential headers such as `authorization`, `cookie`, `x-api-key`, `x-goog-api-key`, and `x-amz-security-token` as `[redacted]`. Use `withRedactedHeaders(...)` and `withExcludedHeaders(...)` to change the lists.
 - `@Endpoint` and RPC calls also log `rpc_method` and `rpc_args`. The log leaves out parameters marked `@secret` (`wvlet.uni.surface.secret`), and `noRpcArgs()` turns `rpc_args` off.
-- When a streamed response (SSE, `Response.byteStream`, or streaming RPC) ends, the filter writes a second entry to the stream writer. Its `stream_event_count` counts the chunks sent, which for streaming RPC include the end frame.
+- When a streamed response (SSE, `Response.byteStream`, or streaming RPC) ends, the filter writes a second entry to the stream writer. Its `stream_event_count` counts the chunks sent, which for streaming RPC in binary frames include the end frame.
 - For Fluentd or another sink, implement `HttpAccessLogWriter.write(entry: Map[String, Any])`.
 
 ### CORS
@@ -436,7 +451,7 @@ Http
 
 - `withAllowedOrigins` matches exactly. For patterns, use `withOriginFilter(o => pattern.matches(o))` and anchor the pattern at the end. You cannot combine `"*"` with `withAllowCredentials(true)`.
 - By default a preflight may ask for any request header. `withAllowedHeaders(...)` limits them, and `withExposedHeaders(...)` lets the page read more response headers, such as `X-RPC-Status`.
-- `CorsFilter` turns a failure on an allowed origin into a 500, whose body follows the server's [`withDetailedErrors`](#security-defaults). Add an error filter that maps exceptions to statuses after `CorsFilter`, so that it runs inside it.
+- `CorsFilter` turns a failure on an allowed origin into its error response: the status of a `ServiceException`, or else a 500 whose body follows the server's [`withDetailedErrors`](#security-defaults). Add an error filter that maps exceptions to statuses after `CorsFilter`, so that it runs inside it.
 - CORS controls what a page can read. It does not authenticate requests. WebSocket upgrades use [`withAllowedOrigins`](#allowed-origins) on the server instead.
 
 ## Server configuration
@@ -457,7 +472,7 @@ The Netty, built-in JVM, and Scala Native servers decode request bodies sent wit
 | 500 responses say only `Internal Server Error`; the full exception is logged on the server | `.withDetailedErrors(true)` for development, and `RPCHandler(router).withDetailedErrors(true)` for RPC |
 | On a loopback server, a `Host` other than `localhost`, `*.localhost`, `127.0.0.1`, or `[::1]` gets 403 (DNS rebinding) | `.withAllowedHosts("app.example.com", "*.internal.example")`, or `.noHostCheck` |
 | WebSocket upgrades from another browser origin get 403 | `.withAllowedOrigins("https://app.example.com")`, or `"*"` |
-| Bounded request size, request read time, and response write time | The settings in [Tuning one backend](#tuning-one-backend) |
+| Bounded request size and request read time, and on the built-in JVM server and Scala Native, response write time | The settings in [Tuning one backend](#tuning-one-backend) |
 | Strict request parsing, and CR, LF, or NUL in a header is rejected | — |
 
 TLS is not built in: terminate HTTPS at a reverse proxy or load balancer.
@@ -476,7 +491,7 @@ A public API server usually reviews these together:
 val server = Http
   .server
   .withPort(8080)
-  .withHandler(handler)
+  .withRxHandler(handler)
   .start()
 
 println(s"Running on port ${server.localPort}")
@@ -489,6 +504,8 @@ server.isRunning  // false
 
 `stop()` waits up to `withShutdownTimeoutMillis` (30 s) for in-flight requests.
 The block form `start { server => ... }` stops the server when the block returns.
+On Node.js, that is before the server starts to listen, since it listens only after `start()` returns. Use `startAndAwait { server => rx }`
+or `server.whenReady` there before you read `localPort` or `isRunning`.
 
 ## Static files
 
@@ -517,7 +534,7 @@ Http
 It works on the JVM, Node.js, and Scala Native. Add `StaticFiles` after an
 authentication filter to protect the files, or before it to keep them public.
 
-- A path that could leave the root, a symbolic link, a Windows directory junction, or a dotfile gets a plain 404. `.well-known/` is served, and `withDotfiles(true)` serves other dotfiles. There are no directory listings.
+- A path that could leave the root, a symbolic link, a Windows directory junction, or a dotfile is never served. The request goes on to your handler, as for a missing file. `.well-known/` is served, and `withDotfiles(true)` serves other dotfiles. There are no directory listings.
 - Unknown extensions are served as `application/octet-stream` with `nosniff`. Add a type with `withContentType("glb", ContentType("model/gltf-binary"))`.
 - Files get an `ETag` and `Cache-Control: no-cache`. Change the policy with `withCacheControl("max-age=3600")` or `noCacheControl`.
 - Range requests get `206 Partial Content`, so a `<video>` can seek and a download can resume. Several ranges come as `multipart/byteranges` when there are at most 16, they don't overlap, and they have at most 1 MiB in total; otherwise the response is the whole file.
@@ -569,7 +586,7 @@ Http
   .server
   .withPort(8080)
   .withAllowedOrigins("http://localhost:5173", "https://app.example.com")
-  .withWebSocketRoute("/ws") { _ => handler }
+  .withWebSocketRoute("/ws") { _ => chatHandler }
 ```
 
 ### Gating the upgrade with a filter
@@ -616,7 +633,7 @@ Http
   .server
   .withPort(8080)
   .withWebSocketRoute(
-    WebSocketRoute("/ws/secure", _ => handler, authFilter).withCloseOnRejection()
+    WebSocketRoute("/ws/secure", _ => chatHandler, authFilter).withCloseOnRejection()
   )
   .start()
 ```

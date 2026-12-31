@@ -928,17 +928,21 @@ lazy val docSnippets = project
                 base / "docs/text"                          -> "snippets.text",
                 base / "docs/control"                       -> "snippets.control",
                 base / "docs/cli"                           -> "snippets.cli",
-                base / "docs/http/telemetry.md"             -> "snippets.http",
-                base / "docs/http/auth.md"                  -> "snippets.http",
+                base / "docs/http"                          -> "snippets.http",
+                base / "docs/mcp"                           -> "snippets.mcp",
                 base / "docs/cloud"                         -> "snippets.cloud",
-                base / "docs/rx/events.md"                  -> "snippets.rx",
+                base / "docs/rx"                            -> "snippets.rx",
                 base / "docs/ai"                            -> "snippets.ai",
                 base / "docs/blog"                          -> "snippets.blog"
               ),
               base,
               (Test / sourceManaged).value / "markdown-snippets",
-              // Scala.js-only; docSnippetsJS compiles it
-              exclude = Set(base / "plugins/uni/skills/uni/references/ui.md")
+              // Scala.js-only; docSnippetsJS compiles them
+              exclude = Set(
+                base / "plugins/uni/skills/uni/references/ui.md",
+                base / "docs/http/electron.md",
+                base / "docs/http/electron-tutorial.md"
+              )
             ) ++
               MarkdownSnippets.generate(
                 MarkdownSnippets.deckFolders(base / "slides").map(_ -> "snippets.slides"),
@@ -973,7 +977,9 @@ lazy val docSnippetsJS = project
             MarkdownSnippets.generate(
               Seq(
                 base / "plugins/uni/skills/uni/references/ui.md" -> "snippets.skill.references",
-                base / "docs/dom"                                -> "snippets.dom"
+                base / "docs/dom"                                -> "snippets.dom",
+                base / "docs/http/electron.md"                   -> "snippets.http",
+                base / "docs/http/electron-tutorial.md"          -> "snippets.http"
               ),
               base,
               (Test / sourceManaged).value / "markdown-snippets"

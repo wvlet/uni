@@ -13,7 +13,7 @@ You need no dependency other than `uni`.
 
 ## 1. Create a project
 
-```scala
+```scala sbt
 // build.sbt
 scalaVersion := "__SCALA_VERSION__"
 
@@ -102,7 +102,8 @@ to stderr, so you can call `info(...)` and `debug(...)` in your tools.
   | `Int`, `Long`, `Short`, `Byte`, `BigInt` | `integer` |
   | `Float`, `Double` | `number` |
   | `Boolean` | `boolean` |
-  | `String`, `Char`, enums, `Instant`, `UUID`, `ULID` | `string` |
+  | `String`, `Char`, `Instant`, `UUID`, `ULID` | `string` |
+  | enums | `string`, or `oneOf` with one tagged `object` per case when a case has parameters |
   | `Seq[A]`, `Set[A]`, `Array[A]` | `array` with `items` |
   | `Map[String, A]` | `object` with `additionalProperties` |
   | case classes | nested `object` schemas |
@@ -201,6 +202,8 @@ returns a Uni [`RxHttpHandler`](/http/server) that answers each POSTed JSON-RPC
 message. Mount it on the HTTP server of any platform:
 
 ```scala
+import wvlet.uni.http.Http
+
 val mcp = MCP.server
   .withName("weather")
   .withTools[WeatherService](WeatherServiceImpl())
@@ -215,7 +218,7 @@ Http.server.withPort(8080).withRxHandler(mcp.httpHandler).start()
 
 On the JVM, `Http.server` uses Uni's built-in server. To use Netty, add `uni-netty`:
 
-```scala
+```scala sbt
 libraryDependencies += "org.wvlet.uni" %% "uni-netty" % "__UNI_VERSION__"
 ```
 
@@ -269,9 +272,9 @@ import wvlet.uni.json.JSON.{JSONObject, JSONString}
         tools  <- client.listTools()
         result <- client.callTool("forecast", JSONObject(Seq("city" -> JSONString("Tokyo"))))
       yield
-        println(tools.map(_.name)) // List(forecast)
+        println(tools.map(_.name)) // Vector(forecast)
         println(result.isError) // false — tool failures are results, not exceptions
-        println(result.content) // Seq(MCPContent.Text(...))
+        println(result.content) // Vector(Text(...))
     }
   session.run()
 ```
@@ -296,14 +299,14 @@ completes or fails. Each call sends a blocking HTTP POST when its `Rx` runs, so
 
 The client never retries, because a retried `tools/call` could run a tool twice.
 
-JSON-RPC errors and HTTP failures throw `MCPClientException(code, message)`. A
-failing tool returns `MCPToolResult(isError = true)` and does not throw.
+JSON-RPC errors throw `MCPClientException(code, message)`. A failing tool returns
+`MCPToolResult(isError = true)` and does not throw.
 
 ## Scope
 
 Uni supports the MCP tools capability over stdio and Streamable HTTP, with
-protocol version `2025-06-18`. Resources and prompts are not supported. Tool
-dispatch uses Uni [RPC](/http/rpc), so parameter matching, default values, and
-error statuses work as in Uni RPC.
+protocol versions `2025-06-18` and `2025-03-26`. Resources and prompts are not
+supported. Tool dispatch uses Uni [RPC](/http/rpc), so parameter matching, default
+values, and error statuses work as in Uni RPC.
 
 To trace MCP calls, see [Telemetry](/http/telemetry#mcp-spans).

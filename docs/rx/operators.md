@@ -10,6 +10,9 @@ it ends, see [Stream events](./events).
 Transform each value:
 
 ```scala
+import wvlet.uni.rx.Rx
+
+val numbers = Rx.fromSeq(1 to 10)
 val doubled = numbers.map(_ * 2)
 ```
 
@@ -34,6 +37,8 @@ val evens = numbers.filter(_ % 2 == 0)
 Handle both success and failure:
 
 ```scala
+import scala.util.{Failure, Success}
+
 val handled = stream.transform {
   case Success(v) => processValue(v)
   case Failure(e) => handleError(e)
@@ -48,7 +53,7 @@ Combine when both emit (waits for pairs):
 
 ```scala
 val a = Rx.fromSeq(1 to 3)
-val b = Rx.fromSeq("a", "b", "c")
+val b = Rx.sequence("a", "b", "c")
 
 a.zip(b).subscribe { (num, letter) =>
   println(s"${num}-${letter}")
@@ -116,8 +121,10 @@ inner stream.
 Transform specific errors:
 
 ```scala
+import java.io.IOException
+
 val mapped = stream.transformFailure {
-  case e: IOException => new NetworkException(e)
+  case e: IOException => NetworkException(e)
 }
 ```
 
@@ -185,7 +192,7 @@ nested stream, so one timed-out request doesn't end the whole stream:
 
 ```scala
 val replies = requests.flatMap { r =>
-  send(r).timeout(5, TimeUnit.SECONDS).recoverWith { case _: Rx.TimeoutException => cached(r) }
+  send(r).timeout(5, TimeUnit.SECONDS).recoverWith { case _: Rx.TimeoutException => cachedReply(r) }
 }
 ```
 
@@ -242,11 +249,11 @@ cancelled, so a binding that nobody cancels shows up here:
 
 ```scala
 val tracker = RxTracker()
-val c = tracker.trace {
+val subscription = tracker.trace {
   counter.map(_ * 2).subscribe(render)
 }
 tracker.activeSubscriptions // Seq(RxSubscription(#1 runContinuously MapOp at MyView.scala:12))
-c.cancel
+subscription.cancel
 tracker.activeCount         // 0
 ```
 
@@ -261,18 +268,18 @@ process, for example from a debug panel, use `RxTracker.startGlobal()` and
 
 ### cache
 
-Cache the last value:
+Keep the last value, so a new subscriber gets it at once while the stream runs again:
 
 ```scala
 val cached = expensive.cache
 
 cached.subscribe(println)  // Computes
-cached.subscribe(println)  // Uses cached
+cached.subscribe(println)  // Emits the cached value first, then computes again
 ```
 
 ### expireAfterWrite
 
-TTL cache:
+Stop emitting the cached value once it is older than a time limit:
 
 ```scala
 val ttlCache = stream.cache.expireAfterWrite(5, TimeUnit.MINUTES)
@@ -293,7 +300,7 @@ val logged = stream.tap(v => logger.debug(s"Value: ${v}"))
 Observe only errors:
 
 ```scala
-val logged = stream.tapOnFailure { e =>
+val failuresLogged = stream.tapOnFailure { e =>
   logger.error("Error occurred", e)
 }
 ```
@@ -305,8 +312,7 @@ server to stop. It runs at most once per subscription, and not when the stream c
 itself. `take(n)` cancels its upstream, so it runs `onCancel` too:
 
 ```scala
-val ticks = stream.onCancel(logger.info("The subscriber left"))
-val c     = ticks.run()
+val c = stream.onCancel(logger.info("The subscriber left")).subscribe()
 c.cancel // logs "The subscriber left"
 ```
 

@@ -2,8 +2,8 @@
 
 `Http.client` sends HTTP requests from the JVM, Scala.js, and Scala Native with
 one API. It builds a synchronous client, which returns the response, or an
-asynchronous client, which returns an `Rx`. The client retries transient
-failures by default. See [HTTP retry](./retry).
+asynchronous client, which returns an `Rx`. `send` retries transient failures by
+default. See [HTTP retry](./retry).
 
 ## Creating clients
 
@@ -31,7 +31,7 @@ val asyncClient = Http.client.newAsyncClient
 
 - Browsers have no synchronous HTTP. In a browser, `newSyncClient` throws
   `NotImplementedError`. Use `newAsyncClient` there, and use it everywhere when
-  the same code must compile for every platform.
+  the same code must run on every platform.
 - Scala Native needs libcurl. See
   [Linking libcurl on Scala Native](#linking-libcurl-on-scala-native).
 - On Scala Native, each `send` of the async client blocks the thread that runs
@@ -109,7 +109,7 @@ println(response.contentAsString)  // Response body
 
 ### POST request
 
-```scala
+```scala reset
 val request = Request
   .post("https://api.example.com/users")
   .withJsonContent("""{"name": "Alice"}""")
@@ -119,7 +119,7 @@ val response = client.send(request)
 
 ### With headers
 
-```scala
+```scala reset
 val request = Request
   .get("https://api.example.com/data")
   .withBearerToken("token123")
@@ -134,7 +134,7 @@ Use `withMultipart` to upload files and form fields in one
 `multipart/form-data` request. The client sets the boundary and the
 `Content-Type` header.
 
-```scala
+```scala reset
 import wvlet.uni.http.{Request, MultipartPart, ContentType}
 
 val avatarBytes: Array[Byte] = readBytes("avatar.png")
@@ -184,7 +184,7 @@ val more    = headers + ("X-Request-Id" -> "abc123")
 
 ## Response handling
 
-```scala
+```scala reset
 val response = client.send(request)
 
 // Status
@@ -201,7 +201,7 @@ response.contentAsBytes      // Option[Array[Byte]]
 
 ## Async requests
 
-```scala
+```scala reset
 val asyncClient = Http.client.newAsyncClient
 
 asyncClient
@@ -221,7 +221,7 @@ Stream a large response as byte chunks:
 ```scala
 asyncClient
   .sendStreaming(Request.get("https://example.com/large-file"))
-  .subscribe { chunk: Array[Byte] =>
+  .subscribe { chunk =>
     processChunk(chunk)
   }
 ```
@@ -233,22 +233,26 @@ with an `HttpException` that carries the response:
 asyncClient
   .sendStreaming(
     Request.get("https://example.com/large-file"),
-    response => info(s"Receiving ${response.contentType}")
+    response => println(s"Receiving ${response.contentType}")
   )
-  .subscribe { chunk: Array[Byte] =>
+  .subscribe { chunk =>
     processChunk(chunk)
   }
 ```
 
 ## Client configuration
 
-```scala
+```scala reset
 val client = Http.client
   .withConnectTimeoutMillis(5000)   // 5 seconds
   .withReadTimeoutMillis(30000)     // 30 seconds
-  .withMaxRetry(3)
+  .withMaxRetry(3)                  // attempts, the first one included
   .newSyncClient
 ```
+
+The connect timeout applies on Scala Native. On the JVM and Node.js, the read timeout of the sync
+client also covers connecting. The async client on Scala.js has no timeouts, so use
+[`timeout`](../rx/operators#timeout) on the `Rx` there.
 
 To turn retries off, use `noRetry`:
 
@@ -271,7 +275,7 @@ A redirect to another origin drops the headers that carry credentials:
 for each redirect, so a filter that adds a credential must check the origin of
 the request.
 
-```scala
+```scala reset
 val client = Http.client
   .withMaxRedirects(3)
   .newSyncClient
@@ -328,6 +332,10 @@ catch
 Create a client once, reuse it, and call `close()` when you are done:
 
 ```scala
+import wvlet.uni.weaver.Weaver
+
+case class User(id: String, name: String) derives Weaver
+
 class ApiClient(baseUrl: String):
   private val client = Http.client.newSyncClient
 
