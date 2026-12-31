@@ -41,12 +41,12 @@ trait RxOps[+A]:
   /**
     * Recover from a known error and emit a replacement value
     */
-  def recover[U](f: PartialFunction[Throwable, U]): Rx[U] = RecoverOp(this, f)
+  def recover[U >: A](f: PartialFunction[Throwable, U]): Rx[U] = RecoverOp(this, f)
 
   /**
     * Recover from a known error and emit replacement values from a given Rx
     */
-  def recoverWith[A](f: PartialFunction[Throwable, RxOps[A]]): Rx[A] = RecoverWithOp(this, f)
+  def recoverWith[U >: A](f: PartialFunction[Throwable, RxOps[U]]): Rx[U] = RecoverWithOp(this, f)
 
   /**
     * Reify each upstream event as a [[wvlet.uni.util.Result]] so errors are delivered as values.
