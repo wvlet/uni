@@ -49,10 +49,11 @@ case class MyApp(
   verbose: Boolean = false
 )
 
-// Parse command-line arguments
+// Parse command-line arguments. The result is null when --help showed the help
 val app = Launcher.execute[MyApp](args)
-if app.verbose then println(s"Running with name: ${app.name}")
-println(s"Hello, ${app.name}!")
+if app != null then
+  if app.verbose then println(s"Running with name: ${app.name}")
+  println(s"Hello, ${app.name}!")
 ```
 
 ## Package

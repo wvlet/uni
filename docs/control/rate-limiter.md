@@ -11,11 +11,11 @@ import wvlet.uni.control.RateLimiter
 
 ## Choose an algorithm
 
-| Algorithm      | Bursts         | Best For                                              |
-|----------------|----------------|-------------------------------------------------------|
-| Token bucket   | Allowed        | Steady average rate with occasional bursts (default)  |
-| Fixed window   | At boundaries  | Quotas per window, such as 100 requests per minute    |
-| Sliding window | None           | A strict limit over any rolling window                |
+| Algorithm      | Bursts          | Best For                                              |
+|----------------|-----------------|-------------------------------------------------------|
+| Token bucket   | Allowed         | Steady average rate with occasional bursts (default)  |
+| Fixed window   | At boundaries   | Quotas per window, such as 100 requests per minute    |
+| Sliding window | Up to the limit | A strict limit over any rolling window                |
 
 Start with the token bucket unless you need a fixed quota per window.
 
@@ -60,7 +60,9 @@ limiter.withLimitN(10) {
 
 ### Builder options
 
-```scala
+```scala reset
+import wvlet.uni.control.{RateLimiter, Ticker}
+
 val limiter = RateLimiter
   .newBuilder
   .withPermitsPerSecond(50.0)      // steady rate
@@ -86,7 +88,7 @@ val smooth = RateLimiter.newBuilder
 The fixed window allows up to `maxOperations` in each window. The counter resets at each window
 boundary, so traffic can spike around a boundary.
 
-```scala
+```scala reset
 import java.util.concurrent.TimeUnit
 
 val limiter = RateLimiter.fixedWindow(
@@ -101,7 +103,9 @@ val limiter = RateLimiter.fixedWindow(
 The sliding window allows up to `maxOperations` in any rolling `windowDuration`. It keeps a
 timestamp for each request.
 
-```scala
+```scala reset
+import java.util.concurrent.TimeUnit
+
 val limiter = RateLimiter.slidingWindow(
   maxOperations = 100,
   windowDuration = 1,
@@ -113,7 +117,7 @@ val limiter = RateLimiter.slidingWindow(
 
 `RateLimiter.unlimited` never waits. Use it as a default or in tests:
 
-```scala
+```scala reset
 val limiter = RateLimiter.unlimited
 ```
 
@@ -132,7 +136,7 @@ limiter.estimatedWaitTimeMillis // projected wait for the next permit
 Pass `Ticker.manualTicker` to move time by hand. The ticker controls token refill, not blocking, so
 test the limiter with `tryAcquire` and `availablePermits`:
 
-```scala
+```scala reset
 import wvlet.uni.control.{RateLimiter, Ticker}
 
 val ticker  = Ticker.manualTicker
@@ -158,7 +162,7 @@ with the system ticker and short intervals.
 To call a rate-limited external API, wrap the limiter in a [`CircuitBreaker`](./circuit-breaker)
 and a [`Retry`](./retry):
 
-```scala
+```scala reset
 import wvlet.uni.control.{CircuitBreaker, RateLimiter, Retry}
 
 val limiter = RateLimiter.newBuilder.withPermitsPerSecond(10.0).build()

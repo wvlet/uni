@@ -39,7 +39,7 @@ val active = unpacker.unpackBoolean // true
 
 ### Arrays
 
-```scala
+```scala reset
 val packer = MessagePack.newPacker()
 
 // Pack array header with size
@@ -51,7 +51,7 @@ packer.packInt(3)
 
 ### Maps
 
-```scala
+```scala reset
 val packer = MessagePack.newPacker()
 
 // Pack map header with size
@@ -66,7 +66,7 @@ packer.packInt(30)
 
 ### Arrays
 
-```scala
+```scala reset
 val unpacker = MessagePack.newUnpacker(bytes)
 
 val size = unpacker.unpackArrayHeader
@@ -75,7 +75,7 @@ val items = (0 until size).map(_ => unpacker.unpackInt)
 
 ### Maps
 
-```scala
+```scala reset
 val unpacker = MessagePack.newUnpacker(bytes)
 
 val size = unpacker.unpackMapHeader

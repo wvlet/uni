@@ -8,24 +8,26 @@ for a short time, such as network calls.
 ```scala
 import wvlet.uni.control.Retry
 
-// Retry up to 3 times with exponential backoff
+// Call up to 3 times with exponential backoff
 val result = Retry.withBackOff(maxRetry = 3).run {
   callExternalService()
 }
 ```
 
+`maxRetry` counts every call, including the first one.
+
 ## Choose a wait strategy
 
 ### Exponential backoff
 
-```scala
+```scala reset
 // Default exponential backoff
 val result = Retry.withBackOff(maxRetry = 5).run {
   operation()
 }
 
 // With custom initial interval
-val result = Retry
+val custom = Retry
   .withBackOff(initialIntervalMillis = 100)
   .withMaxRetry(5)
   .run {
@@ -35,9 +37,9 @@ val result = Retry
 
 ### Jitter
 
-`withJitter` adds a random part to each wait, so many clients don't retry at the same moment:
+`withJitter` picks a random wait between 0 and the backoff interval, so many clients don't retry at the same moment:
 
-```scala
+```scala reset
 val result = Retry.withJitter(maxRetry = 3).run {
   operation()
 }
@@ -47,7 +49,7 @@ val result = Retry.withJitter(maxRetry = 3).run {
 
 `withBoundedBackoff` limits the total wait time:
 
-```scala
+```scala reset
 val retry = Retry.withBoundedBackoff(
   initialIntervalMillis = 1000,
   maxTotalWaitMillis = 50000
@@ -60,9 +62,9 @@ val result = retry.run {
 
 ## Retry on specific errors
 
-`retryOn` takes a partial function that returns a `ResultClass`:
+`retryOn` takes a partial function that returns a `ResultClass`. Other errors are thrown at once:
 
-```scala
+```scala reset
 import wvlet.uni.control.{Retry, ResultClass}
 
 val result = Retry
@@ -80,15 +82,18 @@ val result = Retry
 
 `withErrorClassifier` decides which errors to retry and how long to wait:
 
-```scala
+```scala reset
 import wvlet.uni.control.{Retry, ResultClass}
 import scala.concurrent.TimeoutException
 
 val result = Retry
   .withBackOff(initialIntervalMillis = 10)
   .withMaxRetry(3)
-  .withErrorClassifier { case e: TimeoutException =>
-    ResultClass.retryableFailure(e).withExtraWaitMillis(100)
+  .withErrorClassifier {
+    case e: TimeoutException =>
+      ResultClass.retryableFailure(e).withExtraWaitMillis(100)
+    case e =>
+      ResultClass.nonRetryableFailure(e)
   }
   .run {
     operation()
@@ -97,17 +102,19 @@ val result = Retry
 
 ### Extra wait
 
+A result class can make the next wait longer:
+
 ```scala
 // Add fixed extra wait time
 ResultClass.retryableFailure(e).withExtraWaitMillis(100)
 
-// Add proportional extra wait time (20% of base interval)
+// Add proportional extra wait time (20% of the wait, up to 5 seconds)
 ResultClass.retryableFailure(e).withExtraWaitFactor(0.2)
 ```
 
 ## Turn off retry logging
 
-```scala
+```scala reset
 val retry = Retry
   .withBackOff(initialIntervalMillis = 100)
   .withMaxRetry(10)
@@ -120,7 +127,9 @@ val result = retry.run {
 
 ## Run code before each retry
 
-```scala
+`beforeRetry` replaces the default log message. It runs after every failed call, including the last one:
+
+```scala reset
 import wvlet.uni.control.Retry.RetryContext
 
 val result = Retry
@@ -135,9 +144,9 @@ val result = Retry
 
 ## Pass a context to each attempt
 
-`runWithContext` makes a value available as `ctx.context` in each retry:
+`runWithContext` makes a value available as `ctx.context` in `beforeRetry`:
 
-```scala
+```scala reset
 import wvlet.uni.control.Retry.RetryContext
 
 val result = Retry
@@ -154,7 +163,7 @@ val result = Retry
 
 After the last attempt fails, `run` throws `MaxRetryException`:
 
-```scala
+```scala reset
 import wvlet.uni.control.Retry.MaxRetryException
 
 try
@@ -163,7 +172,7 @@ try
   }
 catch
   case e: MaxRetryException =>
-    logger.error(s"Failed after ${e.retryContext.retryCount} retries")
+    logger.error(s"Failed after ${e.retryContext.retryCount} calls")
     logger.error(s"Last error: ${e.retryContext.lastError}")
     fallbackBehavior()
 ```

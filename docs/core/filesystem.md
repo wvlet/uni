@@ -23,7 +23,7 @@ when you need to join paths with `/`, read parts such as `fileName` and `parent`
 `normalize` and `relativeTo`. The `directory` parameter of [`createTempFile`](#temporary-files)
 also takes an `IOPath`.
 
-```scala
+```scala reset
 import wvlet.uni.io.IO
 
 // From string
@@ -41,7 +41,7 @@ val home = IO.homeDirectory
 val tmp  = IO.tempDirectory
 ```
 
-```scala
+```scala reset
 val path = IO.path("/home/user/project/README.md")
 
 path.fileName    // "README.md"
@@ -364,7 +364,7 @@ val custom = IO.createTempFile(
 
 ## File metadata
 
-```scala
+```scala reset
 import wvlet.uni.io.{IO, FileType}
 
 val info = IO.info("README.md")
@@ -400,7 +400,7 @@ Symbolic links are not followed. On Windows, a directory junction has the type `
 The async operations return a `Future`. On browser pages, they use the same
 [in-memory files](#cross-platform-support) as the sync operations.
 
-```scala
+```scala reset
 import wvlet.uni.io.{IO, IOPath, FileInfo}
 import scala.concurrent.Future
 
@@ -446,7 +446,7 @@ In browsers, `wvlet.uni.io.Opfs` (Scala.js only) keeps files in the
 The files survive page reloads. `Opfs` works on pages and in workers. All operations return `Rx`,
 and each run of the `Rx` runs the operation again:
 
-```scala
+```scala skip
 import wvlet.uni.io.Opfs
 import wvlet.uni.rx.Rx
 
@@ -482,7 +482,7 @@ In a dedicated worker, `Opfs.openSync(path)` opens a file for synchronous reads 
 creates the file if needed. `Opfs.openSyncForRead(path)` opens an existing file for reading only.
 Check `Opfs.isSyncSupported` first.
 
-```scala
+```scala skip
 val updated: Rx[Unit] = Opfs
   .openSync("data/pages.bin")
   .flatMap { file =>

@@ -47,7 +47,7 @@ import wvlet.uni.io.IO
 val result = IO.run("ls -la /tmp")
 
 // Separate arguments
-val result = IO.run("ls", "-la", "/tmp")
+val listing = IO.run("ls", "-la", "/tmp")
 
 println(result.exitCode)  // 0
 println(result.stdout)    // file listing
@@ -64,7 +64,7 @@ IO.run("""grep -r "TODO" src/""")
 
 A non-zero exit code doesn't throw:
 
-```scala
+```scala reset
 val result = IO.run("sh -c 'exit 42'")
 result.exitCode  // 42
 result.isSuccess // false
@@ -74,7 +74,7 @@ result.isSuccess // false
 
 `IO.call` is the same as `run`, but throws `NonZeroExitCodeException` when the exit code is not zero:
 
-```scala
+```scala reset
 import wvlet.uni.io.{IO, NonZeroExitCodeException}
 
 val result = IO.call("echo", "hello")
@@ -105,7 +105,7 @@ proc.waitFor() // 0
 
 To stop waiting after a timeout, pass the time to `waitFor`:
 
-```scala
+```scala reset
 import java.util.concurrent.TimeUnit
 
 val proc = IO.spawn("long-running-command")
@@ -119,7 +119,7 @@ else
 
 All three methods accept a `ProcessConfig`:
 
-```scala
+```scala reset
 import wvlet.uni.io.{IO, ProcessConfig}
 
 val config = ProcessConfig.default

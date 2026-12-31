@@ -55,7 +55,7 @@ val titles = (json / "posts" / "title").values
 
 ```scala
 // `/` returns an empty Seq when a field is missing
-val email: Option[String] = (json / "user" / "email").headOption.map(_.toStringValue)
+val maybeEmail: Option[String] = (json / "user" / "email").headOption.map(_.toStringValue)
 ```
 
 ## Value types
@@ -110,7 +110,7 @@ val posts = json("posts")
 val allPosts = posts.toArrayValue
 
 // Map over items
-val titles = allPosts.map(p => p("title").toStringValue)
+val postTitles = allPosts.map(p => p("title").toStringValue)
 
 // Filter items
 val filteredPosts = allPosts.filter(p =>

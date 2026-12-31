@@ -7,7 +7,7 @@ HTTP client, JDBC, or file I/O.
 ```scala
 import wvlet.uni.control.Fiber
 
-def fetch(id: Int): String = ...   // any blocking call
+def fetch(id: Int): String = readPage(id)  // any blocking call
 
 val a = Fiber { fetch(1) }         // starts now
 val b = Fiber { fetch(2) }
@@ -30,7 +30,7 @@ Fibers run on `RxScheduler.blocking`, never on the compute pool `RxScheduler.def
 
 ```scala
 // Results in input order, at most 16 running at a time
-val pages = Fiber.parMap(urls, maxConcurrency = 16)(fetch)
+val pages = Fiber.parMap(pageIds, maxConcurrency = 16)(fetch)
 
 // Two different computations
 val (user, orders) = Fiber.par(loadUser(id), loadOrders(id))

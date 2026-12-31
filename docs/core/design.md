@@ -40,7 +40,7 @@ design.build[MyApp] { app =>
 
 A `Design` holds bindings and their lifecycle hooks:
 
-```scala
+```scala reset
 import wvlet.uni.design.Design
 
 val design: Design =
@@ -68,7 +68,7 @@ val design: Design =
 
 ### Lifecycle hooks
 
-```scala
+```scala reset
 val design = Design.newDesign
   .bindSingleton[DatabasePool]
   .onInit { pool =>
@@ -89,12 +89,11 @@ val design = Design.newDesign
 
 The hooks run in this order:
 
-1. `onInit` runs once, when the object is created.
-2. `onInject` runs after the object is passed to a constructor.
-3. `onStart` runs when the session starts.
-4. `afterStart` runs after all `onStart` hooks complete.
-5. `beforeShutdown` runs before the shutdown begins.
-6. `onShutdown` runs when the session shuts down.
+1. `onInit` and `onInject` run when the object is created, in the order you declare them.
+2. `onStart` runs when the session starts. For an object created after that, it runs right away.
+3. `afterStart` runs after all `onStart` hooks complete.
+4. `beforeShutdown` runs before the shutdown begins.
+5. `onShutdown` runs when the session shuts down. The objects created last shut down first.
 
 ### AutoCloseable support
 
@@ -106,8 +105,11 @@ class MyDB(name: String) extends AutoCloseable:
   override def close(): Unit = conn.close()
 
 // MyDB.close() called automatically when session ends
-design.bindSingleton[MyDB]
+val dbDesign = Design.newDesign
+  .bindProvider { (config: AppConfig) => MyDB(config.appName) }
 ```
+
+An `onShutdown` hook replaces this call, so close the object in the hook.
 
 ## Session management
 
@@ -185,8 +187,9 @@ class MyServer(session: Session):
 
 Where a type is bound decides which session builds it:
 
-- A type bound in the child design, or not bound anywhere, is built in the child. The child closes it when the child shuts down.
+- A type bound in the child design is built in the child. The child closes it when the child shuts down.
 - A type bound in a parent design is shared through the parent. Its dependencies come from the parent session too.
+- A type not bound anywhere is built in the child, unless the parent has already built it. The child then shares the instance of the parent.
 
 ## Design composition
 
@@ -250,7 +253,7 @@ design
 
 To bind several instances of the same type, tag the type:
 
-```scala
+```scala reset
 import wvlet.uni.surface.tag.*
 
 // Define tags as traits
@@ -302,10 +305,12 @@ testDesign.build[UserService] { service =>
 
 ### Enable debug logging
 
-To log how bindings resolve and objects are created, add this line to `log.properties`:
+To log how bindings resolve and objects are created, lower the log level of the package:
 
-```
-wvlet.uni.design=debug
+```scala
+import wvlet.uni.log.{Logger, LogLevel}
+
+Logger("wvlet.uni.design").setLogLevel(LogLevel.DEBUG)
 ```
 
 ### Suppress lifecycle logging
@@ -315,12 +320,14 @@ To hide lifecycle log messages, such as in tests, call `noLifeCycleLogging`:
 ```scala
 design
   .noLifeCycleLogging
-  .build[App] { app => ... }
+  .build[App] { app => app.run() }
 ```
 
 ## Type aliases
 
-A type alias in a provider binding resolves to its underlying type at compile time. To bind a
+A type alias in a provider binding resolves to its underlying type at compile time. In
+`bindInstance` and constructor parameters, an alias is a binding of its own, apart from the
+underlying type. To bind a
 distinct value of a common type such as `String`, use a tagged type:
 
 ```scala

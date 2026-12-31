@@ -23,7 +23,7 @@ Markdown, Cron), [Files & Memory](./io) (IO, FileSystem, Canvas), and the
 ```scala
 import wvlet.uni.design.Design
 import wvlet.uni.log.LogSupport
-import wvlet.uni.json.JSON
+import wvlet.uni.json.*
 
 // Service with logging
 class UserService extends LogSupport:
