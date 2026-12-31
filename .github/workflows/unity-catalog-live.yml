@@ -32,7 +32,7 @@ jobs:
           VGW_VERSION: v1.11.0
           VGW_SHA256: 1f075c9dc92fef232f5b3c7465711ddc5e1b062b2b6df4a3bd246a4be5b35b52
         run: |
-          curl -sSfL -o /tmp/vgw.tar.gz "https://github.com/versity/versitygw/releases/download/${VGW_VERSION}/versitygw_${VGW_VERSION}_Linux_x86_64.tar.gz"
+          curl -sSfL --retry 8 --retry-all-errors --retry-max-time 180 -o /tmp/vgw.tar.gz "https://github.com/versity/versitygw/releases/download/${VGW_VERSION}/versitygw_${VGW_VERSION}_Linux_x86_64.tar.gz"
           echo "${VGW_SHA256}  /tmp/vgw.tar.gz" | sha256sum -c -
           mkdir -p /tmp/vgw && tar xzf /tmp/vgw.tar.gz -C /tmp/vgw --strip-components=1
           mkdir -p /tmp/vgw-data/uni-test
