@@ -212,15 +212,12 @@ private[parquet] final class AsyncDatasetDriver(
                       ()
                     }
               }
-              .map(_ => None)
-              .recover[Option[Throwable]] { case NonFatal(e) =>
-                Some(e)
-              }
+              .materialize
           case Committed.LocalFile(p) =>
             Rx.exception(IllegalStateException(s"A local file is not uploaded: ${p}"))
       }
     )
-    .map(_.flatten.headOption.foreach(e => throw e))
+    .map(_.foreach(_.get))
 
   private def runAll(actions: Seq[RootAction]): Rx[Unit] =
     actions.foldLeft(Rx.single(()))((acc, a) => acc.flatMap(_ => run(a)))
