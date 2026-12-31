@@ -185,6 +185,7 @@ const areas: Area[] = [
       { text: 'Server', link: '/http/server' },
       { text: 'Router', link: '/http/router' },
       { text: 'RPC', link: '/http/rpc' },
+      { text: 'Authentication', link: '/http/auth' },
       { text: 'OpenAPI', link: '/http/openapi' },
       { text: 'SSE', link: '/http/sse' },
       { text: 'WebSocket', link: '/http/websocket' },
@@ -195,11 +196,13 @@ const areas: Area[] = [
     name: 'Cloud Data',
     link: '/cloud/',
     description:
-      'Read and write [Parquet](/cloud/parquet) files and [Iceberg](/cloud/iceberg) tables in [S3, GCS, and Azure Blob](/cloud/storage), and read [Delta Lake](/cloud/delta) tables, in pure Scala with no Hadoop or cloud SDKs.',
+      'Read and write [Parquet](/cloud/parquet) files and [Iceberg](/cloud/iceberg) and [Delta Lake](/cloud/delta) tables in [S3, GCS, and Azure Blob](/cloud/storage), in pure Scala with no Hadoop or cloud SDKs.',
     tags: [
       { text: 'Object storage', link: '/cloud/storage' },
       { text: 'Parquet', link: '/cloud/parquet' },
       { text: 'Iceberg', link: '/cloud/iceberg' },
+      { text: 'Iceberg REST', link: '/cloud/iceberg-rest' },
+      { text: 'Unity Catalog', link: '/cloud/unity-catalog' },
       { text: 'Delta Lake', link: '/cloud/delta' },
       { text: 'Arrow IPC', link: '/cloud/arrow' },
       { text: 'MPC1', link: '/cloud/plazma' }
