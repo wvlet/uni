@@ -216,6 +216,41 @@ class DeltaCheckpointTest extends UniTest:
     schema shouldContain "int64 cardinality"
   }
 
+  test("a checkpoint's remove doesn't cancel its add in the next checkpoint") {
+    val root = newDir().resolve("t").path
+    writeLog(root, 0, plainProtocol, metaData("delta.checkpointInterval" -> "2"))
+    Parquet.writeDataset(root, Seq(sale(1)), append)
+    Parquet.writeDataset(root, Seq(sale(2)), append)
+
+    // The same checkpoint, with a tombstone of a live file after its add
+    val path = logPath(root, DeltaCheckpoint.fileName(2))
+    def actions(version: Long): Seq[(String, JSONObject)] = actionsOf(
+      checkpointRows(FileSystem.readBytes(logPath(root, DeltaCheckpoint.fileName(version))))
+    )
+    def objectOf(kind: String): JSONObject = actions(2).find(_._1 == kind).get._2
+    val state                              = DeltaLog.LogState()
+    actions(2)
+      .filter(_._1 == "add")
+      .foreach { (_, a) =>
+        val key = (a.get("path").toString, "")
+        state.adds(key) = a
+        state.removes(key) = JSONObject(
+          Seq("path" -> a.get("path").get, "dataChange" -> JSONBoolean(true))
+        )
+      }
+    FileSystem.writeBytes(
+      path,
+      DeltaCheckpoint.build(objectOf("protocol"), objectOf("metaData"), state, 0).bytes
+    )
+    actions(2).map(_._1).sorted shouldBe
+      Seq("add", "add", "metaData", "protocol", "remove", "remove")
+    read(root) shouldBe Seq(sale(1), sale(2))
+
+    (3 to 4).foreach(i => Parquet.writeDataset(root, Seq(sale(i)), append))
+    actions(4).map(_._1).sorted shouldBe Seq("add", "add", "add", "add", "metaData", "protocol")
+    read(root) shouldBe (1 to 4).map(i => sale(i))
+  }
+
   test("build on a checkpoint that delta-rs wrote") {
     val root  = newDir()
     val table = root.resolve("points")

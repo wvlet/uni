@@ -71,8 +71,13 @@ private[cloud] object DeltaLog:
 
     def copy(): LogState = LogState(adds.clone(), removes.clone(), txns.clone())
 
-    /** Applies one action of a commit or checkpoint; other actions are ignored */
-    def apply(action: JSONObject): Unit = action
+    /** Applies one action of a commit; other actions are ignored */
+    def apply(action: JSONObject): Unit = applyAction(action, checkpoint = false)
+
+    /** Applies one row of a checkpoint, whose removes are tombstones that never cancel an add */
+    def applyCheckpoint(action: JSONObject): Unit = applyAction(action, checkpoint = true)
+
+    private def applyAction(action: JSONObject, checkpoint: Boolean): Unit = action
       .v
       .foreach {
         case ("add", a: JSONObject) =>
@@ -81,8 +86,10 @@ private[cloud] object DeltaLog:
           adds(k) = a
         case ("remove", r: JSONObject) =>
           val k = fileKey(r)
-          adds.remove(k)
-          removes(k) = r
+          if !checkpoint then
+            adds.remove(k)
+          if !adds.contains(k) then
+            removes(k) = r
         case ("txn", t: JSONObject) =>
           t.get("appId") match
             case Some(JSONString(id)) =>
@@ -370,7 +377,9 @@ private[cloud] object DeltaLog:
     plan
       .checkpoint
       .zip(cpBytes)
-      .foreach((l, bytes) => checkpointActions(l, bytes, "add", "remove", "txn")(state.apply))
+      .foreach((l, bytes) =>
+        checkpointActions(l, bytes, "add", "remove", "txn")(state.applyCheckpoint)
+      )
     plan.commits.zip(commitBytes).foreach((l, bytes) => actions(bytes, l.path).foreach(state.apply))
     state
 
