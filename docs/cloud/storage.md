@@ -26,10 +26,11 @@ store.delete("s3://my-bucket/hello.txt")
 store.close()
 ```
 
-Every method takes an `s3://bucket/key`, `gs://bucket/key`, or `az://container/key` string, or an
-`ObjectUri`. The S3, GCS, and Azure stores share the `ObjectStore` interface, so code written
-against it works with any of them. `head` returns `None` for a missing object. The other methods
-raise `StorageException`, whose `code` is the store's error code, such as `NoSuchKey` or
+Every method takes an `ObjectUri`, which `ObjectUri.parse` makes from an `s3://bucket/key`,
+`gs://bucket/key`, or `az://container/key` string. The basic synchronous calls, such as `get(uri)`,
+`put(uri, bytes)`, and `list(uri)`, also take the string itself. The S3, GCS, and Azure stores share the `ObjectStore` interface, so code written
+against it works with any of them. `head` returns `None` for a missing object, and `delete`
+succeeds. Reading a missing object raises `StorageException`, whose `code` is the store's error code, such as `NoSuchKey` or
 `AccessDenied`. `e.isNotFound` checks for a missing object on every store. Credential failures
 raise its parent, `wvlet.uni.cloud.CloudException`. Catch `CloudException` to handle both.
 
@@ -221,7 +222,8 @@ emulator.createContainer("my-container")
 ```
 
 `newOutputStream` uploads blocks of 8 MiB. A blob holds at most 50,000 blocks, so for objects over
-about 390 GiB, raise the block size with `withBlockSizeBytes`. `presign` returns a SAS URL. An
+about 390 GiB, raise the block size with `withBlockSizeBytes`. `presign` returns a SAS URL. It needs
+an account key or Entra ID credentials: a store with only a SAS token can't sign one. An
 upload to a PUT URL must send the `x-ms-blob-type: BlockBlob` header. In browsers, use short-lived
 SAS tokens from your server, and add a CORS rule to the storage account. Never put an account key
 in a web page.
@@ -387,8 +389,11 @@ val onDisk = ObjectStore.cached(
     .withFilter(uri => !replaced.exists(uri.key.endsWith))
 )
 
-// Small and recent objects in memory, the rest on disk
-val twoLevels = ObjectStore.cached(onDisk)
+// Small and recent objects in memory, the rest on disk. Each level needs the filter
+val twoLevels = ObjectStore.cached(
+  onDisk,
+  ObjectCacheConfig().withFilter(uri => !replaced.exists(uri.key.endsWith))
+)
 ```
 
 - Give each cache a directory of its own. Two caches don't see each other's size limit, and the same
@@ -401,7 +406,7 @@ val twoLevels = ObjectStore.cached(onDisk)
 
 ## Async API and browsers
 
-Each method has an `...Async` variant that returns an [Rx](../rx/) stream and works on every
+Each method except `newOutputStream` and `presign` has an `...Async` variant that returns an [Rx](../rx/) stream and works on every
 platform, including browsers:
 
 ```scala

@@ -51,8 +51,8 @@ val rawFiles = Parquet.dataset(
   their current names, so renamed and dropped columns need no rewrite.
 - **Skipped files.** A filter skips files by the statistics in the log before it opens them. They
   cover top-level integer, string, date, and timestamp columns, and null counts of every type.
-- **Versions.** `withVersion(n)` reads version `n` while the log still holds a checkpoint at or
-  before it and every commit after it. Otherwise the error names the readable range.
+- **Versions.** `withVersion(n)` reads version `n` while the log still holds every commit up to
+  it, or a checkpoint at or before it and the commits from there to `n`. Otherwise the error names the readable range.
 - **Damaged checkpoints.** The page checksums (CRCs) of checkpoint files are always checked, by reads
   and writes. If one doesn't match, the call fails with a `ParquetException` that names the file,
   since damage there would change which data files belong to the table.
@@ -87,12 +87,13 @@ Parquet.writeDataset(
 
 - **Modes.** `ErrorIfExists` (the default) only creates a table. `Append` adds files.
   `Overwrite` replaces every row, and `OverwritePartitions` replaces the partitions the write
-  touches. Replaced files stay in storage, so `withVersion` still reads older versions. `Append`
-  and `Overwrite` on an empty folder create the table. The default `Auto` format writes to a
+  touches. Replaced files stay in storage, so `withVersion` still reads older versions. Every
+  mode creates the table on an empty folder. The default `Auto` format writes to a
   Delta table it finds at the root.
 - **Commits.** A write commits by creating the next `_delta_log/` version only if it doesn't exist
   yet: an atomic create on S3, GCS, and Azure, and a hard link on a local disk. An append that
-  loses the race to another writer commits after it. An overwrite fails if another writer changed
+  loses the race to another writer commits after it, in up to four attempts, unless the other writer
+  changed the table's schema or protocol. An overwrite fails if another writer changed
   the files it replaces; the written files are deleted, and the table is unchanged.
 - **S3-compatible stores** such as MinIO or R2 may ignore the conditional create, and two writers
   could then overwrite each other's commits. A write to an S3 store with an endpoint fails unless
@@ -101,8 +102,9 @@ Parquet.writeDataset(
   and an optional value can't go into a NOT NULL column. The schema never changes.
 - **Partitions** are `string`, `integer`, `long`, and `date` columns. A write to an existing table
   uses the table's partition columns.
-- **Statistics.** Each file records its row count and the null counts, minimums, and maximums of
-  its top-level columns, which engines use to skip files.
+- **Statistics.** Each file records its row count, the null counts of its top-level primitive
+  columns, and the minimums and maximums of those that are integers, floating-point numbers,
+  strings, dates, or timestamps with a time zone. Engines use them to skip files.
 - **Table properties.** `withTableProperties` sets the properties of a new table. Of the `delta.*`
   properties, only `delta.appendOnly` is accepted, which refuses later overwrites.
 - **Features.** Uni writes tables whose protocol needs only `appendOnly`, `invariants` (with none

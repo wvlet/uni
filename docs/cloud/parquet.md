@@ -375,8 +375,9 @@ finally ds.close()
 - **Folders without partitions.** `ParquetDatasetOptions.default.withHivePartitioning(false)`
   reads the files alone, and ignores `key=value` folder names.
 - **Columns across files.** The reader matches columns by name. A column added in newer files
-  reads as null in older ones. Numeric types widen as in DuckDB's `union_by_name`, and
-  decimals of the same scale to the larger precision. `withStrictSchema(true)` makes a read fail
+  reads as null in older ones. Numeric types widen when no value can change: INT32 to
+  INT64 or DOUBLE, FLOAT to DOUBLE, and decimals of the same scale to the larger precision. Other
+  differences, such as INT64 and DOUBLE, fail the read. `withStrictSchema(true)` makes a read fail
   instead when the files it opens differ in a column's name, type, or nullability.
 - **Which files.** The reader reads every file below the root, except names that start with `_` or
   `.`, such as `_SUCCESS` and `_temporary/`. `withFileExtension(".parquet")` keeps only Parquet
@@ -428,7 +429,8 @@ with `write`, `writeAll`, `close`, and `abort`. `newDatasetRecordWriter` takes m
   files behind a link to a folder, or behind a Windows junction, fails and keeps the old files. The
   dataset path itself may be a link.
 - **Failures.** When the write fails, or you call `abort()`, the writer deletes every file of the
-  write.
+  write. If only a later step fails, such as deleting a replaced file or writing `_SUCCESS`, the new
+  files stay and the error names the file.
 - **Root files.** The writer adds `_common_metadata`, which holds the schema and partition types,
   and an empty `_SUCCESS` marker. To leave them out, use `withWriteCommonMetadata(false)` or
   `withWriteSuccessMarker(false)`.
@@ -575,7 +577,8 @@ string. Use strings in JSON for exact decimal values. A row that does not fit th
 
 Code that already holds columns can write them without building rows. `Parquet.newBatchWriter`
 takes `ColumnBatch`es, the same batches that `readBatches` returns. You can write a batch from one
-file to another unchanged. This example copies two columns of a file:
+file to another unchanged, unless it has an INT96 timestamp column, which Uni reads but doesn't
+write. This example copies two columns of a file:
 
 ```scala
 val source  = Parquet.open("events.parquet")
@@ -671,7 +674,8 @@ for await (const batch of file.batches()) {
 `openDataset` reads a [dataset](#reading-a-dataset-of-files) by its root, a glob, or a list of
 files. The root is a local directory in Node.js, or an `s3://`, `gs://`, or `az://` prefix.
 `writeDataset` and `newDatasetWriter` write a dataset split into `key=value` folders. Object store
-reads and writes use only async calls, so they work in browsers and in Node.js.
+reads and writes use async calls, so they work in browsers and in Node.js. In Node.js, finding
+credentials with the default chain may make blocking calls.
 
 ```ts
 import { openDataset, writeDataset } from "@wvlet/uni/parquet";

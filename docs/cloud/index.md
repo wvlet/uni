@@ -13,8 +13,10 @@ Native binary, and a browser page can read a data lake with the same code.
 |------|---------|--------------|
 | [Object storage](./storage) | `wvlet.uni.cloud.storage` | Read, write, list, and presign objects in S3, R2, MinIO, Google Cloud Storage, and Azure Blob, with their credential chains |
 | [Parquet](./parquet) | `wvlet.uni.cloud.parquet` | Read and write Parquet files and partitioned datasets, from and to case classes, maps, JSON, or column batches, with filters that skip files and row groups |
-| [Iceberg tables](./iceberg) | `wvlet.uni.cloud.iceberg` | Read, create, append to, delete and update rows in, compact, and alter Apache Iceberg tables (format versions 1 to 3) |
+| [Iceberg tables](./iceberg) | `wvlet.uni.cloud.iceberg` | Read Apache Iceberg tables (format versions 1 to 3), and create, append to, delete and update rows in, compact, and alter them (versions 2 and 3) |
+| [Iceberg REST catalogs](./iceberg-rest) | `wvlet.uni.cloud.iceberg` | Read, create, and write the tables of a catalog that speaks the Iceberg REST protocol |
 | [Delta Lake tables](./delta) | `wvlet.uni.cloud.parquet` | Read and write Delta Lake tables, with time travel and typed partitions |
+| [Unity Catalog](./unity-catalog) | `wvlet.uni.cloud.unity` | Browse the catalog, and read and write its tables with credentials that it vends |
 | [Arrow IPC](./arrow) | `wvlet.uni.cloud.arrow` | Exchange column batches with pyarrow, pandas, polars, Arrow JS, ADBC clients, and cuDF as Arrow streams or files |
 | [MPC1 files](./plazma) | `wvlet.uni.cloud.plazma` | Read and write MPC1 files, the column-oriented MessagePack format of PlazmaDB partitions, with column projection over range reads |
 
@@ -81,14 +83,16 @@ shows a Parquet file.
 
 Uni has these limits:
 
-- **Iceberg commits** go to Hadoop tables, which keep `metadata/vN.metadata.json` and have no
-  catalog. Commit to a table that a Glue, REST, Hive, or SQL catalog owns through the catalog. Uni
-  can read such a table from the catalog's metadata file.
-- **Iceberg partitions** that Uni writes are identity and `bucket` partitions. Tables with `day` or
-  `truncate` partitions read, take deletes, and compact, but don't take appends.
+- **Iceberg commits** go to Hadoop tables, which keep `metadata/vN.metadata.json` and need no
+  catalog, and to tables in an [Iceberg REST catalog](./iceberg-rest). Uni has no client for Hive or
+  SQL catalogs, but it can read their tables from the catalog's metadata file.
+- **Iceberg partitions** that Uni writes are identity, `bucket`, `truncate`, `year`, `month`,
+  `day`, and `hour` partitions. Tables with two partition fields on one column, or with a transform on
+  a column type that [Partition transforms](./iceberg#partition-transforms) doesn't list, can be read
+  and compacted but don't take appends.
 - **Delta Lake** tables are read, created, appended to, and overwritten. Reads
   apply deletion vectors and column mapping, and Uni writes neither. Tables with features Uni
   doesn't support fail, and the error names the feature.
 - **Encrypted** Iceberg tables and Parquet files aren't read.
-- **Arrow** reads cover the types that Uni writes. Date64, large_list, and dictionary-encoded
+- **Arrow** reads cover the types that Uni writes, except intervals. Date64, large_list, and dictionary-encoded
   columns fail, and the error names the column.

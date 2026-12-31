@@ -15,8 +15,8 @@ readers:
   [Iceberg REST endpoint](./iceberg-rest) with the [Iceberg reader](./iceberg).
 - **Parquet tables** are read as the Parquet files under the table's location.
 
-It also creates and drops schemas and tables, and writes Iceberg tables and external Parquet
-tables with credentials that Unity Catalog vends for writing. See [Writing tables](#writing-tables).
+It also creates and drops schemas and tables, and writes Iceberg tables and external Delta
+and Parquet tables with credentials that Unity Catalog vends for writing. See [Writing tables](#writing-tables).
 
 | | JVM | Scala Native | Node.js | Browsers |
 |---|---|---|---|---|
@@ -143,7 +143,8 @@ the table's files with them:
   `withS3Region(region)` to save that first request; a region you set is never changed.
 - When the server vends nothing at all, the table is read with the default store for its scheme,
   which uses your own cloud credentials. This never applies to
-  [S3-compatible storage](#s3-compatible-storage), whose endpoint the server chooses.
+  [S3-compatible storage](#s3-compatible-storage), whose endpoint the server chooses. An `abfss://`
+  table has no default store, so it can't be read without a vended SAS token.
 
 On Databricks, credential vending must be turned on: the metastore needs **External data access**
 enabled, and your principal needs the `EXTERNAL USE SCHEMA` privilege on the table's schema.
@@ -273,8 +274,8 @@ def register(uc: UnityCatalog, orders: Seq[Order]): Unit =
   column that differs.
 - Writes partition files by the table's partition columns (`dt=2026-12-19/` folders). A write
   that asks for other partition columns with `withPartitionBy` fails.
-- `Append` adds files. `Overwrite` deletes the old files and writes new ones. This isn't atomic:
-  a reader can see a partial table until the write finishes. Use an Iceberg table when readers
+- `Append` adds files. `Overwrite` writes the new files, then deletes the old ones. This isn't
+  atomic: until the write finishes, a reader can see old and new rows together. Use an Iceberg table when readers
   need atomic writes.
 
 ### Write credentials
@@ -305,9 +306,11 @@ message, such as `TABLE_DOES_NOT_EXIST: Table 'main.sales.x' does not exist.` Th
 - `AccessDenied` for 401 and 403
 - `Unsupported` for a view, or a table in another format (CSV, JSON, ...), and for a write to a
   table that Uni doesn't write
-- `NoCredentials` for a write when the server vends no credentials
-- `InvalidConfig` for rows that don't match a Delta or Parquet table's columns, and for dropping a
-  managed table without `purge`
+- `NoCredentials` for a write when the server vends no credentials, and for a read when it vends none
+  on a refresh, or vends an S3-compatible endpoint without keys
+- `InvalidConfig` for rows that don't match a Delta or Parquet table's columns, a `withPartitionBy`
+  that differs from the table's partition columns, dropping a managed table without `purge`, and a
+  token over plain HTTP to another host
 
 A Delta write that the [Delta writer](./delta#writing-a-table) refuses, such as one to a table with
 features Uni doesn't write, throws `ParquetException` before any file is written.
@@ -323,7 +326,7 @@ features Uni doesn't write, throws `ParquetException` before any file is written
   tables. Catalogs aren't created. Volumes, functions, models, and Delta Sharing shares aren't
   read or written.
 - **Iceberg on Azure.** Uni writes Iceberg tables only in S3 and GCS, so Databricks on Azure
-  can't create or write managed Iceberg tables from Uni. External Parquet tables on Azure can be
-  written.
+  can't create or write managed Iceberg tables from Uni. External Delta and Parquet tables on
+  Azure can be written.
 - **Azure.** A Delta log may list files by absolute `abfss://` path, as shallow clones do. Uni reads
   the ones in the table's own container and storage account, and refuses a table with others.
