@@ -121,11 +121,26 @@ sessions.get("s2")  // None
 | Setting | Effect |
 |---|---|
 | `withMaximumSize(n)` | Keep at most `n` entries |
+| `withMaximumWeight(w)` | Keep entries with a total weight of at most `w` (see below) |
 | `withExpirationAfterWrite(time, unit)` | Drop an entry that was stored longer ago than this |
 | `withExpirationAfterAccess(time, unit)` | Drop an entry that was not read or stored for this long |
 | `withRefreshAfterWrite(time, unit)` | With a loading function, return the old value after this time and load a new one in the background |
 | `withStats` | Count hits, misses, and loads, which `stats` returns |
 
-Without a maximum size, the cache has no limit.
+Without a maximum size or weight, the cache has no limit.
+
+When entries differ in size, limit their total weight instead of their number, and pass a function
+that returns the weight of an entry:
+
+```scala
+// Up to 10 MB of images
+val images = Cache
+  .newBuilder
+  .withMaximumWeight(10_000_000)
+  .build[String, Array[Byte]]((name, bytes) => bytes.length)
+```
+
+A cache has either a maximum size or a maximum weight. An entry heavier than the maximum weight isn't
+kept, and storing it also drops the other entries.
 
 For other Rx operators, see [Rx operators](../rx/operators#cache).
