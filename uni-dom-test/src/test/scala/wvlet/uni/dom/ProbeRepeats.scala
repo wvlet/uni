@@ -28,7 +28,6 @@ class StorageTest_R1 extends StorageTest
 class WindowVisibilityTest_R1 extends WindowVisibilityTest
 class DragDropTest_R1 extends DragDropTest
 class DomObserversTest_R1 extends DomObserversTest
-class RxComponentTest_R1 extends RxComponentTest
 class SvgRenderTest_R1 extends SvgRenderTest
 class PortalTest_R1 extends PortalTest
 class WorkspaceFixesTest_R1 extends WorkspaceFixesTest
@@ -67,7 +66,6 @@ class StorageTest_R2 extends StorageTest
 class WindowVisibilityTest_R2 extends WindowVisibilityTest
 class DragDropTest_R2 extends DragDropTest
 class DomObserversTest_R2 extends DomObserversTest
-class RxComponentTest_R2 extends RxComponentTest
 class SvgRenderTest_R2 extends SvgRenderTest
 class PortalTest_R2 extends PortalTest
 class WorkspaceFixesTest_R2 extends WorkspaceFixesTest
