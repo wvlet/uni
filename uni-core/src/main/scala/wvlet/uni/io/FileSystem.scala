@@ -454,7 +454,9 @@ trait FileSystemBase:
   /**
     * Lists the contents of a directory. If `path` is a symbolic link to a directory, that directory
     * is listed under the link's path. A recursive list has the links and Windows junctions below
-    * `path`, but not the contents of the directories they point to.
+    * `path`, but not the contents of the directories they point to. On the JVM and Scala Native, an
+    * interrupt of the thread ends a recursive list with an IOException, and the thread stays
+    * interrupted.
     * @throws UnsupportedOperationException
     *   in browser environments
     */

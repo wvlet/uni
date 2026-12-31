@@ -172,4 +172,20 @@ class IOFileSystemTest extends UniTest:
       IO.deleteRecursively(tmpDir)
   }
 
+  test("An interrupt should end a recursive list, but not that of one folder") {
+    val dir = IO.createTempDirectory("io-interrupt-test", None)
+    try
+      IO.writeString(dir / "a" / "b.txt", "b", WriteMode.Create)
+      Thread.currentThread().interrupt()
+      val e = intercept[java.io.IOException] {
+        FileSystem.list(dir, ListOptions.default.withRecursive(true))
+      }
+      e.getMessage shouldContain "was interrupted"
+      Thread.currentThread().isInterrupted shouldBe true
+      FileSystem.list(dir).map(_.fileName) shouldBe Seq("a")
+    finally
+      Thread.interrupted()
+      IO.deleteRecursively(dir)
+  }
+
 end IOFileSystemTest

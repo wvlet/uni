@@ -337,6 +337,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
       maxDepth,
       new SimpleFileVisitor[Path]:
         override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+          // Listing one folder is short, but a walk may take minutes
+          if maxDepth > 1 && Thread.currentThread().isInterrupted then
+            throw java.io.InterruptedIOException(s"Listing ${root} was interrupted")
           if dir != root then
             result += dir
           // The walk goes into Windows junctions

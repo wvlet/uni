@@ -319,6 +319,9 @@ private[io] object FileSystemNative extends FileSystemBase:
         if currentDepth > maxDepth then
           Seq.empty
         else
+          // Listing one folder is short, but a walk may take minutes
+          if maxDepth > 1 && Thread.currentThread().isInterrupted then
+            throw java.io.InterruptedIOException(s"Listing ${path} was interrupted")
           val children = childPaths(currentDir)
           var result   = children
 
