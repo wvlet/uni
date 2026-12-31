@@ -120,6 +120,45 @@ class RateLimiterTest extends UniTest:
     limiter.availablePermits shouldBe 10.0
   }
 
+  // With a ticker that stands still, each wait is exact: 1 ms per permit
+  private def frozenLimiter(burstSize: Int): RateLimiter = RateLimiter
+    .newBuilder
+    .withPermitsPerSecond(1000.0)
+    .withBurstSize(burstSize)
+    .withTicker(Ticker.manualTicker)
+    .build()
+
+  test("token bucket: acquire waits for its own permit after a burst") {
+    val smooth = frozenLimiter(1)
+    (1 to 4).map(_ => smooth.acquire()) shouldBe Seq(0L, 1L, 2L, 3L)
+
+    val bursty = frozenLimiter(5)
+    (1 to 7).map(_ => bursty.acquire()) shouldBe Seq(0L, 0L, 0L, 0L, 0L, 1L, 2L)
+  }
+
+  test("token bucket: acquireN waits for the permits that are not stored") {
+    val limiter = frozenLimiter(2)
+    limiter.acquireN(5) shouldBe 3L
+    limiter.acquireN(2) shouldBe 5L
+    limiter.tryAcquire() shouldBe false
+  }
+
+  test("token bucket: estimatedWaitTimeMillis is the wait of the next acquire") {
+    val limiter = frozenLimiter(2)
+    for _ <- 1 to 5 do
+      val estimated = limiter.estimatedWaitTimeMillis
+      limiter.acquire() shouldBe estimated
+  }
+
+  test("token bucket: acquire holds the rate on the system clock") {
+    val limiter = RateLimiter.newBuilder.withPermitsPerSecond(50.0).withBurstSize(1).build()
+    val start   = System.nanoTime()
+    for _ <- 1 to 4 do
+      limiter.acquire()
+    // Three intervals of 20 ms. The bucket is created before the clock is read
+    (System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(59)) shouldBe true
+  }
+
   test("token bucket: withLimit executes body") {
     val limiter = RateLimiter.newBuilder.withPermitsPerSecond(100.0).build()
 

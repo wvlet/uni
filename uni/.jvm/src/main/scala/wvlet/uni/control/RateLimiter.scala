@@ -153,7 +153,7 @@ object RateLimiter:
     /** Set the rate in permits per second */
     def withPermitsPerSecond(rate: Double): Builder = this.copy(permitsPerSecond = rate)
 
-    /** Set the maximum burst size (bucket capacity) */
+    /** Set the maximum burst size (bucket capacity). A size of 1 allows no burst */
     def withBurstSize(size: Int): Builder = this.copy(burstSize = size)
 
     /** Set warmup period during which rate gradually increases */
@@ -195,12 +195,12 @@ object RateLimiter:
         0L
       else
         val waitNanos = reserveAndGetWaitTime(n)
-        if waitNanos > 0 then
-          val waitMillis = TimeUnit.NANOSECONDS.toMillis(waitNanos)
-          Thread.sleep(waitMillis)
-          waitMillis
-        else
-          0L
+        TimeUnit.NANOSECONDS.sleep(waitNanos)
+        toMillisRoundedUp(waitNanos)
+
+    private def toMillisRoundedUp(nanos: Long): Long = TimeUnit
+      .NANOSECONDS
+      .toMillis(nanos + 999_999L)
 
     override def tryAcquire(): Boolean = tryAcquireN(1)
 
@@ -220,58 +220,41 @@ object RateLimiter:
       body
 
     override def availablePermits: Double =
-      val current  = state.get()
-      val nowNanos = config.ticker.read
-      if nowNanos > current.nextFreeTicketNanos then
-        val elapsedNanos = nowNanos - current.nextFreeTicketNanos
-        val newPermits   = elapsedNanos.toDouble / config.intervalNanos
+      val current = state.get()
+      refilledPermits(current, config.ticker.read)
+
+    override def estimatedWaitTimeMillis: Long =
+      val now = config.ticker.read
+      toMillisRoundedUp(reserve(state.get(), 1, now).nextFreeTicketNanos - now)
+
+    /** The stored permits, with those added since the last reservation */
+    private def refilledPermits(current: State, now: Long): Double =
+      if now > current.nextFreeTicketNanos then
+        val newPermits = (now - current.nextFreeTicketNanos).toDouble / config.intervalNanos
         (current.storedPermits + newPermits).min(config.burstSize.toDouble)
       else
         current.storedPermits
 
-    override def estimatedWaitTimeMillis: Long =
-      val current   = state.get()
-      val nowNanos  = config.ticker.read
-      val waitNanos = (current.nextFreeTicketNanos - nowNanos).max(0)
-      TimeUnit.NANOSECONDS.toMillis(waitNanos)
+    /** The state after reserving the permits, which are all available at its nextFreeTicketNanos */
+    private def reserve(current: State, permits: Int, now: Long): State =
+      val available   = refilledPermits(current, now)
+      val storedToUse = available.min(permits.toDouble)
+      val waitNanos   = ((permits - storedToUse) * config.intervalNanos).toLong
+      State(
+        storedPermits = available - storedToUse,
+        nextFreeTicketNanos = now.max(current.nextFreeTicketNanos) + waitNanos
+      )
 
     @tailrec
     private def reserveAndGetWaitTime(permits: Int): Long =
       val now     = config.ticker.read
       val current = state.get()
 
-      // Refill tokens based on elapsed time
-      val newStoredPermits =
-        if now > current.nextFreeTicketNanos then
-          val elapsedNanos = now - current.nextFreeTicketNanos
-          val newPermits   = elapsedNanos.toDouble / config.intervalNanos
-          (current.storedPermits + newPermits).min(config.burstSize.toDouble)
-        else
-          current.storedPermits
-
-      // Calculate how many permits we can use from stored vs fresh
-      val storedPermitsToUse = newStoredPermits.min(permits.toDouble)
-      val freshPermits       = permits - storedPermitsToUse
-      val waitNanos          = (freshPermits * config.intervalNanos).toLong
-
-      val newNextFreeTicket =
-        if now > current.nextFreeTicketNanos then
-          now + waitNanos
-        else
-          current.nextFreeTicketNanos + waitNanos
-
-      val newState = State(
-        storedPermits = (newStoredPermits - storedPermitsToUse).max(0),
-        nextFreeTicketNanos = newNextFreeTicket
-      )
-
+      val newState = reserve(current, permits, now)
       if state.compareAndSet(current, newState) then
-        // Return the wait time from now
-        (current.nextFreeTicketNanos - now).max(0)
+        newState.nextFreeTicketNanos - now
       else
         reserveAndGetWaitTime(permits)
-
-    end reserveAndGetWaitTime
 
     @tailrec
     private def tryReserve(permits: Int): Boolean =
@@ -282,11 +265,7 @@ object RateLimiter:
       if current.nextFreeTicketNanos > now then
         false
       else
-        // Refill tokens
-        val elapsedNanos     = now - current.nextFreeTicketNanos
-        val newPermits       = elapsedNanos.toDouble / config.intervalNanos
-        val newStoredPermits = (current.storedPermits + newPermits).min(config.burstSize.toDouble)
-
+        val newStoredPermits = refilledPermits(current, now)
         if newStoredPermits < permits then
           false
         else
