@@ -6,5 +6,8 @@ allowBuilds:
 
 overrides:
   cross-spawn: ^7.1.2
-  minimatch@>=7: ^11.0.10
-  tar: ^8.1.5
+  js-yaml@4: ^4.3.3
+  minimatch@>=7: ^11.0.25
+  semver@6: ^6.3.2
+  semver@7: ^7.8.6
+  tar: ^8.2.1
