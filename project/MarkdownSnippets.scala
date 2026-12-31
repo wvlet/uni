@@ -12,6 +12,7 @@ import scala.util.Using
   * chain is emitted as an object (never run), and the info string after `scala` adjusts a fence:
   *   - `sbt`: a build definition, not compiled
   *   - `skip`: not compiled (placeholders such as `...`, Scala.js or Native-only code)
+  *   - `js`: browser code in a file that also has JVM code. Only a `jsOnly` run compiles it
   *   - `test`: the body goes into a UniTest class that imports the chain, and its tests run
   *   - `reset`: start a new chain from this fence
   *
@@ -20,7 +21,7 @@ import scala.util.Using
   * in the generated package, `<packagePrefix>.<path segments of the Markdown file>`.
   */
 object MarkdownSnippets:
-  private val modifiers = Set("sbt", "skip", "test", "reset")
+  private val modifiers = Set("sbt", "skip", "test", "reset", "js")
   private val fenceOpen = """^(\s*)(`{3,}|~{3,})\s*(.*)$""".r
 
   case class Fence(line: Int, modifiers: Set[String], code: Seq[String]):
@@ -74,20 +75,24 @@ object MarkdownSnippets:
     * Generate sources for every Markdown file under each root into outDir, and delete stale files
     * there. A root is a directory or a single Markdown file, and comes with the package prefix of
     * its generated code. Markdown files in `exclude` are skipped, so a directory root can leave out
-    * a page that another project compiles (the Scala.js-only `references/ui.md`).
+    * a page that another project compiles (the Scala.js-only `references/ui.md`). `imports` are
+    * added to every file, for fences that show no imports, such as slides. With `jsOnly`, only the
+    * fences marked `js` are generated.
     */
   def generate(
       roots: Seq[(File, String)],
       baseDir: File,
       outDir: File,
-      exclude: Set[File] = Set.empty
+      exclude: Set[File] = Set.empty,
+      imports: Seq[String] = Nil,
+      jsOnly: Boolean = false
   ): Seq[File] =
     val excluded  = exclude.map(_.getCanonicalFile)
     val generated =
       for
         (root, prefix) <- roots
         md             <- markdownFiles(root).filterNot(f => excluded(f.getCanonicalFile))
-        out            <- generateFile(md, root, prefix, baseDir, outDir)
+        out            <- generateFile(md, root, prefix, baseDir, outDir, imports, jsOnly)
       yield out
     generated
       .groupBy(identity)
@@ -125,7 +130,9 @@ object MarkdownSnippets:
       root: File,
       prefix: String,
       baseDir: File,
-      outDir: File
+      outDir: File,
+      imports: Seq[String],
+      jsOnly: Boolean
   ): Seq[File] =
     // A single-file root contributes its file name as the last package segment
     val base =
@@ -139,7 +146,9 @@ object MarkdownSnippets:
     val pkg      = pkgPath.mkString(".")
     val dir      = new File(outDir, pkgPath.mkString("/"))
     val source   = baseDir.toPath.relativize(md.toPath).toString.replace('\\', '/')
-    val fences   = parse(md).filterNot(f => f.modifiers("sbt") || f.modifiers("skip"))
+    val fences   = parse(md).filter { f =>
+      !f.modifiers("sbt") && !f.modifiers("skip") && f.modifiers("js") == jsOnly
+    }
     val (packageFences, snippets) = fences.partition(_.packageName.isDefined)
     packageFences
       .find(_.modifiers.nonEmpty)
@@ -154,6 +163,7 @@ object MarkdownSnippets:
     sb ++= s"// Generated from ${source}. Do not edit; change the Markdown instead.\n"
     sb ++= s"package ${pkg}\n\n"
     packageFences.flatMap(_.packageName).foreach(p => sb ++= s"import ${p}.*\n")
+    imports.foreach(i => sb ++= s"import ${i}\n")
     var chain              = 0
     var opened             = false
     def closeChain(): Unit =

@@ -854,6 +854,51 @@ lazy val exampleUiGallery = project
   )
   .dependsOn(uni.js, test.js % Test)
 
+// Slides show no imports, so the snippet projects add these to the code of the decks in slides/
+lazy val slideImports = Seq(
+  "java.time.LocalDate",
+  "java.util.concurrent.TimeUnit",
+  "wvlet.uni.ai.anthropic.*",
+  "wvlet.uni.ai.mcp.MCP",
+  "wvlet.uni.auth.{AuthFilter, Oidc}",
+  "wvlet.uni.cloud.iceberg.{IcebergRestCatalog, IcebergRestConfig, IcebergTableId}",
+  "wvlet.uni.cloud.parquet.*",
+  "wvlet.uni.cloud.parquet.ParquetFilter.col",
+  "wvlet.uni.cloud.unity.{UnityCatalog, UnityCatalogConfig}",
+  "wvlet.uni.control.{Control, Fiber}",
+  "wvlet.uni.http.{Http, HttpMethod, RequestAttribute}",
+  "wvlet.uni.http.router.{Endpoint, Router, RouterHandler}",
+  "wvlet.uni.http.rpc.{RPCClient, RPCRouter}",
+  "wvlet.uni.json.{JSON, JSONParseException}",
+  "wvlet.uni.rx.*",
+  "wvlet.uni.surface.description",
+  "wvlet.uni.test.UniTest",
+  "wvlet.uni.text.cron.Cron",
+  "wvlet.uni.text.csv.CSV",
+  "wvlet.uni.text.markdown.Markdown",
+  "wvlet.uni.text.yaml.YAML",
+  "wvlet.uni.weaver.Weaver"
+)
+
+lazy val slideJSImports = Seq(
+  "scala.language.implicitConversions",
+  "wvlet.uni.cloud.parquet.{BlobSource, Parquet}",
+  "wvlet.uni.dom.all.*",
+  "wvlet.uni.dom.all.given",
+  "wvlet.uni.dom.testing.*",
+  "wvlet.uni.electron.ElectronRPCServer",
+  "wvlet.uni.http.{Http, TelemetryFilter}",
+  "wvlet.uni.http.rpc.RPCRouter",
+  "wvlet.uni.ai.mcp.MCP",
+  "wvlet.uni.rx.Rx",
+  "wvlet.uni.telemetry.Telemetry",
+  "wvlet.uni.telemetry.otlp.OtlpConfig",
+  "wvlet.uni.text.syntax.Language",
+  "wvlet.uni.ui.*",
+  "wvlet.uni.ui.agent.{AgentPolicy, UiAgent}",
+  "wvlet.uni.ui.telemetry.{UiTelemetry, UiTelemetrySink}"
+)
+
 // Compile-checks the `scala` code fences of Markdown files in place (see project/MarkdownSnippets.scala
 // for the fence modifiers). Free names in snippets resolve to hand-written stubs under
 // docs/snippets/src/test/scala, in the generated package of each Markdown file. Not published.
@@ -894,7 +939,13 @@ lazy val docSnippets = project
               (Test / sourceManaged).value / "markdown-snippets",
               // Scala.js-only; docSnippetsJS compiles it
               exclude = Set(base / "plugins/uni/skills/uni/references/ui.md")
-            )
+            ) ++
+              MarkdownSnippets.generate(
+                Seq(base / "slides/uni-for-engineers" -> "snippets.slides"),
+                base,
+                (Test / sourceManaged).value / "slide-snippets",
+                imports = slideImports
+              )
           )
         }
         .taskValue
@@ -925,7 +976,14 @@ lazy val docSnippetsJS = project
               ),
               base,
               (Test / sourceManaged).value / "markdown-snippets"
-            )
+            ) ++
+              MarkdownSnippets.generate(
+                Seq(base / "slides/uni-for-engineers" -> "snippets.slides"),
+                base,
+                (Test / sourceManaged).value / "slide-snippets",
+                imports = slideJSImports,
+                jsOnly = true
+              )
           )
         }
         .taskValue

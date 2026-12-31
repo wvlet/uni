@@ -44,3 +44,5 @@ const tags = [
 fs.writeFileSync(file, html.replace('</title>', `</title>\n${tags}`));
 console.log(`${file}: added Open Graph and Twitter card tags`);
 EOF
+
+node check.mjs
