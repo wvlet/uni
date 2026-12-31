@@ -47,13 +47,13 @@ val yaml: String = OpenAPI
   - A parameter is required unless it has a default value, is an `Option`, or is a collection or map without `@required`.
 - **Content types.** Request bodies list `application/json` and `application/x-msgpack`. Responses never list `application/x-msgpack`.
 - **Responses.** `200` has the return type's schema, with `Rx[A]` and `Option[A]` unwrapped. An `Option` also lists `204`. `String` is `text/plain`, `Array[Byte]` is `application/octet-stream`, `Unit` is `204`, and a `Response` return has no schema.
-- **Schemas.** Case classes become `$ref`s into `components/schemas`. Two types with the same schema name, such as `a.User` and `b.User` without a package prefix, fail generation with `IllegalArgumentException`. `Seq`, `Set`, and `Array` are arrays, `Map[String, A]` is an object with `additionalProperties`, and enums are strings. Fields carry their `@description` and their default when it is a number, `Boolean`, `Char`, or `String`.
+- **Schemas.** Case classes become `$ref`s into `components/schemas`. Two types with the same schema name, such as `a.User` and `b.User` without a package prefix, fail generation with `IllegalArgumentException`. `Seq`, `Set`, and `Array` are arrays, `Map[String, A]` is an object with `additionalProperties`, and enums are strings, or a `oneOf` of tagged objects when a case has parameters. Fields carry their `@description` and their default when it is a number, `Boolean`, `Char`, or `String`.
 
 ## With sbt-uni
 
 The `uniOpenAPI` task writes the document from the build, with the Uni version that your app depends on.
 
-```scala
+```scala sbt
 // project/plugins.sbt
 resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 addSbtPlugin("org.wvlet.uni" % "sbt-uni" % "__UNI_VERSION__")
@@ -69,12 +69,14 @@ lazy val server = project
     uniOpenAPISchemaPackagePrefix := Some("com.example.api."),
     uniOpenAPIErrorResponses      := Seq(400, 500, 503),     // default: Seq(400, 500)
     uniOpenAPIFormat              := "yaml",                 // or "json"
-    uniOpenAPITargetDir           := baseDirectory.value / "doc" // default: target/openapi
+    uniOpenAPITargetDir           := baseDirectory.value / "doc" // default: target.value / "openapi"
   )
 ```
 
 ```scala
 package com.example.api
+
+import wvlet.uni.http.router.Router
 
 object Routes:
   val router: Router = Router.of[UserApi].andThen(Router.of[AdminApi])

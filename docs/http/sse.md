@@ -26,7 +26,7 @@ val withRetry = ServerSentEvent
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `data` | `String` | Event payload (required). May span several lines. |
+| `data` | `String` | Event payload, empty by default. May span several lines. |
 | `event` | `Option[String]` | Event type |
 | `id` | `Option[String]` | Event identifier for resumption |
 | `retry` | `Option[Long]` | Reconnection time in milliseconds |
@@ -35,7 +35,7 @@ val withRetry = ServerSentEvent
 
 `toContent` converts an event to the SSE wire format:
 
-```scala
+```scala reset
 val event = ServerSentEvent
   .data("line1\nline2")
   .withId("123")
@@ -57,7 +57,7 @@ println(event.toContent)
 
 Each field has `withXXX` and, for optional fields, `noXXX` methods:
 
-```scala
+```scala reset
 val event = ServerSentEvent.data("payload")
   .withId("id-1")       // Set id
   .withEvent("type")    // Set event type
@@ -90,7 +90,7 @@ data: world
 val events = ServerSentEventParser.parse(raw)
 // Seq(
 //   ServerSentEvent(id = Some("1"), event = Some("update"), data = "hello"),
-//   ServerSentEvent(data = "world")
+//   ServerSentEvent(id = Some("1"), data = "world") // the last id carries over
 // )
 ```
 
@@ -121,7 +121,7 @@ The parser skips comments (lines that start with `:`) and unknown fields, and re
 
 ## Tips
 
-- Set `id` on events of a resumable stream. A client sends `Last-Event-ID` to resume after a disconnect.
+- Set `id` on events of a resumable stream. A browser's `EventSource` sends `Last-Event-ID` to resume after a disconnect.
 - Use `event` types to send several kinds of messages on one stream.
 - SSE is text. For binary data, use [`Response.byteStream`](./server#streaming-response-bodies).
 

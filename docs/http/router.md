@@ -32,7 +32,7 @@ println(router.routeSummary)
 
 Use `andThen` to combine multiple routers:
 
-```scala
+```scala reset
 class UserController:
   @Endpoint(HttpMethod.GET, "/users")
   def listUsers(): String = "[]"
@@ -58,9 +58,9 @@ A `ControllerProvider` creates the controller instances.
 
 ### SimpleControllerProvider
 
-The default provider creates instances with reflection:
+The default provider creates one instance of each controller and reuses it:
 
-```scala
+```scala reset
 import wvlet.uni.http.router.SimpleControllerProvider
 import wvlet.uni.http.router.RouterHandler
 
@@ -77,7 +77,7 @@ Controllers must have a no-argument constructor.
 
 Use `MapControllerProvider` for instances that you create, for example in tests or with object wiring:
 
-```scala
+```scala reset
 import wvlet.uni.http.router.MapControllerProvider
 
 class UserController(userService: UserService):
@@ -95,7 +95,7 @@ val handler = RouterHandler(router, provider)
 
 For several controllers:
 
-```scala
+```scala reset
 val provider = MapControllerProvider(
   UserController(userService),
   ItemController(itemService),
@@ -125,7 +125,7 @@ class ContainerControllerProvider(container: Container) extends ControllerProvid
 
 The router tries routes in the order that you add them:
 
-```scala
+```scala reset
 val router = Router.of[SpecificController]  // Matched first
   .andThen(Router.of[GeneralController])    // Matched second
 ```
@@ -151,7 +151,7 @@ A route matches when all of these hold:
 
 Add filters that apply to the routes of a router:
 
-```scala
+```scala reset
 import wvlet.uni.http.{Request, Response, RxHttpFilter, RxHttpHandler}
 import wvlet.uni.rx.Rx
 
@@ -171,7 +171,7 @@ The same `ControllerProvider` that creates controllers creates the filter.
 
 A filter applies only to the routes it wraps, so you can combine public and protected routes and nest filters. Nested filters run from the outer to the inner filter on the request:
 
-```scala
+```scala reset
 val router = Router
   .of[PublicController] // no filter
   .andThen(
@@ -191,7 +191,7 @@ Filters shared by every route also run for requests that match no route. Other f
 
 `RouterHandler` (`wvlet.uni.http.router`) turns a router into a handler that `Http.server` serves on every platform:
 
-```scala
+```scala reset
 import wvlet.uni.http.Http
 import wvlet.uni.http.router.RouterHandler
 
@@ -209,7 +209,7 @@ To pass a custom provider, use `RouterHandler(router, myControllerProvider)`.
 
 ### With pre-registered controllers
 
-```scala
+```scala reset
 val handler = RouterHandler.withControllers(
   router,
   controller1,
@@ -221,12 +221,15 @@ val handler = RouterHandler.withControllers(
 
 The router binds request data to method parameters in this order:
 
-1. Path parameters, from the URL path (`:id`).
-2. Query parameters, from the URL query string.
-3. Default values of the method parameters.
-4. The `Request` object, for a parameter of type `Request`.
+1. The `Request` object or its `RequestAttributes`, for a parameter of that type.
+2. Path parameters, from the URL path (`:id`).
+3. Query parameters, from the URL query string.
+4. The request body.
+5. Default values of the method parameters.
 
 ```scala
+import wvlet.uni.http.{Request, Response}
+
 @Endpoint(HttpMethod.GET, "/search/:category")
 def search(
     category: String,        // From path: /search/books

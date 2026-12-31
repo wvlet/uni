@@ -7,18 +7,18 @@ Markdown file at compile time.
 
 Covered today, all compiled on the JVM: the `uni` skill (`plugins/uni/skills/uni/**/*.md`),
 `docs/index.md`, `docs/guide/index.md`, `docs/guide/principles.md`,
-`docs/guide/uni-vs-scala-toolkit.md`, the UniTest pages (`docs/unitest/`), `docs/core/`,
-`docs/text/`, `docs/control/`, `docs/cli/`,
-`docs/http/telemetry.md`, `docs/http/auth.md`, the Cloud Data pages (`docs/cloud/`),
-`docs/rx/events.md`, the AI pages (`docs/ai/`), and the blog posts (`docs/blog/`). Mark a
-Scala.js- or Native-only fence on these pages `scala skip`. A root is a directory or one
-Markdown file. To cover more pages, add a root and its package prefix to `docSnippets` in
-`build.sbt`.
+`docs/guide/uni-vs-scala-toolkit.md`, and the UniTest (`docs/unitest/`), Core (`docs/core/`),
+Text (`docs/text/`), Control (`docs/control/`), CLI (`docs/cli/`), HTTP (`docs/http/`), Rx
+(`docs/rx/`), MCP (`docs/mcp/`), Cloud Data (`docs/cloud/`), AI (`docs/ai/`), and blog
+(`docs/blog/`) pages. Mark a Scala.js- or Native-only fence on these pages `scala skip`. A
+root is a directory or one Markdown file. To cover more pages, add a root and its package
+prefix to `docSnippets` in `build.sbt`.
 
-Scala.js-only pages (the skill's `references/ui.md` and `docs/dom/*.md`) compile in
-`docSnippetsJS` (`docs/snippets-js/`) against `uni.js`, with stubs under
-`docs/snippets-js/src/test/scala/`. Its fences are compiled but not run, since a `test`
-fence there would need a browser. `docSnippets` passes `exclude` so it skips those pages.
+Scala.js-only pages (the skill's `references/ui.md`, `docs/dom/*.md`, and the Electron pages
+of `docs/http/`) compile in `docSnippetsJS` (`docs/snippets-js/`) against `uni.js`, with stubs
+under `docs/snippets-js/src/test/scala/`. Its fences are compiled but not run, since a `test`
+fence there would need a browser. CI also links them, so a `@JSExportTopLevel` name
+may appear on one page only. `docSnippets` passes `exclude` so it skips those pages.
 
 The decks in `slides/` are compiled by both projects: `docSnippetsJS` takes the fences
 marked `js`, and `docSnippets` the others.

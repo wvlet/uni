@@ -67,8 +67,8 @@ class CounterApiImpl extends CounterApi:
   def reset(): Rx[CounterState]                = { value = 0; Rx.single(CounterState(value)) }
 
 object MainProcess:
-  @JSExportTopLevel("wireMainProcess")
-  def wireMainProcess(ipcMain: js.Dynamic): Unit =
+  @JSExportTopLevel("startMainProcess")
+  def startMainProcess(ipcMain: js.Dynamic): Unit =
     ElectronRPCServer.serve(ipcMain, RPCRouter.of[CounterApi](CounterApiImpl()))
 ```
 
@@ -98,10 +98,10 @@ The JavaScript main entry passes `ipcMain` to Scala when the app is ready:
 
 ```js
 import { app, ipcMain } from 'electron'
-import { wireMainProcess } from 'scalajs:main.js'
+import { startMainProcess } from 'scalajs:main.js'
 
 app.whenReady().then(() => {
-  wireMainProcess(ipcMain)
+  startMainProcess(ipcMain)
   // … createWindow() …
 })
 ```
@@ -173,8 +173,8 @@ object RendererApp:
   // Lazy: the HTTP client must be created after install() sets the channel factory
   private lazy val rpc = RPCClient.of[CounterApi].newAsyncClient(Http.client.newAsyncClient)
 
-  @JSExportTopLevel("main")
-  def main(): Unit =
+  @JSExportTopLevel("startRenderer")
+  def startRenderer(): Unit =
     ElectronRenderer.install() // wires window.uniRPC as the HTTP channel factory
     rpc.call[CounterState]("increment", 1).run { state =>
       println(s"counter = ${state.value}")
@@ -193,7 +193,7 @@ val overIPC = ElectronRenderer.installIfAvailable()
 ```
 
 ::: tip Async only
-A sandboxed renderer has no synchronous IPC, so the Electron channel supports only async calls.
+The Electron channel supports only async calls.
 Use `Http.client.newAsyncClient`. `newSyncClient` throws.
 :::
 
@@ -231,6 +231,8 @@ contextBridge.exposeInMainWorld('uniRPC', {
 The renderer serves routers, and the main process calls them through a client bound to the window:
 
 ```scala
+import wvlet.uni.electron.{ElectronMain, ElectronRenderer}
+
 // Renderer
 ElectronRenderer.serve(RPCRouter.of[PageApi](PageApiImpl()))
 
@@ -274,7 +276,7 @@ export default defineConfig({
 
 Both Scala.js projects emit ES modules and export functions instead of running a `main` initializer:
 
-```scala
+```scala sbt
 scalaJSLinkerConfig ~= { _.withModuleKind(ModuleKind.ESModule) }
 scalaJSUseMainModuleInitializer := false
 ```

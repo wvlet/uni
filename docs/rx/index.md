@@ -72,7 +72,7 @@ import java.util.concurrent.TimeUnit
 
 val ticker = Rx.interval(1, TimeUnit.SECONDS)
   .take(5)
-  .subscribe(i => println(s"Tick: ${i}"))
+  .subscribe(ms => println(s"Tick after ${ms} ms"))
 ```
 
 ### Combine streams

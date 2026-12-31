@@ -133,7 +133,7 @@ How the filter answers, following RFC 6750:
 | The provider's keys can't be fetched (`KeyFetchFailed`) | 503 `Identity provider unavailable` |
 | A valid token | The handler runs with the identity set |
 
-The response body is only the status text. It never contains the token, its claims, or the reason for a refusal. The filter logs the reason at debug level. A provider outage is a 503, not a 401, so clients keep their tokens and retry. An exception that the identity mapping throws, such as a `ServiceException` with `PERMISSION_DENIED_U14` for a user outside an allowed group, passes through and becomes its own response. Change the realm with `withRealm`.
+The body of a 400 or 401 is only the status text. The filter's own answers never contain the token, its claims, or the details of a failed verification. The filter logs the details at debug level. A provider outage is a 503, not a 401, so clients keep their tokens and retry. An exception that the identity mapping throws, such as a `ServiceException` with `PERMISSION_DENIED_U14` for a user outside an allowed group, passes through and becomes its own response. The client sees its message, so leave claims out of it. Change the realm with `withRealm`.
 
 ### Public paths
 
@@ -184,12 +184,15 @@ In a browser (Scala.js), `BrowserLogin` runs the authorization code flow with PK
 ```scala skip
 import wvlet.uni.auth.BrowserLogin
 
+// Each call of tokenStore makes a new store, so keep this one
+val store = client.tokenStore
+
 // On the login button: keeps the PKCE verifier in sessionStorage and leaves for the provider
 BrowserLogin.start(client, redirectUri = "https://app.example.com/callback")
 
 // On the page at redirectUri
 if BrowserLogin.isCallback then
-  BrowserLogin.complete(client).map(tokens => client.tokenStore.save(tokens))
+  BrowserLogin.complete(client).map(tokens => store.save(tokens))
 ```
 
 `complete` checks `state` (and `iss` when the provider sends it, RFC 9207), exchanges the code, and removes the code from the address bar. The browser keeps tokens in memory only, so a reload logs in again; a refresh token in `localStorage` would be readable by any injected script.

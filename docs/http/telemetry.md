@@ -76,7 +76,7 @@ Honeycomb, and other OTLP backends.
 | HTTP client on the JVM (`java.net.http`) | Yes |
 | JDBC, AWS SDK, and other libraries the agent supports | Yes |
 | The built-in socket server (`Http.server` on the JVM without `uni-netty`) | No |
-| RPC method names (`UserService/getUser`) | No: they show up as `POST /UserService/getUser` |
+| RPC method names (`com.example.UserService/getUser`) | No: they show up as `POST /com.example.UserService/getUser` |
 | Scala Native and Scala.js services | No: there is no agent for them |
 
 Uni's built-in tracing covers the rows marked No.
@@ -146,7 +146,7 @@ val server = Http
 
 How a span is named:
 
-- An RPC call is named after its method, e.g. `OrderApi/getOrder`, with
+- An RPC call is named after its service and method, e.g. `com.example.OrderApi/getOrder`, with
   `rpc.system`, `rpc.service`, and `rpc.method` attributes.
 - An `@Endpoint` method is named after its route template, e.g.
   `GET /orders/:id`, with an `http.route` attribute.
