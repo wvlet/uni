@@ -100,13 +100,28 @@ object RxBoundedQueue:
     */
   private case class State[A](
       elements: Queue[A],
+      // Queue.size counts the elements one by one
+      size: Int,
       // A taker returns false if its run was cancelled and the element must be returned
       takers: Queue[A => Boolean],
       offerers: Queue[(A, () => Unit)]
-  )
+  ):
+    def enqueued(a: A): State[A] = copy(elements = elements.enqueue(a), size = size + 1)
+
+    /** Puts an element back to the front */
+    def returned(a: A): State[A] = copy(elements = a +: elements, size = size + 1)
+
+    /** The first element, and the state without it. Fails when no element is left */
+    def dequeued: (A, State[A]) =
+      val (a, remaining) = elements.dequeue
+      (a, copy(elements = remaining, size = size - 1))
+
+  end State
 
   private class RxBoundedQueueImpl[A](val capacity: Int) extends RxBoundedQueue[A]:
-    private val state = new AtomicReference[State[A]](State(Queue.empty, Queue.empty, Queue.empty))
+    private val state =
+      new AtomicReference[State[A]](State(Queue.empty, 0, Queue.empty, Queue.empty))
+
     private val completed = new AtomicReference[Option[Throwable]](None)
 
     // RxSource implementation
@@ -172,9 +187,9 @@ object RxBoundedQueue:
           true
         else
           tryOfferLoop(a)
-      else if current.elements.size < capacity then
+      else if current.size < capacity then
         // Queue has space
-        val newState = current.copy(elements = current.elements.enqueue(a))
+        val newState = current.enqueued(a)
         if state.compareAndSet(current, newState) then
           true
         else
@@ -211,9 +226,9 @@ object RxBoundedQueue:
           true // Completed immediately
         else
           offerWithCallback(offerer)
-      else if current.elements.size < capacity then
+      else if current.size < capacity then
         // Queue has space
-        val newState = current.copy(elements = current.elements.enqueue(a))
+        val newState = current.enqueued(a)
         if state.compareAndSet(current, newState) then
           true // Completed immediately
         else
@@ -263,7 +278,7 @@ object RxBoundedQueue:
           Some(taker)
         else
           returnLoop(a)
-      else if state.compareAndSet(current, current.copy(elements = a +: current.elements)) then
+      else if state.compareAndSet(current, current.returned(a)) then
         None
       else
         returnLoop(a)
@@ -276,27 +291,22 @@ object RxBoundedQueue:
     private def tryTakeLoop(): Option[A] =
       val current = state.get()
       if current.elements.nonEmpty then
-        val (element, remainingElements) = current.elements.dequeue
+        val (element, remaining) = current.dequeued
 
         // Check if there are waiting offerers
         // Admit a waiting offerer only below capacity (returned elements may exceed it)
-        if current.offerers.nonEmpty && remainingElements.size < capacity then
-          val ((offerElement, offerCallback), remainingOfferers) = current.offerers.dequeue
-          val newState                                           = current.copy(
-            elements = remainingElements.enqueue(offerElement),
-            offerers = remainingOfferers
-          )
+        if remaining.offerers.nonEmpty && remaining.size < capacity then
+          val ((offerElement, offerCallback), remainingOfferers) = remaining.offerers.dequeue
+          val newState = remaining.copy(offerers = remainingOfferers).enqueued(offerElement)
           if state.compareAndSet(current, newState) then
             offerCallback() // Signal offerer that their element was accepted
             Some(element)
           else
             tryTakeLoop()
+        else if state.compareAndSet(current, remaining) then
+          Some(element)
         else
-          val newState = current.copy(elements = remainingElements)
-          if state.compareAndSet(current, newState) then
-            Some(element)
-          else
-            tryTakeLoop()
+          tryTakeLoop()
       else
         None
 
@@ -349,27 +359,22 @@ object RxBoundedQueue:
     private def takeWithCallback(callback: A => Boolean): Option[A] =
       val current = state.get()
       if current.elements.nonEmpty then
-        val (element, remainingElements) = current.elements.dequeue
+        val (element, remaining) = current.dequeued
 
         // Check if there are waiting offerers
         // Admit a waiting offerer only below capacity (returned elements may exceed it)
-        if current.offerers.nonEmpty && remainingElements.size < capacity then
-          val ((offerElement, offerCallback), remainingOfferers) = current.offerers.dequeue
-          val newState                                           = current.copy(
-            elements = remainingElements.enqueue(offerElement),
-            offerers = remainingOfferers
-          )
+        if remaining.offerers.nonEmpty && remaining.size < capacity then
+          val ((offerElement, offerCallback), remainingOfferers) = remaining.offerers.dequeue
+          val newState = remaining.copy(offerers = remainingOfferers).enqueued(offerElement)
           if state.compareAndSet(current, newState) then
             offerCallback()
             Some(element)
           else
             takeWithCallback(callback)
+        else if state.compareAndSet(current, remaining) then
+          Some(element)
         else
-          val newState = current.copy(elements = remainingElements)
-          if state.compareAndSet(current, newState) then
-            Some(element)
-          else
-            takeWithCallback(callback)
+          takeWithCallback(callback)
       else
         // Queue empty - register as waiting taker
         val newState = current.copy(takers = current.takers.enqueue(callback))
@@ -380,11 +385,11 @@ object RxBoundedQueue:
 
     end takeWithCallback
 
-    override def size: Rx[Int] = Rx.single(state.get().elements.size)
+    override def size: Rx[Int] = Rx.single(state.get().size)
 
     override def isEmpty: Rx[Boolean] = Rx.single(state.get().elements.isEmpty)
 
-    override def isFull: Rx[Boolean] = Rx.single(state.get().elements.size >= capacity)
+    override def isFull: Rx[Boolean] = Rx.single(state.get().size >= capacity)
 
   end RxBoundedQueueImpl
 

@@ -113,6 +113,31 @@ class RxAsyncOpTest extends UniTest:
     collect(take)._1.toSeq shouldBe Seq(OnNext(2), OnCompletion)
   }
 
+  test("an RxBoundedQueue counts an element returned by a cancelled take") {
+    val queue = RxBoundedQueue[Int](1)
+    queue.offer(1).run()
+    val (second, _) = collect(queue.offer(2))
+    // Refuses the element, as a run does that is cancelled just before the delivery
+    queue.take shouldMatch { case take: Rx.AsyncOp[?] =>
+      take.register(_ => false)
+    }
+    // The take has admitted 2 before 1 came back
+    second.toSeq shouldBe Seq(OnNext(()), OnCompletion)
+    val (third, _) = collect(queue.offer(3))
+    get(queue.size) shouldBe 2
+    get(queue.isFull) shouldBe true
+    get(queue.tryOffer(4)) shouldBe false
+    get(queue.take) shouldBe 1
+    get(queue.size) shouldBe 1
+    third shouldBe empty
+    get(queue.tryTake) shouldBe Some(2)
+    third.toSeq shouldBe Seq(OnNext(()), OnCompletion)
+    get(queue.size) shouldBe 1
+    get(queue.take) shouldBe 3
+    get(queue.size) shouldBe 0
+    get(queue.isFull) shouldBe false
+  }
+
   test("an RxBoundedQueue.take created before the queue completes fails when it runs") {
     val queue = RxBoundedQueue[Int](4)
     val take  = queue.take
