@@ -14,6 +14,8 @@ import wvlet.uni.rx.Rx
 import wvlet.uni.rx.RxEvent
 import wvlet.uni.rx.RxRunner
 import wvlet.uni.cloud.AwsCredentialsProvider
+import wvlet.uni.cloud.GoogleCredentialsProvider
+import wvlet.uni.http.Http
 import wvlet.uni.telemetry.{MetricExporter, SpanExporter, SpanKind, SpanStatus, Telemetry}
 import wvlet.uni.test.UniTest
 
@@ -90,7 +92,16 @@ class LlmClientJvmTest extends UniTest:
     )
     val streaming = last.get().body.contains("\"stream\":true")
     // Bedrock serves the Anthropic and OpenAI APIs under these prefixes
-    path.stripPrefix("/anthropic").stripPrefix("/openai") match
+    val api = path.stripPrefix("/anthropic").stripPrefix("/openai")
+    // Vertex AI serves the Messages API as methods of a model
+    val route =
+      if api.endsWith("/models/claude:rawPredict") ||
+        api.endsWith("/models/claude:streamRawPredict")
+      then
+        "/v1/messages"
+      else
+        api
+    route match
       case "/v1/messages" if last.get().headers.get("x-api-key").contains("overloaded") =>
         respond(
           ex,
@@ -133,6 +144,8 @@ class LlmClientJvmTest extends UniTest:
         respond(ex, 404, "text/plain", Nil)
       case "/v1/messages/count_tokens" =>
         respond(ex, 200, "application/json", Seq("""{"input_tokens":12}""".getBytes(UTF_8)))
+      case p if p.endsWith("/publishers/anthropic/models/count-tokens:rawPredict") =>
+        respond(ex, 200, "application/json", Seq("""{"input_tokens":14}""".getBytes(UTF_8)))
       case "/v1/responses" =>
         respond(
           ex,
@@ -242,6 +255,58 @@ class LlmClientJvmTest extends UniTest:
     val acc = an.MessageAccumulator()
     events.foreach(acc.add)
     acc.result.text shouldBe "Hi"
+  }
+
+  /** A client of Claude on Vertex AI whose requests to `googleHost` go to the local server */
+  private def vertexClient(region: String, googleHost: String): an.AnthropicClient = an
+    .AnthropicClient(
+      an.AnthropicConfig(
+          an.AnthropicHost.Vertex("p1", region, GoogleCredentialsProvider.static("token-1"))
+        )
+        .withBetas(Seq("b1")),
+      Http
+        .client
+        .noRetry
+        .withRequestFilter(r => r.withUri(r.uri.replace(s"https://${googleHost}", base)))
+        .newAsyncClient
+    )
+
+  private def vertexPath(region: String, method: String): String =
+    s"/v1/projects/p1/locations/${region}/publishers/anthropic/models/${method}"
+
+  test("Claude on Vertex AI counts tokens on the count-tokens endpoint") {
+    val client = vertexClient("global", "aiplatform.googleapis.com")
+    single(client.countTokens(request)).inputTokens shouldBe 14
+    val r = last.get()
+    r.path shouldBe vertexPath("global", "count-tokens:rawPredict")
+    r.headers.get("authorization") shouldBe Some("Bearer token-1")
+    r.headers.get("anthropic-beta") shouldBe Some("b1")
+    // Unlike a Messages request, the body names the model
+    val body = JsonObj(JSON.parseAny(r.body))
+    body.str("model") shouldBe "claude"
+    body.fields.map(_._1).toSet shouldBe Set("model", "messages", "anthropic_version")
+    client.close()
+  }
+
+  test("Claude on Vertex AI takes the model of a message in the URL") {
+    Seq(
+      "global"   -> "aiplatform.googleapis.com",
+      "us"       -> "aiplatform.us.rep.googleapis.com",
+      "eu"       -> "aiplatform.eu.rep.googleapis.com",
+      "us-east5" -> "us-east5-aiplatform.googleapis.com"
+    ).foreach { (region, host) =>
+      val client = vertexClient(region, host)
+      single(client.messages(request)).text shouldBe "Hello"
+      val r = last.get()
+      r.path shouldBe vertexPath(region, "claude:rawPredict")
+      JsonObj(JSON.parseAny(r.body)).fields.map(_._1).toSet shouldBe
+        Set("max_tokens", "messages", "anthropic_version")
+      client.close()
+    }
+    val client = vertexClient("global", "aiplatform.googleapis.com")
+    runStream(client.stream(request))._2 shouldBe OnCompletion
+    last.get().path shouldBe vertexPath("global", "claude:streamRawPredict")
+    client.close()
   }
 
   test("an Anthropic error body becomes an LlmApiException with the error type") {

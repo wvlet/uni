@@ -116,7 +116,7 @@ gpt.streamResponses(ResponsesRequest("us.openai.gpt-5.6-sol", Seq(Item.user("Hel
 ```
 
 For Claude on Vertex AI, use `AnthropicHost.Vertex(projectId, region)` with the same Anthropic
-request. `countTokens` works on the Anthropic API only.
+request. `countTokens` works on the Anthropic API and Vertex AI, but not on Bedrock.
 
 A failed call ends the `Rx` with an `LlmApiException`. The exception has the HTTP status, the
 vendor's error type, such as `overloaded_error` or `RESOURCE_EXHAUSTED`, and the body. The clients
