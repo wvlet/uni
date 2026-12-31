@@ -23,14 +23,13 @@ import scala.jdk.CollectionConverters.*
 class BlockingSchedulerTest extends UniTest:
 
   // The threads that ran each task, captured on the task's own thread
-  private def runTasks(scheduler: RxScheduler, n: Int, sleepMillis: Long = 0): Seq[Thread] =
+  private def runTasks(scheduler: RxScheduler, n: Int)(body: => Unit): Seq[Thread] =
     val threads = ConcurrentLinkedQueue[Thread]()
     val done    = CountDownLatch(n)
     (0 until n).foreach { _ =>
       scheduler.execute { () =>
         threads.add(Thread.currentThread())
-        if sleepMillis > 0 then
-          Thread.sleep(sleepMillis)
+        body
         done.countDown()
       }
     }
@@ -38,27 +37,28 @@ class BlockingSchedulerTest extends UniTest:
     threads.asScala.toSeq
 
   test("RxScheduler.blocking runs tasks on virtual threads") {
-    runTasks(RxScheduler.blocking, 4).forall(_.isVirtual) shouldBe true
+    runTasks(RxScheduler.blocking, 4)(()).forall(_.isVirtual) shouldBe true
   }
 
   test("virtual-thread scheduler runs each task on a named virtual thread") {
     val scheduler = schedulerCompat.newBlockingScheduler()
     try
-      val threads = runTasks(scheduler, 4)
+      val threads = runTasks(scheduler, 4)(())
       threads.forall(_.isVirtual) shouldBe true
       threads.forall(_.getName.startsWith("rx-blocking-")) shouldBe true
     finally
       scheduler.shutdown()
   }
 
-  test("virtual-thread scheduler runs many sleeping tasks concurrently") {
+  test("virtual-thread scheduler runs many blocked tasks concurrently") {
     val scheduler = schedulerCompat.newBlockingScheduler()
     try
-      val start = System.nanoTime()
-      // 1000 tasks sleeping 200ms each would take minutes if they ran one at a time
-      runTasks(scheduler, 1000, sleepMillis = 200)
-      val elapsedMillis = (System.nanoTime() - start) / 1000000
-      (elapsedMillis < 5000) shouldBe true
+      // Each task waits until all of them run
+      val running = CountDownLatch(1000)
+      runTasks(scheduler, 1000) {
+        running.countDown()
+        running.await()
+      }.size shouldBe 1000
     finally
       scheduler.shutdown()
   }

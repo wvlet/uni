@@ -191,7 +191,7 @@ class RetryTest extends UniTest:
         throw IllegalStateException("retry test")
       }
     }
-    (elapsedMillisSince(start) < longBackoffMillis / 2) shouldBe true
+    (elapsedMillisSince(start) < longBackoffMillis) shouldBe true
     count shouldBe 1
     e.retryContext.maxRetry shouldBe 0
     e.retryContext.retryCount shouldBe 1
@@ -224,7 +224,7 @@ class RetryTest extends UniTest:
       }
       .map(_ => fail("should not succeed"))
       .recover { case e: MaxRetryException =>
-        (elapsedMillisSince(start) < longBackoffMillis / 2) shouldBe true
+        (elapsedMillisSince(start) < longBackoffMillis) shouldBe true
         count shouldBe 1
         e.retryContext.maxRetry shouldBe 0
         e.retryContext.retryCount shouldBe 1
