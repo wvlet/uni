@@ -9,7 +9,7 @@ A circuit breaker is in one of three states:
 
 - **Closed.** Calls run as usual.
 - **Open.** Calls fail at once with `CircuitBreakerOpenException`.
-- **Half-open.** Calls run to test whether the service has recovered. A success closes the circuit, and a failure opens it again.
+- **Half-open.** One trial call runs to test whether the service has recovered. A success closes the circuit, and a failure opens it again. Until then, other calls fail as in the open state.
 
 ```
      ┌─────────┐
@@ -135,7 +135,9 @@ cb.close()
 
 ## Record results yourself
 
-To use the circuit breaker without `run`, check the connection and record each result:
+To use the circuit breaker without `run`, check the connection and record each result. Always record
+one after `verifyConnection`: in the half-open state, other calls fail until the trial call reports
+its result, or until the initial delay (30 seconds by default) has passed without one:
 
 ```scala reset
 val cb = CircuitBreaker.default

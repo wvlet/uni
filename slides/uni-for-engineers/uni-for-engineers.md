@@ -1346,7 +1346,7 @@ val reply   = breaker.run { callExternalService() }
 ```mermaid {h=300}
 flowchart TB
   C[Closed: calls flow]:::accent -->|failures exceed threshold| O[Open: reject at once]:::dark
-  O -->|reset timeout| H[Half-open: try a few]
+  O -->|reset timeout| H[Half-open: try one call]
   H -->|success| C
   H -->|failure| O
 ```

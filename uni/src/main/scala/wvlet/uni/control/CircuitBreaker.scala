@@ -43,6 +43,8 @@ object CircuitBreaker extends LogSupport:
   case object HALF_OPEN extends CircuitBreakerState
   case object CLOSED    extends CircuitBreakerState
 
+  private val NoTrial = Long.MinValue
+
   def default: CircuitBreaker                         = new CircuitBreaker()
   def newCircuitBreaker(name: String): CircuitBreaker = new CircuitBreaker().withName(name)
 
@@ -154,7 +156,9 @@ case class CircuitBreaker(
     private var provingWaitTimeMillis: Long = 0L,
     var lastFailure: Option[Throwable] = None,
     private val currentState: AtomicReference[CircuitBreakerState] =
-      new AtomicReference(CircuitBreaker.CLOSED)
+      new AtomicReference(CircuitBreaker.CLOSED),
+    // When the trial call of the HALF_OPEN state started
+    private val trialStartMillis: AtomicLong = new AtomicLong(CircuitBreaker.NoTrial)
 ) extends CircuitBreakerContext
     with LogSupport:
   def state: CircuitBreakerState = currentState.get()
@@ -231,6 +235,7 @@ case class CircuitBreaker(
   def reset: Unit =
     lastFailure = None
     currentState.set(CLOSED)
+    endTrial()
     nextProvingTimeMillis = Long.MaxValue
     provingWaitTimeMillis = 0L
     healthCheckPolicy.recovered()
@@ -241,7 +246,13 @@ case class CircuitBreaker(
     */
   def setState(newState: CircuitBreakerState): this.type =
     if currentState.get() != newState then
-      currentState.set(newState)
+      // Clear the trial while no other call can start one
+      if newState == HALF_OPEN then
+        endTrial()
+        currentState.set(newState)
+      else
+        currentState.set(newState)
+        endTrial()
       onStateChangeListener(this)
     this
 
@@ -250,11 +261,29 @@ case class CircuitBreaker(
   def close(): this.type    = setState(CLOSED)
 
   /**
-    * Returns true when the circuit can execute the code ( OPEN or HALF_OPEN state)
+    * Returns true when the circuit can execute the code: in the CLOSED state, and in the HALF_OPEN
+    * state while no trial call is running
     */
   def isConnected: Boolean =
-    val s = currentState.get()
-    s == CLOSED || s == HALF_OPEN
+    currentState.get() match
+      case CLOSED =>
+        true
+      case HALF_OPEN =>
+        canStartTrial(trialStartMillis.get(), System.currentTimeMillis())
+      case OPEN =>
+        false
+
+  // A trial that was cancelled or abandoned never reports its result, so it counts only for a while
+  private def canStartTrial(startMillis: Long, now: Long): Boolean =
+    startMillis == NoTrial ||
+      now - startMillis >= delayAfterMarkedDead.retryPolicyConfig.initialIntervalMillis
+
+  private def tryStartTrial(): Boolean =
+    val start = trialStartMillis.get()
+    val now   = System.currentTimeMillis()
+    canStartTrial(start, now) && trialStartMillis.compareAndSet(start, now)
+
+  private def endTrial(): Unit = trialStartMillis.set(NoTrial)
 
   /**
     * Note: Use this method only for the standalone mode. Generally, using CircuiteBreaker.run is
@@ -262,14 +291,27 @@ case class CircuitBreaker(
     *
     * If the connection is open, perform the specified action. The default behavior is fail-fast,
     * i.e., throwing CircuitBreakerOpenException
+    *
+    * In the HALF_OPEN state, the first caller gets the only trial call, and must report its result
+    * with recordSuccess or recordFailure. The action is performed for the others until then. If no
+    * result comes within the initial interval of the delayAfterMarkedDead policy, another caller
+    * gets a trial.
     */
   def verifyConnection(): Unit =
-    if !isConnected then
-      val currentTime = System.currentTimeMillis()
-      if currentTime > nextProvingTimeMillis then
-        halfOpen()
-      else
-        onOpenFailureHandler(this)
+    if currentState.get() == OPEN && System.currentTimeMillis() > nextProvingTimeMillis &&
+      currentState.compareAndSet(OPEN, HALF_OPEN)
+    then
+      onStateChangeListener(this)
+    val canRun =
+      currentState.get() match
+        case CLOSED =>
+          true
+        case HALF_OPEN =>
+          tryStartTrial()
+        case OPEN =>
+          false
+    if !canRun then
+      onOpenFailureHandler(this)
 
   /**
     * Note: Use this method only for the standalone mode. Generally, using CircuitBreaker.run is
@@ -292,6 +334,7 @@ case class CircuitBreaker(
         // Service is not marked dead, so try proving at HALF_OPEN state
         halfOpen()
       case _ =>
+        endTrial()
 
   /**
     * Note: Use this method only for the standalone mode. Generally, using CircuitBreaker.run is
@@ -312,6 +355,8 @@ case class CircuitBreaker(
       provingWaitTimeMillis = delayAfterMarkedDead.updateBaseWait(baseWaitMillis)
       nextProvingTimeMillis = System.currentTimeMillis() + nextWaitMillis
       open()
+    else
+      endTrial()
 
   /**
     * Execute the body block through the CircuitBreaker.
@@ -321,7 +366,8 @@ case class CircuitBreaker(
     * delayAfterMarkedDead policy.
     *
     * If the state is HALF_OPEN, this method allows running the code block once, and if the result
-    * is successful, the state will move to CLOSED. If not, the state will be OPEN again.
+    * is successful, the state will move to CLOSED. If not, the state will be OPEN again. Until the
+    * result is known, other calls fail as in the OPEN state.
     *
     * If the state is CLOSED, the code block will be executed normally. If the result is marked
     * failure or nonRetryable exception is thrown, it will report to the failure to the
