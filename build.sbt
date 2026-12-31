@@ -25,6 +25,9 @@ ThisBuild / publishTo := {
 }
 
 // Publishing command aliases
+// Up to this many test suites at once, across the projects. Only uniNative runs its suites in parallel
+Global / concurrentRestrictions += Tags.limit(Tags.Test, 4)
+
 addCommandAlias("publishSnapshots", s"projectJVM/publish; projectJS/publish; projectNative/publish")
 addCommandAlias("publishJSSigned", s"projectJS/publishSigned")
 addCommandAlias("publishNativeSigned", s"projectNative/publishSigned")
@@ -256,7 +259,13 @@ lazy val uni = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     Compile / packageBin / mainClass := None
   )
   .jsSettings(jsBuildSettings, minimizeJavadoc)
-  .nativeSettings(nativeBuildSettings, jvmNativeSharedSources, minimizeJavadoc)
+  .nativeSettings(
+    nativeBuildSettings,
+    jvmNativeSharedSources,
+    minimizeJavadoc,
+    // Each sbt thread that runs suites starts a test process of its own, so suites share no state
+    Test / parallelExecution := true
+  )
   .dependsOn(core, test % Test)
 
 lazy val npmPackage = taskKey[File]("Stage the @wvlet/uni npm package under target/npm")
