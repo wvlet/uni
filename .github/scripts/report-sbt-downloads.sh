@@ -9,8 +9,12 @@ if [ ! -f "${marker}" ]; then
   echo "The sbt-deps action did not run"
   exit 0
 fi
+cache=~/.cache/coursier
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  cache=~/AppData/Local/Coursier/Cache
+fi
 # By change time, since Coursier gives a file the modification time that the server reports
-files=$(find ~/.cache/coursier -type f \( -name '*.jar' -o -name '*.pom' -o -name '*.xml' \) -cnewer "${marker}" | sort)
+files=$(find "${cache}" -type f \( -name '*.jar' -o -name '*.pom' -o -name '*.xml' \) -cnewer "${marker}" | sort)
 count=$(printf '%s' "${files}" | grep -c . || true)
 echo "Downloaded dependencies: ${count}"
 printf '%s\n' "${files}" | sed -n '1,200p'
