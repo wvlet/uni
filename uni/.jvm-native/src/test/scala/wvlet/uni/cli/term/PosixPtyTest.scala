@@ -169,6 +169,18 @@ class PosixPtyTest extends UniTest:
     exit.get shouldBe Some("a\r\nb\r\n")
   }
 
+  test("kill a program whose output is stopped with Ctrl-S") {
+    val r = sh("while :; do echo x; sleep 0.05; done")
+    try
+      r.awaitOutput("x")
+      r.process.write("\u0013")
+      // Let the program write more, which stays unread
+      Thread.sleep(500)
+    finally
+      r.process.kill()
+    r.awaitExit() shouldBe 129
+  }
+
   test("report the exit while a background job keeps writing") {
     val ops =
       new PosixPtyOps:

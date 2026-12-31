@@ -18,7 +18,7 @@ import wvlet.uni.log.LogSupport
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 import java.util.concurrent.TimeUnit
 import scala.collection.mutable.ArrayBuffer
 
@@ -162,6 +162,9 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
   private val processId = pty.pid
   private val fd        = pty.master
 
+  // Open while the program's exit has to wait for the reader (see SpawnedPty)
+  private val slave = AtomicReference(pty.slave)
+
   private val ioLock = Object()
   // Set under ioLock once the master fd is closed, so its number is never reused by mistake
   @volatile
@@ -231,6 +234,7 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
       case e: Throwable =>
         warn(s"Reading from the PTY of ${name} (pid ${processId}) failed", e)
     finally
+      releaseSlave()
       readerDone.countDown()
 
   end readLoop
@@ -254,6 +258,8 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
         stopWriting = true
         warn(s"Writing to the PTY of ${name} (pid ${processId}) failed", e)
 
+  private def releaseSlave(): Unit = slave.getAndSet(None).foreach(ops.close)
+
   private def waitLoop(): Unit =
     val code =
       try
@@ -273,7 +279,6 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
     writer.join()
     ioLock.synchronized {
       closed = true
-      pty.slave.foreach(ops.close)
       ops.close(fd)
     }
     val handlers = exitLock.synchronized {
@@ -334,6 +339,17 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
   override def kill(): Unit =
     if !reaped then
       ops.signal(processId, PosixPtyOps.SIGHUP)
+      if slave.get.isDefined then
+        // After Ctrl-S, the output can't be read, and the program's exit would wait for it forever
+        val release = Thread(
+          () =>
+            Thread.sleep(DrainMillis)
+            releaseSlave()
+          ,
+          s"uni-pty-release-${processId}"
+        )
+        release.setDaemon(true)
+        release.start()
 
   override def toString: String = s"PosixPtyProcess(${name}, pid=${processId})"
 
