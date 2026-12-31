@@ -84,6 +84,10 @@ val smooth = RateLimiter.newBuilder
   .build()
 ```
 
+Above about 1,000 operations per second, a thread sleeps longer than the short wait it asks for, so
+a burst size of 1 falls behind the rate. To hold a high rate, allow a burst of about 10
+milliseconds, such as `withBurstSize(50)` for 5,000 operations per second.
+
 ## Fixed window
 
 The fixed window allows up to `maxOperations` in each window. The counter resets at each window
