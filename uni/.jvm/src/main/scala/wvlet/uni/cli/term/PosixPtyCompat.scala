@@ -90,7 +90,13 @@ private[term] class JvmPtyOps(isMac: Boolean) extends PosixPtyOps:
 
   private final val POLLIN      = 1
   private final val ScratchSize = 8192
-  private final val O_NONBLOCK  =
+  private final val TCOON       =
+    if isMac then
+      2
+    else
+      1
+
+  private final val O_NONBLOCK =
     if isMac then
       0x4
     else
@@ -258,6 +264,7 @@ private[term] class JvmPtyOps(isMac: Boolean) extends PosixPtyOps:
   // open() is variadic, but its mode argument is only read with O_CREAT
   private val openFn  = fn("open", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT), errnoState)
   private val killFn  = fn("kill", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
+  private val tcflow  = fn("tcflow", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
   private val closeFn = fn("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
 
   private def int(result: AnyRef): Int   = result.asInstanceOf[Integer].intValue
@@ -278,7 +285,7 @@ private[term] class JvmPtyOps(isMac: Boolean) extends PosixPtyOps:
       cwd: Option[String],
       cols: Int,
       rows: Int
-  ): (Int, Int) =
+  ): SpawnedPty =
     val arena = Arena.ofConfined()
     try
       val state  = arena.allocate(stateLayout)
@@ -368,13 +375,13 @@ private[term] class JvmPtyOps(isMac: Boolean) extends PosixPtyOps:
           if err != 0 then
             fail(s"Failed to start ${file} in a PTY", err)
           started = true
-          (pid.get(JAVA_INT, 0), master)
+          SpawnedPty(pid.get(JAVA_INT, 0), master, Option.when(isMac)(slaveFd))
         finally
           actionsDestroy.invokeWithArguments(actions)
           attrDestroy.invokeWithArguments(attr)
         end try
       finally
-        if slaveFd >= 0 then
+        if slaveFd >= 0 && !(started && isMac) then
           close(slaveFd)
         if !started then
           close(master)
@@ -496,6 +503,11 @@ private[term] class JvmPtyOps(isMac: Boolean) extends PosixPtyOps:
   override def signal(pid: Int, sig: Int): Unit = killFn.invokeWithArguments(
     Int.box(pid),
     Int.box(sig)
+  )
+
+  override def resumeOutput(slave: Int): Unit = tcflow.invokeWithArguments(
+    Int.box(slave),
+    Int.box(TCOON)
   )
 
   override def close(fd: Int): Unit = closeFn.invokeWithArguments(Int.box(fd))

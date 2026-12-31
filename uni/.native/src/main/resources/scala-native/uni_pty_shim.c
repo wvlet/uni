@@ -29,8 +29,8 @@
 
 int uni_pty_supported(void) { return 0; }
 int uni_pty_spawn(const char *file, char *const argv[], char *const envp[], const char *cwd,
-                  int cols, int rows, int *master_fd) {
-  (void)file; (void)argv; (void)envp; (void)cwd; (void)cols; (void)rows; (void)master_fd;
+                  int cols, int rows, int *fds) {
+  (void)file; (void)argv; (void)envp; (void)cwd; (void)cols; (void)rows; (void)fds;
   return -1;
 }
 int uni_pty_read(int fd, void *buf, int len, int timeout_ms) {
@@ -44,6 +44,7 @@ int uni_pty_write(int fd, const void *buf, int len, int timeout_ms) {
 int uni_pty_resize(int fd, int cols, int rows) { (void)fd; (void)cols; (void)rows; return -1; }
 int uni_pty_wait(int pid) { (void)pid; return -1; }
 int uni_pty_kill(int pid, int sig) { (void)pid; (void)sig; return -1; }
+int uni_pty_resume(int slave) { (void)slave; return -1; }
 int uni_pty_close(int fd) { (void)fd; return -1; }
 const char *uni_pty_strerror(int err) { (void)err; return "PTYs are not supported on Windows"; }
 
@@ -73,9 +74,10 @@ extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *, co
     __attribute__((weak));
 #endif
 
-/* Returns the child's pid and stores the master fd, or returns -errno */
+/* Returns the child's pid and stores the master fd, and the slave fd or -1 (see SpawnedPty in
+ * PosixPty.scala), or returns -errno */
 int uni_pty_spawn(const char *file, char *const argv[], char *const envp[], const char *cwd,
-                  int cols, int rows, int *master_fd) {
+                  int cols, int rows, int *fds) {
   char slave[128];
   struct winsize ws;
   posix_spawnattr_t attr;
@@ -153,12 +155,18 @@ int uni_pty_spawn(const char *file, char *const argv[], char *const envp[], cons
   err = posix_spawnp(&pid, file, &actions, &attr, argv, envp);
   posix_spawn_file_actions_destroy(&actions);
   posix_spawnattr_destroy(&attr);
-  close(slave_fd);
   if (err != 0) {
+    close(slave_fd);
     close(master);
     return -err;
   }
-  *master_fd = master;
+  fds[0] = master;
+#if defined(__APPLE__)
+  fds[1] = slave_fd;
+#else
+  close(slave_fd);
+  fds[1] = -1;
+#endif
   return (int)pid;
 }
 
@@ -216,6 +224,9 @@ int uni_pty_wait(int pid) {
 }
 
 int uni_pty_kill(int pid, int sig) { return kill((pid_t)pid, sig); }
+
+/* Undoes Ctrl-S */
+int uni_pty_resume(int slave) { return tcflow(slave, TCOON); }
 
 int uni_pty_close(int fd) { return close(fd); }
 

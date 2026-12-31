@@ -67,11 +67,11 @@ object PosixPty:
       options: PtyOptions = PtyOptions()
   ): PtyProcess =
     unsupportedReason.foreach(reason => throw UnsupportedOperationException(reason))
-    val env       = (sys.env ++ options.env) + ("TERM" -> options.termName)
-    val ops       = PosixPtyCompat.ops
-    val cols      = math.max(1, options.cols)
-    val rows      = math.max(1, options.rows)
-    val (pid, fd) = ops.spawn(
+    val env  = (sys.env ++ options.env) + ("TERM" -> options.termName)
+    val ops  = PosixPtyCompat.ops
+    val cols = math.max(1, options.cols)
+    val rows = math.max(1, options.rows)
+    val pty  = ops.spawn(
       file,
       file +: args,
       env.map((k, v) => s"${k}=${v}").toSeq,
@@ -79,16 +79,25 @@ object PosixPty:
       cols,
       rows
     )
-    PosixPtyProcess(ops, pid, fd, file)
+    PosixPtyProcess(ops, pty, file)
 
 end PosixPty
+
+/**
+  * A started program and the master side of its PTY.
+  *
+  * `slave` is set on macOS, which discards unread output about 0.6 seconds after the last slave end
+  * closes. With this one open, the program's exit waits until its output is read, and reading still
+  * ends at the exit. On Linux, which keeps the output, an open slave would hide that end.
+  */
+private[term] case class SpawnedPty(pid: Int, master: Int, slave: Option[Int] = None)
 
 /**
   * The libc calls a PTY needs, implemented through FFM on the JVM and a C shim on Scala Native
   */
 private[term] trait PosixPtyOps:
   /**
-    * Open a PTY of the given size and start `file` in it. Returns (pid, master fd).
+    * Open a PTY of the given size and start `file` in it
     */
   def spawn(
       file: String,
@@ -97,7 +106,7 @@ private[term] trait PosixPtyOps:
       cwd: Option[String],
       cols: Int,
       rows: Int
-  ): (Int, Int)
+  ): SpawnedPty
 
   /**
     * Wait up to `timeoutMillis` for output. Returns the number of bytes read, 0 on timeout, or -1
@@ -119,6 +128,9 @@ private[term] trait PosixPtyOps:
   def waitFor(pid: Int): Int
 
   def signal(pid: Int, sig: Int): Unit
+
+  /** Let output that Ctrl-S stopped go on. `slave` is an open slave end, as in [[SpawnedPty]] */
+  def resumeOutput(slave: Int): Unit
   def close(fd: Int): Unit
 
 end PosixPtyOps
@@ -145,21 +157,30 @@ private[term] object PosixPtyOps:
   * thread, and `PtyProcess.connect` writes the terminal's replies from there: a blocking write
   * would stop the reader while the program waits for its output to be read.
   */
-private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, name: String)
+private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: String)
     extends PtyProcess
     with LogSupport:
   import PosixPtyProcess.*
+
+  private val processId = pty.pid
+  private val fd        = pty.master
 
   private val ioLock = Object()
   // Set under ioLock once the master fd is closed, so its number is never reused by mistake
   @volatile
   private var closed = false
 
+  // Open until the reader ends (see SpawnedPty). Guarded by ioLock
+  private var slave = pty.slave
+
   override def pid: Option[Int] = Some(processId)
 
   // Set once the program has been reaped, so kill() never signals a recycled pid
   @volatile
   private var reaped = false
+
+  @volatile
+  private var killed = false
 
   private val dataLock     = Object()
   private val dataPending  = ArrayBuffer.empty[String]
@@ -195,18 +216,39 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
     val decoder = Utf8StreamDecoder()
     try
       var continue = true
-      while continue && !stopReading do
-        val n = ops.read(fd, buf, PollMillis)
+      // Bytes read since the drain ended
+      var late = 0
+      while continue do
+        // The PTY still holds what the program wrote before its exit, however late this thread is.
+        // It holds less than MaxLateBytes, so a background job that keeps writing can't go on
+        val stopping = stopReading
+        val timeout  =
+          if stopping then
+            0
+          else
+            PollMillis
+        val n = ops.read(fd, buf, timeout)
         if n > 0 then
           emit(decoder.decode(buf, n))
-        else if n < 0 then
+          if stopping then
+            late += n
+            continue = late < MaxLateBytes
+        else if n < 0 || stopping then
           continue = false
+        else if killed then
+          // After Ctrl-S, macOS would let the exit wait forever for output that can't be read. A
+          // Ctrl-S that was still queued can arrive after the kill, so do this on each empty read
+          ioLock.synchronized(slave.foreach(ops.resumeOutput))
       emit(decoder.flush())
     catch
       case e: Throwable =>
         warn(s"Reading from the PTY of ${name} (pid ${processId}) failed", e)
     finally
+      releaseSlave()
       readerDone.countDown()
+    end try
+
+  end readLoop
 
   private def writeLoop(): Unit =
     try
@@ -226,6 +268,11 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
       case e: Throwable =>
         stopWriting = true
         warn(s"Writing to the PTY of ${name} (pid ${processId}) failed", e)
+
+  private def releaseSlave(): Unit = ioLock.synchronized {
+    slave.foreach(ops.close)
+    slave = None
+  }
 
   private def waitLoop(): Unit =
     val code =
@@ -306,6 +353,7 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
   override def kill(): Unit =
     if !reaped then
       ops.signal(processId, PosixPtyOps.SIGHUP)
+      killed = true
 
   override def toString: String = s"PosixPtyProcess(${name}, pid=${processId})"
 
@@ -315,6 +363,7 @@ private[term] object PosixPtyProcess:
   private final val ReadBufferSize = 8192
   private final val PollMillis     = 100
   private final val DrainMillis    = 500L
+  private final val MaxLateBytes   = 1024 * 1024
   // One write can go over it, so that a large paste is never refused by itself
   private[term] final val MaxQueuedBytes = 16L * 1024 * 1024
   // Queued to wake the writer thread when the program exits

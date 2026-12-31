@@ -133,11 +133,15 @@ class PosixPtyTest extends UniTest:
   }
 
   test("write does not block when the program does not read") {
-    val r     = sh("sleep 0.5")
-    val start = System.currentTimeMillis()
-    r.process.write("x" * (1 << 20))
-    (System.currentTimeMillis() - start < 1000) shouldBe true
-    r.awaitExit() shouldBe 0
+    // In raw mode the terminal keeps unread input instead of discarding long lines
+    val r = sh("stty raw -echo; echo ready; exec sleep 30")
+    try
+      r.awaitOutput("ready")
+      r.process.write("x" * (1 << 20))
+    finally
+      r.process.kill()
+    // A blocked write would have returned only after the program ended by itself, with 0
+    r.awaitExit() shouldBe 129
   }
 
   test("output before the first listener is kept") {
@@ -147,6 +151,73 @@ class PosixPtyTest extends UniTest:
     val r = Run(p)
     r.awaitExit() shouldBe 0
     r.text shouldContain "early"
+  }
+
+  test("deliver the output of an exited program to a slow listener") {
+    PosixPty.unsupportedReason.foreach(reason => skip(reason))
+    val p      = PosixPty.spawn("sh", Seq("-c", "echo a; sleep 0.2; echo b"))
+    val output = StringBuffer()
+    p.onData { d =>
+      if output.length == 0 then
+        // Longer than macOS keeps unread output, and than the reader waits after the exit
+        Thread.sleep(2000)
+      output.append(d)
+    }
+    val exit = AtomicReference[Option[String]](None)
+    p.onExit(_ => exit.set(Some(output.toString)))
+    await("the exit")(exit.get.isDefined)
+    exit.get shouldBe Some("a\r\nb\r\n")
+  }
+
+  test("kill a program whose output is stopped with Ctrl-S") {
+    def killStopped(script: String, runMillis: Int): Int =
+      val r = sh(script)
+      try
+        r.awaitOutput("x")
+        r.process.write("\u0013")
+        // Let the program write more, which stays unread
+        Thread.sleep(runMillis)
+      finally
+        r.process.kill()
+      r.awaitExit()
+
+    val loop = "while :; do echo x; sleep 0.05; done"
+    killStopped(loop, 800) shouldBe 129
+    // Ctrl-S may reach the terminal after the kill
+    killStopped(loop, 0) shouldBe 129
+    // On macOS, this one is already exiting when it is killed
+    val code = killStopped("echo x; sleep 0.3; echo late; exit 3", 800)
+    (code == 3 || code == 129) shouldBe true
+  }
+
+  test("report the exit while a background job keeps writing") {
+    val ops =
+      new PosixPtyOps:
+        override def spawn(
+            file: String,
+            argv: Seq[String],
+            env: Seq[String],
+            cwd: Option[String],
+            cols: Int,
+            rows: Int
+        ): SpawnedPty = SpawnedPty(0, 0)
+
+        override def read(fd: Int, buf: Array[Byte], timeoutMillis: Int): Int =
+          Thread.sleep(1)
+          buf.length
+
+        override def write(fd: Int, buf: Array[Byte], off: Int, len: Int, t: Int) = len
+        override def resize(fd: Int, cols: Int, rows: Int): Unit                  = ()
+        override def waitFor(pid: Int): Int                                       = 0
+        override def signal(pid: Int, sig: Int): Unit                             = ()
+        override def resumeOutput(slave: Int): Unit                               = ()
+        override def close(fd: Int): Unit                                         = ()
+
+    val p = PosixPtyProcess(ops, ops.spawn("test", Nil, Nil, None, 80, 24), "test")
+    p.onData(_ => ())
+    val exit = AtomicReference[Option[Int]](None)
+    p.onExit(code => exit.set(Some(code)))
+    await("the exit")(exit.get.isDefined)
   }
 
   test("an exit listener added after the exit is still called") {
