@@ -264,7 +264,11 @@ lazy val uni = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     jvmNativeSharedSources,
     minimizeJavadoc,
     // Each sbt thread that runs suites starts a test process of its own, so suites share no state
-    Test / parallelExecution := true
+    Test / parallelExecution := true,
+    // Uncapped, these processes and sbt nearly fill the 16 GB of a CI runner
+    Test / nativeConfig ~= {
+      _.withGarbageCollectorConfig(_.withMaxHeapSize(scala.scalanative.build.MemorySize.mb(1024)))
+    }
   )
   .dependsOn(core, test % Test)
 
