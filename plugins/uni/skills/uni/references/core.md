@@ -54,7 +54,8 @@ from YAML too. Missing fields take their defaults. To edit a YAML file in place,
 `YAML.parseDocument`: `set`/`remove` by path (`String` keys, `Int` indexes) and `toYaml` keep
 comments, quoting, and layout, rewriting only changed values. For a `---`-separated stream, use
 `YAML.parseDocuments`, edit one `YAMLDocument`, and write all of them back with
-`YAML.writeStream`. `Frontmatter` edits the same way with `update(json).toText`.
+`YAML.writeStream`. `Frontmatter.parse(md).update(json).toText` keeps comments and layout too, but
+`json` is the whole new header: keys missing from it are removed.
 
 ```scala
 import wvlet.uni.text.yaml.{Frontmatter, YAML}
@@ -146,7 +147,8 @@ val unpacked = Zstd.decompress(packed, maxSize = 64 * 1024 * 1024) // ZstdSizeLi
 field type. An unquoted empty field is missing, so the field takes its default or `None`; a quoted
 `""` is an empty string. `TSV` uses backslash escapes (`\t`, `\n`, `\\`) and `\N` for missing
 values, as PostgreSQL `COPY` does; `TSV.quoted` reads spreadsheet TSV. Malformed input throws
-`TextParseException` with the line and column.
+`TextParseException` with the line and column; a bad header name or a row that can't be decoded
+gives only the line.
 
 ```scala
 import wvlet.uni.text.csv.{CSV, CSVReader, TSV}

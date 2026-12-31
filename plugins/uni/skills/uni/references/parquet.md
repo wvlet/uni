@@ -254,8 +254,9 @@ def typedDataset(root: String) = Parquet.dataset(
   lists the files a read opens). A literal of the wrong type for a partition, or an unknown column
   name, throws `IllegalArgumentException`. `withFilter` filters rows in the dataset schema: a
   column a file lacks is null there, and narrow columns are widened first.
-- Columns match by name across files. A column missing from a file reads as null. INT8/16/32 widen
-  to INT64 or DOUBLE and FLOAT to DOUBLE when files differ (never INT64 to DOUBLE). Nested columns
+- Columns match by name across files. A column missing from a file reads as null. When files
+  differ, INT8/16/32 widen to a wider signed integer or DOUBLE, FLOAT to DOUBLE (never INT64 to
+  DOUBLE), and decimals of the same scale to the larger precision. Nested columns
   merge too: struct fields match by name (a missing field reads as null), and struct fields, list
   elements, and map keys and values widen. Other type differences throw a `ParquetException`
   naming the nested path (`user.age`) and both files. With
@@ -264,7 +265,7 @@ def typedDataset(root: String) = Parquet.dataset(
 - Files or folders starting with `_` or `.` are skipped. Files without an extension are kept;
   `withFileExtension(".parquet")` narrows the listing.
 - The root can be a glob (`s3://b/visits/dt=2026-11-{19,20}/country=JP`; `*`, `?`, `[a-z]`,
-  `{a,b}`, `**`, `\` escapes). Only the part before the first glob segment is listed, and a path is
+  `{a,b}`, `**`; `\` escapes, except in a local Windows path, where it separates folders). Only the part before the first glob segment is listed, and a path is
   kept when it or a parent folder matches.
 - `Parquet.dataset(Seq(path1, path2))` (or `Parquet.dataset(store, paths)`) reads exactly those
   files, all local or all in one bucket. Partitions come from `key=value` folders below their common
@@ -287,8 +288,10 @@ def typedDataset(root: String) = Parquet.dataset(
   empty folder creates it too), `Append` adds files, `Overwrite` and `OverwritePartitions` remove
   the replaced files in the same commit (they stay on disk for `withVersion`), and the default
   `Auto` format writes to a Delta root it finds. Each write creates `_delta_log/{version}.json`
-  only if absent (`putIfAbsent`, or a hard link locally); an append that lost the race retries, an
-  overwrite whose files another writer changed fails and deletes its files. The rows must match
+  only if absent (`putIfAbsent`, or a hard link locally); an append that lost the race retries (up to
+  4 attempts, unless the other commit changed the schema or protocol). An `Overwrite` fails when
+  another writer added or removed any file meanwhile, and `OverwritePartitions` when that was in a
+  partition it replaces; both delete their files. The rows must match
   the table schema (no schema changes); partitions are string, int, long, or date. Files record
   row counts and column min/max/null counts. Tables needing other features (CHECK constraints,
   generated columns, CDF, column mapping, catalog-managed commits, UniForm) fail by name;
@@ -369,8 +372,9 @@ def typedDataset(root: String) = Parquet.dataset(
   `Iceberg.updateRows[A](root, filter)(a => a.copy(...))` for case classes) updates them
   merge-on-read in one `overwrite` snapshot (new data files for the new rows, deletes for the old;
   v3 rows keep their `_row_id`) and returns how many; a lost race keeps the written data files
-  when the other commit left the touched files and the schema alone, and otherwise reads the rows
-  and calls the function again, so keep the function free of side effects.
+  when the other commit left the touched files and the schema alone and added no file that the
+  filter may match. Otherwise it reads the rows and calls the function again, so keep the function
+  free of side effects.
   `Iceberg.compactTable(root)` (or with `IcebergCompactionOptions.default
   .withTargetFileSize(bytes).withFilter(f).noFileMerging()`) rewrites files with deletes applied,
   merges small files per partition, and removes delete files no file needs, in one `replace`
@@ -415,6 +419,7 @@ def streamVisits(root: String, chunks: Iterator[Seq[Visit]]): Seq[WrittenFile] =
 
 - Partition columns (top-level STRING, INT32, INT64, DATE, or, outside Iceberg and Delta, TIME)
   become folders and are left out of the files. Values are Hive-escaped; null and `""` become `__HIVE_DEFAULT_PARTITION__`.
+  Iceberg files keep the columns, and `""` stays apart from null.
 - A finished write adds `_common_metadata` (schema and partition types, so typed partitions and an
   empty write read back) and an empty `_SUCCESS` at the root; `withWriteSuccessMarker(false)` /
   `withWriteCommonMetadata(false)` turn them off. Append fails early when recorded types differ.
@@ -423,7 +428,8 @@ def streamVisits(root: String, chunks: Iterator[Seq[Visit]]): Seq[WrittenFile] =
   the reader reads (not dot files or other `_` files). Bucket and file system roots can't be
   overwritten.
 - Files are published when finished (multipart upload, or a rename from `.inprogress`); a failure
-  or `abort()` deletes every file of the write. Names are `part-<writeId>-<n>.parquet`.
+  while writing them, or `abort()`, deletes every file of the write. If only a later step fails, such
+  as deleting a replaced file, the new files stay. Names are `part-<writeId>-<n>.parquet`.
 - `newDatasetRecordWriter(root, schema, options)` takes maps, JSON, or `Seq` rows, and
   `newDatasetBatchWriter(root, schema, options)` takes `ColumnBatch`es; the schema includes the
   partition columns. Each also takes an `ObjectStore` first, which it leaves open.

@@ -14,7 +14,7 @@ Start with the [sbt Cheat Sheet](./#sbt-cheat-sheet) for the commands you need m
 sbt "testOnly *MyTest"                  # one suite
 sbt "my-project/testOnly *MyTest"       # one suite of a module
 sbt "testOnly com.example.*"            # a package
-sbt "testOnly * -- encode"              # tests whose name contains "encode"
+sbt "testOnly * -- encode"              # top-level tests whose name contains "encode"
 sbt "testOnly * -- enc*ID"              # * stands for any text
 sbt "testOnly * -- encode decode"       # tests matching either pattern
 sbt 'testOnly * -- "encode an ID"'      # a name with spaces

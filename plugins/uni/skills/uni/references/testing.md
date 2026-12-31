@@ -263,7 +263,8 @@ test("JSON strings read back the same") {
 ```
 
 Inputs that show a new feature are kept and mutated further: each distinct
-expected-exception message counts, and a target can report states with
+expected-exception message counts (numbers and quoted text are ignored), and a
+target can report states with
 `fuzzFeature("label")`, which guides the search into deeper branches.
 
 For trees and ASTs, `Gen.recursive(leaf)(child => branch)` builds finite
@@ -295,6 +296,7 @@ renderer) with the `sbt-uni-playwright` plugin:
 
 ```scala sbt
 // project/plugins.sbt
+resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
 addSbtPlugin("org.wvlet.uni" % "sbt-uni-playwright" % "<version>")
 
 // build.sbt (Scala.js project)
@@ -332,7 +334,7 @@ class EditorTest extends DomTestSupport:
   }
 ```
 
-- Queries: `m.get(css)`, `m.query(css)`, `m.getByText(...)`, `m.getByTestId(...)`;
+- Queries: `m.get(css)` (fails if absent), `m.querySelector(css)` (an `Option`), `m.queryAll(css)`, `m.getByText(...)`, `m.getByTestId(...)`;
   `m.text` and `m.html` read the rendered output.
 - `fireEvent`: `click`, `dblclick`, `mouseDown`/`Up`/`Move`/`Over`/`Out`/`Enter`/`Leave`, `contextMenu` (each takes `clientX`, `clientY`, `button`, and modifier keys), `pointerDown`/`Move`/`Up`/`Cancel`/`Over`/`Out`/`Enter`/`Leave`,
   `input`, `change`, `setChecked`, `submit`, `focus`, `blur`, `keyDown`/`keyUp`/`keyPress`, `custom`.
@@ -349,7 +351,7 @@ Full guide: https://wvlet.org/uni/dom/testing.md
 ```bash
 sbt test
 sbt "testOnly *SignupServiceTest"
-sbt "testOnly *SignupServiceTest -- sign"        # tests whose name contains "sign"
+sbt "testOnly *SignupServiceTest -- sign"        # top-level tests whose name contains "sign"
 sbt "testOnly *SignupServiceTest -- sign*user"   # * stands for any text
 sbt "testOnly * -- outer/inner"                  # nested tests, also */inner
 sbt "testOnly * -- -l debug"                    # debug logging

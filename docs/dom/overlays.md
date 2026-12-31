@@ -69,9 +69,10 @@ All overlays behave the same way:
   screen readers, and [agents](./agents) reach only the dialog and the overlays opened from it.
   The `Toaster` region stays live. So does an element that is added to `<body>` after the dialog
   opened, such as a date picker's popup from another library.
-- **Focus.** Opening moves focus into the overlay, and closing moves it back to the trigger. A
+- **Focus.** Opening a popover, menu, select, or dialog moves focus into it, and closing moves it
+  back to where it was, usually the trigger. A tooltip or toast doesn't take focus. A
   dialog keeps Tab and Shift+Tab inside it and focuses the element with `autofocus` first. If the
-  trigger is gone, focus moves to the element in its place, or else to the one before it.
+  element that had focus is gone, focus moves to the element in its place, or else to the one before it.
 - **Keyboard.** In menus and selects, the arrow keys, Home, End, and typed letters move between
   items. Enter or Space chooses one.
 - **Placement.** An anchored overlay flips to the other side of its trigger when there is no room,

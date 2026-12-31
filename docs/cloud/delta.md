@@ -93,8 +93,9 @@ Parquet.writeDataset(
 - **Commits.** A write commits by creating the next `_delta_log/` version only if it doesn't exist
   yet: an atomic create on S3, GCS, and Azure, and a hard link on a local disk. An append that
   loses the race to another writer commits after it, in up to four attempts, unless the other writer
-  changed the table's schema or protocol. An overwrite fails if another writer changed
-  the files it replaces; the written files are deleted, and the table is unchanged.
+  changed the table's schema or protocol. An `Overwrite` fails if another writer added
+  or removed any file meanwhile, and `OverwritePartitions` if that was in a partition it replaces;
+  the written files are deleted, and the write changes nothing in the table.
 - **S3-compatible stores** such as MinIO or R2 may ignore the conditional create, and two writers
   could then overwrite each other's commits. A write to an S3 store with an endpoint fails unless
   you set `S3Config.withConditionalWrites(true)` for an endpoint that honors `If-None-Match`.

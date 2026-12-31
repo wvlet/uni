@@ -141,7 +141,7 @@ spinner.fail("Error occurred")
 ### Turn off the spinner or its color
 
 ```scala reset
-// Disable spinner completely
+// Disable the animation: only the text and the result are printed, as plain lines
 val spinner = Spinner().noSpinner.start("Test")
 spinner.stop()
 
@@ -151,8 +151,8 @@ val plain = Spinner().noColor
 
 ## Turn off progress output
 
-In a non-interactive environment, such as CI, pass `withEnabled(false)`. The calls stay the same
-but print nothing:
+To turn off a progress bar, pass `withEnabled(false)`. The calls stay the same but print nothing. A
+spinner still prints its text and result as plain lines:
 
 ```scala reset
 val isInteractive = System.console() != null

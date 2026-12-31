@@ -84,7 +84,7 @@ Run these from your shell, or start `sbt` once and type the part in quotes at it
 | `sbt test` | All tests (on sbt 2, only those affected by changes) |
 | `sbt testFull` | All tests again, changed or not (sbt 2) |
 | `sbt "testOnly *CodeTest"` | Suites whose full name ends with `CodeTest` |
-| `sbt "testOnly * -- encode"` | Tests whose name contains `encode` |
+| `sbt "testOnly * -- encode"` | Top-level tests whose name contains `encode` |
 | `sbt "testOnly * -- outer/inner"` | Nested tests matching `inner`, inside tests matching `outer` |
 | `sbt "testOnly *CodeTest -- -l debug"` | One suite, showing debug logs |
 | `sbt "testOnly * -- --tags slow"` | Tests tagged `slow` |

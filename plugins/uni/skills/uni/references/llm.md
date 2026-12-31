@@ -65,7 +65,7 @@ gemini.streamGenerateContent("gemini-3.5-flash-lite", GenerateContentRequest(Seq
 ## Tracing
 
 A client traces its calls when its HTTP client has telemetry: each call is a GenAI span
-(`chat <model>`) with the model, token usage, and finish reasons, plus the
+(`chat <model>`; `generate_content <model>` for Gemini) with the model, token usage, and finish reasons, plus the
 `gen_ai.client.inference.duration`, `time_to_first_chunk` (streams), and token histograms. Keep `noRetry`, as the default client
 does. Prompts and completions are never recorded.
 
@@ -105,7 +105,8 @@ Completions streams with `ChatCompletionChunk.done`.
 
 What the converters handle, so don't redo it: usage normalization (Anthropic input
 excludes cache tokens; OpenAI and Gemini include them), stop reasons derived from tool calls,
-reasoning as an effort or a token budget by model, sampling settings that newer Claude models
+reasoning as an effort (OpenAI, Claude 4.6 and later) or a token budget (Gemini, older Claude), sampling settings that newer Claude models
 reject, a JSON Schema reply format (`LlmRequest.outputSchema`),
-usage that arrives after the finish chunk, deterministic tool-id rewrites, and reasoning carried
-across vendors in thinking signatures (`wvlet.uni.ai:` prefix).
+usage that arrives after the finish chunk, deterministic tool-id rewrites, and signed reasoning of
+another vendor, which Messages clients carry in thinking signatures and Responses clients in
+`encrypted_content` (`wvlet.uni.ai:` prefix).
