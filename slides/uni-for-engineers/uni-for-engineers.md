@@ -1355,7 +1355,7 @@ flowchart TB
 - **Fail fast** while a dependency is down
 
 === notes
-From the Control Flow pages (wvlet.uni.control). Retry also has `withJitter`; `Http.client` uses the same retry machinery (`withMaxRetry`, `noRetry`). Circuit breaker factories: `CircuitBreaker.default`, `withFailureThreshold`, `withConsecutiveFailures`, `alwaysClosed`; manual control with `open()`, `halfOpen()`, `close()`. A rate limiter is available on the JVM. To cache a value, use the Rx `cache` operator, with `expireAfterWrite` for a time limit.
+From the Control Flow pages (wvlet.uni.control). Retry also has `withJitter`; `Http.client` uses the same retry machinery (`withMaxRetry`, `noRetry`). Circuit breaker factories: `CircuitBreaker.default`, `withFailureThreshold`, `withConsecutiveFailures`, `alwaysClosed`; manual control with `open()`, `halfOpen()`, `close()`. A rate limiter is available on the JVM. `wvlet.uni.control.cache.Cache` keeps values with size limits (LRU) and expiry times, and the Rx `cache` operator keeps the last value of a stream.
 
 --- columns 3:2
 
