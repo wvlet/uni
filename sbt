@@ -337,16 +337,17 @@ acquire_sbt_jar() {
     echoerr "  From  ${jar_url}"
     echoerr "    To  ${sbt_jar}"
 
-    download_url "${jar_url}" "${sbt_jar}"
+    # Another sbt may start meanwhile, and it uses any jar that it finds at the final path
+    local download="${sbt_jar}.$$"
+    download_url "${jar_url}" "${download}"
 
     case "${sbt_version}" in
       0.*)
         vlog "SBT versions < 1.0 do not have published MD5 checksums, skipping check"
         echo ""
         ;;
-      # Remove an unverified jar, or the next run would use it without checking
-      *)   verify_sbt_jar "${sbt_jar}" || { rm -f "${sbt_jar}"; false; } ;;
-    esac
+      *)   verify_sbt_jar "${download}" || { rm -f "${download}" "${download}.md5"; false; } ;;
+    esac && mv -f "${download}" "${sbt_jar}"
   }
 }
 
