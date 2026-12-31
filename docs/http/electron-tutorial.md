@@ -47,7 +47,7 @@ lazy val commonSettings = Seq(
   scalaJSLinkerConfig ~= { _.withModuleKind(ModuleKind.ESModule) },
   scalaJSUseMainModuleInitializer := false,
   resolvers += "wvlet" at "https://repo.wvlet.org/maven2",
-  libraryDependencies += "org.wvlet.uni" %%% "uni" % uniVersion
+  libraryDependencies += "org.wvlet.uni" %% "uni" % uniVersion
 )
 
 lazy val api      = project.in(file("api")).enablePlugins(ScalaJSPlugin).settings(commonSettings)
@@ -62,7 +62,7 @@ addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.22.0")
 
 ```
 // project/build.properties
-sbt.version=1.12.13
+sbt.version=2.1.4
 ```
 
 ## Step 2: the shared service

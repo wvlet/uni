@@ -20,7 +20,7 @@ lazy val commonSettings = Seq(
   },
   // Neither module has a `main` entry point; both export functions instead.
   scalaJSUseMainModuleInitializer         := false,
-  libraryDependencies += "org.wvlet.uni" %%% "uni" % uniVersion
+  libraryDependencies += "org.wvlet.uni" %% "uni" % uniVersion
 )
 
 lazy val api = project.in(file("api")).enablePlugins(ScalaJSPlugin).settings(commonSettings)

@@ -50,7 +50,8 @@ transport (`wvlet.uni.electron`) carries the JSON envelope across the process bo
   export SBT_OPTS="-Duni.version=<the-snapshot-version>"
   ```
 
-  `build.sbt` defaults `uni.version` to a snapshot; override it to match your local publish.
+  `build.sbt` defaults `uni.version` to a snapshot; override it to match your local publish. sbt
+  keeps a server running, so run `sbt shutdown` in this folder after you change `SBT_OPTS`.
 
 ## Develop
 
