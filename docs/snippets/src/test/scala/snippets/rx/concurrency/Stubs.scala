@@ -12,3 +12,12 @@ def expensiveComputation(): Int   = 1
 def heavyWork(): Int              = 1
 def heavyOperation(): Int         = 1
 def accessSharedResource(): Int   = 1
+
+trait DbConnection:
+  def query(sql: String): Seq[String]
+  def close(): Unit
+
+def openConnection(): DbConnection =
+  new DbConnection:
+    def query(sql: String): Seq[String] = Seq("1")
+    def close(): Unit                   = ()

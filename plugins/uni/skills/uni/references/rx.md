@@ -185,7 +185,7 @@ val waiter: Rx[String] = d.get             // suspends until completed
 d.complete("done")                         // Rx[Boolean], true the first time
 
 val sem = RxSemaphore(2)
-def limited(i: Int): Rx[Int] = sem.withPermit(Rx.single(i * 10)) // releases on error too
+def limited(i: Int): Rx[Int] = sem.withPermit(Rx.single(i * 10)) // releases once: at the end, on error, or on cancel
 
 val q = RxBoundedQueue[Int](capacity = 16) // offer waits when full, take when empty
 q.offer(1).flatMap(_ => q.take)            // Rx[Int]
@@ -202,7 +202,7 @@ Rx.fromSeq(1 to 3).parFlatMap(2)(i => Rx.fromSeq(Seq(i, i * 10))) // <= 2 nested
 Rx.fromSeq(Seq(1, 2)).merge(Rx.single(3))     // interleaved; completes after both
 
 val res = RxResource.make(Rx.single("conn"))(c => Rx.single(println(s"close ${c}")))
-res.use(c => Rx.single(c.length))          // release runs after the value or error of the body's Rx
+res.use(c => Rx.single(c.length))          // release runs once, after use: at the end, even on error or cancel
 ```
 
 A fiber takes the first value of its `Rx`; an `Rx` that completes empty fails
