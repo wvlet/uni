@@ -170,20 +170,23 @@ class PosixPtyTest extends UniTest:
   }
 
   test("kill a program whose output is stopped with Ctrl-S") {
-    def killStopped(script: String): Int =
+    def killStopped(script: String, runMillis: Int): Int =
       val r = sh(script)
       try
         r.awaitOutput("x")
         r.process.write("\u0013")
         // Let the program write more, which stays unread
-        Thread.sleep(800)
+        Thread.sleep(runMillis)
       finally
         r.process.kill()
       r.awaitExit()
 
-    killStopped("while :; do echo x; sleep 0.05; done") shouldBe 129
+    val loop = "while :; do echo x; sleep 0.05; done"
+    killStopped(loop, 800) shouldBe 129
+    // Ctrl-S may reach the terminal after the kill
+    killStopped(loop, 0) shouldBe 129
     // On macOS, this one is already exiting when it is killed
-    val code = killStopped("echo x; sleep 0.3; echo late; exit 3")
+    val code = killStopped("echo x; sleep 0.3; echo late; exit 3", 800)
     (code == 3 || code == 129) shouldBe true
   }
 

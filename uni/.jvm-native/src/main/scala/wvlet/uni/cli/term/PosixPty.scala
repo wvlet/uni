@@ -179,6 +179,9 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
   @volatile
   private var reaped = false
 
+  @volatile
+  private var killed = false
+
   private val dataLock     = Object()
   private val dataPending  = ArrayBuffer.empty[String]
   private val dataHandlers = ArrayBuffer.empty[String => Unit]
@@ -232,6 +235,10 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
             continue = late < MaxLateBytes
         else if n < 0 || stopping then
           continue = false
+        else if killed then
+          // After Ctrl-S, macOS would let the exit wait forever for output that can't be read. A
+          // Ctrl-S that was still queued can arrive after the kill, so do this on each empty read
+          ioLock.synchronized(slave.foreach(ops.resumeOutput))
       emit(decoder.flush())
     catch
       case e: Throwable =>
@@ -239,6 +246,7 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
     finally
       releaseSlave()
       readerDone.countDown()
+    end try
 
   end readLoop
 
@@ -345,8 +353,7 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
   override def kill(): Unit =
     if !reaped then
       ops.signal(processId, PosixPtyOps.SIGHUP)
-      // After Ctrl-S, macOS would let the exit wait forever for output that can't be read
-      ioLock.synchronized(slave.foreach(ops.resumeOutput))
+      killed = true
 
   override def toString: String = s"PosixPtyProcess(${name}, pid=${processId})"
 
