@@ -10,6 +10,7 @@ import wvlet.uni.cloud.parquet.format.LogicalType
 import wvlet.uni.cloud.parquet.format.PhysicalType
 import wvlet.uni.cloud.parquet.format.Repetition
 import wvlet.uni.cloud.parquet.format.TimeUnit
+import wvlet.uni.util.CollisionSafeMap
 
 import java.nio.charset.StandardCharsets
 import scala.collection.mutable
@@ -491,15 +492,15 @@ private[cloud] object DeltaLog:
   def partitionValues(a: JSONObject): Map[String, String] =
     a.get("partitionValues") match
       case Some(JSONObject(kvs)) =>
-        kvs
-          .map {
+        CollisionSafeMap.from(
+          kvs.map {
             case (k, JSONString(s)) if s.nonEmpty =>
               k -> s
             case (k, _) =>
               // The protocol stores null, and an empty string means null too
               k -> null
           }
-          .toMap
+        )
       case _ =>
         Map.empty
 

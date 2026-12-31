@@ -48,6 +48,7 @@ import wvlet.uni.surface.Surface
 import wvlet.uni.util.Sha256
 import wvlet.uni.util.URLEncoder
 import wvlet.uni.weaver.Weaver
+import wvlet.uni.util.CollisionSafeMap
 
 import java.util.concurrent.atomic.AtomicReference
 import scala.util.control.NonFatal
@@ -725,8 +726,10 @@ class IcebergRestCatalog private[uni] (
         "read the catalog config",
         send(Request.get(withQuery(s"${config.uri}/v1/config", query)))
       )
-      val props = stringMap(o, "defaults") ++ config.properties ++ stringMap(o, "overrides")
-      val r     = Resolved(
+      val props = CollisionSafeMap.from(
+        stringMap(o, "defaults").toSeq ++ config.properties ++ stringMap(o, "overrides")
+      )
+      val r = Resolved(
         base = props.get("uri").map(_.stripSuffix("/")).map(checkSecure).getOrElse(config.uri),
         prefix = props.get("prefix").map(_.stripPrefix("/").stripSuffix("/")).filter(_.nonEmpty),
         separator = props

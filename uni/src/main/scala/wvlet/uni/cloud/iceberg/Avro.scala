@@ -10,6 +10,7 @@ import wvlet.uni.io.codec.ByteBuf
 import wvlet.uni.io.codec.Inflate
 import wvlet.uni.io.codec.Snappy
 import wvlet.uni.io.codec.Zstd
+import wvlet.uni.util.CollisionSafeMap
 
 import java.nio.charset.StandardCharsets
 import scala.collection.mutable
@@ -86,13 +87,13 @@ private[cloud] object Avro:
       fail("no Avro magic")
     val budget = ItemBudget()
     val header = Decoder(bytes, 4, bytes.length, source, budget)
-    val meta   = mutable.LinkedHashMap.empty[String, Array[Byte]]
+    val meta   = mutable.ArrayBuffer.empty[(String, Array[Byte])]
     header.blocks(Schema.Str) { () =>
       val k = header.string()
-      meta(k) = header.bytes()
+      meta += k -> header.bytes()
     }
     val sync       = header.fixed(16)
-    val metadata   = meta.toMap
+    val metadata   = CollisionSafeMap.from(meta)
     val schemaJson = metadata
       .get("avro.schema")
       .map(String(_, StandardCharsets.UTF_8))
@@ -544,19 +545,17 @@ private[cloud] object Avro:
           blocks(items)(() => b += value(items, depth + 1))
           b.result()
         case Schema.MapOf(values) =>
-          val m = Map.newBuilder[String, Any]
+          val m = mutable.ArrayBuffer.empty[(String, Any)]
           // A map entry starts with its string key, so it is never empty
           blocks(Schema.Str)(() => m += string() -> value(values, depth + 1))
-          m.result()
+          CollisionSafeMap.from(m)
         case Schema.Union(types) =>
           val i = long()
           if i < 0 || i >= types.size then
             fail(s"union index ${i} is out of range")
           value(types(i.toInt), depth + 1)
         case r: Schema.Record =>
-          val m = Map.newBuilder[String, Any]
-          r.fields.foreach((n, t) => m += n -> value(t, depth + 1))
-          m.result()
+          CollisionSafeMap.from(r.fields.map((n, t) => n -> value(t, depth + 1)))
       end match
 
     end value

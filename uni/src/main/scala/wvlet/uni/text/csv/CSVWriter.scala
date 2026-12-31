@@ -24,6 +24,7 @@ import wvlet.uni.json.JSON.JSONString
 import wvlet.uni.json.JSON.JSONValue
 import wvlet.uni.weaver.Weaver
 import wvlet.uni.weaver.codec.CaseClassWeaver
+import wvlet.uni.util.CollisionSafeMap
 
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
@@ -134,7 +135,7 @@ private[csv] final class CSVWriter(format: CSVFormat):
           None
 
   private def writeObject(columns: IndexedSeq[String], obj: JSONObject, out: StringBuilder): Unit =
-    val fields = obj.v.toMap
+    val fields = CollisionSafeMap.from(obj.v)
     writeRecord(
       columns.map { c =>
         fields.get(c) match
