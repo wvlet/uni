@@ -219,12 +219,16 @@ class NodeServerTest extends UniTest:
 
   test("should reject the synchronous start(block) on Node") {
     // Node binds asynchronously, so the sync block form would run before the server is listening.
-    intercept[UnsupportedOperationException] {
-      NodeServerConfig()
-        .withPort(0)
-        .start { _ =>
-          ()
+    Seq[HttpServerConfigBase](NodeServerConfig().withPort(0), Http.server.withPort(0)).foreach {
+      config =>
+        var ran = false
+        val e   = intercept[UnsupportedOperationException] {
+          config.start { _ =>
+            ran = true
+          }
         }
+        e.getMessage shouldContain "startAndAwait"
+        ran shouldBe false
     }
   }
 

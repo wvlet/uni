@@ -50,6 +50,12 @@ private[http] object HttpCompat extends HttpCompatApi:
       )
       .start()
 
+  override def requireSynchronousBind(): Unit =
+    throw UnsupportedOperationException(
+      "A Node.js server isn't listening yet when start() returns, so start { server => ... } would stop it " +
+        "too early. Use startAndAwait { server => rx }, or start() without a block"
+    )
+
   override def sslExceptionClassifier: PartialFunction[Throwable, Failed] = PartialFunction.empty
 
   override def connectionExceptionClassifier: PartialFunction[Throwable, Failed] =

@@ -114,12 +114,13 @@ trait HttpServerConfigBase:
   def start(): HttpServer
 
   /**
-    * Start the server, run the given block, then stop the server. The block runs as soon as
-    * `start()` returns, so this is only safe on backends that bind synchronously (Netty). On
-    * asynchronously-binding backends (Node.js) use [[startAndAwait]] instead, which waits for the
-    * server to be ready before running the block.
+    * Start the server, run the given block, then stop the server. On Node.js, this throws an
+    * `UnsupportedOperationException` without starting the server, since it would stop before it
+    * listens. Use [[startAndAwait]] there, which waits for the server to be ready before running
+    * the block.
     */
   def start[A](block: HttpServer => A): A =
+    HttpCompat.requireSynchronousBind()
     val server = start()
     try block(server)
     finally server.stop()
