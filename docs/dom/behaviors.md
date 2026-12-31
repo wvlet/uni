@@ -36,7 +36,7 @@ import scala.language.implicitConversions
 
 | Behavior | What it does | Used by |
 |---|---|---|
-| `RovingFocus` | Arrow keys, Home, and End within a group with one tab stop | Tabs, Menu, Toolbar |
+| `RovingFocus` | Arrow keys, Home, and End within a group with one tab stop | Tabs, Menu, Select, Dock |
 | `ListNavigation` | Arrow keys, PageUp/PageDown, Home, and End in a long list | VirtualList, DataTable, Tree |
 | `Typeahead` | Typing the start of a label jumps to that item | Select, Menu, VirtualList, Tree |
 | `Selection` | Multi-select: click, Ctrl/Cmd to toggle, Shift for a range | VirtualList, Tree, DataTable (`withMultiSelect`), your lists |

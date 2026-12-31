@@ -52,7 +52,7 @@ Button("Delete").onClick { () =>
 
 ## Parts
 
-Every element that a component renders has a `data-slot` attribute, a stable name for CSS,
+The root and the main parts of a component have a `data-slot` attribute, a stable name for CSS,
 tests, and tools. The root has the component's name, such as `button`, `menu`, or `data-table`.
 Its parts add a suffix, such as `menu-item`, `dialog-title`, `dock-tab`, and `select-option`.
 

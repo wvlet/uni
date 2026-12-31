@@ -160,7 +160,8 @@ below as a swatch, in light and dark, with its value. Click a swatch to copy its
 | `--uni-accent`, `--uni-accent-2`, `--uni-accent-fg`, `--uni-accent-soft` | The primary button gradient, its text, and the halo of focused fields and selected rows |
 | `--uni-glow` | The dot of an accent badge, in both themes |
 | `--uni-danger`, `--uni-danger-fg`, `--uni-danger-soft` | Danger buttons and invalid fields, the text of danger buttons, and the halo of invalid fields |
-| `--uni-success`, `--uni-success-soft` | Success toasts |
+| `--uni-success`, `--uni-success-soft` | Success toasts and code editor markers, and a soft fill for your own UI |
+| `--uni-warning` | Warning markers in the code editor |
 | `--uni-overlay-shadow`, `--uni-backdrop` | Overlay shadows and the dialog backdrop |
 | `--uni-tooltip-bg`, `--uni-tooltip-fg` | Tooltip colors |
 | `--uni-code-keyword`, `--uni-code-string`, and the other `--uni-code-*` colors | Code token colors, the cursor line, and matching brackets. See [Code colors](#code-colors) |

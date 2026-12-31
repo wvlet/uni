@@ -37,9 +37,10 @@ Stack(header, Separator(), cards).withGap(16)
 | `ScrollArea(content)` | Sideways scrolling with a thin scrollbar that shows only on hover and takes no room below the content. `.withVerticalScroll()` adds one for up and down; give the area a `height` or `max-height` |
 | `Separator()` | A 1px line with `role="separator"`. `.vertical` for a row, `.decorative` to hide it from assistive technology |
 
-They render `div.uni-stack`, `div.uni-grid`, `div.uni-grid-item`, and `div.uni-separator`. To
-restyle them, set `--uni-stack-gap`, `--uni-grid-columns`, `--uni-grid-gap`, and
-`--uni-grid-row-gap`.
+They render `div.uni-stack`, `div.uni-grid`, `div.uni-grid-item`, and `div.uni-separator`. The
+components set the gap and the columns as inline `--uni-stack-gap`, `--uni-grid-columns`,
+`--uni-grid-gap`, and `--uni-grid-row-gap` variables, so a CSS rule that changes one of them needs
+`!important`.
 
 ## Panes and splitters
 
@@ -137,6 +138,6 @@ Drag a tab onto another group or onto an edge:
 - **Saved layouts.** The Dock drops panel ids it doesn't know, so removing a panel never breaks a
   saved layout. A save that it can't read falls back to your default.
 - **Changing it from code.** `DockModel` in `wvlet.uni.ui.base` has the Dock's operations, such as
-  `move`, `split`, `close`, and `resize`, as pure functions on a `DockLayout`. Use them to set a
+  `move`, `split`, `close`, and `float`, as pure functions on a `DockLayout`. Use them to set a
   layout from a command, or to test a layout without a DOM. `layout.open(id)` and
   `layout.close(id)` are shortcuts.

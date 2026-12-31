@@ -10,7 +10,7 @@ a browser and in an [Electron](../http/electron) app. To add the artifact and lo
 [Setup](./#setup).
 
 Components keep their behavior and their look apart. Scala code sets ARIA roles, focus, keyboard
-handling, `data-state` attributes, and a `data-slot` name on every part. `uni-ui.css` styles those
+handling, `data-state` attributes, and a `data-slot` name on the main parts. `uni-ui.css` styles those
 with `--uni-*` CSS variables. To restyle a component, set variables instead of changing Scala code.
 
 To build a widget that uni-ui doesn't have, start from the [behaviors](./behaviors) that the
@@ -19,7 +19,7 @@ components use, such as keyboard navigation, typeahead, and selection.
 ## Conventions
 
 Each component is an `RxElement` that takes the `Rx` values it reads. Options are `withXXX` methods.
-A component takes one parameter list of the arguments it needs. Name the functions, triggers, and
+Most components take one parameter list of the arguments they need. Name the functions, triggers, and
 multi-value arguments at the call site, such as `key = _.id`, `render = ...`, and `trigger = ...`.
 An argument that holds several values, such as menu entries or dialog content, is a `Seq`:
 `entries = Seq(...)`. Pass extra attributes as modifiers, and use `cls +=` to keep the component's
@@ -41,7 +41,7 @@ own classes.
 | [Code Editor](./code-editor) | `CodeEditor`, `LineMarker`, and syntax rules in `wvlet.uni.text.syntax` |
 | [Overlays](./overlays) | `Popover`, `Tooltip`, `Menu`, `ContextMenu`, `Dialog`, `AlertDialog`, `Select`, `Toaster` |
 | [Collections](./collections) | `VirtualList`, `Tree`, `DataTable`, `CommandPalette`, multi-select, and reordering |
-| [Layout & Dock](./layout) | `Stack`, `Grid`, `GridItem`, `Separator`, `FoldablePane`, `Splitter`, `StatusBar`, `Dock` |
+| [Layout & Dock](./layout) | `Stack`, `Grid`, `GridItem`, `Separator`, `FoldablePane`, `Splitter`, `ScrollArea`, `StatusBar`, `Dock` |
 
 The [gallery](/gallery/index.html){target="_self"} runs each of these components live, next to
 the code that renders it. See [Gallery](./gallery) for how it works.

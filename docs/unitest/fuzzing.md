@@ -82,8 +82,8 @@ generator throws, such as a `filter` that never matches. A saved crash file repl
 as long as the generator stays the same. For a type with an `Arbitrary`, pass
 `Arbitrary.arbitrary[A]`.
 
-`forAll` checks a fixed number of values. `fuzzGen` runs for a time budget and keeps
-failures as corpus files.
+`forAll` checks random values and stores nothing. `fuzzGen` mutates inputs, can run for a
+time budget, and saves a failing input to a file that you can add to the corpus.
 
 ## Shrinking trees
 
@@ -175,6 +175,7 @@ fuzzString("json-parse").withIterations(5000) { s => JSON.parseAny(s) }
 |------|--------|---------|
 | Mutated inputs | `withIterations(n)` | 1000 |
 | Time budget | `withTimeBudgetMillis(ms)` | none |
+| Reduction steps | `withMaxReduceSteps(n)` | 10000 |
 | Input length cap | `withMaxLength(n)` | 4096 |
 | Seed inputs | `withSeeds(...)` / `withSeedBytes(...)` | none |
 | Dictionary | `withDictionary(...)` / `withDictionaryBytes(...)` | none |

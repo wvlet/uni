@@ -1,6 +1,6 @@
 # sbt-uni plugin
 
-`sbt-uni` is Uni's sbt 2.x plugin. It has four tasks:
+`sbt-uni` is Uni's sbt 2.x plugin. It has four features:
 
 - **HTTP and RPC client generation.** Turn a Scala 3 service trait into a typed client at build
   time. See [RPC](/http/rpc) for the full guide.
@@ -99,7 +99,7 @@ uniRestart / mainClass := Some("com.example.MyServer")
 | `uniRestart / envVars`      | `Map[String,String]` | project `envVars`         | Environment variables for the forked process         |
 | `uniRestartArgs`            | `Seq[String]` | `Seq.empty`                      | Default program arguments                            |
 | `uniRestartForkOptions`     | `ForkOptions` | derived from the above           | Full fork configuration (advanced override)          |
-| `uniRestartLogTag`          | `String`      | project name                     | Prefix tagging the forked app's console output       |
+| `uniRestartLogTag`          | `String`      | project ID                       | Prefix tagging the forked app's console output       |
 | `uniRestartColors`          | `Seq[String]` | basic colors + underlined        | Console colors assigned to background apps           |
 
 ::: tip Moving from sbt-revolver
@@ -154,7 +154,7 @@ lazy val server = project
 | `uniOpenAPISchemaPackagePrefix` | `None` | Package prefix stripped from schema names |
 | `uniOpenAPIErrorResponses` | `Seq(400, 500)` | Error statuses every operation lists |
 | `uniOpenAPIFormat` | `yaml` | `yaml` or `json` |
-| `uniOpenAPITargetDir` | `target/openapi` | Output directory |
+| `uniOpenAPITargetDir` | `target.value / "openapi"` | Output directory |
 
 ## uni-ui stylesheet
 
