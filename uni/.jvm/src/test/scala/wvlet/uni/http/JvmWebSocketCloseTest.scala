@@ -161,13 +161,11 @@ class JvmWebSocketCloseTest extends UniTest:
     // A raw server that completes the handshake and then never reads
     val listener = ServerSocket(0)
     listener.setReceiveBufferSize(4096)
-    val accepted = Thread(() =>
-      acceptWebSocket(listener)
-      // Hold the socket open without reading until the listener closes
-      Thread.sleep(60000)
-    )
-    accepted.setDaemon(true)
-    accepted.start()
+    // Java closes a socket that nothing refers to when it collects garbage
+    val accepted = AtomicReference[Socket]()
+    val server   = Thread(() => accepted.set(acceptWebSocket(listener)))
+    server.setDaemon(true)
+    server.start()
     try
       val client = CloseRecorder()
       val ctx    = connect(Request.get(s"ws://localhost:${listener.getLocalPort}/ws"), client)
@@ -178,6 +176,7 @@ class JvmWebSocketCloseTest extends UniTest:
         i += 1
       client.status.poll(30, TimeUnit.SECONDS) shouldBe (1013, "send buffer full")
     finally
+      Option(accepted.get()).foreach(_.close())
       listener.close()
   }
 
