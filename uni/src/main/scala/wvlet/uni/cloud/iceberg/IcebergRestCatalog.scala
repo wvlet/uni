@@ -48,6 +48,7 @@ import wvlet.uni.surface.Surface
 import wvlet.uni.util.Sha256
 import wvlet.uni.util.URLEncoder
 import wvlet.uni.weaver.Weaver
+import wvlet.uni.util.CollisionSafeMap
 
 import java.util.concurrent.atomic.AtomicReference
 import scala.util.control.NonFatal
@@ -276,16 +277,18 @@ class IcebergRestCatalog private[uni] (
   private def storeAt(table: IcebergLoadedTable, loc: String): Option[VendedStore] =
     IcebergRestStorage.storeFor(
       loc,
-      properties ++ table.storageConfigFor(loc),
+      CollisionSafeMap.merged(properties, table.storageConfigFor(loc)),
       config.properties,
       config.httpClient,
       clock,
       // Only the fresh credentials: falling back to the table's old config would reuse expired keys
       () =>
-        properties ++
+        CollisionSafeMap.merged(
+          properties,
           table
             .copy(config = Map.empty, storageCredentials = loadCredentials(table.id))
             .storageConfigFor(loc)
+        )
     )
 
   // --- namespaces and tables
@@ -539,7 +542,10 @@ class IcebergRestCatalog private[uni] (
     val probe = s"${location}/metadata/"
     // A store made from settings alone (a region, an endpoint) signs with the user's own keys
     if config.vendedWritesOnly &&
-      !IcebergRestStorage.hasCredentials(probe, properties ++ table.storageConfigFor(probe))
+      !IcebergRestStorage.hasCredentials(
+        probe,
+        CollisionSafeMap.merged(properties, table.storageConfigFor(probe))
+      )
     then
       throw CloudException(
         CloudErrorCode.NoCredentials,
@@ -725,8 +731,12 @@ class IcebergRestCatalog private[uni] (
         "read the catalog config",
         send(Request.get(withQuery(s"${config.uri}/v1/config", query)))
       )
-      val props = stringMap(o, "defaults") ++ config.properties ++ stringMap(o, "overrides")
-      val r     = Resolved(
+      val props = CollisionSafeMap.merged(
+        stringMap(o, "defaults"),
+        config.properties,
+        stringMap(o, "overrides")
+      )
+      val r = Resolved(
         base = props.get("uri").map(_.stripSuffix("/")).map(checkSecure).getOrElse(config.uri),
         prefix = props.get("prefix").map(_.stripPrefix("/").stripSuffix("/")).filter(_.nonEmpty),
         separator = props

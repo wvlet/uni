@@ -21,6 +21,7 @@ import wvlet.uni.http.Response
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.*
 import wvlet.uni.util.URLEncoder
+import wvlet.uni.util.CollisionSafeMap
 
 /** JSON-over-HTTP helpers shared by the catalog clients (Iceberg REST, Unity Catalog) */
 private[uni] object CloudRest:
@@ -92,7 +93,7 @@ private[uni] object CloudRest:
         v.toLong
 
   /** String values of a JSON object; nulls are dropped and other values written as JSON */
-  def stringMap(o: JSONObject): Map[String, String] =
+  def stringMap(o: JSONObject): Map[String, String] = CollisionSafeMap.from(
     o.v
       .collect {
         case (k, JSONString(s)) =>
@@ -100,7 +101,7 @@ private[uni] object CloudRest:
         case (k, v) if !v.isInstanceOf[JSONNull] =>
           k -> v.toJSON
       }
-      .toMap
+  )
 
   def withQuery(uri: String, query: Seq[(String, String)]): String =
     if query.isEmpty then

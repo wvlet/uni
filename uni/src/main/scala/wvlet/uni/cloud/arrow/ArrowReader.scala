@@ -11,6 +11,7 @@ import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.ParquetField
 import wvlet.uni.io.codec.Lz4Frame
 import wvlet.uni.io.codec.Zstd
+import wvlet.uni.util.CollisionSafeMap
 
 import java.io.EOFException
 import java.io.InputStream
@@ -287,10 +288,10 @@ private[arrow] object ArrowReading:
     val schema = ArrowSchema(fields, keyValues(t, 2))
     (schema, BatchDecoder(fields, schema.toParquet.fields))
 
-  private def keyValues(t: FlatBufferTable, slot: Int): Map[String, String] =
+  private def keyValues(t: FlatBufferTable, slot: Int): Map[String, String] = CollisionSafeMap.from(
     t.tables(slot)
       .map(kv => Option(kv.string(0)).getOrElse("") -> Option(kv.string(1)).getOrElse(""))
-      .toMap
+  )
 
   private def unit(u: Int, path: String): ArrowTimeUnit =
     if u < 0 || u > 3 then

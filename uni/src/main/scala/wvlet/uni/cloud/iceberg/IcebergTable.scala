@@ -14,6 +14,7 @@ import wvlet.uni.cloud.parquet.format.TimeUnit
 import wvlet.uni.cloud.parquet.writer.ValueConverter
 import wvlet.uni.cloud.storage.ObjectUri
 import wvlet.uni.util.BigNumberText
+import wvlet.uni.util.CollisionSafeMap
 
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
@@ -330,10 +331,11 @@ private[cloud] object IcebergTable:
     val properties  =
       m.get("properties") match
         case Some(JSONObject(ps)) =>
-          ps.collect { case (k, JSONString(v)) =>
+          CollisionSafeMap.from(
+            ps.collect { case (k, JSONString(v)) =>
               k -> v
             }
-            .toMap
+          )
         case _ =>
           Map.empty[String, String]
     val knownIds = schemas.values.flatMap(namesById).map(_._1).toSet
@@ -569,11 +571,12 @@ private[cloud] object IcebergTable:
     val refs =
       m.get("refs") match
         case Some(o: JSONObject) =>
-          o.v
-            .collect { case (k, r: JSONObject) =>
-              k -> r
-            }
-            .toMap
+          CollisionSafeMap.from(
+            o.v
+              .collect { case (k, r: JSONObject) =>
+                k -> r
+              }
+          )
         case _ =>
           Map.empty
     refs.get(name) match

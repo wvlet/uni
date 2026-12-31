@@ -15,6 +15,7 @@ package wvlet.uni.cloud.iceberg
 
 import wvlet.uni.cloud.parquet.ParquetException
 import wvlet.uni.json.JSON.*
+import wvlet.uni.util.CollisionSafeMap
 
 /**
   * Turns a table's new metadata, as Uni's Iceberg writer builds it, into the requirements and
@@ -285,10 +286,11 @@ private[iceberg] object IcebergRestCommit:
   private def refs(m: JSONObject): Map[String, JSONObject] =
     m.get("refs") match
       case Some(JSONObject(rs)) =>
-        rs.collect { case (k, o: JSONObject) =>
+        CollisionSafeMap.from(
+          rs.collect { case (k, o: JSONObject) =>
             k -> o
           }
-          .toMap
+        )
       case _ =>
         num(m, "current-snapshot-id")
           .filter(_ >= 0)
