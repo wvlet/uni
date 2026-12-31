@@ -170,8 +170,7 @@ upstream after the nth value.
 
 `RxRef`, `RxDeferred`, `RxSemaphore`, `RxBoundedQueue`, fibers, and `RxParallel`
 are in the `uni` module (not `uni-core`). Every operation returns an `Rx`, and nothing
-happens until it runs, except that `RxBoundedQueue.offer` and `take` act at the call
-when they don't have to wait, so call them inside `flatMap`.
+happens until it runs.
 
 ```scala
 import wvlet.uni.rx.*
