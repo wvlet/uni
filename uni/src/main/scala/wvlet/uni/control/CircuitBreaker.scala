@@ -159,7 +159,7 @@ case class CircuitBreaker(
     private val currentState: AtomicReference[CircuitBreakerState] =
       new AtomicReference(CircuitBreaker.CLOSED),
     // When the trial call of the HALF_OPEN state started
-    private val trialStartMillis: AtomicLong = new AtomicLong(CircuitBreaker.NoTrial)
+    private val trialStartMillis: AtomicLong = AtomicLong(CircuitBreaker.NoTrial)
 ) extends CircuitBreakerContext
     with LogSupport:
   def state: CircuitBreakerState = currentState.get()
@@ -282,7 +282,13 @@ case class CircuitBreaker(
   private def tryStartTrial(): Boolean =
     val start = trialStartMillis.get()
     val now   = System.currentTimeMillis()
-    canStartTrial(start, now) && trialStartMillis.compareAndSet(start, now)
+    canStartTrial(start, now) && trialStartMillis.compareAndSet(start, now) && {
+      // The circuit may have opened since the caller saw it half-open
+      val opened = currentState.get() == OPEN
+      if opened then
+        endTrial()
+      !opened
+    }
 
   private def endTrial(): Unit = trialStartMillis.set(NoTrial)
 
