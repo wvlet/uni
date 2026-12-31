@@ -64,12 +64,14 @@ trait RxSemaphore:
   def tryAcquireN(n: Long): Rx[Boolean]
 
   /**
-    * Execute an Rx with automatic acquire before and release after.
+    * Run an Rx with a permit. Each run acquires the permit first, and releases it exactly once:
+    * when the stream completes or fails, when the run is cancelled, or when the subscriber wants no
+    * more values. A stream of several values holds the permit until its end.
     */
   def withPermit[A](rx: Rx[A]): Rx[A]
 
   /**
-    * Execute an Rx with automatic acquire of n permits before and release after.
+    * [[withPermit]] with n permits
     */
   def withPermitN[A](n: Long)(rx: Rx[A]): Rx[A]
 
@@ -235,13 +237,8 @@ object RxSemaphore:
 
     override def withPermit[A](rx: Rx[A]): Rx[A] = withPermitN(1)(rx)
 
-    override def withPermitN[A](n: Long)(rx: Rx[A]): Rx[A] = acquireN(n).flatMap(_ =>
-      rx.transform { result =>
-        // Release even on failure
-        releaseLoop(n)
-        result.get
-      }
-    )
+    override def withPermitN[A](n: Long)(rx: Rx[A]): Rx[A] =
+      Rx.bracket(acquireN(n), Seq((_: Unit) => releaseN(n)))(_ => rx)
 
     override def available: Rx[Long] = Rx.single(state.get().available)
 

@@ -279,6 +279,23 @@ class RxConcurrencyTest extends UniTest:
     (acquired.get() + semaphore.available.await) shouldBe n.toLong
   }
 
+  test("RxSemaphore: withPermit releases once when its end races with a cancel") {
+    val semaphore = RxSemaphore(1)
+    for i <- 1 to 2000 do
+      val gate    = RxDeferred[Int]()
+      val c       = RxRunner.run(semaphore.withPermit(gate.get))(_ => ())
+      val barrier = java.util.concurrent.CyclicBarrier(2)
+      val t       = Thread(() =>
+        barrier.await()
+        gate.complete(i).run(): Unit
+      )
+      t.start()
+      barrier.await()
+      c.cancel
+      t.join()
+      semaphore.available.await shouldBe 1L
+  }
+
   test("RxBoundedQueue: elements are conserved when offers race with cancelled takes") {
     val queue    = RxBoundedQueue[Int](4)
     val received = AtomicInteger(0)

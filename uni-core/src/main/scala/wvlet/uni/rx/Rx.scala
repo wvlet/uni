@@ -773,6 +773,17 @@ object Rx extends LogSupport:
   def fromIterator[A](it: => Iterator[A]): Rx[A] = IteratorOp(() => (it, () => ()))
 
   /**
+    * Run `body` with the first value of `acquire`, and run `cleanups` in order, exactly once:
+    * before the end of the body's stream is reported, or when the run is cancelled or the
+    * downstream wants no more values. Values pass through as they come. The end waits for the
+    * cleanups, and becomes an `OnFailure` if one of them fails. A cancel never interrupts a
+    * cleanup.
+    */
+  private[uni] def bracket[A, B](acquire: RxOps[A], cleanups: Seq[A => RxOps[?]])(
+      body: A => RxOps[B]
+  ): Rx[B] = BracketOp(acquire, cleanups, body)
+
+  /**
     * Open a resource and emit the elements that `read` returns for it, reading each one only after
     * the downstream has handled the one before. Each subscription opens its own resource, and
     * closes it when the stream completes or fails, when the subscription is cancelled, or when the
@@ -1284,6 +1295,13 @@ object Rx extends LogSupport:
   /** Each call of `open` returns a new iterator and the function that closes it */
   case class IteratorOp[A](open: () => (Iterator[A], () => Unit)) extends Rx[A]:
     override def parents: Seq[RxOps[?]] = Seq.empty
+
+  private[uni] case class BracketOp[A, B](
+      acquire: RxOps[A],
+      cleanups: Seq[A => RxOps[?]],
+      body: A => RxOps[B]
+  ) extends Rx[B]:
+    override def parents: Seq[RxOps[?]] = Seq(acquire)
 
   case class TryOp[A](v: LazyF0[Try[A]]) extends Rx[A]:
     override def parents: Seq[RxOps[?]] = Seq.empty

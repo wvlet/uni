@@ -142,7 +142,7 @@ object RxRunner extends LogSupport:
     val effect = start(subscription)
     val ended  = AtomicBoolean(false)
     upstream.set(
-      tracked(RxRunner(sources, valve), rx, "run", endsAtError = true) { ev =>
+      tracked(RxRunner(sources, valve, null), rx, "run", endsAtError = true) { ev =>
         if cancelled.get() || ended.get() then
           RxResult.Stop
         else
@@ -339,6 +339,66 @@ object RxRunner extends LogSupport:
       }
       current.cancel
 
+  /**
+    * Orders the release of nested `bracket`s: an outer one starts its cleanups only after the inner
+    * ones have finished theirs. An inner one holds the outer release while its cleanups run, and
+    * while it delivers an event: the outer one sees the downstream's Stop first.
+    */
+  private class ReleaseScope(parent: ReleaseScope):
+    // Guarded by this. A scope may lock its parent under its own lock, never the reverse
+    private var claimed             = false
+    private var holds               = 0
+    private var waiting: () => Unit = null
+
+    /** Run `cleanup` once, after the nested scopes. Only the first call has an effect */
+    def release(cleanup: () => Unit): Unit =
+      val runNow = synchronized {
+        if claimed then
+          false
+        else
+          claimed = true
+          if parent != null then
+            parent.hold()
+          if holds > 0 then
+            waiting = cleanup
+          holds == 0
+      }
+      if runNow then
+        cleanup()
+
+    /** Deliver an event, which may release this scope */
+    def delivering(deliver: => RxResult): RxResult =
+      if parent == null then
+        deliver
+      else
+        parent.hold()
+        try deliver
+        finally parent.unhold()
+
+    /** The cleanup has finished */
+    def released(): Unit =
+      if parent != null then
+        parent.unhold()
+
+    private def hold(): Unit = synchronized {
+      holds += 1
+    }
+
+    private def unhold(): Unit =
+      val next = synchronized {
+        holds -= 1
+        if holds == 0 then
+          val c = waiting
+          waiting = null
+          c
+        else
+          null
+      }
+      if next != null then
+        next()
+
+  end ReleaseScope
+
 end RxRunner
 
 /**
@@ -352,11 +412,14 @@ end RxRunner
   *   subscribed, or null
   * @param valve
   *   holds the sources back while the downstream is full, or null
+  * @param scope
+  *   the innermost `bracket` that this runs in, or null
   */
-class RxRunner private (early: RxRunner.EarlySources, valve: RxValve) extends LogSupport:
+class RxRunner private (early: RxRunner.EarlySources, valve: RxValve, scope: RxRunner.ReleaseScope)
+    extends LogSupport:
   runner =>
 
-  def this() = this(null, null)
+  def this() = this(null, null, null)
 
   import Rx.*
   import RxRunner.JoinAllSubscribed
@@ -384,7 +447,7 @@ class RxRunner private (early: RxRunner.EarlySources, valve: RxValve) extends Lo
     if v == null then
       this
     else
-      RxRunner(early, v)
+      RxRunner(early, v, scope)
 
   /**
     * The input of an operator whose next event replaces the nested stream that an earlier one
@@ -904,7 +967,7 @@ class RxRunner private (early: RxRunner.EarlySources, valve: RxValve) extends Lo
               finally effect(OnFailure(Rx.TimeoutException(duration, unit)))
           }
         inputCancelable =
-          RxRunner(sources, valve).run(in) { ev =>
+          RxRunner(sources, valve, scope).run(in) { ev =>
             // Cancel the timeout on the first event, but continue processing
             if state.compareAndSet(0, 1) then
               timeoutCancelable.cancel
@@ -1225,6 +1288,13 @@ class RxRunner private (early: RxRunner.EarlySources, valve: RxValve) extends Lo
                 case NonFatal(e) =>
                   warn(s"onCancel failed: ${e.getMessage}", e)
         }
+      case BracketOp(acquire, cleanups, body) =>
+        BracketRun(
+          acquire,
+          cleanups.asInstanceOf[Seq[Any => RxOps[?]]],
+          body.asInstanceOf[Any => RxOps[?]],
+          effect
+        ).start()
       case AsyncOp(register, _) =>
         // Deliver at most one result, and none after cancellation
         val done         = AtomicBoolean(false)
@@ -1509,6 +1579,159 @@ class RxRunner private (early: RxRunner.EarlySources, valve: RxValve) extends Lo
           early.add(subscription)
         pull()
         subscription
+
+  /** One subscription to a `bracket` */
+  private class BracketRun(
+      acquire: RxOps[?],
+      cleanups: Seq[Any => RxOps[?]],
+      body: Any => RxOps[?],
+      effect: RxEvent => RxResult
+  ):
+    private val releaseScope = RxRunner.ReleaseScope(scope)
+    private val acquiring    = RxRunner.LateCancelable()
+    private val using        = RxRunner.LateCancelable()
+    private val acquired     = AtomicReference[Option[Any]](None)
+    @volatile
+    private var cancelled = false
+
+    // The downstream wants no more values
+    @volatile
+    private var stopped = false
+
+    // The fields below are guarded by this
+    private var isReleased        = false
+    private var pendingEnd: OnEnd = null
+
+    def start(): Cancelable =
+      acquiring.set(runner.run(acquire)(onAcquire(_)))
+      Cancelable { () =>
+        cancelled = true
+        try
+          try acquiring.cancel
+          finally using.cancel
+        finally release()
+      }
+
+    private def onAcquire(ev: RxEvent): RxResult =
+      ev match
+        case OnNext(a) =>
+          if acquired.compareAndSet(None, Some(a)) then
+            use(a)
+          RxResult.Stop
+        case _ if cancelled || acquired.get().isDefined =>
+          RxResult.Stop
+        case other =>
+          val r = effect(other)
+          if !r.toContinue then
+            stopped = true
+          r
+
+    private def use(a: Any): Unit =
+      if cancelled || stopped then
+        release()
+      else
+        var subscribed = false
+        try
+          using.set {
+            val rx =
+              try
+                body(a)
+              catch
+                case NonFatal(e) =>
+                  Rx.exception(e)
+            RxRunner(early, valve, releaseScope).run(rx)(receive(_))
+          }
+          subscribed = true
+        finally
+          // The downstream threw
+          if !subscribed then
+            release()
+
+    private def receive(ev: RxEvent): RxResult =
+      ev match
+        case _ if cancelled =>
+          RxResult.Stop
+        case end: OnEnd =>
+          finish(end)
+          RxResult.Stop
+        case _ if stopped =>
+          RxResult.Stop
+        case other =>
+          releaseScope.delivering {
+            val r = effect(other)
+            if !r.toContinue then
+              stopped = true
+              release()
+            r
+          }
+
+    private def finish(end: OnEnd): Unit =
+      val endNow = synchronized {
+        if !isReleased then
+          pendingEnd = end
+        isReleased
+      }
+      if endNow then
+        sendEnd(end, Nil)
+      else
+        release()
+
+    /** Does nothing if there is nothing to release, or after the first call */
+    private def release(): Unit = acquired
+      .get()
+      .foreach { a =>
+        releaseScope.release(() => cleanup(a, cleanups.toList, Nil))
+      }
+
+    private def cleanup(a: Any, rest: List[Any => RxOps[?]], errors: List[Throwable]): Unit =
+      rest match
+        case Nil =>
+          val end = synchronized {
+            isReleased = true
+            pendingEnd
+          }
+          releaseScope.released()
+          sendEnd(end, errors.reverse)
+        case f :: tail =>
+          val ended                                = AtomicBoolean(false)
+          def next(error: Option[Throwable]): Unit =
+            if ended.compareAndSet(false, true) then
+              cleanup(a, tail, error.toList ++ errors)
+          try
+            // Not this runner: a timeout or a closed valve must not stop a cleanup
+            RxRunner
+              .runner
+              .run(f(a)) {
+                case OnNext(_) =>
+                  RxResult.Continue
+                case OnError(e) =>
+                  next(Some(e))
+                  RxResult.Stop
+                case OnFailure(e) =>
+                  next(Some(e))
+                  RxResult.Stop
+                case OnCompletion =>
+                  next(None)
+                  RxResult.Stop
+              }
+          catch
+            case NonFatal(e) if !ended.get() =>
+              next(Some(e))
+
+    /** Without an end to send, the downstream has stopped or cancelled */
+    private def sendEnd(last: OnEnd, errors: List[Throwable]): Unit =
+      if last == null || cancelled then
+        errors.foreach(RxRunner.reportUnhandled(_))
+      else
+        last match
+          case OnFailure(e) =>
+            effect(OnFailure(ExceptionUtil.combineErrors(e, errors)))
+          case _ if errors.nonEmpty =>
+            effect(OnFailure(ExceptionUtil.combineErrors(errors.head, errors.tail)))
+          case _ =>
+            effect(last)
+
+  end BracketRun
 
   /**
     * Read an iterator one element at a time, until it ends, the downstream stops, or the

@@ -13,13 +13,6 @@
  */
 package wvlet.uni.rx
 
-import wvlet.uni.util.ExceptionUtil
-
-import scala.util.Failure
-import scala.util.Success
-import scala.util.Try
-import scala.util.control.NonFatal
-
 /**
   * A resource that can be safely acquired and released, with guaranteed cleanup.
   *
@@ -32,9 +25,14 @@ import scala.util.control.NonFatal
 trait RxResource[A]:
 
   /**
-    * Use the resource with guaranteed cleanup.
+    * Acquire the resource and run the body with it. The cleanup runs exactly once: when the body's
+    * stream completes or fails, when `body` throws, when the run is cancelled, or when the
+    * subscriber wants no more values.
     *
-    * The cleanup action will run even if the body throws an exception.
+    * Values pass through as they come, so the subscriber sees them before the cleanup. The end of
+    * the stream comes after it: an error of the cleanup ends the stream with `OnFailure`, or is
+    * added to the body's error as suppressed. After a cancel or stop, such an error is logged as a
+    * warning.
     */
   def use[B](body: A => Rx[B]): Rx[B]
 
@@ -57,6 +55,8 @@ trait RxResource[A]:
     * Add a finalizer that runs after the main cleanup.
     */
   def onFinalize(finalizer: Rx[Unit]): RxResource[A]
+
+end RxResource
 
 object RxResource:
 
@@ -93,45 +93,8 @@ object RxResource:
       finalizers: List[Rx[Unit]] = Nil
   ) extends RxResource[A]:
 
-    override def use[B](body: A => Rx[B]): Rx[B] = acquire.flatMap { a =>
-      body(a).transformRx { result =>
-        // Always run cleanup: the main release, then the finalizers, collecting their errors.
-        // This is composed as an Rx chain (not Rx.await) so that it works on every platform,
-        // including Scala.js where blocking is unsupported.
-        val releaseRx: Rx[Unit] =
-          try
-            release(a)
-          catch
-            case NonFatal(e) =>
-              Rx.exception(e)
-        val cleanups: Seq[Rx[Unit]] = releaseRx +: finalizers
-        cleanups
-          .foldLeft(Rx.single(List.empty[Throwable])) { (acc, cleanup) =>
-            acc.flatMap { errors =>
-              cleanup.transform {
-                case Success(_) =>
-                  errors
-                case Failure(e) =>
-                  e :: errors
-              }
-            }
-          }
-          .transform {
-            case Success(errors) =>
-              // Handle errors
-              result match
-                case Success(b) =>
-                  if errors.isEmpty then
-                    b
-                  else
-                    throw ExceptionUtil.combineErrors(errors.head, errors.tail)
-                case Failure(e) =>
-                  throw ExceptionUtil.combineErrors(e, errors)
-            case Failure(e) =>
-              throw e
-          }
-      }
-    }
+    override def use[B](body: A => Rx[B]): Rx[B] =
+      Rx.bracket(acquire, release +: finalizers.map(f => (_: A) => f))(body)
 
     override def map[B](f: A => B): RxResource[B] =
       // Map creates a new resource that wraps the original, preserving its release

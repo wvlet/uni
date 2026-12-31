@@ -130,7 +130,8 @@ computation.evalOnBlocking     // Rx[A]
 ## RxSemaphore
 
 `RxSemaphore` limits how many operations run at the same time, without blocking OS threads. Prefer
-`withPermit` to manual `acquire` and `release`, because it releases the permit on errors too.
+`withPermit` to manual `acquire` and `release`: it releases the permit exactly once, when the stream
+ends, fails, or is cancelled.
 
 ```scala
 import wvlet.uni.rx.RxSemaphore
@@ -141,7 +142,7 @@ val sem = RxSemaphore(3)
 // Bracket pattern (recommended)
 sem.withPermit {
   Rx.single(accessSharedResource())
-}  // Rx[A] — acquire before, release after (even on error)
+}  // Rx[A] — acquire before, release at the end (also on an error or a cancel)
 
 // Multiple permits
 sem.withPermitN(2) {
@@ -176,6 +177,34 @@ def fetchUrl(url: String): Rx[Option[String]] =
 // All URLs are fetched with at most 5 concurrent requests
 val results: Rx[Seq[Option[String]]] = Rx.parallel.parTraverse(urls)(fetchUrl)
 ```
+
+A stream of several values holds the permit until its last value.
+
+## RxResource
+
+`RxResource` pairs the acquisition of a resource with its release:
+
+```scala
+import wvlet.uni.rx.RxResource
+
+val connection = RxResource.make(Rx.single(openConnection()))(c => Rx.single(c.close()))
+
+val rows: Rx[Seq[String]] = connection.use { c =>
+  Rx.single(c.query("select 1"))
+}
+```
+
+- `use` releases the resource exactly once: when the stream of the body completes or fails, when the
+  body throws, when the run is cancelled, or when the subscriber wants no more values, as with
+  `take(1)` and `await`.
+- Values reach the subscriber before the release, and the end of the stream after it. If the release
+  fails, the stream ends with `OnFailure`. After a cancel, or once the subscriber has stopped, the
+  error is logged as a warning.
+- `fromAutoCloseable` calls `close()` for you. `flatMap` and `zip` combine resources and release them
+  in reverse order.
+
+To read a file or a connection one element at a time, use
+[`Rx.fromResource`](./basics).
 
 ## Parallel operators
 
