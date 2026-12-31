@@ -31,17 +31,15 @@ private[test] object compat:
     * uni-jsenv-playwright passes `CI` of the sbt process.
     */
   def env(name: String): Option[String] =
-    if js.typeOf(js.Dynamic.global.process) == "object" &&
-      !js.isUndefined(js.Dynamic.global.process.env)
-    then
-      js.Dynamic.global.process.env.asInstanceOf[js.Dictionary[String]].get(name)
-    else
+    // A page may define a `process` of its own, so neither place hides the other
+    def lookup(holder: js.Dynamic): Option[String] =
       for
-        bridge <-
-          js.Dynamic.global.globalThis.__uniPlaywright.asInstanceOf[js.UndefOr[js.Dynamic]].toOption
-        env   <- bridge.env.asInstanceOf[js.UndefOr[js.Dictionary[String]]].toOption
-        value <- env.get(name)
+        h     <- holder.asInstanceOf[js.UndefOr[js.Dynamic]].toOption
+        vars  <- h.env.asInstanceOf[js.UndefOr[js.Dictionary[String]]].toOption
+        value <- vars.get(name)
       yield value
+    val global = js.Dynamic.global.globalThis
+    lookup(global.__uniPlaywright).orElse(lookup(global.process))
 
   /**
     * Platform-specific matcher for js.Object comparison. Based on airspec's JsObjectMatcher.

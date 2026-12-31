@@ -91,6 +91,9 @@ class LogCaptureTest extends UniTest:
       compat.env("CI") shouldBe Some("true")
       compat.env("PATH") shouldBe None
       TestConfig().logCaptureEnabled shouldBe true
+      // As a polyfill in the page does
+      global.process = js.Dynamic.literal(env = js.Dynamic.literal())
+      compat.env("CI") shouldBe Some("true")
     finally
       global.process = saved._1
       if js.isUndefined(saved._2) then
