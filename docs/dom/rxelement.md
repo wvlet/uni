@@ -224,7 +224,7 @@ variable has the new value.
 
 ## Mounting and teardown
 
-`renderTo` returns an `RxDomNode` with the created `dom.Node` and a `Cancelable`. When the
+`renderTo` returns an `RxDomNode` with the target `dom.Node` and a `Cancelable`. When the
 component goes away, call `cancel` to detach listeners and the `Rx` bindings:
 
 ```scala
@@ -236,7 +236,7 @@ mounted.cancelable.cancel
 `RxDomNode` also has `outerHTML`, `innerHTML`, and `textContent`, for tests.
 
 `wvlet.uni.dom.DomRenderer` has lower-level calls: `renderToNode`, `renderTo(node, ...)`,
-`createNode`, and `renderToHtml`, which renders to an HTML string.
+`createNode`, and `renderToHtml(node)`, which returns the HTML of a DOM node.
 
 ## Browser integrations
 
@@ -265,7 +265,7 @@ with `Rx` streams, helper nodes, or both:
 | `DomObservers` | `IntersectionObserver` and `ResizeObserver` bindings, such as lazy loading and element size as an `RxVar` |
 
 An integration that attaches global listeners returns a `Cancelable` or has a `stop()`. Call it
-during teardown.
+during teardown. `Router` is the exception: it listens for as long as the page lives.
 
 ### Persisting values with Storage
 

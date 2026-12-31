@@ -53,9 +53,9 @@ To aggregate or depend on one platform, use `core.jvm`, `core.js`, or `core.nati
 lazy val root = project
   .in(file("."))
   .aggregate(core.jvm, core.js, core.native, app.jvm, app.js, app.native)
-
-sbt> coreJVM/test
 ```
+
+Run the tests of one platform with `sbt coreJVM/test`.
 
 ::: tip sbt 2.x dependencies
 On sbt 2.x, `%%` adds the platform suffix, `_sjs1` for Scala.js and `_native0.5` for Native. Use
@@ -89,6 +89,8 @@ structure under `src/test`.
 | `.enablePlugins(...)` / `.disablePlugins(...)`    | Enable or disable sbt plugins on every platform project       |
 | `.dependsOn(other, other % "test")`               | Depend on another cross-project, optionally scoped to a config|
 | `.aggregate(other)`                               | Aggregate another cross-project                               |
+| `.configs(...)`                                   | Add sbt configurations to every platform project              |
+| `.configurePlatforms(platforms*)(f)`              | Apply a `Project => Project` transform to the given platforms |
 | `.jvm` / `.js` / `.native`                        | The underlying single-platform `Project` for that platform    |
 
 The plugin supports the `CrossType.Pure` and `CrossType.Full` layouts. It doesn't support sources

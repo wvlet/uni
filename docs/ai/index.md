@@ -61,8 +61,9 @@ val thinking = request
   .withExtra("output_config", JSON.parseAny("""{"effort":"high"}"""))
 ```
 
-Fields that Uni has no name for are kept in `extra` when a request or reply is decoded, and are
-encoded again unchanged.
+A type with an `extra` field keeps the JSON fields that Uni has no name for when it is decoded, and
+encodes them again unchanged. Some nested Chat Completions and Gemini types have no `extra`, and drop
+such fields.
 
 The other vendors have the same pair of calls:
 

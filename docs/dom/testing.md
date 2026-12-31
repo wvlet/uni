@@ -40,7 +40,7 @@ rendered. Outside `UniTest`, call `m.unmount()` yourself, or mix in `DomTestSess
 
 | Method | Returns |
 |--------|---------|
-| `get(css)` / `query(css)` / `queryAll(css)` | The first match (or fail), `Option`, or all matches |
+| `get(css)` / `querySelector(css)` / `queryAll(css)` | The first match (or fail), `Option`, or all matches |
 | `getByText(text)` / `queryByText(text)` / `queryAllByText(text)` | Elements whose trimmed text equals a `String` or matches a `Regex`. The deepest match wins |
 | `getByTestId(id)` / `queryByTestId(id)` | Elements with `data-testid="id"` |
 | `text` / `html` | The rendered `textContent` / `innerHTML` |
@@ -59,7 +59,7 @@ handler called `preventDefault()`:
 | Focus | `focus`, `blur` |
 | Other | `custom(target, eventType)`, or `dispatch(target, event)` for an event you built |
 
-Enter and leave events don't bubble, as in the browser. To simulate a drag, send `pointerDown`
+Enter, leave, focus, and blur events don't bubble, as in the browser. To simulate a drag, send `pointerDown`
 to the handle, and send `pointerMove` and `pointerUp` to the element that listens for them, often
 `dom.window`:
 
@@ -104,8 +104,8 @@ class SendButtonTest extends DomTestSupport:
 
 `checkPattern(root, pattern)` checks a widget against its
 [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/patterns/) pattern and emits the
-violations it finds. uni-ui runs it on every component. Run it on your widgets too, including
-the ones built from the [behaviors](./behaviors).
+violations it finds. uni-ui runs it on every component that implements a
+pattern. Run it on your widgets too, including the ones built from the [behaviors](./behaviors).
 
 ```scala
 import org.scalajs.dom
@@ -148,5 +148,5 @@ A failing check lists each violation on one line, with a rule id you can filter 
 | `Slider` | the `slider` or `<input type="range">` | `Slider` |
 | `SpinButton` | the `spinbutton` or `<input type="number">` | `NumberInput` |
 
-The browser handles the keys of native radio buttons and range inputs, and it ignores simulated key
-presses. For those, `checkPattern` checks the structure only.
+The browser handles the keys of native radio buttons, range inputs, and number inputs, and it
+ignores simulated key presses. For those, `checkPattern` checks the structure only.

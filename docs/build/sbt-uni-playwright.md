@@ -25,7 +25,7 @@ In `project/plugins.sbt`, add the Scala.js plugin and this one:
 ```scala
 // project/plugins.sbt
 resolvers += "wvlet" at "https://repo.wvlet.org/maven2"
-addSbtPlugin("org.scala-js"  % "sbt-scalajs"        % "1.22.0")
+addSbtPlugin("org.scala-js"  % "sbt-scalajs"        % "1.23.0")
 addSbtPlugin("org.wvlet.uni" % "sbt-uni-playwright" % "__UNI_VERSION__")
 ```
 
@@ -147,8 +147,8 @@ class DialogTest extends UniTest:
 - `name` may contain only letters, digits, `.`, `_`, and `-`.
 - A pixel differs when any color channel differs by more than `threshold × 255`. The test fails
   when the ratio of differing pixels exceeds `maxDiffPixelRatio`, or when the image size changed.
-  On failure, the plugin writes `<name>-actual.png` and `<name>-diff.png`, with differences in red,
-  to the screenshot directory.
+  On failure, the plugin writes `<name>-actual.png` and, if the sizes match, `<name>-diff.png`, with
+  differences in red, to the screenshot directory.
 - If the golden image is missing, the plugin writes it from the actual screenshot and fails the
   test. Review and commit the image, then run the test again.
 - Golden names include the browser and the OS (`linux`, `darwin`, `win32`), because font rendering
@@ -217,7 +217,7 @@ To set `Test / jsEnv` yourself, add the library to `project/plugins.sbt`:
 libraryDependencies += "org.wvlet.uni" %% "uni-jsenv-playwright" % "__UNI_VERSION__"
 ```
 
-Then set the environment. sbt 2.x caches setting values, and a `JSEnv` isn't serializable, so wrap
+Then set the environment. sbt 2.x caches task results, and a `JSEnv` isn't serializable, so wrap
 it in `Def.uncached`:
 
 ```scala
@@ -248,5 +248,8 @@ Test / jsEnv := Def.uncached(
 | `captureArtifactsOnFailure`   | `Boolean`     | `true`                 | Save a screenshot and a trace on an uncaught JS error |
 | `artifactDir`                 | `Path`        | `target/uni-playwright`| Where failure artifacts are written               |
 | `launchArgs`                  | `List[String]`| `Nil`                  | Extra browser CLI flags appended to the defaults  |
+| `screenshotDir`               | `Path`        | `target/uni-playwright/screenshots` | Where screenshots and the actual and diff images are written |
+| `snapshotDir`                 | `Path`        | `src/test/screenshots` | Golden images                                     |
+| `updateSnapshots`             | `Boolean`     | `false`                | Overwrite the golden images instead of comparing  |
 
 Each field has a `withXxx(...)` setter. `noArtifactCapture` turns off artifact capture.

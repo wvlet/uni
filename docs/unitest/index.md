@@ -435,7 +435,8 @@ class ParsePortTest extends UniTest:
 ```
 
 `"parse-port"` names the fuzz test, `withSeeds` gives it valid samples, and the block is
-the code to fuzz. A run tries 1,000 edited inputs. This one fails after a few:
+the code to fuzz. A run tries 1,000 edited inputs. This one fails after a few. The report, without
+its last lines:
 
 ```text
   - never throw on any text: Fuzz target parse-port failed on input 4
@@ -443,6 +444,7 @@ the code to fuzz. A run tries 1,000 edited inputs. This one fails after a few:
   input (1 bytes, reduced from 21): 3a
   as text: ":"
   seed=976828127829125 (replay with -- --fuzz-seed 976828127829125 --fuzz-iterations 3, or UNI_FUZZ_SEED=976828127829125 UNI_FUZZ_ITERATIONS=3)
+  crash_id: java.lang.NumberFormatException@...
   saved to target/fuzz/parse-port/crash-af63b74c8601adad
 ```
 
