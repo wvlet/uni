@@ -170,15 +170,21 @@ class PosixPtyTest extends UniTest:
   }
 
   test("kill a program whose output is stopped with Ctrl-S") {
-    val r = sh("while :; do echo x; sleep 0.05; done")
-    try
-      r.awaitOutput("x")
-      r.process.write("\u0013")
-      // Let the program write more, which stays unread
-      Thread.sleep(500)
-    finally
-      r.process.kill()
-    r.awaitExit() shouldBe 129
+    def killStopped(script: String): Int =
+      val r = sh(script)
+      try
+        r.awaitOutput("x")
+        r.process.write("\u0013")
+        // Let the program write more, which stays unread
+        Thread.sleep(800)
+      finally
+        r.process.kill()
+      r.awaitExit()
+
+    killStopped("while :; do echo x; sleep 0.05; done") shouldBe 129
+    // On macOS, this one is already exiting when it is killed
+    val code = killStopped("echo x; sleep 0.3; echo late; exit 3")
+    (code == 3 || code == 129) shouldBe true
   }
 
   test("report the exit while a background job keeps writing") {
@@ -201,6 +207,7 @@ class PosixPtyTest extends UniTest:
         override def resize(fd: Int, cols: Int, rows: Int): Unit                  = ()
         override def waitFor(pid: Int): Int                                       = 0
         override def signal(pid: Int, sig: Int): Unit                             = ()
+        override def resumeOutput(slave: Int): Unit                               = ()
         override def close(fd: Int): Unit                                         = ()
 
     val p = PosixPtyProcess(ops, ops.spawn("test", Nil, Nil, None, 80, 24), "test")

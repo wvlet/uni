@@ -18,7 +18,7 @@ import wvlet.uni.log.LogSupport
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
 import scala.collection.mutable.ArrayBuffer
 
@@ -128,6 +128,9 @@ private[term] trait PosixPtyOps:
   def waitFor(pid: Int): Int
 
   def signal(pid: Int, sig: Int): Unit
+
+  /** Let output that Ctrl-S stopped go on. `slave` is an open slave end, as in [[SpawnedPty]] */
+  def resumeOutput(slave: Int): Unit
   def close(fd: Int): Unit
 
 end PosixPtyOps
@@ -162,13 +165,13 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
   private val processId = pty.pid
   private val fd        = pty.master
 
-  // Open while the program's exit has to wait for the reader (see SpawnedPty)
-  private val slave = AtomicReference(pty.slave)
-
   private val ioLock = Object()
   // Set under ioLock once the master fd is closed, so its number is never reused by mistake
   @volatile
   private var closed = false
+
+  // Open until the reader ends (see SpawnedPty). Guarded by ioLock
+  private var slave = pty.slave
 
   override def pid: Option[Int] = Some(processId)
 
@@ -258,7 +261,10 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
         stopWriting = true
         warn(s"Writing to the PTY of ${name} (pid ${processId}) failed", e)
 
-  private def releaseSlave(): Unit = slave.getAndSet(None).foreach(ops.close)
+  private def releaseSlave(): Unit = ioLock.synchronized {
+    slave.foreach(ops.close)
+    slave = None
+  }
 
   private def waitLoop(): Unit =
     val code =
@@ -339,17 +345,8 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, pty: SpawnedPty, name: Str
   override def kill(): Unit =
     if !reaped then
       ops.signal(processId, PosixPtyOps.SIGHUP)
-      if slave.get.isDefined then
-        // After Ctrl-S, the output can't be read, and the program's exit would wait for it forever
-        val release = Thread(
-          () =>
-            Thread.sleep(DrainMillis)
-            releaseSlave()
-          ,
-          s"uni-pty-release-${processId}"
-        )
-        release.setDaemon(true)
-        release.start()
+      // After Ctrl-S, macOS would let the exit wait forever for output that can't be read
+      ioLock.synchronized(slave.foreach(ops.resumeOutput))
 
   override def toString: String = s"PosixPtyProcess(${name}, pid=${processId})"
 

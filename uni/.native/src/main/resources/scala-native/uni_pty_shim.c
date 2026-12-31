@@ -44,6 +44,7 @@ int uni_pty_write(int fd, const void *buf, int len, int timeout_ms) {
 int uni_pty_resize(int fd, int cols, int rows) { (void)fd; (void)cols; (void)rows; return -1; }
 int uni_pty_wait(int pid) { (void)pid; return -1; }
 int uni_pty_kill(int pid, int sig) { (void)pid; (void)sig; return -1; }
+int uni_pty_resume(int slave) { (void)slave; return -1; }
 int uni_pty_close(int fd) { (void)fd; return -1; }
 const char *uni_pty_strerror(int err) { (void)err; return "PTYs are not supported on Windows"; }
 
@@ -223,6 +224,9 @@ int uni_pty_wait(int pid) {
 }
 
 int uni_pty_kill(int pid, int sig) { return kill((pid_t)pid, sig); }
+
+/* Undoes Ctrl-S */
+int uni_pty_resume(int slave) { return tcflow(slave, TCOON); }
 
 int uni_pty_close(int fd) { return close(fd); }
 

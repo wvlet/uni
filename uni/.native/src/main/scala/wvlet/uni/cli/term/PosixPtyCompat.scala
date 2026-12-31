@@ -49,6 +49,7 @@ private[term] object PtyShim:
   def uni_pty_wait(pid: CInt): CInt = extern
 
   def uni_pty_kill(pid: CInt, sig: CInt): CInt = extern
+  def uni_pty_resume(slave: CInt): CInt        = extern
   def uni_pty_close(fd: CInt): CInt            = extern
   def uni_pty_strerror(err: CInt): CString     = extern
 
@@ -125,6 +126,7 @@ private[term] object NativePtyOps extends PosixPtyOps:
       PosixPtyOps.exitCode(status)
 
   override def signal(pid: Int, sig: Int): Unit = PtyShim.uni_pty_kill(pid, sig)
+  override def resumeOutput(slave: Int): Unit   = PtyShim.uni_pty_resume(slave)
   override def close(fd: Int): Unit             = PtyShim.uni_pty_close(fd)
 
 end NativePtyOps
