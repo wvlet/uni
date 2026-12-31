@@ -60,9 +60,9 @@ private[uni] object MsgPackJson:
     else
       sb.toString.getBytes(java.nio.charset.StandardCharsets.UTF_8)
 
-  // One byte buffer per document, reused for every string's bytes; allocated on first use
+  // One byte buffer per document, reused for every string's bytes
   private final class Scratch:
-    var bytes: Array[Byte] = null
+    var bytes: Array[Byte] = new Array[Byte](64)
 
   private def write(u: Unpacker, sb: StringBuilder, scratch: Scratch, depth: Int = 0): Unit =
     val format = u.getNextFormat
@@ -151,7 +151,7 @@ private[uni] object MsgPackJson:
     */
   private def writeString(u: Unpacker, sb: StringBuilder, scratch: Scratch): Unit =
     val len = u.unpackRawStringHeader
-    if scratch.bytes == null || scratch.bytes.length < len then
+    if scratch.bytes.length < len then
       // Rejects a length beyond the input before it allocates
       scratch.bytes = u.readPayload(len)
     else
