@@ -13,7 +13,15 @@
  */
 package wvlet.uni.ai.mcp
 
-import wvlet.uni.http.{HttpHeader, HttpSyncClient, Request, Response}
+import wvlet.uni.http.{
+  HttpException,
+  HttpHeader,
+  HttpMaxRetryException,
+  HttpSyncClient,
+  Request,
+  Response
+}
+import wvlet.uni.control.ErrorMessage
 import wvlet.uni.json.JSON
 import wvlet.uni.json.JSON.{
   JSONArray,
@@ -28,6 +36,7 @@ import wvlet.uni.log.LogSupport
 import wvlet.uni.rx.Rx
 import wvlet.uni.telemetry.{HistogramInstrument, OperationTrace, SpanKind, Telemetry}
 
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import scala.util.Failure
 import scala.util.Success
@@ -69,9 +78,18 @@ case class MCPServerInfo(
 )
 
 /**
-  * A JSON-RPC error reported by the MCP server using a standard JSON-RPC error code.
+  * A failed MCP call.
+  *
+  * @param code
+  *   a JSON-RPC error code (negative), the HTTP status of an error response (such as 401), or
+  *   [[MCPClientException.NoResponse]] when no HTTP response arrived. For the last two, `getCause`
+  *   is the error of the HTTP client.
   */
 case class MCPClientException(code: Int, message: String) extends Exception(message)
+
+object MCPClientException:
+  /** The code of a call that got no HTTP response, such as a refused connection or a timeout */
+  val NoResponse: Int = 0
 
 /**
   * An MCP (Model Context Protocol) client over the Streamable HTTP transport.
@@ -121,19 +139,24 @@ class MCPClient private[mcp] (
     val withVersion =
       protocolVersion.fold(request)(v => request.addHeader(MCPHttpHandler.ProtocolVersionHeader, v))
     debug(s"Sending MCP request to ${serverUri}: ${message}")
-    httpClient.send(
-      sessionId.fold(withVersion)(id => withVersion.addHeader(MCPClient.SessionIdHeader, id))
-    )
+    try
+      httpClient.send(
+        sessionId.fold(withVersion)(id => withVersion.addHeader(MCPClient.SessionIdHeader, id))
+      )
+    catch
+      // Retries are off, so the wrapper of a retryable error only adds "Reached max retry count 0/0"
+      case e: HttpMaxRetryException =>
+        throw httpFailure(e.getCause)
+      case e @ (_: HttpException | _: IOException) =>
+        throw httpFailure(e)
 
   /**
-    * Parse a JSON-RPC response. HTTP 202 (notifications) yields None; JSON-RPC errors and non-2xx
-    * statuses throw [[MCPClientException]].
+    * Parse a JSON-RPC response. HTTP 202 (notifications) yields None; JSON-RPC errors throw
+    * [[MCPClientException]].
     */
   private def parseResult(response: Response, expectedId: JSONValue): Option[JSONValue] =
     if response.status.code == 202 then
       None
-    else if !response.status.isSuccessful then
-      httpFailure(response)
     else
       try
         val rpc = JsonRpc.parseResponse(response.contentAsString.getOrElse(""))
@@ -154,12 +177,21 @@ class MCPClient private[mcp] (
         case e: JsonRpc.JsonRpcParseException =>
           throw MCPClientException(e.code, e.message)
 
-  /** Report a non-2xx HTTP response as an [[MCPClientException]]. */
-  private def httpFailure(response: Response): Nothing =
-    throw MCPClientException(
-      response.status.code,
-      s"MCP server returned HTTP ${response.status.code}: ${response.contentAsString.getOrElse("")}"
-    )
+  /** Report an error status or a missing HTTP response as an [[MCPClientException]]. */
+  private def httpFailure(e: Throwable): MCPClientException =
+    val error =
+      e match
+        case h: HttpException if h.statusCode.isDefined =>
+          val status = h.statusCode.get
+          val body   = h.contentAsString.getOrElse("")
+          MCPClientException(status, s"MCP server returned HTTP ${status}: ${body}")
+        case _ =>
+          MCPClientException(
+            MCPClientException.NoResponse,
+            s"No response from the MCP server: ${ErrorMessage.of(e)}"
+          )
+    error.initCause(e)
+    error
 
   /**
     * Send a JSON-RPC request (with id) and return its result. Notifications (HTTP 202) yield None.
@@ -180,9 +212,7 @@ class MCPClient private[mcp] (
     val parent = Telemetry.currentContext
     Rx.single {
       traced(method, params, None, parent) { p =>
-        val response = sendMessage(JsonRpc.request(None, method, p))
-        if !response.status.isSuccessful then
-          httpFailure(response)
+        sendMessage(JsonRpc.request(None, method, p))
         None
       }
       ()
@@ -235,6 +265,9 @@ class MCPClient private[mcp] (
           // A JSON-RPC error code; positive codes are HTTP statuses
           MCPTelemetry.recordErrorCode(trace, e.code)
           trace.end()
+          throw e
+        case e: MCPClientException if e.code == MCPClientException.NoResponse =>
+          trace.fail(e.getCause)
           throw e
         case e: MCPClientException =>
           trace.setError(e.code.toString)

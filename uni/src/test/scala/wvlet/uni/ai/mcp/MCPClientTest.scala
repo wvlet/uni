@@ -20,6 +20,8 @@ import wvlet.uni.http.{
   HttpChannel,
   HttpChannelFactory,
   HttpClientConfig,
+  HttpException,
+  HttpStatus,
   Request,
   Response,
   RxHttpHandler
@@ -246,6 +248,67 @@ class MCPClientTest extends UniTest:
         e.code shouldBe JsonRpc.InvalidParams
       }
     }
+  }
+
+  /** Connect, then ping a server that answers the ping with `onPing` */
+  private def pingError(onPing: => Response): Rx[MCPClientException] =
+    val server  = newServer
+    val handler = RxHttpHandler { request =>
+      if request.content.asString.exists(_.contains("\"ping\"")) then
+        Rx.single(onPing)
+      else
+        server.httpHandler.handle(request)
+    }
+    val config = MCP
+      .client
+      .withHttpClientConfig(Http.client.withChannelFactory(InMemoryChannelFactory(handler)))
+    RxResource
+      .fromAutoCloseable(config.connect("http://test/mcp"))
+      .use { client =>
+        client
+          .ping()
+          .map[MCPClientException](_ => throw IllegalStateException("ping should fail"))
+          .recover { case e: MCPClientException =>
+            e
+          }
+      }
+
+  // 401 isn't retryable and 500 is, which the HTTP client reports by different exceptions
+  Seq(HttpStatus.Unauthorized_401, HttpStatus.InternalServerError_500).foreach { status =>
+    test(s"HTTP status ${status.code} is an MCPClientException with the status and the body") {
+      pingError(Response(status).withTextContent("no luck")).map { e =>
+        e.code shouldBe status.code
+        e.getMessage shouldBe s"MCP server returned HTTP ${status.code}: no luck"
+        e.getCause shouldMatch { case h: HttpException =>
+          h.statusCode shouldBe Some(status.code)
+        }
+      }
+    }
+  }
+
+  test("a call without a response is an MCPClientException with the cause") {
+    // The JVM reports a failed connection as an IOException, the other platforms as an HttpException
+    val failures = Seq(HttpException.connectionTimeout("too slow"), java.io.IOException("reset"))
+    Rx.fromSeq(failures)
+      .flatMap(failure => pingError(throw failure).map(failure -> _))
+      .map { (failure, e) =>
+        e.code shouldBe MCPClientException.NoResponse
+        e.getMessage shouldContain failure.getMessage
+        (e.getCause eq failure) shouldBe true
+      }
+  }
+
+  test("a failed handshake is an MCPClientException") {
+    val handler = RxHttpHandler(_ => Rx.single(Response(HttpStatus.Unauthorized_401)))
+    MCP
+      .client
+      .withHttpClientConfig(Http.client.withChannelFactory(InMemoryChannelFactory(handler)))
+      .connect("http://test/mcp")
+      .map[Int](_ => 0)
+      .recover { case e: MCPClientException =>
+        e.code
+      }
+      .map(_ shouldBe 401)
   }
 
   test("ping keeps the session alive") {
