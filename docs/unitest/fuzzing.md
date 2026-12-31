@@ -50,6 +50,7 @@ Fuzz target json-parse failed on input 20 with java.lang.ArrayIndexOutOfBoundsEx
   crash_id: java.lang.ArrayIndexOutOfBoundsException@wvlet.uni.json.JSONScanner.scanString:412
   saved to target/fuzz/json-parse/crash-af639f4c860184e5
   keep it as a regression case: mkdir -p src/test/resources/fuzz/json-parse && cp target/fuzz/json-parse/crash-af639f4c860184e5 src/test/resources/fuzz/json-parse/
+  explored: 9 features, 10 inputs kept
 ```
 
 To keep the crash as a regression case, run the printed command and fix the bug.

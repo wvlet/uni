@@ -36,8 +36,8 @@ it first, and then install.
 - **Merged bursts.** A pointer drag, or typing into one field, becomes one `ui.change` with the
   last value. Changes to the same component and key within `mergeWindowMillis` merge.
 - **Only what people and agents do.** Changes that the app's own code makes are left out. To
-  record them, set `withProgrammaticChanges(true)`. Opening and closing an overlay is always
-  recorded.
+  record them, set `withProgrammaticChanges(true)`. Opening and closing a dialog or
+  command palette is recorded even when the app's code does it.
 - **Hidden parts stay hidden.** Components inside `UiAgent.hidden`, `hidden`, `inert`, or
   `aria-hidden="true"` are left out, as they are for agents.
 - **No values by default.** Values can be what people typed or picked, so only tab labels are
