@@ -22,7 +22,7 @@ import wvlet.uni.ui.base.Side
 
 import scala.language.implicitConversions
 
-class OverlayTest extends DomTestSupport:
+class OverlayTest extends WaitSupport:
 
   private def find(selector: String): Option[dom.HTMLElement] = Option(
     dom.document.querySelector(selector)
@@ -432,21 +432,6 @@ class OverlayTest extends DomTestSupport:
     }
   }
 
-  // Turns true once `cond` holds, checking every few milliseconds
-  private def becomes(cond: => Boolean): Rx[Boolean] =
-    val v           = Rx.variable(cond)
-    var handle: Int = 0
-    handle = dom
-      .window
-      .setInterval(
-        () =>
-          if cond then
-            dom.window.clearInterval(handle)
-            v := true,
-        5
-      )
-    awaitValue(v)(identity)
-
   private def inert(el: dom.Element): Boolean = el.closest("[inert]") != null
 
   test("the page behind a modal dialog is inert until it closes") {
@@ -574,7 +559,7 @@ class OverlayTest extends DomTestSupport:
       val before = panel.style.left
       // A layout change with no event, as during a CSS transition
       trigger.style.marginLeft = "120px"
-      becomes(panel.style.left != before).map { _ =>
+      eventually("the new place")(panel.style.left != before).map { _ =>
         val expected = trigger.getBoundingClientRect().left
         panel.style.left shouldBe s"${expected}px"
       }

@@ -21,6 +21,7 @@ import wvlet.uni.dom.testing.*
 import wvlet.uni.rx.Rx
 
 import scala.collection.mutable
+import scala.concurrent.{ExecutionContext, Promise}
 import scala.scalajs.js
 import scala.language.implicitConversions
 
@@ -33,6 +34,12 @@ class TerminalViewTest extends DomTestSupport:
     val view = TerminalView(term)
     val m    = mount(div(styleAttr -> "width: 400px; height: 200px;", view))
     (term, view, m, sent)
+
+  /** Two animation frames of `w`, after which its resize observers have run */
+  private def frames(w: dom.Window): Rx[Unit] =
+    val p = Promise[Unit]()
+    w.requestAnimationFrame(_ => w.requestAnimationFrame(_ => p.success(())))
+    Rx.future(p.future)(using ExecutionContext.parasitic)
 
   private def rowTexts(m: Mounted): Seq[String] =
     val rows = m.container.querySelectorAll(".uni-term-row")
@@ -430,7 +437,6 @@ class TerminalViewTest extends DomTestSupport:
   test("a pane resized during a drag refits on release and keeps the final selection") {
     val (term, view, m, _) = setup()
     val pane               = paneOf(m)
-    def wait               = Rx.delay(100, java.util.concurrent.TimeUnit.MILLISECONDS)
     settle()
       .flatMap { _ =>
         term.write("hello world and more")
@@ -438,13 +444,14 @@ class TerminalViewTest extends DomTestSupport:
         fireEvent.mouseDown(m.container.querySelector(".uni-term-row"))
         select(m.container.querySelector(".uni-term-row"), 0, 3)
         pane.parentElement.asInstanceOf[dom.HTMLElement].style.width = "100px"
-        wait
+        // The resize observer reports in the next frame
+        frames(dom.window)
       }
       .flatMap { _ =>
         (term.cols > 20) shouldBe true
         select(m.container.querySelector(".uni-term-row"), 0, 15)
         fireEvent.mouseUp(dom.window)
-        wait
+        frames(dom.window)
       }
       .map { _ =>
         (term.cols < 20) shouldBe true
@@ -542,7 +549,7 @@ class TerminalViewTest extends DomTestSupport:
       .flatMap { _ =>
         term.write("hello window")
         // Drawn by a frame of the popup
-        Rx.delay(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+        frames(w)
       }
       .map { _ =>
         try

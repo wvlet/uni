@@ -24,7 +24,7 @@ import scala.language.implicitConversions
 /**
   * [[DataTable.withGridStyle]]: cell lines, a shaded header, and columns as wide as their content.
   */
-class GridStyleTest extends DomTestSupport:
+class GridStyleTest extends WaitSupport:
 
   private val stylesheet = dom.document.createElement("style")
   stylesheet.textContent = UniUiCss.text
@@ -167,11 +167,6 @@ class GridStyleTest extends DomTestSupport:
       }
     }
   }
-
-  private def frames(): Rx[Unit] =
-    val p = scala.concurrent.Promise[Unit]()
-    dom.window.requestAnimationFrame(_ => dom.window.requestAnimationFrame(_ => p.success(())))
-    Rx.future(p.future)(using scala.concurrent.ExecutionContext.parasitic)
 
   test("a grid that was hidden measures its columns when it shows") {
     val shown = Rx.variable(false)
