@@ -251,7 +251,9 @@ private[io] object FileSystemJvm extends FileSystemBase:
     scala.util.Sorting.quickSort(names)
     val result = Seq.newBuilder[FileInfo]
     names.foreach { name =>
-      listedInfo(path.resolve(name), nioPath.resolve(name)).foreach(result += _)
+      listedInfo(IOPath(path.segments :+ name, path.isAbsolute), nioPath.resolve(name)).foreach(
+        result += _
+      )
     }
     result.result()
 

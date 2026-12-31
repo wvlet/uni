@@ -55,6 +55,16 @@ class FileSystemListInfoTest extends UniTest:
     entries.find(_.fileName == ".git").map(_.fileType) shouldBe Some(FileType.Directory)
   }
 
+  test("list a name that looks like a drive as a file of the folder") {
+    if IOPath.isWindows || FileSystem.isBrowser then
+      skip("Windows names have no colon")
+    val dir  = newDir("drive-names")
+    val file = IOPath(dir.segments :+ "a:b", dir.isAbsolute)
+    FileSystem.writeString(file, "hello")
+    val entries = FileSystem.listInfo(dir)
+    entries.map(e => e.path -> e.size) shouldBe Seq(file -> 5L)
+  }
+
   test("report a missing path or a file as an empty list") {
     val dir  = newDir("empty")
     val file = dir / "file.txt"

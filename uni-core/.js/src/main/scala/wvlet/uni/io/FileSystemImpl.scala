@@ -416,7 +416,7 @@ private[io] object FileSystemJS extends FileSystemBase:
       names
         .toSeq
         .flatMap { name =>
-          val child = path.resolve(name)
+          val child = IOPath(path.segments :+ name, path.isAbsolute)
           try
             val stats = NodeErrors.wrap(NodeFSModule.lstatSync(child.path))
             Some(

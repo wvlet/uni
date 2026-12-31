@@ -3,7 +3,6 @@ package wvlet.uni.cloud.parquet
 import wvlet.uni.io.FileSystem
 import wvlet.uni.io.FileSystemInit
 import wvlet.uni.io.ListOptions
-import wvlet.uni.cloud.parquet.ColumnVector.*
 import wvlet.uni.cloud.parquet.ParquetFilter.*
 import wvlet.uni.cloud.parquet.column.FilteredBatches
 import wvlet.uni.test.UniTest
@@ -75,36 +74,16 @@ class LateMaterializationTest extends UniTest:
 
   private val files = Seq(true, false).map(d => d -> write(d))
 
-  /** Everything a read returns, values and vector shape, as comparable strings */
-  private def describe(batches: Iterator[ColumnBatch]): Seq[String] =
-    batches
-      .flatMap { b =>
-        Iterator
-          .range(0, b.numRows)
-          .map { i =>
-            b.columns
-              .map { v =>
-                val value  = ParquetJson.fromRow(Map("v" -> v.getValue(i))).toJSON
-                val extras =
-                  v match
-                    case c: BinaryColumn if c.dictionaryIndex(i) >= 0 =>
-                      // A batch of nulls only has no rows from a dictionary, so its size may be 0
-                      s"#${c.dictionaryIndex(i)}/${c.dictionarySize}"
-                    case c: BinaryColumn =>
-                      "#-1"
-                    case _ =>
-                      ""
-                s"${v.name}=${value}${extras}"
-              }
-              .mkString(",")
-          }
-      }
-      .toSeq
+  /** Everything a read returns: values and vector shape */
+  private def describe(batches: Iterator[ColumnBatch]): IndexedSeq[ReadRow] = ReadRow.all(
+    batches,
+    dictionarySizes = true
+  )
 
   private def both(
       f: ParquetFile,
       options: ParquetReadOptions
-  ): (Either[String, Seq[String]], Either[String, Seq[String]]) =
+  ): (Either[String, IndexedSeq[ReadRow]], Either[String, IndexedSeq[ReadRow]]) =
     def run(late: Boolean) =
       f.lateMaterialization = late
       try
@@ -119,16 +98,18 @@ class LateMaterializationTest extends UniTest:
 
   /** Compares two reads, showing only the first difference */
   private def same(
-      late: Either[String, Seq[String]],
-      eager: Either[String, Seq[String]],
+      late: Either[String, IndexedSeq[ReadRow]],
+      eager: Either[String, IndexedSeq[ReadRow]],
       context: String = ""
   ): Unit =
     (late, eager) match
       case (Right(a), Right(b)) =>
-        val i = a.zip(b).indexWhere(_ != _)
-        if i >= 0 then
-          s"${context} row ${i}: ${a(i)}" shouldBe s"${context} row ${i}: ${b(i)}"
         a.size shouldBe b.size
+        ReadRow
+          .firstDifference(a, b)
+          .foreach { i =>
+            fail(s"${context} row ${i}: ${a(i)} is not ${b(i)}")
+          }
       case _ =>
         late shouldBe eager
 
@@ -137,7 +118,7 @@ class LateMaterializationTest extends UniTest:
     try
       val (late, eager) = both(f, options.withFilter(filter))
       same(late, eager)
-      eager.getOrElse(Seq.empty)
+      eager.getOrElse(IndexedSeq.empty)
     finally
       f.close()
 
@@ -271,7 +252,7 @@ class LateMaterializationTest extends UniTest:
     val bytes = files.head._2
     check(bytes, col("k") < 500 && col("s") === "v5", ParquetReadOptions.default).size shouldBe
       rows.count(r => r.k < 500 && r.s.contains("v5"))
-    check(bytes, col("id") < 0L, ParquetReadOptions.default) shouldBe Seq.empty
+    check(bytes, col("id") < 0L, ParquetReadOptions.default).isEmpty shouldBe true
   }
 
   test("read the row group of readRowGroup as one batch") {
@@ -283,7 +264,7 @@ class LateMaterializationTest extends UniTest:
         f.lateMaterialization = false
         val eager = f.readRowGroup(i, opts)
         f.lateMaterialization = true
-        describe(Iterator(late)) shouldBe describe(Iterator(eager))
+        same(Right(describe(Iterator(late))), Right(describe(Iterator(eager))))
         late.columnNames shouldBe Seq("word")
       }
     finally
