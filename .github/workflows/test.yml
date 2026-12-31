@@ -496,6 +496,16 @@ jobs:
           check_name: Test Report Scala Native (Windows)
           annotate_only: true
           detailed_summary: true
+      - name: Download the dependencies of the Scala 3 (Windows) job
+        if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
+        run: ./sbt "coreJVM/compile; uniJVM/Test/update"
+        shell: bash
+      - name: Save the dependencies
+        if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.deps.outputs.path }}
+          key: ${{ steps.deps.outputs.key }}
   test_jvm_windows:
     name: Scala 3 (Windows)
     needs: changes
@@ -508,8 +518,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: sbt
       - uses: ./.github/actions/sbt-launcher
+      - uses: ./.github/actions/sbt-deps
       # The JVM reads links and file attributes on Windows with its own code
       - name: Link, watch, and StaticFiles tests on the JVM
         run: JVM_OPTS=-Xmx4g ./sbt "uniJVM/testOnly *StaticFilesTest *io.Windows* *IOWatchLinkTest"
@@ -522,12 +532,6 @@ jobs:
           check_name: Test Report Scala 3 (Windows)
           annotate_only: true
           detailed_summary: true
-      - name: Save the dependencies
-        if: github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ steps.deps.outputs.path }}
-          key: ${{ steps.deps.outputs.key }}
   package_src:
     name: Verify packageSrc
     needs: changes

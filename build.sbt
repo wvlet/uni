@@ -24,10 +24,10 @@ ThisBuild / publishTo := {
     localStaging.value
 }
 
-// Publishing command aliases
 // Up to this many test suites at once, across the projects. Only uniNative runs its suites in parallel
 Global / concurrentRestrictions += Tags.limit(Tags.Test, 4)
 
+// Publishing command aliases
 addCommandAlias("publishSnapshots", s"projectJVM/publish; projectJS/publish; projectNative/publish")
 addCommandAlias("publishJSSigned", s"projectJS/publishSigned")
 addCommandAlias("publishNativeSigned", s"projectNative/publishSigned")
