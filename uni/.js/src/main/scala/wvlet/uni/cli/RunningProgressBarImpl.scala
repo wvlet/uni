@@ -13,15 +13,12 @@
  */
 package wvlet.uni.cli
 
-import scala.scalajs.js
-import scala.scalajs.js.Dynamic.global as g
-
 /**
   * Scala.js-specific RunningProgressBar implementation.
   */
 private[cli] object RunningProgressBarImpl:
   def create(config: ProgressBar): RunningProgressBar =
-    if config.enabled && CliEnv.isInteractive then
+    if config.enabled && CliEnv.canAnimate(config.stream) then
       JsRunningProgressBar(config)
     else
       DisabledProgressBar(config)
@@ -60,17 +57,9 @@ private class JsRunningProgressBar(config: ProgressBar) extends RunningProgressB
       hideCursor()
     render()
 
-  private def hideCursor(): Unit =
-    if js.typeOf(g.process) != "undefined" then
-      g.process.stderr.write("\u001b[?25l")
-
-  private def showCursor(): Unit =
-    if js.typeOf(g.process) != "undefined" then
-      g.process.stderr.write("\u001b[?25h")
-
-  private def write(s: String): Unit =
-    if js.typeOf(g.process) != "undefined" then
-      g.process.stderr.write(s)
+  private def hideCursor(): Unit     = write("\u001b[?25l")
+  private def showCursor(): Unit     = write("\u001b[?25h")
+  private def write(s: String): Unit = CliEnv.write(config.stream, s)
 
   private def render(): Unit =
     if finished then

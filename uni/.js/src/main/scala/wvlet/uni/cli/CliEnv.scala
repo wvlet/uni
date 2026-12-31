@@ -13,6 +13,7 @@
  */
 package wvlet.uni.cli
 
+import java.io.PrintStream
 import scala.scalajs.js
 import scala.scalajs.js.Dynamic.global as g
 
@@ -83,12 +84,29 @@ object CliEnv extends CliEnvBase:
     else
       ColorLevel.None
 
-  override def isInteractive: Boolean =
-    if isNode then
-      val stdout = g.process.stdout
-      !js.isUndefined(stdout) && !js.isUndefined(stdout.isTTY) && stdout.isTTY.asInstanceOf[Boolean]
+  override def isInteractive: Boolean = isNode && isTerminal(g.process.stdout)
+
+  override private[cli] def canAnimate(stream: PrintStream): Boolean =
+    if stream eq System.err then
+      isNode && isTerminal(g.process.stderr)
     else
-      false
+      isInteractive
+
+  private def isTerminal(stream: js.Dynamic): Boolean =
+    !js.isUndefined(stream) && !js.isUndefined(stream.isTTY) && stream.isTTY.asInstanceOf[Boolean]
+
+  /**
+    * Write a part of a line. Scala.js keeps what `System.out` and `System.err` get until the line
+    * ends, so an animation writes to the streams of Node.js instead.
+    */
+  private[cli] def write(stream: PrintStream, s: String): Unit =
+    if stream eq System.err then
+      g.process.stderr.write(s)
+    else if stream eq System.out then
+      g.process.stdout.write(s)
+    else
+      stream.print(s)
+      stream.flush()
 
   override def isWindows: Boolean =
     if isNode then

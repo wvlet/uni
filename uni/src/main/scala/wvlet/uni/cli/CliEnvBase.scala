@@ -13,6 +13,8 @@
  */
 package wvlet.uni.cli
 
+import java.io.PrintStream
+
 /**
   * Color support level for the terminal.
   */
@@ -52,6 +54,13 @@ trait CliEnvBase:
     * Returns true if the output is connected to an interactive terminal.
     */
   def isInteractive: Boolean
+
+  /**
+    * Returns true if `stream` can show an animation. For `System.out` and `System.err`, Node.js and
+    * Scala Native check the stream itself. For any other stream, and on the JVM, this is
+    * [[isInteractive]].
+    */
+  private[cli] def canAnimate(stream: PrintStream): Boolean = isInteractive
 
   /**
     * Returns true if running on Windows.
