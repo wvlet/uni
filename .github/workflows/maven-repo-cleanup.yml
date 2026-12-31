@@ -1,6 +1,6 @@
 name: Maven Repository Cleanup
 
-# Removes old Uni versions from https://repo.wvlet.org (policy: design/releasing.md). It only reports
+# Keeps https://repo.wvlet.org within its size limit (policy: design/releasing.md). It only reports
 # what it would remove, in the run summary, until the repository variable MAVEN_CLEANUP_DELETE is `true`.
 
 on:
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   cleanup:
-    name: Remove old Uni versions
+    name: Remove old versions
     if: github.repository == 'wvlet/uni' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -34,5 +34,5 @@ jobs:
         run: |
           args=()
           if [ "${DELETE}" = "true" ]; then args+=(--delete); fi
-          python3 .github/scripts/maven_cleanup.py s3://wvlet-maven/maven2 --days 60 \
+          python3 .github/scripts/maven_cleanup.py s3://wvlet-maven/maven2 --days 60 --min-days 30 --max-gb 9 \
             --keep-file .github/scripts/maven-cleanup-keep.txt "${args[@]}" | tee -a "${GITHUB_STEP_SUMMARY}"

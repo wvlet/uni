@@ -73,11 +73,11 @@ newest ones there. Only some releases are copied to Maven Central. The newest
 one there is `__UNI_CENTRAL_VERSION__`. Both repositories have the same files
 and signatures under the same coordinates.
 
-The wvlet repository keeps each release for at least 60 days, and the last
-release of each milestone (such as the last `2026.3.x`) for good. Other older
-releases may be removed, so for a build that you rarely update, use the last
-release of a milestone or a version on Maven Central. If your project needs an
-older release to stay, [open an issue](https://github.com/wvlet/uni/issues).
+Every release stays available for at least 30 days, and usually 60. The last
+release of each milestone (such as the last `2026.3.x`) and every release on
+Maven Central stay for good. A release on Maven Central may be removed from the
+wvlet repository, so keep Maven Central in your build too. If your project needs
+another older release to stay, [open an issue](https://github.com/wvlet/uni/issues).
 
 Add the repository to your build:
 

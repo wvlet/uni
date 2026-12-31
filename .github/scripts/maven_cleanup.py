@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Remove old Uni versions from the wvlet Maven repository. See design/releasing.md for the policy.
+"""Keep the wvlet Maven repository small. See design/releasing.md for the policy.
 
-  maven_cleanup.py REPO --days N --keep-file FILE [--delete]
+  maven_cleanup.py REPO --days N --min-days M --max-gb G --keep-file FILE [--delete]
 
 REPO is an `s3://bucket/prefix` URL or a local directory, as in maven_repo.py. Without --delete it
-only reports what it would remove. Only versions under org/wvlet/uni are ever removed. A version is
-kept when any of these holds:
+only reports what it would remove.
 
-  - it was uploaded in the last N days
+A Uni or Wvlet version is removed when Maven Central has all of its files, except the newest version
+of each artifact. Other Wvlet versions stay. Another Uni version stays when any of these holds:
+
+  - it was uploaded in the last N days, or fewer (down to M) while REPO is larger than G gigabytes
   - it is the last version of its milestone (2026.3.x), or the newest one of some artifact
   - it is listed in FILE
   - the POM of another project in REPO, or of a kept Uni version, depends on it
+
+It fails when REPO is still larger than G gigabytes after that.
 """
 
 import argparse
@@ -20,17 +24,20 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from maven_repo import REMOVED, version_key, write_metadata
+from maven_repo import REMOVED, has_file, version_key, write_metadata
 
-GROUP_ID = "org.wvlet.uni"
-GROUP = "org/wvlet/uni"
 ORG = "org/wvlet"
+UNI = f"{ORG}/uni"
+WVLET = f"{ORG}/lang"
 VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?")
 
 
@@ -47,6 +54,9 @@ class S3Repo:
         for o in json.loads(out or "{}").get("Contents") or []:
             modified = datetime.fromisoformat(o["LastModified"].replace("Z", "+00:00"))
             yield o["Key"].removeprefix(base), o["Size"], modified
+
+    def exists(self, path: str) -> bool:
+        return has_file(self.url, path)
 
     def download_poms(self, rel: str, out: Path):
         self._aws("s3", "cp", f"{self.url}/{rel}/", str(out), "--recursive", "--only-show-errors",
@@ -78,6 +88,9 @@ class LocalRepo:
                 modified = datetime.fromtimestamp(st.st_mtime, timezone.utc)
                 yield f.relative_to(self.root).as_posix(), st.st_size, modified
 
+    def exists(self, path: str) -> bool:
+        return has_file(str(self.root), path)
+
     def download_poms(self, rel: str, out: Path):
         for f in (self.root / rel).rglob("*.pom"):
             target = out / f.relative_to(self.root / rel)
@@ -92,18 +105,23 @@ class LocalRepo:
 
 
 class Published:
-    """The Uni versions a repository holds."""
+    """The versions of one group that a repository holds."""
 
-    def __init__(self, repo):
+    def __init__(self, group: str, files):
+        self.group = group
+        self.files = defaultdict(dict)  # version -> path -> size
         self.artifacts = defaultdict(set)  # version -> artifact ids
         self.size = defaultdict(int)
         self.uploaded = {}
-        for path, size, modified in repo.files(GROUP):
-            parts = path.removeprefix(f"{GROUP}/").split("/")
+        for path, size, modified in files:
+            if not path.startswith(f"{group}/"):
+                continue
+            parts = path.removeprefix(f"{group}/").split("/")
             if len(parts) != 3 or not VERSION.fullmatch(parts[1]):
                 continue
             artifact, version, _ = parts
             self.artifacts[version].add(artifact)
+            self.files[version][path] = size
             self.size[version] += size
             self.uploaded[version] = max(modified, self.uploaded.get(version, modified))
 
@@ -116,8 +134,25 @@ def uni_dependencies(pom: Path):
     return {
         (dep.findtext("{*}version") or "").strip()
         for dep in ET.parse(pom).iterfind(".//{*}dependency")
-        if (dep.findtext("{*}groupId") or "").strip() == GROUP_ID
+        if (dep.findtext("{*}groupId") or "").strip() == "org.wvlet.uni"
     }
+
+
+def read_dependencies(poms: Path):
+    """Uni version -> the Uni versions it uses, and Uni version -> another project that uses it."""
+    by_uni, by_others = defaultdict(set), {}
+    other_projects = 0
+    for pom in sorted(poms.rglob("*.pom")):
+        if pom.relative_to(poms).parts[0] == "uni":
+            by_uni[pom.parent.name] |= uni_dependencies(pom)
+        else:
+            other_projects += 1
+            for v in uni_dependencies(pom):
+                by_others.setdefault(v, pom.stem)
+    # Wvlet is published here, so finding no other project means the listing went wrong
+    if other_projects == 0:
+        sys.exit(f"Found no POM of another project under {ORG}, refusing to choose versions")
+    return by_uni, by_others
 
 
 def read_keep_file(path: Path):
@@ -129,47 +164,80 @@ def read_keep_file(path: Path):
     return versions
 
 
-def kept_versions(published: Published, poms: Path, pinned, cutoff: datetime):
-    """Map each version to keep to the reason."""
+class Central:
+    """Maven Central, or a local directory in tests."""
+
+    def __init__(self, url: str):
+        self.url = url.rstrip("/")
+
+    def size(self, path: str):
+        """The size of a file, or None if it does not exist."""
+        if not self.url.startswith("https://"):
+            f = Path(self.url) / path
+            return f.stat().st_size if f.exists() else None
+        request = urllib.request.Request(
+            f"{self.url}/{path}", method="HEAD", headers={"User-Agent": "maven-repo-cleanup"}
+        )
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return int(response.headers["Content-Length"])
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    return None
+                error = e
+            except OSError as e:
+                error = e
+            time.sleep(2**attempt)
+        sys.exit(f"Failed to read {self.url}/{path}: {error}")
+
+    def has(self, published: Published, version: str) -> bool:
+        """True if Central has every file of the version, with the same size."""
+        # Checksums and signatures come with each file
+        files = {
+            path: size
+            for path, size in published.files[version].items()
+            if not path.endswith((".asc", ".md5", ".sha1", ".sha256", ".sha512"))
+        }
+        poms = [path for path in files if path.endswith(".pom")]
+        if not poms or self.size(poms[0]) is None:
+            return False
+        with ThreadPoolExecutor(8) as pool:
+            return list(pool.map(self.size, files)) == list(files.values())
+
+
+def newest_versions(published: Published):
+    """The newest version of each artifact, which its maven-metadata.xml always needs."""
     keep = {}
+    for artifact in sorted(set().union(*published.artifacts.values())):
+        newest = max(published.versions_of(artifact), key=version_key)
+        keep.setdefault(newest, f"newest {artifact}")
+    return keep
 
-    def add(version, reason):
-        if version in published.artifacts:
-            keep.setdefault(version, reason)
 
+def kept_uni_versions(uni: Published, pinned, by_uni, by_others, cutoff: datetime):
+    """Map each Uni version to keep to the reason."""
+    keep = {}
     milestones = defaultdict(list)
-    for v in published.artifacts:
+    for v in uni.artifacts:
         milestones[tuple(v.split(".")[:2])].append(v)
     for versions in milestones.values():
-        add(max(versions, key=version_key), "last of its milestone")
-    for artifact in set().union(*published.artifacts.values()):
-        add(max(published.versions_of(artifact), key=version_key), f"newest {artifact}")
-    for v in pinned:
-        add(v, "pinned")
-
-    uni_deps = defaultdict(set)
-    other_projects = 0
-    for pom in sorted(poms.rglob("*.pom")):
-        rel = pom.relative_to(poms)
-        if rel.parts[0] == "uni":
-            uni_deps[pom.parent.name] |= uni_dependencies(pom)
-        else:
-            other_projects += 1
-            for v in uni_dependencies(pom):
-                add(v, f"used by {pom.stem}")
-    # Wvlet is published here, so finding no other project means the listing went wrong
-    if other_projects == 0:
-        sys.exit(f"Found no POM of another project under {ORG}, refusing to choose versions")
-
-    for v, uploaded in published.uploaded.items():
-        if uploaded >= cutoff:
-            add(v, "recent")
+        keep[max(versions, key=version_key)] = "last of its milestone"
+    for v, reason in newest_versions(uni).items():
+        keep.setdefault(v, reason)
+    for v in uni.artifacts:
+        if v in pinned:
+            keep.setdefault(v, "pinned")
+        if v in by_others:
+            keep.setdefault(v, f"used by {by_others[v]}")
+        if uni.uploaded[v] >= cutoff:
+            keep.setdefault(v, "recent")
 
     pending = list(keep)
     while pending:
         v = pending.pop()
-        for dep in uni_deps[v]:
-            if dep in published.artifacts and dep not in keep:
+        for dep in by_uni[v]:
+            if dep in uni.artifacts and dep not in keep:
                 keep[dep] = f"used by uni {v}"
                 pending.append(dep)
     return keep
@@ -179,66 +247,99 @@ def upload_metadata(repo, published: Published, artifacts, removed):
     with tempfile.TemporaryDirectory() as tmp:
         for artifact in artifacts:
             versions = [v for v in published.versions_of(artifact) if v not in removed]
-            write_metadata(Path(tmp) / GROUP / artifact, GROUP_ID, artifact, versions)
+            group_id = published.group.replace("/", ".")
+            write_metadata(Path(tmp) / published.group / artifact, group_id, artifact, versions)
         repo.upload(Path(tmp))
 
 
 def remove(repo, published: Published, versions):
+    group = published.group
     artifacts = sorted(set().union(*(published.artifacts[v] for v in versions)))
     # The markers go first, so that a version is never gone without one
     with tempfile.TemporaryDirectory() as tmp:
         for v in versions:
-            marker = Path(tmp) / REMOVED / GROUP / v
+            marker = Path(tmp) / REMOVED / group / v
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.touch()
         repo.upload(Path(tmp))
     upload_metadata(repo, published, artifacts, versions)
-    dirs = [f"{GROUP}/{a}/{v}" for v in versions for a in sorted(published.artifacts[v])]
+    dirs = [f"{group}/{a}/{v}" for v in versions for a in sorted(published.artifacts[v])]
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(repo.remove_dir, dirs))
     # A release that ran meanwhile may have listed the removed versions, or be missing above
-    upload_metadata(repo, Published(repo), artifacts, set())
+    upload_metadata(repo, Published(group, repo.files(group)), artifacts, set())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("repo")
     parser.add_argument("--days", type=int, required=True)
+    parser.add_argument("--min-days", type=int, required=True)
+    parser.add_argument("--max-gb", type=float, required=True)
     parser.add_argument("--keep-file", type=Path, required=True)
+    parser.add_argument("--central", default="https://repo1.maven.org/maven2")
     parser.add_argument("--delete", action="store_true")
     args = parser.parse_args()
-    if args.days < 1:
-        parser.error("--days must be positive")
+    if not 1 <= args.min_days <= args.days:
+        parser.error("--min-days must be between 1 and --days")
 
     repo = S3Repo(args.repo) if args.repo.startswith("s3://") else LocalRepo(args.repo)
+    files = list(repo.files("org"))
+    total = sum(size for _, size, _ in files)
+    uni, wvlet = Published(UNI, files), Published(WVLET, files)
+    if not uni.artifacts:
+        sys.exit(f"Found no version under {UNI}")
     pinned = read_keep_file(args.keep_file)
-    published = Published(repo)
-    if not published.artifacts:
-        sys.exit(f"Found no version under {GROUP}")
-    unknown = pinned - published.artifacts.keys()
-    if unknown:
-        sys.exit(f"In {args.keep_file} but not published: {', '.join(sorted(unknown))}")
     with tempfile.TemporaryDirectory() as tmp:
         repo.download_poms(ORG, Path(tmp))
-        cutoff = datetime.now(timezone.utc) - timedelta(days=args.days)
-        keep = kept_versions(published, Path(tmp), pinned, cutoff)
+        by_uni, by_others = read_dependencies(Path(tmp))
 
-    old = [v for v in sorted(published.artifacts, key=version_key) if v not in keep]
+    central = Central(args.central)
+    on_central = {}
+    for group in (uni, wvlet):
+        newest = newest_versions(group) if group.artifacts else {}
+        on_central[group] = {v for v in group.artifacts if v not in newest and central.has(group, v)}
+    unknown = {v for v in pinned - uni.artifacts.keys() if not repo.exists(f"{REMOVED}/{UNI}/{v}")}
+    if unknown:
+        sys.exit(f"In {args.keep_file} but not published: {', '.join(sorted(unknown))}")
 
-    def mb(versions):
-        return f"{sum(published.size[v] for v in versions) / 1e6:,.0f} MB"
+    # Shorten the retention one day at a time, down to --min-days, until the rest fits the limit
+    now = datetime.now(timezone.utc)
+    limit = args.max_gb * 1e9
+    for days in range(args.days, args.min_days - 1, -1):
+        keep = kept_uni_versions(uni, pinned, by_uni, by_others, now - timedelta(days=days))
+        old = {
+            uni: {v for v in uni.artifacts if v not in keep} | on_central[uni],
+            wvlet: on_central[wvlet],
+        }
+        left = total - sum(group.size[v] for group, versions in old.items() for v in versions)
+        if left <= limit:
+            break
 
-    print("## Uni versions on the wvlet Maven repository\n")
-    print(f"{len(published.artifacts)} versions, {mb(published.artifacts)}. "
-          f"{'Removing' if args.delete else 'Dry run: would remove'} {len(old)} versions, {mb(old)}.\n")
-    print("| Version | Uploaded | Size | Decision |\n| --- | --- | ---: | --- |")
-    for v in sorted(published.artifacts, key=version_key):
-        decision = f"keep: {keep[v]}" if v in keep else "**remove**"
-        print(f"| {v} | {published.uploaded[v]:%Y-%m-%d} | {mb([v])} | {decision} |")
+    count = sum(map(len, old.values()))
+    print("## The wvlet Maven repository\n")
+    print(f"{total / 1e9:.2f} GB stored, limit {args.max_gb:g} GB. "
+          f"{'Removing' if args.delete else 'Dry run: would remove'} {count} versions, "
+          f"which leaves {left / 1e9:.2f} GB. Uni retention: {days} days.\n")
+    print("| Project | Version | Uploaded | Size | Decision |\n| --- | --- | --- | ---: | --- |")
+    for name, group in (("uni", uni), ("wvlet", wvlet)):
+        for v in sorted(group.artifacts, key=version_key):
+            if v in on_central[group]:
+                decision = "**remove**: on Maven Central"
+            elif v in old[group]:
+                decision = "**remove**: old"
+            else:
+                decision = f"keep: {keep[v]}" if group is uni else "keep: not on Maven Central, or newest"
+            print(f"| {name} | {v} | {group.uploaded[v]:%Y-%m-%d} | {group.size[v] / 1e6:,.0f} MB | {decision} |")
     sys.stdout.flush()
-    if args.delete and old:
-        remove(repo, published, old)
-        print(f"\nRemoved {len(old)} versions.")
+    if args.delete:
+        for group, versions in old.items():
+            if versions:
+                remove(repo, group, sorted(versions, key=version_key))
+        print(f"\nRemoved {count} versions.", flush=True)
+    if left > limit:
+        sys.exit(f"{left / 1e9:.2f} GB is over the limit of {args.max_gb:g} GB and nothing else can be removed. "
+                 "Copy versions to Maven Central, or change the policy in design/releasing.md.")
 
 
 if __name__ == "__main__":
