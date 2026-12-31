@@ -378,27 +378,32 @@ class VisualTest extends UniTest:
     val themeName = theme.toString.toLowerCase
     test(s"${name} (${themeName})") {
       ColorScheme.applyTo(dom.document.documentElement, theme)
+      // Chromium draws a focus ring only if the last real input was a key, and the last one of
+      // another suite may be a click
       Playwright
-        .withViewportSize(width, height) {
-          val (node, c) = DomRenderer.createNode(
-            div(
-              style :=
-                "position: fixed; inset: 0; padding: 16px; background: var(--uni-surface); " +
-                  "color: var(--uni-fg); font-family: var(--uni-font-sans);",
-              elem
+        .press("F2")
+        .flatMap { _ =>
+          Playwright.withViewportSize(width, height) {
+            val (node, c) = DomRenderer.createNode(
+              div(
+                style :=
+                  "position: fixed; inset: 0; padding: 16px; background: var(--uni-surface); " +
+                    "color: var(--uni-fg); font-family: var(--uni-font-sans);",
+                elem
+              )
             )
-          )
-          dom.document.body.appendChild(node)
-          settle()
-            .map(_ => prepare(node.asInstanceOf[dom.Element]))
-            .flatMap(_ => settle())
-            .flatMap(_ => Playwright.expectScreenshot(s"${name}-${themeName}"))
-            .transformRx { result =>
-              release()
-              c.cancel
-              dom.document.body.removeChild(node)
-              Rx.fromTry(result)
-            }
+            dom.document.body.appendChild(node)
+            settle()
+              .map(_ => prepare(node.asInstanceOf[dom.Element]))
+              .flatMap(_ => settle())
+              .flatMap(_ => Playwright.expectScreenshot(s"${name}-${themeName}"))
+              .transformRx { result =>
+                release()
+                c.cancel
+                dom.document.body.removeChild(node)
+                Rx.fromTry(result)
+              }
+          }
         }
         .transformRx { result =>
           ColorScheme.applyTo(dom.document.documentElement, ColorScheme.System)
