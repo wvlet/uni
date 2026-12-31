@@ -532,8 +532,6 @@ jobs:
           java-version: '25'
       - uses: ./.github/actions/sbt-launcher
       - uses: ./.github/actions/sbt-plugin-deps
-      - name: Install sbt
-        uses: sbt/setup-sbt@v1
       - name: Publish uni locally and get version
         id: publish
         run: |
@@ -545,7 +543,7 @@ jobs:
         working-directory: sbt-plugins
         run: |
           echo "Using UNI_VERSION=${{ steps.publish.outputs.UNI_VERSION }}"
-          UNI_VERSION=${{ steps.publish.outputs.UNI_VERSION }} sbt "sbtUni/publishLocal; sbtUni/scripted"
+          UNI_VERSION=${{ steps.publish.outputs.UNI_VERSION }} ../sbt "sbtUni/publishLocal; sbtUni/scripted"
   test_sbt_uni_playwright:
     name: sbt-uni-playwright scripted test
     needs: changes
@@ -560,8 +558,6 @@ jobs:
           java-version: '25'
       - uses: ./.github/actions/sbt-launcher
       - uses: ./.github/actions/sbt-plugin-deps
-      - name: Install sbt
-        uses: sbt/setup-sbt@v1
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -574,7 +570,7 @@ jobs:
         run: pnpm dlx playwright@1.66.1 install --with-deps chromium
       - name: Build and scripted-test the plugin (runs Scala.js tests in headless Chromium)
         working-directory: sbt-plugins
-        run: sbt "jsenv/publishLocal; sbtUniPlaywright/publishLocal; sbtUniPlaywright/scripted"
+        run: ../sbt "jsenv/publishLocal; sbtUniPlaywright/publishLocal; sbtUniPlaywright/scripted"
   test_sbt_uni_crossproject:
     name: sbt-uni-crossproject scripted test
     needs: changes
@@ -589,13 +585,11 @@ jobs:
           java-version: '25'
       - uses: ./.github/actions/sbt-launcher
       - uses: ./.github/actions/sbt-plugin-deps
-      - name: Install sbt
-        uses: sbt/setup-sbt@v1
       # The scripted test cross-compiles for JVM, Scala.js, and Scala Native. It only compiles the
       # Native sources to NIR (no nativeLink/run), so no clang/LLVM toolchain or Node.js is needed.
       - name: Build and scripted-test the plugin
         working-directory: sbt-plugins
-        run: sbt "sbtUniCrossProject/publishLocal; sbtUniCrossProject/scripted"
+        run: ../sbt "sbtUniCrossProject/publishLocal; sbtUniCrossProject/scripted"
   test_sbt_uni_javadoc:
     name: sbt-uni-javadoc scripted test
     needs: changes
@@ -610,9 +604,7 @@ jobs:
           java-version: '25'
       - uses: ./.github/actions/sbt-launcher
       - uses: ./.github/actions/sbt-plugin-deps
-      - name: Install sbt
-        uses: sbt/setup-sbt@v1
       # The scripted tests run Scaladoc for Scala 3 and Scala 2.13 projects and check the jars
       - name: Build and scripted-test the plugin
         working-directory: sbt-plugins
-        run: sbt "sbtUniJavadoc/publishLocal; sbtUniJavadoc/scripted"
+        run: ../sbt "sbtUniJavadoc/publishLocal; sbtUniJavadoc/scripted"

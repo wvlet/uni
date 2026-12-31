@@ -80,7 +80,7 @@ export UNI_OPENAI_TEST_MODELS=gpt-6-luna
 Rerun the failed job (`gh run rerun <id> --failed`) only when the log matches an infrastructure flake:
 
 - HTTP 429 from repo1.maven.org while sbt or a plugin downloads; `Unresolved dependencies` for Uni's own sbt plugins at startup.
-- `sbt server did not start within 300 seconds` in a scripted test job; `hashFiles(...) failed` in the setup-sbt cache step.
+- `sbt server did not start within 300 seconds` in a scripted test job.
 - `RunTerminatedException` in a Scala.js job when Playwright's browser died.
 - Drag-autoscroll tests (`CollectionTest`, `BehaviorTest`) on slow runners; a fresh push is a more reliable retry than a rerun. `UUIDv7Test`'s 50 ms window.
 
