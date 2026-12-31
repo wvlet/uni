@@ -238,4 +238,87 @@ class RxResourceTest extends UniTest:
     f.log.last shouldContain "bad"
   }
 
+  test("a subscriber that throws gets its error and an end") {
+    val bodies = Seq[Rx[Int]](
+      Rx.single(1),
+      Rx.fromSeq(1 to 3),
+      Rx.fromIterator(Iterator(1, 2)),
+      RxResource.pure(0).use(_ => Rx.fromSeq(1 to 3))
+    )
+    bodies.foreach { body =>
+      val f     = Fixture()
+      val error = IllegalStateException("bad")
+      RxRunner.run(f.resource("a").use(_ => body)) {
+        case OnNext(_) =>
+          throw error
+        case other =>
+          f.log += other.toString
+      }
+      f.log.sorted.toSeq shouldBe Seq(OnFailure(error).toString, "release a")
+      f.log.clear()
+      intercept[IllegalStateException] {
+        f.resource("a").use(_ => body).run(_ => throw error)
+      } shouldBe error
+      f.log.toSeq shouldBe Seq("release a")
+    }
+  }
+
+  test("run throws a failure as it does without the resource") {
+    val f                                        = Fixture()
+    val error                                    = IllegalStateException("bad")
+    def thrownBy(rx: Rx[Int]): Option[Throwable] =
+      try
+        rx.run()
+        None
+      catch
+        case e: IllegalStateException =>
+          Some(e)
+
+    thrownBy(f.resource("a").use(_ => Rx.exception[Int](error))) shouldBe Some(error)
+    thrownBy(f.resource("a").use[Int](_ => throw error)) shouldBe Some(error)
+    f.log.toSeq shouldBe Seq("release a", "release a")
+    thrownBy(
+      RxResource.make(Rx.single("a"))(_ => Rx.exception(error)).use(_ => Rx.single(1))
+    ) shouldBe Some(error)
+
+    val throwing = Seq[Rx[Int]](
+      Rx.single(1).map[Int](_ => throw error),
+      Rx.fromSeq(1 to 3).map[Int](_ => throw error)
+    )
+    throwing.foreach { rx =>
+      thrownBy(f.resource("a").use(_ => rx)) shouldBe thrownBy(rx)
+    }
+  }
+
+  test("a stop releases an idle inner resource before the outer one") {
+    val f    = Fixture()
+    val idle = f.resource("b").use(_ => RxDeferred[Int]().get)
+    val rx   = f.resource("a").use(_ => idle.merge(Rx.single(1)))
+    f.run(rx.take(1))
+    f.log.toSeq shouldBe Seq("OnNext(1)", "OnCompletion", "release b", "release a")
+    f.log.clear()
+    RxRunner.runOnce(rx)(ev => f.log += ev.toString)
+    f.log.toSeq shouldBe Seq("OnNext(1)", "release b", "release a")
+  }
+
+  test("an iterator in the body is closed before the resource is released") {
+    def check(start: Rx[Unit], go: () => Unit): Unit =
+      val f = Fixture()
+      f.run(
+        f.resource("a")
+          .use { _ =>
+            start.flatMap(_ =>
+              Rx.fromResource[AutoCloseable, Int](() => f.log += "close")(_ => Iterator(1, 2))
+            )
+          }
+          .take(1)
+      )
+      go()
+      f.log.toSeq shouldBe Seq("OnNext(1)", "OnCompletion", "close", "release a")
+
+    check(Rx.single(()), () => ())
+    val gate = RxDeferred[Unit]()
+    check(gate.get, () => gate.complete(()).run(): Unit)
+  }
+
 end RxResourceTest

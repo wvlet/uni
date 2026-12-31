@@ -296,6 +296,66 @@ class RxConcurrencyTest extends UniTest:
       semaphore.available.await shouldBe 1L
   }
 
+  test("RxResource: a cancel waits for work in progress on another thread") {
+    // Each work blocks on the gate, and logs when it is done
+    def check(inner: (() => Unit) => Rx[Int], expected: Seq[String]): Unit =
+      val log          = java.util.concurrent.ConcurrentLinkedQueue[String]()
+      val entered      = CountDownLatch(1)
+      val gate         = CountDownLatch(1)
+      val done         = CountDownLatch(1)
+      def work(): Unit =
+        entered.countDown()
+        gate.await(10, TimeUnit.SECONDS)
+        log.add("worked")
+
+      val start = RxDeferred[Unit]()
+      val outer =
+        RxResource.make(start.get)(_ =>
+          Rx.single {
+            log.add("release outer")
+            done.countDown()
+          }
+        )
+      val nested = inner(() => work())
+      val c      = RxRunner.run(outer.use(_ => nested))(_ => ())
+      val t      = Thread { () =>
+        start.complete(()).run(): Unit
+      }
+      t.start()
+      entered.await(10, TimeUnit.SECONDS) shouldBe true
+      c.cancel
+      log.isEmpty shouldBe true
+      gate.countDown()
+      done.await(10, TimeUnit.SECONDS) shouldBe true
+      t.join()
+      log.toArray.toSeq shouldBe expected
+    end check
+
+    check(
+      work =>
+        Rx.single {
+          work();
+          1
+        },
+      Seq("worked", "release outer")
+    )
+    check(
+      work =>
+        Rx.fromIterator(
+          Iterator.continually {
+            work();
+            1
+          }
+        ),
+      Seq("worked", "release outer")
+    )
+    // The resource that the cancelled acquire still returns is dropped before the outer release
+    check(
+      work => RxResource.make(Rx.single(work()))(_ => Rx.empty[Unit]).use(_ => Rx.single(1)),
+      Seq("worked", "release outer")
+    )
+  }
+
   test("RxBoundedQueue: elements are conserved when offers race with cancelled takes") {
     val queue    = RxBoundedQueue[Int](4)
     val received = AtomicInteger(0)
