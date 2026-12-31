@@ -35,25 +35,52 @@ class LlmApiException(
 object LlmApiException:
   /**
     * Read the error shapes of the vendors: `{"error": {"type"|"code"|"status", "message"}}` and
-    * Bedrock's `{"message": ...}`
+    * Bedrock's `{"message": ...}`. A field of another type is skipped, so an unknown shape still
+    * gives an exception with the status and the body. Gemini's `code` is a number that repeats the
+    * HTTP status, so its error type is `status`, such as `RESOURCE_EXHAUSTED`.
     */
   def fromHttpException(e: HttpException): Throwable =
     e.statusCode match
-      case Some(code) =>
-        val body = e.contentAsString.getOrElse("")
-        val json = Json.parseOrString(body)
-        val err  = JsonObj.unapply(json).flatMap(_.objOpt("error"))
-        val tpe  = err
-          .flatMap(o => o.strOpt("type").orElse(o.strOpt("code")).orElse(o.strOpt("status")))
+      case Some(status) =>
+        val body  = e.contentAsString.getOrElse("")
+        val json  = JsonObj.unapply(Json.parseOrString(body))
+        val error = json.flatMap(_.raw("error"))
+        val err   = error.flatMap(JsonObj.unapply)
+        val tpe   = err
+          .flatMap(o =>
+            text(o, "type")
+              .orElse(text(o, "code"))
+              .orElse(text(o, "status"))
+              .orElse(
+                o.raw("code")
+                  .collect {
+                    case JSONLong(code) if code != status =>
+                      code.toString
+                  }
+              )
+          )
           .orElse(e.response.flatMap(_.header("x-amzn-ErrorType")).map(_.takeWhile(_ != ':')))
         val msg = err
-          .flatMap(_.strOpt("message"))
-          .orElse(JsonObj.unapply(json).flatMap(_.strOpt("message")))
+          .flatMap(text(_, "message"))
+          .orElse(
+            error.collect { case JSONString(message) =>
+              message
+            }
+          )
+          .orElse(json.flatMap(text(_, "message")))
           .orElse(Some(body).filter(_.trim.nonEmpty))
-          .getOrElse(s"${HttpStatus.ofCode(code).reason} (empty body)")
-        LlmApiException(code, tpe, msg, body, e)
+          .getOrElse(s"${HttpStatus.ofCode(status).reason} (empty body)")
+        LlmApiException(status, tpe, msg, body, e)
       case None =>
         e
+
+  private def text(o: JsonObj, key: String): Option[String] = o
+    .raw(key)
+    .collect { case JSONString(s) =>
+      s
+    }
+
+end LlmApiException
 
 /**
   * How to authenticate to Amazon Bedrock: a Bedrock API key (from `AWS_BEARER_TOKEN_BEDROCK`) or
