@@ -195,11 +195,24 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
     val decoder = Utf8StreamDecoder()
     try
       var continue = true
-      while continue && !stopReading do
-        val n = ops.read(fd, buf, PollMillis)
+      // Bytes read since the drain ended
+      var late = 0
+      while continue do
+        // The PTY still holds what the program wrote before its exit, however late this thread is.
+        // It holds less than MaxLateBytes, so a background job that keeps writing can't go on
+        val stopping = stopReading
+        val timeout  =
+          if stopping then
+            0
+          else
+            PollMillis
+        val n = ops.read(fd, buf, timeout)
         if n > 0 then
           emit(decoder.decode(buf, n))
-        else if n < 0 then
+          if stopping then
+            late += n
+            continue = late < MaxLateBytes
+        else if n < 0 || stopping then
           continue = false
       emit(decoder.flush())
     catch
@@ -207,6 +220,8 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
         warn(s"Reading from the PTY of ${name} (pid ${processId}) failed", e)
     finally
       readerDone.countDown()
+
+  end readLoop
 
   private def writeLoop(): Unit =
     try
@@ -312,9 +327,10 @@ private[term] class PosixPtyProcess(ops: PosixPtyOps, processId: Int, fd: Int, n
 end PosixPtyProcess
 
 private[term] object PosixPtyProcess:
-  private final val ReadBufferSize = 8192
-  private final val PollMillis     = 100
-  private final val DrainMillis    = 500L
+  private final val ReadBufferSize     = 8192
+  private final val PollMillis         = 100
+  private[term] final val DrainMillis  = 500L
+  private[term] final val MaxLateBytes = 1024 * 1024
   // One write can go over it, so that a large paste is never refused by itself
   private[term] final val MaxQueuedBytes = 16L * 1024 * 1024
   // Queued to wake the writer thread when the program exits
