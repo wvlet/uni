@@ -2,7 +2,10 @@
 # A trace model of Rx `map`, `filter`, `take`, and `changes`
 
 A stream is modeled as the list of events a downstream observes. The downstream always continues,
-so the model leaves out `RxResult.Stop`, continuous mode, cancellation, and concurrency.
+so the model leaves out `RxResult.Stop`, cancellation, and concurrency.
+
+The events are those `RxRunner.run` delivers, where the first error ends the stream. `RxR3.lean` and
+`RxR3Ops.lean` model all four of Uni's events, including an `OnError` the stream continues past.
 
 Each operator is a function from the input trace to the output trace. The theorems state the rules
 of `docs/rx/events.md` (completion and `take`).
@@ -12,7 +15,7 @@ through `RxRunner`.
 
 namespace UniSpec.Rx
 
-/-- An Rx event: `OnNext`, `OnCompletion`, or `OnError`. -/
+/-- An event of `RxRunner.run`: `OnNext`, `OnCompletion`, or `OnFailure`. -/
 inductive Event where
   | next (v : Int)
   | done
