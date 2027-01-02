@@ -162,18 +162,21 @@ class CommandLauncher(
       return LauncherResult(null, None, showedHelp = true)
 
     // Skip building the instance when only help will be shown, as required options may be missing
-    val instance =
+    val (instance, sharedOptions) =
       if deferredHelp then
-        null
+        (null, context.sharedOptions)
       else
-        buildInstance(parseResult)
+        buildInstance(context, parseResult)
 
     subCommandName match
       case Some(cmdName) =>
         // Find matching sub-command
         findSubCommand(cmdName) match
           case Some(subLauncher) =>
-            val subResult = subLauncher.execute(context.child(cmdName), remainingArgs)
+            val subResult = subLauncher.execute(
+              context.child(cmdName).copy(sharedOptions = sharedOptions),
+              remainingArgs
+            )
             LauncherResult(instance, subResult.executedMethod, subResult.showedHelp)
           case None =>
             // Check for method command
@@ -250,23 +253,44 @@ class CommandLauncher(
     LauncherResult(instance, Some((method, result)), showedHelp = false)
 
   /**
-    * Build an instance of the command class from parsed values
+    * Build an instance of the command class from parsed values, and the option objects to share
+    * with its modules. A parameter with an option class of a parent command takes the parent's
+    * object: the parent has already read these options from the command line
     */
-  private def buildInstance(parseResult: ParseResult): Any = buildInstanceFromSurface(
-    surface,
-    parseResult
-  )
+  private def buildInstance(
+      context: CommandContext,
+      parseResult: ParseResult
+  ): (Any, Map[String, Any]) =
+    val params = surface.params
+    val args   = params.map { p =>
+      def own = resolveOne(p, p.getDefaultValue, parseResult, "parameter")
+      if isUnannotatedNested(p) then
+        context.sharedOptions.getOrElse(p.surface.fullName, own)
+      else
+        own
+    }
+    val shared = params
+      .zip(args)
+      .collect {
+        case (p, arg) if isUnannotatedNested(p) =>
+          p.surface.fullName -> arg
+      }
+    (newInstance(surface, args), context.sharedOptions ++ shared)
+
+  private def newInstance(surf: Surface, args: Seq[Any]): Any =
+    surf.objectFactory match
+      case Some(factory) =>
+        factory.newInstance(args)
+      case None =>
+        throw IllegalStateException(s"Cannot create instance of ${surf.fullName}")
 
   /**
     * Recursively build an instance from a surface
     */
-  private def buildInstanceFromSurface(surf: Surface, parseResult: ParseResult): Any =
-    surf.objectFactory match
-      case Some(factory) =>
-        val args = surf.params.map(p => resolveOne(p, p.getDefaultValue, parseResult, "parameter"))
-        factory.newInstance(args)
-      case None =>
-        throw IllegalStateException(s"Cannot create instance of ${surf.fullName}")
+  private def buildInstanceFromSurface(surf: Surface, parseResult: ParseResult): Any = newInstance(
+    surf,
+    surf.params.map(p => resolveOne(p, p.getDefaultValue, parseResult, "parameter"))
+  )
 
   /**
     * Build method arguments from parsed values. `instance` is the method's owner, needed to read

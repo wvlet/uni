@@ -20,11 +20,14 @@ package wvlet.uni.cli.launcher
   *   The command that the execution started from
   * @param path
   *   The names that lead to the command
+  * @param sharedOptions
+  *   The option objects that the parent commands were created with, by the full name of their class
   */
 private[launcher] case class CommandContext(
     config: LauncherConfig,
     root: CommandLauncher,
-    path: Seq[String]
+    path: Seq[String],
+    sharedOptions: Map[String, Any] = Map.empty
 ):
   def child(name: String): CommandContext = copy(path = path :+ name)
 

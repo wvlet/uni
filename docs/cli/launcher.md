@@ -97,6 +97,84 @@ class GitTool:
   def status(): String = "clean"
 ```
 
+## Command modules
+
+To group commands, such as `app server start`, write a class for each group and add it with
+`addModule`. A module can have modules of its own:
+
+```scala
+case class GlobalOptions(
+  @option(prefix = "-l,--loglevel", description = "Log level")
+  logLevel: String = "info"
+)
+
+class App(opts: GlobalOptions):
+  @command(description = "Run a query", category = "Query")
+  def run(@argument(name = "query") query: String): Unit = println(query)
+
+class ServerCommand:
+  @command(description = "Start a server")
+  def start(): Unit = println("started")
+
+class JobCommand(opts: GlobalOptions):
+  @command(description = "List jobs")
+  def list(): Unit = println(s"log level: ${opts.logLevel}")
+
+class PluginCommand:
+  @command(description = "List plugins")
+  def list(): Unit = println("no plugins")
+
+val server = CommandLauncher.of[ServerCommand]("server", "Work with a server", category = "Server")
+  .addModule[JobCommand]("job", "Manage jobs")
+
+val app = Launcher.of[App]
+  .withProgramName("app")
+  .addModule(server)
+  .addModule[PluginCommand]("plugin", "Manage plugins")
+```
+
+```bash
+$ app server start
+$ app server job list
+```
+
+### Share global options
+
+Put the options in a case class, and take it as a constructor parameter of the main class and of
+each module that needs it. All of them get the same object, wherever the options are on the command
+line:
+
+```bash
+$ app -l debug server job list
+$ app server job list -l debug
+```
+
+### Categories
+
+A category is a title above commands in the help. Give it to a module in `addModule` or
+`CommandLauncher.of`, and to a method in `@command`. Commands without a category come last, under
+`[commands]`:
+
+```
+$ app
+usage: app [options] <command>
+
+[options]
+  -h, --help       Display this help message
+  -l, --loglevel   Log level
+
+[Query]
+  run      Run a query
+
+[Server]
+  server   Work with a server
+
+[commands]
+  plugin   Manage plugins
+```
+
+Categories appear in the order of the modules. Those that only methods use come first.
+
 ## Argument types
 
 An option can be a `String`, a number such as `Int` or `Double`, or a `Boolean` flag that is `true`
@@ -184,7 +262,33 @@ launcher.printHelp
 ```
 
 A help flag applies to the command it follows. `app --help` prints the top-level help, and
-`app compile --help` prints the options of the `compile` sub-command.
+`app compile --help` prints the options of the `compile` sub-command. `app` or a module without a
+command also prints its help, unless `withShowHelpOnNoArgs(false)` is set.
+
+With `withProgramName("app")`, the help and the error messages show the whole command, such as
+`app server job list`.
+
+To change the layout, extend `HelpPrinter` and pass it to `withHelpPrinter`. Override
+`render(help: CommandHelp)` to get the categories.
+
+## Mistyped commands and options
+
+An unknown command throws `UnknownCommandException`. With a program name, its message suggests the
+closest command:
+
+```
+Unknown command: app server job lst. Did you mean `app server job list`? `app server job --help` lists the commands
+```
+
+By default, options and arguments that a command doesn't take are ignored. To fail with
+`UnknownArgumentException` before the command runs, turn on `withRejectUnknownArgs`:
+
+```scala
+try app.withRejectUnknownArgs(true).execute(args)
+catch
+  case e: (UnknownCommandException | UnknownArgumentException) =>
+    println(e.getMessage)
+```
 
 ## Configuration
 
@@ -192,6 +296,8 @@ A help flag applies to the command it follows. `app --help` prints the top-level
 val configured = Launcher.of[MyApp]
   .withHelpPrefixes(Seq("-h", "--help", "-?"))
   .withShowHelpOnNoArgs(true)
+  .withProgramName("myapp")
+  .withRejectUnknownArgs(true)
 ```
 
 ## Run a command

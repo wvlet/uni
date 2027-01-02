@@ -77,6 +77,30 @@ object LauncherModuleTest:
         port: Int = 8080
     ): String = s"start ${port}"
 
+  case class GlobalOptions(
+      @option(prefix = "-l,--loglevel", description = "Log level")
+      logLevel: String = "info",
+      @option(prefix = "--region", description = "Region")
+      region: String = ""
+  )
+
+  class SharedApp(opts: GlobalOptions):
+    @command(description = "Show options")
+    def show(): String = s"app ${opts}"
+
+  // Doesn't take the options, but its modules can
+  class SharedGroup:
+    @command(description = "Ping")
+    def ping(): String = "ping"
+
+  class SharedModule(
+      opts: GlobalOptions,
+      @option(prefix = "--dry-run", description = "Dry run")
+      dryRun: Boolean = false
+  ):
+    @command(description = "Show options")
+    def show(): String = s"module ${opts} ${dryRun}"
+
   /**
     * Records the contents of each help message and its text without colors
     */
@@ -283,6 +307,25 @@ class LauncherModuleTest extends UniTest:
     resultOf(withDefault, "--port", "1") shouldBe Some("start 1")
     intercept[UnknownArgumentException](withDefault.execute(Seq("--prot", "1"))).getMessage shouldBe
       "Unknown option: --prot. Did you mean `--port`? `--help` lists the options"
+  }
+
+  test("should pass the option objects of parent commands to modules") {
+    val launcher = Launcher
+      .of[SharedApp]
+      .addModule(
+        CommandLauncher
+          .of[SharedGroup]("group", "Group")
+          .addModule[SharedModule]("module", "Module")
+      )
+    val expected = Some(s"module ${GlobalOptions("debug", "us")} true")
+    for strict <- Seq(false, true) do
+      val l = launcher.withRejectUnknownArgs(strict)
+      // The global options can be before, between, and after the command names
+      resultOf(l, "-l", "debug", "--region", "us", "group", "module", "show", "--dry-run") shouldBe
+        expected
+      resultOf(l, "group", "--region=us", "module", "--dry-run", "show", "-l", "debug") shouldBe
+        expected
+    helpOf(launcher, "group", "module", "-h").options.flatMap(_.prefixes) shouldContain "--region"
   }
 
 end LauncherModuleTest
