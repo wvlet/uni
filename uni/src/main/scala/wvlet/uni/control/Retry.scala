@@ -35,22 +35,14 @@ object Retry extends LogSupport:
   def retryableFailure(e: Throwable)    = Failed(isRetryable = true, e)
   def nonRetryableFailure(e: Throwable) = Failed(isRetryable = false, e)
 
-  private val defaultMaxRetry = 3
-
-  // The default of the maxRetry parameters. It tells an omitted limit from an explicit 3, since only
-  // the omitted one gives way to withMaxElapsedMillis
-  private val unspecifiedMaxRetry = Int.MinValue
-
   def withBackOff(
-      maxRetry: Int = unspecifiedMaxRetry,
+      maxRetry: Int = 3,
       initialIntervalMillis: Int = 100,
       maxIntervalMillis: Int = 15000,
       multiplier: Double = 1.5
-  ): RetryContext = newRetryContext(maxRetry).withBackOff(
-    initialIntervalMillis,
-    maxIntervalMillis,
-    multiplier
-  )
+  ): RetryContext = defaultRetryContext
+    .withMaxRetry(maxRetry)
+    .withBackOff(initialIntervalMillis, maxIntervalMillis, multiplier)
 
   def withBoundedBackoff(
       initialIntervalMillis: Int = 100,
@@ -81,21 +73,13 @@ object Retry extends LogSupport:
     )
 
   def withJitter(
-      maxRetry: Int = unspecifiedMaxRetry,
+      maxRetry: Int = 3,
       initialIntervalMillis: Int = 100,
       maxIntervalMillis: Int = 15000,
       multiplier: Double = 1.5
-  ): RetryContext = newRetryContext(maxRetry).withJitter(
-    initialIntervalMillis,
-    maxIntervalMillis,
-    multiplier
-  )
-
-  private def newRetryContext(maxRetry: Int): RetryContext =
-    if maxRetry == unspecifiedMaxRetry then
-      defaultRetryContext
-    else
-      defaultRetryContext.withMaxRetry(maxRetry)
+  ): RetryContext = defaultRetryContext
+    .withMaxRetry(maxRetry)
+    .withJitter(initialIntervalMillis, maxIntervalMillis, multiplier)
 
   private val defaultRetryContext: RetryContext =
     val retryConfig = RetryPolicyConfig()
@@ -103,7 +87,7 @@ object Retry extends LogSupport:
       context = None,
       lastError = NOT_STARTED,
       retryCount = 0,
-      maxRetry = defaultMaxRetry,
+      maxRetry = 3,
       retryWaitStrategy = new Jitter(retryConfig),
       nextWaitMillis = retryConfig.initialIntervalMillis,
       baseWaitMillis = retryConfig.initialIntervalMillis,
@@ -169,8 +153,7 @@ object Retry extends LogSupport:
       // Time from the start of the run to the last failure
       elapsedMillis: Long = 0,
       ticker: Ticker = Ticker.systemTicker,
-      private val startNanos: Option[Long] = None,
-      private val isMaxRetrySpecified: Boolean = false
+      private val startNanos: Option[Long] = None
   ):
     def init(context: Option[Any] = None): RetryContext = this.copy(
       context = context,
@@ -250,44 +233,35 @@ object Retry extends LogSupport:
     )
 
     /** Set how many times to run the code, the first attempt included */
-    def withMaxRetry(newMaxRetry: Int): RetryContext = this.copy(
-      maxRetry = newMaxRetry,
-      isMaxRetrySpecified = true
-    )
+    def withMaxRetry(newMaxRetry: Int): RetryContext = this.copy(maxRetry = newMaxRetry)
 
-    def noRetry: RetryContext = withMaxRetry(0)
+    def noRetry: RetryContext = this.copy(maxRetry = 0)
 
     /**
       * Retry until the given time has passed since the start of each run. No retry starts when its
       * wait would reach the limit, but a call that is already running is not interrupted.
       *
-      * The default limit of 3 calls no longer applies. If `maxRetry` is set too, the run ends at
-      * whichever limit comes first.
+      * This replaces the `maxRetry` set so far, including [[noRetry]]. To limit the number of calls
+      * too, call [[withMaxRetry]] after this method.
       *
       * On Scala.js, use this with [[runAsyncWithContext]], because [[run]] can't wait between calls
       * there.
       */
     def withMaxElapsedMillis(newMaxElapsedMillis: Long): RetryContext =
       require(newMaxElapsedMillis >= 0, s"maxElapsedMillis must be >= 0: ${newMaxElapsedMillis}")
-      this.copy(
-        maxElapsedMillis = Some(newMaxElapsedMillis),
-        maxRetry =
-          if isMaxRetrySpecified then
-            maxRetry
-          else
-            Int.MaxValue
-      )
+      this.copy(maxElapsedMillis = Some(newMaxElapsedMillis), maxRetry = Int.MaxValue)
 
     /**
-      * Remove the time limit, and go back to the default limit of 3 calls unless `maxRetry` is set
+      * Remove the time limit, and go back to the default limit of 3 calls if there is no other
+      * limit
       */
     def noMaxElapsedMillis: RetryContext = this.copy(
       maxElapsedMillis = None,
       maxRetry =
-        if isMaxRetrySpecified then
-          maxRetry
+        if hasNoMaxRetry then
+          defaultRetryContext.maxRetry
         else
-          defaultMaxRetry
+          maxRetry
     )
 
     /** Set the clock that measures the elapsed time. Use a ManualTicker for testing */

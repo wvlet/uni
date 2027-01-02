@@ -315,26 +315,26 @@ class RetryTest extends UniTest:
   }
 
   test("stop at the max retry when it comes before the time limit") {
-    for retry <- List(
-        Retry.withBackOff(maxRetry = 3, initialIntervalMillis = 0).withMaxElapsedMillis(10000),
-        noWait.withMaxElapsedMillis(10000).withMaxRetry(3),
-        noWait.withMaxRetry(3).withMaxElapsedMillis(10000)
-      )
-    do
-      val (limited, call) = timeLimited(retry)
-      val e               = intercept[MaxRetryException](limited.run(call()))
-      e.retryContext.retryCount shouldBe 3
-      e.getMessage shouldContain "max retry count 3/3"
+    val (retry, call) = timeLimited(noWait.withMaxElapsedMillis(10000).withMaxRetry(3))
+    val e             = intercept[MaxRetryException](retry.run(call()))
+    e.retryContext.retryCount shouldBe 3
+    e.getMessage shouldContain "max retry count 3/3"
   }
 
-  test("keep noRetry with a time limit") {
-    val (retry, call) = timeLimited(noWait.noRetry.withMaxElapsedMillis(10000))
+  test("replace the max retry set before the time limit") {
+    for retry <- List(noWait.withMaxRetry(3), noWait.noRetry) do
+      val (limited, call) = timeLimited(retry.withMaxElapsedMillis(10000))
+      intercept[MaxRetryException](limited.run(call())).retryContext.retryCount shouldBe 10
+  }
+
+  test("don't retry with noRetry after the time limit") {
+    val (retry, call) = timeLimited(noWait.withMaxElapsedMillis(10000).noRetry)
     intercept[MaxRetryException](retry.run(call())).retryContext.retryCount shouldBe 1
   }
 
-  test("restore the default max retry without a time limit") {
+  test("keep a max retry without a time limit") {
     noWait.withMaxElapsedMillis(10000).noMaxElapsedMillis.maxRetry shouldBe 3
-    noWait.withMaxRetry(5).withMaxElapsedMillis(10000).noMaxElapsedMillis.maxRetry shouldBe 5
+    noWait.withMaxElapsedMillis(10000).withMaxRetry(5).noMaxElapsedMillis.maxRetry shouldBe 5
   }
 
   test("reject a negative time limit") {

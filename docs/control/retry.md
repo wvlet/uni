@@ -34,7 +34,15 @@ The clock starts at each `run`, and covers both the calls and the waits. `Retry`
 next wait would reach the limit, and throws `MaxRetryException`. It doesn't interrupt a call that is
 already running, so set a timeout on the call itself too.
 
-If you also set `maxRetry`, `Retry` stops at whichever limit comes first.
+`withMaxElapsedMillis` replaces the `maxRetry` set before it. To limit the number of calls too, call
+`withMaxRetry` after it, and `Retry` stops at whichever limit comes first:
+
+```scala reset
+val retry = Retry
+  .withJitter()
+  .withMaxElapsedMillis(60 * 60 * 1000)
+  .withMaxRetry(100)
+```
 
 For async calls, and always on Scala.js, where `run` can't wait between calls, use
 `runAsyncWithContext`. The clock starts when the `Rx` runs:

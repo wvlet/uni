@@ -243,7 +243,8 @@ val body: String = Retry.withBackOff(maxRetry = 5).run {
 val patient = Retry.withJitter(maxIntervalMillis = 30000).withMaxElapsedMillis(60 * 60 * 1000)
 ```
 
-Both limits apply if `maxRetry` is set too. On Scala.js, use `runAsyncWithContext`, since `run` can't
+`withMaxElapsedMillis` replaces the `maxRetry` set before it. Call `withMaxRetry` after it to apply
+both limits. On Scala.js, use `runAsyncWithContext`, since `run` can't
 wait between calls there.
 
 ## MCP server over stdio
