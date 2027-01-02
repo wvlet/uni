@@ -323,7 +323,8 @@ object Retry extends LogSupport:
     /**
       * Run `handler` after a failure that will be retried, before the wait. It replaces the default
       * action, which logs a warning. It doesn't run after the last failure, which `run` throws as a
-      * [[MaxRetryException]].
+      * [[MaxRetryException]]. With a time limit, no retry follows if the handler itself uses up the
+      * remaining time.
       */
     def beforeRetry[U](handler: RetryContext => U): RetryContext = this.copy(beforeRetryAction =
       handler

@@ -151,7 +151,7 @@ class MCPClient private[mcp] (
         throw HttpException.fromResponse(response)
       response
     catch
-      // Retries are off, so the wrapper of a retryable error only adds "Reached max retry count 0/0"
+      // Retries are off, so the wrapper of a retryable error only adds the retry count
       case e: HttpMaxRetryException =>
         throw httpFailure(e.getCause)
       case e @ (_: HttpException | _: IOException) =>
