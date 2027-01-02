@@ -16,10 +16,12 @@ package wvlet.uni.control
 import wvlet.uni.control.Retry.MaxRetryException
 import wvlet.uni.control.Retry.RetryContext
 import wvlet.uni.rx.Rx
+import wvlet.uni.rx.Ticker
 import wvlet.uni.test.UniTest
 import wvlet.uni.test.empty
 import wvlet.uni.test.defined
 
+import java.util.concurrent.TimeUnit
 import scala.concurrent.TimeoutException
 
 /**
@@ -270,6 +272,123 @@ class RetryTest extends UniTest:
         count shouldBe 3
         e.retryContext.retryCount shouldBe 3
         (elapsedMillisSince(start) >= 90) shouldBe true
+      }
+  }
+
+  // Each call of a time-limited retry takes this long on the manual clock
+  private val callMillis = 1000
+
+  private def timeLimited(retry: RetryContext): (RetryContext, () => Nothing) =
+    val ticker = Ticker.manualTicker
+    (
+      retry.noRetryLogging.withTicker(ticker),
+      () =>
+        ticker.advance(callMillis, TimeUnit.MILLISECONDS)
+        throw IllegalStateException("retry test")
+    )
+
+  private val noWait = Retry.withBackOff(initialIntervalMillis = 0)
+
+  test("retry until the time limit instead of the default max retry") {
+    val (retry, call) = timeLimited(noWait.withMaxElapsedMillis(10000))
+    // The second run checks that each run has its own time limit
+    for _ <- 1 to 2 do
+      val e = intercept[MaxRetryException](retry.run(call()))
+      e.retryContext.retryCount shouldBe 10
+      e.retryContext.elapsedMillis shouldBe 10000
+      e.getMessage shouldContain "time limit of 10.00 sec after 10 calls in 10.00 sec"
+      e.getMessage shouldContain "retry test"
+  }
+
+  test("succeed within the time limit") {
+    var count         = 0
+    val (retry, call) = timeLimited(Retry.withJitter(initialIntervalMillis = 0))
+    retry
+      .withMaxElapsedMillis(3600000)
+      .run {
+        count += 1
+        if count < 100 then
+          call()
+        else
+          "success"
+      } shouldBe "success"
+  }
+
+  test("stop at the max retry when it comes before the time limit") {
+    for retry <- List(
+        Retry.withBackOff(maxRetry = 3, initialIntervalMillis = 0).withMaxElapsedMillis(10000),
+        noWait.withMaxElapsedMillis(10000).withMaxRetry(3),
+        noWait.withMaxRetry(3).withMaxElapsedMillis(10000)
+      )
+    do
+      val (limited, call) = timeLimited(retry)
+      val e               = intercept[MaxRetryException](limited.run(call()))
+      e.retryContext.retryCount shouldBe 3
+      e.getMessage shouldContain "max retry count 3/3"
+  }
+
+  test("keep noRetry with a time limit") {
+    val (retry, call) = timeLimited(noWait.noRetry.withMaxElapsedMillis(10000))
+    intercept[MaxRetryException](retry.run(call())).retryContext.retryCount shouldBe 1
+  }
+
+  test("restore the default max retry without a time limit") {
+    noWait.withMaxElapsedMillis(10000).noMaxElapsedMillis.maxRetry shouldBe 3
+    noWait.withMaxRetry(5).withMaxElapsedMillis(10000).noMaxElapsedMillis.maxRetry shouldBe 5
+  }
+
+  test("reject a negative time limit") {
+    intercept[IllegalArgumentException] {
+      noWait.withMaxElapsedMillis(-1)
+    }
+  }
+
+  test("fail without a wait that would reach the time limit") {
+    var retried       = false
+    val start         = System.nanoTime()
+    val (retry, call) = timeLimited(
+      Retry
+        .withBackOff(initialIntervalMillis = longBackoffMillis)
+        .withMaxElapsedMillis(longBackoffMillis)
+    )
+    val e = intercept[MaxRetryException] {
+      retry.beforeRetry(_ => retried = true).run(call())
+    }
+    e.retryContext.retryCount shouldBe 1
+    retried shouldBe false
+    (elapsedMillisSince(start) < longBackoffMillis / 2) shouldBe true
+  }
+
+  test("count the time of the beforeRetry action") {
+    val ticker = Ticker.manualTicker
+    val e      = intercept[MaxRetryException] {
+      noWait
+        .withMaxElapsedMillis(10000)
+        .withTicker(ticker)
+        .beforeRetry(_ => ticker.advance(5000, TimeUnit.MILLISECONDS))
+        .run(throw IllegalStateException("retry test"))
+    }
+    e.retryContext.retryCount shouldBe 2
+    e.retryContext.elapsedMillis shouldBe 10000
+  }
+
+  test("start the time limit of an async call when the Rx runs") {
+    val ticker = Ticker.manualTicker
+    val rx     =
+      noWait
+        .withMaxElapsedMillis(10000)
+        .noRetryLogging
+        .withTicker(ticker)
+        .runAsyncWithContext(()) {
+          ticker.advance(callMillis, TimeUnit.MILLISECONDS)
+          Rx.exception[String](IllegalStateException("retry test"))
+        }
+    // The time before the run doesn't count
+    ticker.advance(1, TimeUnit.HOURS)
+    rx.map(_ => fail("should not succeed"))
+      .recover { case e: MaxRetryException =>
+        e.retryContext.retryCount shouldBe 10
+        e.retryContext.elapsedMillis shouldBe 10000
       }
   }
 

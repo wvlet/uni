@@ -238,7 +238,13 @@ import wvlet.uni.http.{Http, Request}
 val body: String = Retry.withBackOff(maxRetry = 5).run {
   Http.client.newSyncClient.send(Request.get("https://example.com/")).contentAsString.getOrElse("")
 }
+
+// Retry with jitter for up to 1 hour, instead of the default 3 calls
+val patient = Retry.withJitter(maxIntervalMillis = 30000).withMaxElapsedMillis(60 * 60 * 1000)
 ```
+
+Both limits apply if `maxRetry` is set too. On Scala.js, use `runAsyncWithContext`, since `run` can't
+wait between calls there.
 
 ## MCP server over stdio
 
