@@ -2,22 +2,24 @@ import UniSpec.Rx
 import UniSpec.RxRecover
 
 /-!
-# An R3-style event model, compared with today's two run modes
+# Uni's event model, compared with the two run modes it replaced
 
-An experiment, not a model of current code. [R3](https://github.com/Cysharp/R3) splits Uni's
-`OnError` in two:
+The model of Uni's four events, which follow [R3](https://github.com/Cysharp/R3):
 
-- `resume`: an error that does not end the stream (R3's `OnErrorResume`), raised by an operator
-  such as a throwing `map`;
-- `failed`: the terminal failure (R3's `OnCompleted(Result.Failure)`), raised by a source that has
-  ended, such as a failed `Rx.future` or `Rx.queue`.
+- `next`: a value (`OnNext`);
+- `resume`: an error that does not end the stream (`OnError`, R3's `OnErrorResume`), raised by an
+  operator such as a throwing `map`;
+- `done`: the terminal success (`OnCompletion`);
+- `failed`: the terminal failure (`OnFailure`, R3's `OnCompleted(Result.Failure)`), raised by a
+  source that has ended, such as a failed `Rx.future`.
 
-`done` is the terminal success. A stream ends at its first terminal event, in one semantics with no
+A stream ends at its first terminal event, in one semantics with no
 run mode: the sink cuts the trace there and nowhere else.
 
-Today's `RxRunner` has one `OnError` (`Event.fail`) for both, and the run mode decides whether it
-ends the stream: default mode cuts at every `OnError`, continuous mode at none, so an
-`OnCompletion` does not end a continuous stream either. The theorems below show:
+In the theorems below, "today" means `RxRunner` before it adopted this model (2026-11). It had one
+`OnError` (`Event.fail`) for both errors, and the run mode decided whether it
+ended the stream: default mode cut at every `OnError`, continuous mode at none, so an
+`OnCompletion` did not end a continuous stream either. The theorems show:
 
 1. default mode is this model plus `resumeAsFailure` (R3's `OnErrorResumeAsFailure`) before the
    sink (`default_mode_eq`);
@@ -37,11 +39,11 @@ open UniSpec.Rx (Event Mode)
 
 inductive REvent where
   | next (v : Int)
-  /-- A non-terminal error (R3 `OnErrorResume`) -/
+  /-- `OnError`: the stream goes on (R3 `OnErrorResume`) -/
   | resume
-  /-- Terminal success -/
+  /-- `OnCompletion`: the stream completed -/
   | done
-  /-- Terminal failure (R3 `OnCompleted(Result.Failure)`) -/
+  /-- `OnFailure`: the stream failed (R3 `OnCompleted(Result.Failure)`) -/
   | failed
   deriving Repr, DecidableEq
 

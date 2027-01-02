@@ -142,6 +142,25 @@ def take : Nat → List REvent → List REvent
   | n + 1, .resume :: s => .resume :: take (n + 1) s
   | _ + 1, e :: _ => [e]
 
+/-- The number of values in the trace. -/
+def countNext : List REvent → Nat
+  | [] => 0
+  | .next _ :: s => countNext s + 1
+  | _ :: s => countNext s
+
+/-- `take(n)` emits at most n values, however many errors pass through it. -/
+theorem take_countNext_le (n : Nat) (s : List REvent) : countNext (take n s) ≤ n := by
+  induction s generalizing n with
+  | nil => cases n <;> simp [take, countNext]
+  | cons e s ih =>
+    cases n with
+    | zero => simp [take, countNext]
+    | succ n =>
+      cases e with
+      | next v => simpa [take, countNext] using ih n
+      | resume => simpa [take, countNext] using ih (n + 1)
+      | _ => simp [take, countNext]
+
 theorem take_default_eq (n : Nat) (s : List REvent) :
     (observe (resumeAsFailure (take n s))).map erase = Rx.take n (s.map erase) := by
   rw [observe_resumeAsFailure_erase]
