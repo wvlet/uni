@@ -17,17 +17,31 @@ import wvlet.uni.surface.{MethodSurface, Surface}
 
 /**
   * Configuration for the launcher
+  *
+  * @param showHelpOnNoArgs
+  *   Show the help when the command line names no command, also after options
+  * @param programName
+  *   The name that starts the command line, for help and error messages
+  * @param rejectUnknownArgs
+  *   Fail before running a command when it doesn't take one of the options or arguments. They are
+  *   ignored otherwise
   */
 case class LauncherConfig(
     helpPrinter: HelpPrinter = HelpPrinter.default,
     helpPrefixes: Seq[String] = Seq("-h", "--help"),
-    showHelpOnNoArgs: Boolean = true
+    showHelpOnNoArgs: Boolean = true,
+    programName: String = "",
+    rejectUnknownArgs: Boolean = false
 ):
   def withHelpPrinter(printer: HelpPrinter): LauncherConfig = copy(helpPrinter = printer)
 
   def withHelpPrefixes(prefixes: Seq[String]): LauncherConfig = copy(helpPrefixes = prefixes)
 
   def withShowHelpOnNoArgs(show: Boolean): LauncherConfig = copy(showHelpOnNoArgs = show)
+
+  def withProgramName(name: String): LauncherConfig = copy(programName = name)
+
+  def withRejectUnknownArgs(reject: Boolean): LauncherConfig = copy(rejectUnknownArgs = reject)
 
 /**
   * Main entry point for CLI command execution
@@ -55,17 +69,19 @@ case class Launcher(config: LauncherConfig, private[launcher] val mainLauncher: 
 
   /**
     * Add a sub-command module
+    *
+    * @param category
+    *   Title above the module in the help, if any
     */
-  inline def addModule[M](name: String, description: String): Launcher =
-    val subLauncher = Launcher.newCommandLauncher[M](name, description)
-    val newMain     = CommandLauncher(
-      info = mainLauncher.info,
-      surface = mainLauncher.surface,
-      schema = mainLauncher.schema,
-      methods = mainLauncher.methods,
-      subCommands = mainLauncher.subCommands :+ subLauncher
-    )
-    Launcher(config, newMain)
+  inline def addModule[M](name: String, description: String, category: String = ""): Launcher =
+    addModule(CommandLauncher.of[M](name, description, category))
+
+  /**
+    * Add a sub-command module made by `CommandLauncher.of`, which can have modules of its own
+    */
+  def addModule(module: CommandLauncher): Launcher = copy(mainLauncher =
+    mainLauncher.addModule(module)
+  )
 
   /**
     * Update configuration
@@ -84,17 +100,19 @@ case class Launcher(config: LauncherConfig, private[launcher] val mainLauncher: 
     config.withShowHelpOnNoArgs(show)
   )
 
+  def withProgramName(name: String): Launcher = copy(config = config.withProgramName(name))
+
+  def withRejectUnknownArgs(reject: Boolean): Launcher = copy(config =
+    config.withRejectUnknownArgs(reject)
+  )
+
 end Launcher
 
 object Launcher:
   /**
     * Create a launcher for the given command class
     */
-  inline def of[A]: Launcher =
-    val surface  = Surface.of[A]
-    val methods  = Surface.methodsOf[A]
-    val launcher = newCommandLauncherFromSurface(surface, methods, "", "")
-    Launcher(LauncherConfig(), launcher)
+  inline def of[A]: Launcher = Launcher(LauncherConfig(), CommandLauncher.of[A]("", ""))
 
   /**
     * Execute a command and return the instance
@@ -112,27 +130,17 @@ object Launcher:
       result.instance.asInstanceOf[A]
 
   /**
-    * Create a new CommandLauncher for a type
-    */
-  inline private[launcher] def newCommandLauncher[A](
-      name: String,
-      description: String
-  ): CommandLauncher =
-    val surface = Surface.of[A]
-    val methods = Surface.methodsOf[A]
-    newCommandLauncherFromSurface(surface, methods, name, description)
-
-  /**
     * Create a CommandLauncher from Surface
     */
   private[launcher] def newCommandLauncherFromSurface(
       surface: Surface,
       methods: Seq[MethodSurface],
       name: String,
-      description: String
+      description: String,
+      category: String
   ): CommandLauncher =
     // Get the class-level command annotation info if present
-    val (desc, usage, isDefault) = surface
+    val (desc, usage, isDefault, annotatedCategory) = surface
       .findAnnotation("command")
       .map { annot =>
         (
@@ -143,12 +151,23 @@ object Launcher:
             annot.getAs[String]("description").getOrElse("")
           ,
           annot.getAs[String]("usage").getOrElse(""),
-          annot.getAs[Boolean]("isDefault").getOrElse(false)
+          annot.getAs[Boolean]("isDefault").getOrElse(false),
+          annot.getAs[String]("category").getOrElse("")
         )
       }
-      .getOrElse((description, "", false))
+      .getOrElse((description, "", false, ""))
 
-    val cmdInfo = CommandInfo(name = name, description = desc, usage = usage, isDefault = isDefault)
+    val cmdInfo = CommandInfo(
+      name = name,
+      description = desc,
+      usage = usage,
+      isDefault = isDefault,
+      category =
+        if category.nonEmpty then
+          category
+        else
+          annotatedCategory
+    )
 
     val schema = ClassOptionSchema(surface)
 

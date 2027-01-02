@@ -17,8 +17,17 @@ import wvlet.uni.surface.{MethodSurface, Parameter, Surface}
 
 /**
   * Information about a command
+  *
+  * @param category
+  *   Title above this command in the help of its parent command
   */
-case class CommandInfo(name: String, description: String, usage: String, isDefault: Boolean)
+case class CommandInfo(
+    name: String,
+    description: String,
+    usage: String,
+    isDefault: Boolean,
+    category: String = ""
+)
 
 /**
   * Result of executing a command
@@ -39,26 +48,109 @@ class CommandLauncher(
     val methods: Seq[MethodSurface],
     val subCommands: Seq[CommandLauncher]
 ):
-  private val helpPrefixes = Seq("-h", "--help")
+  /**
+    * Add a sub-command module
+    *
+    * @param category
+    *   Title above the module in the help, if any
+    */
+  inline def addModule[M](
+      name: String,
+      description: String,
+      category: String = ""
+  ): CommandLauncher = addModule(CommandLauncher.of[M](name, description, category))
+
+  /**
+    * Add a sub-command module, which can have modules of its own
+    */
+  def addModule(module: CommandLauncher): CommandLauncher = CommandLauncher(
+    info,
+    surface,
+    schema,
+    methods,
+    subCommands :+ module
+  )
 
   /**
     * Execute the command with the given arguments
     */
   def execute(config: LauncherConfig, args: Seq[String]): LauncherResult =
-    val parser      = OptionParser(schema)
-    val parseResult = parser.parse(
+    val context = CommandContext(config, this, rootPath)
+    if config.rejectUnknownArgs then
+      checkArgs(context, args)
+    execute(context, args)
+
+  private[launcher] def rootPath: Seq[String] = Seq(info.name).filter(_.nonEmpty)
+
+  /**
+    * The names that lead to each command below this one
+    */
+  private[launcher] def commandPaths(path: Seq[String]): Seq[Seq[String]] =
+    subCommands.flatMap { s =>
+      val subPath = path :+ s.info.name
+      subPath +: s.commandPaths(subPath)
+    } ++ getMethodCommands.map(path :+ _.name)
+
+  private def parse(config: LauncherConfig, args: Seq[String]): ParseResult = OptionParser(schema)
+    .parse(
       args.toArray,
       config.helpPrefixes,
       deferHelpAfterCommand = subCommands.nonEmpty || hasMethodCommands
     )
 
-    // Check for sub-command in unused arguments
-    val (subCommandName, remainingArgs) =
-      parseResult.unusedArguments match
-        case head +: tail if !head.startsWith("-") =>
-          (Some(head), tail)
-        case _ =>
-          (None, parseResult.unusedArguments)
+  /**
+    * The sub-command name in the arguments left by the options of this command, and the rest
+    */
+  private def splitCommand(unusedArguments: Seq[String]): (Option[String], Seq[String]) =
+    unusedArguments match
+      case head +: tail if !head.startsWith("-") =>
+        (Some(head), tail)
+      case _ =>
+        (None, unusedArguments)
+
+  /**
+    * Fail when this command or the sub-command to run doesn't take one of the arguments
+    */
+  private def checkArgs(context: CommandContext, args: Seq[String]): Unit =
+    val helpPrefixes = context.config.helpPrefixes
+    val parsed       = parse(context.config, args)
+
+    def reject(unused: Seq[String], context: CommandContext, schema: OptionSchema): Unit =
+      // `--` separates options from arguments by convention
+      val unknown = unused.filter(_ != "--")
+      if unknown.nonEmpty then
+        throw context.unknownArgument(unknown, schema)
+
+    def checkMethod(context: CommandContext, method: MethodSurface, args: Seq[String]): Unit =
+      val methodSchema = MethodOptionSchema(method)
+      reject(
+        OptionParser(methodSchema).parse(args.toArray, helpPrefixes).unusedArguments,
+        context,
+        methodSchema
+      )
+
+    if !parsed.showHelp && !parsed.unusedArguments.exists(helpPrefixes.contains) then
+      splitCommand(parsed.unusedArguments) match
+        case (Some(name), rest) if subCommands.nonEmpty || hasMethodCommands =>
+          findSubCommand(name) match
+            case Some(subLauncher) =>
+              subLauncher.checkArgs(context.child(name), rest)
+            case None =>
+              // An unknown command fails when it is executed
+              findMethodCommand(name).foreach(checkMethod(context.child(name), _, rest))
+        case (_, rest) =>
+          findDefaultMethodCommand() match
+            case Some(method) =>
+              checkMethod(context, method, rest)
+            case None =>
+              reject(parsed.unusedArguments, context, schema)
+
+  end checkArgs
+
+  private def execute(context: CommandContext, args: Seq[String]): LauncherResult =
+    val config                          = context.config
+    val parseResult                     = parse(config, args)
+    val (subCommandName, remainingArgs) = splitCommand(parseResult.unusedArguments)
 
     // A help flag after the sub-command name is left for the sub-command to show
     val deferredHelp  = remainingArgs.exists(config.helpPrefixes.contains)
@@ -66,7 +158,7 @@ class CommandLauncher(
       findSubCommand(n).isDefined || findMethodCommand(n).isDefined
     )
     if parseResult.showHelp || (deferredHelp && !isKnownTarget) then
-      printHelp(config)
+      printHelp(context)
       return LauncherResult(null, None, showedHelp = true)
 
     // Skip building the instance when only help will be shown, as required options may be missing
@@ -81,28 +173,33 @@ class CommandLauncher(
         // Find matching sub-command
         findSubCommand(cmdName) match
           case Some(subLauncher) =>
-            val subResult = subLauncher.execute(config, remainingArgs)
+            val subResult = subLauncher.execute(context.child(cmdName), remainingArgs)
             LauncherResult(instance, subResult.executedMethod, subResult.showedHelp)
           case None =>
             // Check for method command
             findMethodCommand(cmdName) match
               case Some(method) =>
-                val methodResult = executeMethod(config, instance, method, remainingArgs)
+                val methodResult = executeMethod(
+                  context.child(cmdName),
+                  instance,
+                  method,
+                  remainingArgs
+                )
                 methodResult
               case None =>
-                throw IllegalArgumentException(s"Unknown command: ${cmdName}")
+                throw context.unknownCommand(cmdName, commandNames)
 
       case None =>
         // No sub-command specified
         // Check for default method command
         findDefaultMethodCommand() match
           case Some(method) =>
-            executeMethod(config, instance, method, remainingArgs)
+            executeMethod(context.child(method.name), instance, method, remainingArgs)
           case None =>
             if subCommands.nonEmpty || hasMethodCommands then
               // Show help if no command specified but commands are available
-              if config.showHelpOnNoArgs && args.isEmpty then
-                printHelp(config)
+              if config.showHelpOnNoArgs && !hasParsedArgument(parseResult) then
+                printHelp(context)
                 LauncherResult(instance, None, showedHelp = true)
               else
                 LauncherResult(instance, None, showedHelp = false)
@@ -113,10 +210,18 @@ class CommandLauncher(
   end execute
 
   /**
+    * Whether the command line has a positional argument of this command itself
+    */
+  private def hasParsedArgument(parseResult: ParseResult): Boolean = schema
+    .arguments
+    .flatMap(_.param)
+    .exists(p => parseResult.optionValues.contains(p.name))
+
+  /**
     * Execute a method command
     */
   private def executeMethod(
-      config: LauncherConfig,
+      context: CommandContext,
       instance: Any,
       method: MethodSurface,
       args: Seq[String]
@@ -134,10 +239,10 @@ class CommandLauncher(
           s"declared on the enclosing command and would be intercepted by the outer parse."
       )
     val parser      = OptionParser(methodSchema)
-    val parseResult = parser.parse(args.toArray, config.helpPrefixes)
+    val parseResult = parser.parse(args.toArray, context.config.helpPrefixes)
 
     if parseResult.showHelp then
-      printMethodHelp(config, method, methodSchema)
+      printMethodHelp(context, method, methodSchema)
       return LauncherResult(instance, Some((method, null)), showedHelp = true)
 
     val methodArgs = buildMethodArgs(method, instance, parseResult)
@@ -373,58 +478,71 @@ class CommandLauncher(
   /**
     * Print help message for this command
     */
-  def printHelp(config: LauncherConfig): Unit =
-    val methodCommands = getMethodCommands
-    val allSubCommands =
-      subCommands.map(s => (s.info.name, s.info.description)) ++
-        methodCommands.map(m => (m.name, getMethodDescription(m)))
+  def printHelp(config: LauncherConfig): Unit = printHelp(CommandContext(config, this, rootPath))
 
-    val help = config
+  private def printHelp(context: CommandContext): Unit = println(
+    context
+      .config
       .helpPrinter
       .render(
-        commandName =
-          if info.name.isEmpty then
-            "command"
-          else
-            info.name
-        ,
-        description = info.description,
-        usage =
-          if info.usage.isEmpty then
-            None
-          else
-            Some(info.usage)
-        ,
-        options = schema.options,
-        arguments = schema.arguments,
-        subCommands = allSubCommands
+        CommandHelp(
+          commandName = context.helpName,
+          description = info.description,
+          usage = Option(info.usage).filter(_.nonEmpty),
+          options = schema.options,
+          arguments = schema.arguments,
+          categories = commandCategories
+        )
       )
-    println(help)
+  )
+
+  /**
+    * The sub-commands by category: the categories of methods only, those of modules in the order
+    * they were added, and then the commands without a category
+    */
+  private def commandCategories: Seq[CommandCategory] =
+    val ofModules = subCommands.map(s => s.info.category -> (s.info.name, s.info.description))
+    val ofMethods = getMethodCommands.map(m =>
+      getMethodCategory(m) -> (m.name, getMethodDescription(m))
+    )
+    val moduleCategories = ofModules.map(_._1).distinct
+    val methodCategories = ofMethods.map(_._1).distinct.filterNot(moduleCategories.contains)
+    val named            = (methodCategories ++ moduleCategories).filter(_.nonEmpty)
+
+    def commandsOf(category: String, commands: Seq[(String, (String, String))]) = commands.collect {
+      case (`category`, command) =>
+        command
+    }
+    (
+      named.map(c => CommandCategory(c, commandsOf(c, ofMethods ++ ofModules))) :+
+        CommandCategory("", commandsOf("", ofModules ++ ofMethods))
+    ).filter(_.commands.nonEmpty)
 
   /**
     * Print help message for a method command
     */
   private def printMethodHelp(
-      config: LauncherConfig,
+      context: CommandContext,
       method: MethodSurface,
       methodSchema: MethodOptionSchema
-  ): Unit =
-    val cmdName =
-      if info.name.isEmpty then
-        method.name
-      else
-        s"${info.name} ${method.name}"
-    val help = config
+  ): Unit = println(
+    context
+      .config
       .helpPrinter
       .render(
-        commandName = cmdName,
-        description = getMethodDescription(method),
-        usage = getMethodUsage(method),
-        options = methodSchema.options,
-        arguments = methodSchema.arguments,
-        subCommands = Seq.empty
+        CommandHelp(
+          commandName = context.helpName,
+          description = getMethodDescription(method),
+          usage = getMethodUsage(method),
+          options = methodSchema.options,
+          arguments = methodSchema.arguments,
+          categories = Nil
+        )
       )
-    println(help)
+  )
+
+  private def commandNames: Seq[String] =
+    subCommands.map(_.info.name) ++ getMethodCommands.map(_.name)
 
   private def findSubCommand(name: String): Option[CommandLauncher] = subCommands.find(
     _.info.name == name
@@ -450,9 +568,31 @@ class CommandLauncher(
     .flatMap(_.getAs[String]("description"))
     .getOrElse("")
 
+  private def getMethodCategory(method: MethodSurface): String = method
+    .findAnnotation("command")
+    .flatMap(_.getAs[String]("category"))
+    .getOrElse("")
+
   private def getMethodUsage(method: MethodSurface): Option[String] = method
     .findAnnotation("command")
     .flatMap(_.getAs[String]("usage"))
     .filter(_.nonEmpty)
 
 end CommandLauncher
+
+object CommandLauncher:
+  /**
+    * Create a sub-command module from the `@command` methods of `M`, to add to a `Launcher` or to
+    * another module with `addModule`
+    *
+    * @param category
+    *   Title above the module in the help of its parent command, if any
+    */
+  inline def of[M](name: String, description: String, category: String = ""): CommandLauncher =
+    Launcher.newCommandLauncherFromSurface(
+      Surface.of[M],
+      Surface.methodsOf[M],
+      name,
+      description,
+      category
+    )
