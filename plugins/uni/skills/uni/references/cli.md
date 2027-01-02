@@ -63,8 +63,42 @@ class GitCli(@option(prefix = "-v,--verbose", description = "Verbose") verbose: 
 `@command(isDefault = true)` marks the method run when no sub-command is given;
 without one, running with no arguments prints help
 (`Launcher.of[A].withShowHelpOnNoArgs(false)` turns that off).
-`Launcher.of[Main].addModule[Sub]("name", "description")` nests another
-command class.
+
+Modules group commands, to any depth. A module that takes the same options case class as its parent
+gets the parent's parsed object:
+
+```scala
+import wvlet.uni.cli.launcher.*
+
+case class GlobalOptions(@option(prefix = "-l,--loglevel") logLevel: String = "info")
+
+class App(opts: GlobalOptions):
+  @command(description = "Run a query", category = "Query") // title in the help
+  def run(query: String): String = query
+
+class ServerCommand:
+  @command(description = "Start a server")
+  def start(): String = "started"
+
+class JobCommand(opts: GlobalOptions):
+  @command(description = "List jobs")
+  def list(): String = s"log level: ${opts.logLevel}"
+
+val server = CommandLauncher
+  .of[ServerCommand]("server", "Work with a server", category = "Server")
+  .addModule[JobCommand]("job", "Manage jobs")
+
+val app = Launcher
+  .of[App]
+  .withProgramName("app")      // help and errors show `app server job list`
+  .withRejectUnknownArgs(true) // unknown options are ignored by default
+  .addModule(server)
+
+app.execute("-l debug server job list")
+```
+
+A mistyped name throws `UnknownCommandException` or `UnknownArgumentException` with the closest match
+in the message.
 
 ## Colors and progress
 

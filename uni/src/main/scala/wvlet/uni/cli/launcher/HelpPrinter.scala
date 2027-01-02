@@ -16,9 +16,48 @@ package wvlet.uni.cli.launcher
 import wvlet.uni.cli.{Tint, CliEnv}
 
 /**
+  * Commands listed under the same title in a help message
+  *
+  * @param name
+  *   The title, or an empty string for commands without a category
+  * @param commands
+  *   Pairs of a command name and its description
+  */
+case class CommandCategory(name: String, commands: Seq[(String, String)])
+
+/**
+  * The contents of a command's help message
+  *
+  * @param commandName
+  *   The whole command, e.g., "wvlet server job"
+  */
+case class CommandHelp(
+    commandName: String,
+    description: String,
+    usage: Option[String],
+    options: Seq[CLOption],
+    arguments: Seq[CLArgument],
+    categories: Seq[CommandCategory]
+):
+  def subCommands: Seq[(String, String)] = categories.flatMap(_.commands)
+
+/**
   * Renders help messages for CLI commands
   */
 trait HelpPrinter:
+  /**
+    * Render the help with the categories of its sub-commands. Without an override, the categories
+    * only order the sub-commands
+    */
+  def render(help: CommandHelp): String = render(
+    help.commandName,
+    help.description,
+    help.usage,
+    help.options,
+    help.arguments,
+    help.subCommands
+  )
+
   def render(
       commandName: String,
       description: String,
@@ -32,7 +71,8 @@ object HelpPrinter:
   val default: HelpPrinter = DefaultHelpPrinter()
 
 /**
-  * Default help printer with ANSI color support
+  * Default help printer with ANSI color support. To change the help of commands with categories, a
+  * subclass overrides `render(help: CommandHelp)`
   */
 class DefaultHelpPrinter extends HelpPrinter:
   override def render(
@@ -42,7 +82,29 @@ class DefaultHelpPrinter extends HelpPrinter:
       options: Seq[CLOption],
       arguments: Seq[CLArgument],
       subCommands: Seq[(String, String)]
-  ): String =
+  ): String = renderText(
+    CommandHelp(
+      commandName,
+      description,
+      usage,
+      options,
+      arguments,
+      if subCommands.isEmpty then
+        Nil
+      else
+        Seq(CommandCategory("", subCommands))
+    )
+  )
+
+  override def render(help: CommandHelp): String =
+    if help.categories.forall(_.name.isEmpty) then
+      // Subclasses may override only the render method without categories
+      super.render(help)
+    else
+      renderText(help)
+
+  private def renderText(help: CommandHelp): String =
+    import help.*
     val sb       = StringBuilder()
     val useColor = CliEnv.supportsColor
 
@@ -104,17 +166,25 @@ class DefaultHelpPrinter extends HelpPrinter:
         sb.append(s"  ${brightCyan(nameStr)} ${arg.description}\n")
       }
 
-    // Sub-commands section
-    if subCommands.nonEmpty then
-      sb.append(s"\n[${cyan("commands")}]\n")
-      val maxCmdLen = subCommands.map(_._1.length).maxOption.getOrElse(0)
-      subCommands.foreach { case (name, desc) =>
-        val cmdStr = name.padTo(maxCmdLen + 2, ' ')
-        sb.append(s"  ${brightCyan(cmdStr)} ${desc}\n")
-      }
+    // Sub-commands sections
+    val maxCmdLen = subCommands.map(_._1.length).maxOption.getOrElse(0)
+    categories.foreach { category =>
+      val title =
+        if category.name.isEmpty then
+          "commands"
+        else
+          category.name
+      sb.append(s"\n[${cyan(title)}]\n")
+      category
+        .commands
+        .foreach { case (name, desc) =>
+          val cmdStr = name.padTo(maxCmdLen + 2, ' ')
+          sb.append(s"  ${brightCyan(cmdStr)} ${desc}\n")
+        }
+    }
 
     sb.toString
 
-  end render
+  end renderText
 
 end DefaultHelpPrinter

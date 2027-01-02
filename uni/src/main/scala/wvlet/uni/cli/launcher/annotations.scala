@@ -24,9 +24,15 @@ import scala.annotation.StaticAnnotation
   *   If true, this command runs when no sub-command is specified
   * @param usage
   *   One-line usage string (e.g., "[options] <file>")
+  * @param category
+  *   Title above this command in the help of its parent command
   */
-class command(val description: String = "", val isDefault: Boolean = false, val usage: String = "")
-    extends StaticAnnotation
+class command(
+    val description: String = "",
+    val isDefault: Boolean = false,
+    val usage: String = "",
+    val category: String = ""
+) extends StaticAnnotation
 
 /**
   * Marks a parameter as a command-line option with prefix(es).
