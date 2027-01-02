@@ -14,7 +14,49 @@ val result = Retry.withBackOff(maxRetry = 3).run {
 }
 ```
 
-`maxRetry` counts every call, including the first one.
+`maxRetry` counts every call, including the first one. The default is 3.
+
+## Retry for a limited time
+
+`withMaxElapsedMillis` retries until a time limit instead of a number of calls. For example, keep
+retrying with [jitter](#jitter) for up to 1 hour, waiting at most 30 seconds between calls:
+
+```scala reset
+val result = Retry
+  .withJitter(maxIntervalMillis = 30000)
+  .withMaxElapsedMillis(60 * 60 * 1000)
+  .run {
+    callExternalService()
+  }
+```
+
+The clock starts at each `run`, and covers both the calls and the waits. `Retry` gives up when the
+next wait would reach the limit, and throws `MaxRetryException`. It doesn't interrupt a call that is
+already running, so set a timeout on the call itself too.
+
+`withMaxElapsedMillis` replaces the `maxRetry` set before it. To limit the number of calls too, call
+`withMaxRetry` after it, and `Retry` stops at whichever limit comes first:
+
+```scala reset
+val retry = Retry
+  .withJitter()
+  .withMaxElapsedMillis(60 * 60 * 1000)
+  .withMaxRetry(100)
+```
+
+For async calls, and always on Scala.js, where `run` can't wait between calls, use
+`runAsyncWithContext`. The clock starts when the `Rx` runs:
+
+```scala reset
+import wvlet.uni.rx.Rx
+
+val result: Rx[String] = Retry
+  .withJitter(maxIntervalMillis = 30000)
+  .withMaxElapsedMillis(60 * 60 * 1000)
+  .runAsyncWithContext("external service") {
+    Rx.single(callExternalService())
+  }
+```
 
 ## Choose a wait strategy
 
@@ -47,7 +89,9 @@ val result = Retry.withJitter(maxRetry = 3).run {
 
 ### Bounded backoff
 
-`withBoundedBackoff` limits the total wait time:
+`withBoundedBackoff` picks a number of calls whose total wait stays within a limit. It doesn't count
+the time of the calls. To limit the whole time, use
+[`withMaxElapsedMillis`](#retry-for-a-limited-time):
 
 ```scala reset
 val retry = Retry.withBoundedBackoff(
@@ -127,7 +171,8 @@ val result = retry.run {
 
 ## Run code before each retry
 
-`beforeRetry` replaces the default log message. It runs after each failure that is retried, so not after the last one:
+`beforeRetry` replaces the default log message. It runs after each failure that is retried, so not after the last one.
+With a time limit, no retry follows if `beforeRetry` itself uses up the remaining time:
 
 ```scala reset
 import wvlet.uni.control.Retry.RetryContext
@@ -161,7 +206,8 @@ val result = Retry
 
 ## Handle exhausted retries
 
-After the last attempt fails, `run` throws `MaxRetryException`:
+When no retry is left, `run` throws `MaxRetryException`. `e.retryContext` has the number of calls,
+the elapsed time (`elapsedMillis`), and the last error:
 
 ```scala reset
 import wvlet.uni.control.Retry.MaxRetryException

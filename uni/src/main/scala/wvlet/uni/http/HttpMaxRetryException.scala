@@ -24,11 +24,7 @@ class HttpMaxRetryException(
     val response: HttpResponse,
     val retryContext: RetryContext,
     cause: Throwable
-) extends Exception(
-      s"Reached max retry count ${retryContext.retryCount}/${retryContext.maxRetry}: ${ErrorMessage
-          .of(cause)}",
-      cause
-    ):
+) extends Exception(s"${retryContext.giveUpReason}: ${ErrorMessage.of(cause)}", cause):
 
   /**
     * The HTTP status from the response
