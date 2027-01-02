@@ -36,10 +36,10 @@ case class ParseResult(
   */
 class OptionParser(val schema: OptionSchema):
   // Regex patterns for option parsing
-  private val LongOptionWithValue  = """^(--[\w-]+)[=:](.+)$""".r
+  private val LongOptionWithValue  = """^(--[\w-]+)[=:]([\s\S]+)$""".r
   private val LongOption           = """^(--[\w-]+)$""".r
   private val ShortOption          = """^(-\w)$""".r
-  private val ShortOptionWithValue = """^(-\w)[=:](.+)$""".r
+  private val ShortOptionWithValue = """^(-\w)[=:]([\s\S]+)$""".r
   // Key-value pattern: -D or -L followed by key=value (no space)
   private val KeyValueOption     = """^(-\w)(.+=.*)$""".r
   private val KeyValueOptionNoEq = """^(-\w)(.+)$""".r

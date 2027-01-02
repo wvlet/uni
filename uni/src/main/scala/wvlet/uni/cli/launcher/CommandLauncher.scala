@@ -39,6 +39,18 @@ case class LauncherResult(
 )
 
 /**
+  * The values to create a command's options from
+  *
+  * @param sharedOptions
+  *   The option objects of the parent commands, by the full name of their class. They take
+  *   precedence, since the parents have already read these options from the command line
+  */
+private[launcher] case class CommandValues(
+    optionValues: Map[String, Seq[String]],
+    sharedOptions: Map[String, Any]
+)
+
+/**
   * Wraps a single command with its options and sub-commands
   */
 class CommandLauncher(
@@ -256,34 +268,34 @@ class CommandLauncher(
       printMethodHelp(context, method, methodSchema)
       return LauncherResult(instance, Some((method, null)), showedHelp = true)
 
-    val methodArgs = buildMethodArgs(method, instance, parseResult)
+    val values     = CommandValues(parseResult.optionValues, context.sharedOptions)
+    val methodArgs = buildMethodArgs(method, instance, values)
     val result     = method.call(instance, methodArgs*)
     LauncherResult(instance, Some((method, result)), showedHelp = false)
 
   /**
     * Build an instance of the command class from parsed values, and the option objects to share
-    * with its modules. A parameter with an option class of a parent command takes the parent's
-    * object: the parent has already read these options from the command line
+    * with its modules
     */
   private def buildInstance(
       context: CommandContext,
       parseResult: ParseResult
   ): (Any, Map[String, Any]) =
-    val params = surface.params
-    val args   = params.map { p =>
-      def own = resolveOne(p, p.getDefaultValue, parseResult, "parameter")
-      if isUnannotatedNested(p) then
-        context.sharedOptions.getOrElse(p.surface.fullName, own)
-      else
-        own
-    }
-    val shared = params
-      .zip(args)
+    val values = CommandValues(parseResult.optionValues, context.sharedOptions)
+    val args   = surface.params.map(p => resolveOne(p, p.getDefaultValue, values, "parameter"))
+    (newInstance(surface, args), context.sharedOptions ++ optionObjects(surface.params.zip(args)))
+
+  /**
+    * The objects of option classes in the given parameters, also those nested in others
+    */
+  private def optionObjects(params: Seq[(Parameter, Any)]): Map[String, Any] =
+    params
       .collect {
-        case (p, arg) if isUnannotatedNested(p) =>
-          p.surface.fullName -> arg
+        case (p, obj) if obj != null && isUnannotatedNested(p) =>
+          optionObjects(p.surface.params.map(inner => inner -> inner.get(obj))) +
+            (p.surface.fullName -> obj)
       }
-    (newInstance(surface, args), context.sharedOptions ++ shared)
+      .foldLeft(Map.empty[String, Any])(_ ++ _)
 
   private def newInstance(surf: Surface, args: Seq[Any]): Any =
     surf.objectFactory match
@@ -295,9 +307,9 @@ class CommandLauncher(
   /**
     * Recursively build an instance from a surface
     */
-  private def buildInstanceFromSurface(surf: Surface, parseResult: ParseResult): Any = newInstance(
+  private def buildInstanceFromSurface(surf: Surface, values: CommandValues): Any = newInstance(
     surf,
-    surf.params.map(p => resolveOne(p, p.getDefaultValue, parseResult, "parameter"))
+    surf.params.map(p => resolveOne(p, p.getDefaultValue, values, "parameter"))
   )
 
   /**
@@ -309,24 +321,24 @@ class CommandLauncher(
   private def buildMethodArgs(
       method: MethodSurface,
       instance: Any,
-      parseResult: ParseResult
+      values: CommandValues
   ): Seq[Any] = method
     .args
     .map { p =>
       val default = p.getMethodArgDefaultValue(instance).orElse(p.getDefaultValue)
-      resolveOne(p, default, parseResult, "argument")
+      resolveOne(p, default, values, "argument")
     }
 
   private def resolveOne(
       p: Parameter,
       defaultValue: => Option[Any],
-      parseResult: ParseResult,
+      values: CommandValues,
       kind: String
   ): Any =
     if isUnannotatedNested(p) then
-      buildNestedInstance(p.surface, defaultValue, parseResult)
+      buildNestedInstance(p.surface, defaultValue, values)
     else
-      resolveParamValue(p, defaultValue, parseResult, kind)
+      resolveParamValue(p, defaultValue, values, kind)
 
   private def isUnannotatedNested(p: Parameter): Boolean =
     isNestedConfigClass(p.surface) && p.findAnnotation("option").isEmpty &&
@@ -340,15 +352,23 @@ class CommandLauncher(
   private def buildNestedInstance(
       surf: Surface,
       defaultValue: Option[Any],
-      parseResult: ParseResult
+      values: CommandValues
+  ): Any = values
+    .sharedOptions
+    .getOrElse(surf.fullName, buildOwnNestedInstance(surf, defaultValue, values))
+
+  private def buildOwnNestedInstance(
+      surf: Surface,
+      defaultValue: Option[Any],
+      values: CommandValues
   ): Any =
     defaultValue match
-      case Some(default) if !hasParsedInnerValue(surf, parseResult) =>
+      case Some(default) if !hasParsedInnerValue(surf, values) =>
         default
       case Some(default) =>
-        mergeWithDefault(surf, default, parseResult)
+        mergeWithDefault(surf, default, values)
       case None =>
-        buildInstanceFromSurface(surf, parseResult)
+        buildInstanceFromSurface(surf, values)
 
   // Read a field from the default object, falling back to the param's own declared default when
   // the surface lacks a readable accessor (e.g. plain non-case classes whose constructor params
@@ -361,18 +381,18 @@ class CommandLauncher(
     else
       v
 
-  private def mergeWithDefault(surf: Surface, default: Any, parseResult: ParseResult): Any =
+  private def mergeWithDefault(surf: Surface, default: Any, values: CommandValues): Any =
     surf.objectFactory match
       case Some(factory) =>
         val args = surf
           .params
           .map { p =>
             if isUnannotatedNested(p) then
-              buildNestedInstance(p.surface, Option(p.get(default)), parseResult)
+              buildNestedInstance(p.surface, Option(p.get(default)), values)
             else
-              parseResult.optionValues.get(p.name) match
-                case Some(values) =>
-                  convertValue(p.surface, values)
+              values.optionValues.get(p.name) match
+                case Some(parsed) =>
+                  convertValue(p.surface, parsed)
                 case None =>
                   readFromDefault(p, default)
           }
@@ -380,24 +400,24 @@ class CommandLauncher(
       case None =>
         throw IllegalStateException(s"Cannot create instance of ${surf.fullName}")
 
-  private def hasParsedInnerValue(surf: Surface, parseResult: ParseResult): Boolean = surf
+  private def hasParsedInnerValue(surf: Surface, values: CommandValues): Boolean = surf
     .params
     .exists { p =>
       if isUnannotatedNested(p) then
-        hasParsedInnerValue(p.surface, parseResult)
+        values.sharedOptions.contains(p.surface.fullName) || hasParsedInnerValue(p.surface, values)
       else
-        parseResult.optionValues.contains(p.name)
+        values.optionValues.contains(p.name)
     }
 
   private def resolveParamValue(
       p: Parameter,
       defaultValue: Option[Any],
-      parseResult: ParseResult,
+      values: CommandValues,
       kind: String
   ): Any =
-    parseResult.optionValues.get(p.name) match
-      case Some(values) =>
-        convertValue(p.surface, values)
+    values.optionValues.get(p.name) match
+      case Some(parsed) =>
+        convertValue(p.surface, parsed)
       case None =>
         defaultValue.getOrElse {
           if p.isRequired then

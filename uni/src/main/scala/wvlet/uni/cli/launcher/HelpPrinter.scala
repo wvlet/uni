@@ -71,7 +71,8 @@ object HelpPrinter:
   val default: HelpPrinter = DefaultHelpPrinter()
 
 /**
-  * Default help printer with ANSI color support
+  * Default help printer with ANSI color support. To change the help of commands with categories, a
+  * subclass overrides `render(help: CommandHelp)`
   */
 class DefaultHelpPrinter extends HelpPrinter:
   override def render(

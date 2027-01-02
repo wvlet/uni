@@ -141,7 +141,8 @@ $ app server job list
 ### Share global options
 
 Put the options in a case class, and take it as a constructor parameter of the main class and of
-each module that needs it. All of them get the same object, wherever the options are on the command
+each module that needs it. It can also be a parameter of a module's method, or a field of another
+options class. All of them get the same object, wherever the options are on the command
 line:
 
 ```bash
@@ -269,7 +270,8 @@ With `withProgramName("app")`, the help and the error messages show the whole co
 `app server job list`.
 
 To change the layout, extend `HelpPrinter` and pass it to `withHelpPrinter`. Override
-`render(help: CommandHelp)` to get the categories.
+`render(help: CommandHelp)` to get the categories. Do the same in a subclass of `DefaultHelpPrinter`:
+its other `render` method isn't called for a command with categories.
 
 ## Mistyped commands and options
 

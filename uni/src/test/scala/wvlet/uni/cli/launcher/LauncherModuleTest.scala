@@ -101,6 +101,26 @@ object LauncherModuleTest:
     @command(description = "Show options")
     def show(): String = s"module ${opts} ${dryRun}"
 
+  case class ModuleOptions(
+      global: GlobalOptions,
+      @option(prefix = "--limit", description = "Limit")
+      limit: Int = 10
+  )
+
+  class NestedOptionsModule(opts: ModuleOptions):
+    @command(description = "Show options")
+    def show(): String = s"${opts}"
+
+  class DefaultOptionsModule(opts: ModuleOptions = ModuleOptions(GlobalOptions("warn"), 5)):
+    @command(description = "Show options")
+    def show(): String = s"${opts}"
+
+  class MethodOptionsModule:
+    @command(description = "Show options")
+    def show(opts: GlobalOptions): String = s"${opts}"
+
+  class WrappedApp(opts: ModuleOptions)
+
   /**
     * Records the contents of each help message and its text without colors
     */
@@ -329,6 +349,31 @@ class LauncherModuleTest extends UniTest:
       resultOf(l, "group", "--region=us", "module", "--dry-run", "show", "-l", "debug") shouldBe
         expected
     helpOf(launcher, "group", "module", "-h").options.flatMap(_.prefixes) shouldContain "--region"
+  }
+
+  test("should share option objects nested in others, and with methods") {
+    val launcher = Launcher
+      .of[SharedApp]
+      .addModule[NestedOptionsModule]("nested", "Nested")
+      .addModule[DefaultOptionsModule]("default", "With a default")
+      .addModule[MethodOptionsModule]("method", "Method")
+    val global = GlobalOptions("debug")
+    resultOf(launcher, "nested", "show", "-l", "debug") shouldBe Some(s"${ModuleOptions(global)}")
+    resultOf(launcher, "-l", "debug", "default", "show") shouldBe
+      Some(s"${ModuleOptions(global, 5)}")
+    resultOf(launcher, "-l", "debug", "method", "show") shouldBe Some(s"${global}")
+
+    val wrapped = Launcher.of[WrappedApp].addModule[SharedModule]("module", "Module")
+    resultOf(wrapped, "-l", "debug", "module", "show") shouldBe Some(s"module ${global} false")
+  }
+
+  test("should read option values with line breaks, and name an option without its value") {
+    val launcher = Launcher.of[SharedApp].withRejectUnknownArgs(true)
+    resultOf(launcher, "--region=a\nb", "show") shouldBe
+      Some(s"app ${GlobalOptions(region = "a\nb")}")
+    intercept[UnknownArgumentException] {
+      launcher.execute(Seq("--region=", "show"))
+    }.getMessage shouldBe "Option --region requires a value. `--help` lists the options"
   }
 
 end LauncherModuleTest

@@ -62,17 +62,26 @@ private[launcher] case class CommandContext(
     UnknownCommandException(message, path, name)
 
   def unknownArgument(args: Seq[String], options: Seq[CLOption]): UnknownArgumentException =
-    val command = commandLine
+    val command                      = commandLine
+    val prefixes                     = options.flatMap(_.prefixes)
+    def name(option: String): String = option.takeWhile(c => c != '=' && c != ':')
     args.find(_.startsWith("-")) match
+      // The parser leaves an option with an empty value, as in --region=
+      case Some(option) if prefixes.contains(name(option)) =>
+        UnknownArgumentException(
+          s"Option ${name(option)} requires a value." + seeHelp("lists the options"),
+          path,
+          name(option)
+        )
       case Some(option) =>
-        val name = option.takeWhile(c => c != '=' && c != ':')
+        val typed = name(option)
         // The value may be a secret, also when it follows a short option, as in -psecret
         val shown =
-          if name.startsWith("--") || name.length <= 2 then
-            name
+          if typed.startsWith("--") || typed.length <= 2 then
+            typed
           else
-            s"${name.take(2)}..."
-        val suggestion = NameSuggestion.closestOption(name, options.flatMap(_.prefixes))
+            s"${typed.take(2)}..."
+        val suggestion = NameSuggestion.closestOption(typed, prefixes)
         UnknownArgumentException(
           s"Unknown option: ${s"${command} ${shown}".trim}" + hint(suggestion.toSeq) +
             seeHelp("lists the options"),
@@ -90,6 +99,7 @@ private[launcher] case class CommandContext(
           path,
           args.head
         )
+    end match
 
   end unknownArgument
 

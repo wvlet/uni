@@ -72,7 +72,7 @@ Unknown command: wvlet server job lst. Did you mean `wvlet server job list`? `wv
 - **Unknown command:** the error names the closest command, or the same name in another group (`wvlet token` suggests `wvlet server token`). Without a program name, the message is the same as today.
 - **Unknown option or extra argument:** `withRejectUnknownArgs(true)` makes it an error with the closest option, before the command runs. The message never includes the option's value, which may be a secret.
 - **Errors** are subclasses of `IllegalArgumentException` that carry the command path, so a CLI can turn them into its own errors.
-- **`HelpPrinter`:** existing printers keep working and get the full command name. A new method that they can override also gets the categories.
+- **`HelpPrinter`:** existing printers keep working and get the full command name. A new method that they can override also gets the categories. A subclass of `DefaultHelpPrinter` must override the new method once its CLI uses categories.
 
 Not included: a clearer error for a value of the wrong type (`--limit ten`), which wvlet also checks itself. Removing wvlet's layer waits for a uni release.
 
