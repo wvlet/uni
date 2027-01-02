@@ -103,12 +103,12 @@ To group commands, such as `app server start`, write a class for each group and 
 `addModule`. A module can have modules of its own:
 
 ```scala
-case class GlobalOptions(
+case class CommonOptions(
   @option(prefix = "-l,--loglevel", description = "Log level")
   logLevel: String = "info"
 )
 
-class App(opts: GlobalOptions):
+class App(opts: CommonOptions):
   @command(description = "Run a query", category = "Query")
   def run(@argument(name = "query") query: String): Unit = println(query)
 
@@ -116,7 +116,7 @@ class ServerCommand:
   @command(description = "Start a server")
   def start(): Unit = println("started")
 
-class JobCommand(opts: GlobalOptions):
+class JobCommand(opts: CommonOptions):
   @command(description = "List jobs")
   def list(): Unit = println(s"log level: ${opts.logLevel}")
 
@@ -127,7 +127,7 @@ class PluginCommand:
 val server = CommandLauncher.of[ServerCommand]("server", "Work with a server", category = "Server")
   .addModule[JobCommand]("job", "Manage jobs")
 
-val app = Launcher.of[App]
+val cli = Launcher.of[App]
   .withProgramName("app")
   .addModule(server)
   .addModule[PluginCommand]("plugin", "Manage plugins")
@@ -284,7 +284,7 @@ By default, options and arguments that a command doesn't take are ignored. To fa
 `UnknownArgumentException` before the command runs, turn on `withRejectUnknownArgs`:
 
 ```scala
-try app.withRejectUnknownArgs(true).execute(args)
+try cli.withRejectUnknownArgs(true).execute(args)
 catch
   case e: (UnknownCommandException | UnknownArgumentException) =>
     println(e.getMessage)

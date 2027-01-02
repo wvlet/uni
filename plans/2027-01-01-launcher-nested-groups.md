@@ -18,18 +18,22 @@ Lane: Standard, since it adds public API and changes help output.
 What the author of a CLI writes:
 
 ```scala
-class App:
+class App(opts: GlobalOptions):
   @command(description = "Run a query", category = "Query")
   def run(...)
 
-val job    = CommandLauncher.of[JobCommand]("job", "List, show, and cancel jobs")
-val server = CommandLauncher.of[ServerCommand]("server", "Work with a server").addModules(Seq(job))
+class JobCommand(opts: GlobalOptions):
+  ...
+
+val server = CommandLauncher.of[ServerCommand]("server", "Work with a server", category = "Server")
+  .addModule[JobCommand]("job", "List, show, and cancel jobs")
 
 Launcher
   .of[App]
   .withProgramName("wvlet")
-  .addModules("Project", Seq(model, flow))
-  .addModules("Server", Seq(server))
+  .addModule[FlowCommand]("flow", "Run flows", category = "Project")
+  .addModule(server)
+  .addModule[PluginCommand]("plugin", "Manage plugins")
 ```
 
 What its user sees:
@@ -45,11 +49,13 @@ usage: wvlet [options] <command>
   run          Run a query
 
 [Project]
-  model        Propose shared models
   flow         Run flows
 
 [Server]
   server       Work with a server
+
+[commands]
+  plugin       Manage plugins
 
 $ wvlet server job lst
 Unknown command: wvlet server job lst. Did you mean `wvlet server job list`? `wvlet server job --help` lists the commands
@@ -57,10 +63,10 @@ Unknown command: wvlet server job lst. Did you mean `wvlet server job list`? `wv
 
 - **Groups:** a group is a `CommandLauncher` value that can hold other groups, to any depth. CLIs can share one, as wvlet's JVM and npm CLIs do. `addModule` stays.
 - **Program name:** with `withProgramName`, help and errors show the whole command. Without it, help shows the path from the first group (`server job list`), and the top level still says `command`.
-- **Categories:** a category is the title above a set of commands in help. The user never types it.
-  - It comes from adding modules: `addModules("Server", Seq(server))` lists `server` under `[Server]`. The same call on a group gives categories to its subcommands.
-  - Categories appear in the order in which their modules were added, so no separate setting lists or orders them.
-  - Commands that are methods, such as `run`, belong to no module, so they name theirs: `@command(category = "Query")`. They join the modules of the same category. Categories that only methods use come first.
+- **Global options:** a module that takes the same options class as a parent command gets the parent's parsed object, wherever the options are on the command line. Before, the parent consumed them, and the module saw only defaults.
+- **Categories:** a category is an optional title above commands in help. The user never types it.
+  - A module gets it in `addModule` or `CommandLauncher.of`, and a method in `@command`.
+  - Categories appear in the order in which their modules were added, so no separate setting orders them. Those that only methods use come first.
   - Commands without a category come last, under `[commands]`. Without any categories, the output is the same as today.
 - **Help without a command:** `app -l debug` prints the same help as `app -h`. `withShowHelpOnNoArgs(false)` still turns this off. This changes existing programs: a class with command methods that also handles a flag alone, such as `app --version`, now prints help too, unless it exits by itself as wvlet does.
 - **Unknown command:** the error names the closest command, or the same name in another group (`wvlet token` suggests `wvlet server token`). Without a program name, the message is the same as today.
@@ -72,9 +78,8 @@ Not included: a clearer error for a value of the wrong type (`--limit ten`), whi
 
 ## Alternatives and Why Not?
 
-- **Varargs, `addModules("Project", model, flow)`.** The launcher already takes a `Seq` elsewhere (`withHelpPrefixes`), and shared groups are a `Seq` too.
+- **Add modules as varargs or a list, `addModules("Project", Seq(model, flow))`.** Adding one module at a time reads better, and a module without a category needs no special form.
 - **Call it `name` or `subCommandName`.** A command already has a name, the word that the user types (`run`, `server`), and `addModule(name, description)` uses it for that.
 - **A separate list, `withCategories("Query", "Project", ...)`.** It repeats what adding the modules already says, and the two can disagree.
 - **Reject unknown options by default.** Safer for new CLIs, but command lines that work today would fail after an upgrade. It can become the default later.
-- **Nest with a function, `addModule[Server](...)(_.addModule[Job](...))`.** It reads well for one tree, but a group can't be shared between two CLIs.
 - **Add a categories parameter to `HelpPrinter.render`.** Every existing printer would stop compiling.

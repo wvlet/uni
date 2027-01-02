@@ -77,7 +77,7 @@ class CommandLauncher(
   def execute(config: LauncherConfig, args: Seq[String]): LauncherResult =
     val context = CommandContext(config, this, rootPath)
     if config.rejectUnknownArgs then
-      checkArgs(context, args)
+      checkArgs(context, args, Nil)
     execute(context, args)
 
   private[launcher] def rootPath: Seq[String] = Seq(info.name).filter(_.nonEmpty)
@@ -110,23 +110,31 @@ class CommandLauncher(
 
   /**
     * Fail when this command or the sub-command to run doesn't take one of the arguments
+    *
+    * @param parentOptions
+    *   Options that the parent commands take, also after the name of this command
     */
-  private def checkArgs(context: CommandContext, args: Seq[String]): Unit =
+  private def checkArgs(
+      context: CommandContext,
+      args: Seq[String],
+      parentOptions: Seq[CLOption]
+  ): Unit =
+    val knownOptions = parentOptions ++ schema.options
     val helpPrefixes = context.config.helpPrefixes
     val parsed       = parse(context.config, args)
 
-    def reject(unused: Seq[String], context: CommandContext, schema: OptionSchema): Unit =
+    def reject(unused: Seq[String], context: CommandContext, options: Seq[CLOption]): Unit =
       // `--` separates options from arguments by convention
       val unknown = unused.filter(_ != "--")
       if unknown.nonEmpty then
-        throw context.unknownArgument(unknown, schema)
+        throw context.unknownArgument(unknown, options)
 
     def checkMethod(context: CommandContext, method: MethodSurface, args: Seq[String]): Unit =
       val methodSchema = MethodOptionSchema(method)
       reject(
         OptionParser(methodSchema).parse(args.toArray, helpPrefixes).unusedArguments,
         context,
-        methodSchema
+        knownOptions ++ methodSchema.options
       )
 
     if !parsed.showHelp && !parsed.unusedArguments.exists(helpPrefixes.contains) then
@@ -134,7 +142,7 @@ class CommandLauncher(
         case (Some(name), rest) if subCommands.nonEmpty || hasMethodCommands =>
           findSubCommand(name) match
             case Some(subLauncher) =>
-              subLauncher.checkArgs(context.child(name), rest)
+              subLauncher.checkArgs(context.child(name), rest, knownOptions)
             case None =>
               // An unknown command fails when it is executed
               findMethodCommand(name).foreach(checkMethod(context.child(name), _, rest))
@@ -143,7 +151,7 @@ class CommandLauncher(
             case Some(method) =>
               checkMethod(context, method, rest)
             case None =>
-              reject(parsed.unusedArguments, context, schema)
+              reject(parsed.unusedArguments, context, knownOptions)
 
   end checkArgs
 

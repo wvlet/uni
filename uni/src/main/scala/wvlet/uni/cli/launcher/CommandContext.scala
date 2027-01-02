@@ -61,7 +61,7 @@ private[launcher] case class CommandContext(
           seeHelp("lists the commands")
     UnknownCommandException(message, path, name)
 
-  def unknownArgument(args: Seq[String], schema: OptionSchema): UnknownArgumentException =
+  def unknownArgument(args: Seq[String], options: Seq[CLOption]): UnknownArgumentException =
     val command = commandLine
     args.find(_.startsWith("-")) match
       case Some(option) =>
@@ -72,7 +72,7 @@ private[launcher] case class CommandContext(
             name
           else
             s"${name.take(2)}..."
-        val suggestion = NameSuggestion.closestOption(name, schema.options.flatMap(_.prefixes))
+        val suggestion = NameSuggestion.closestOption(name, options.flatMap(_.prefixes))
         UnknownArgumentException(
           s"Unknown option: ${s"${command} ${shown}".trim}" + hint(suggestion.toSeq) +
             seeHelp("lists the options"),

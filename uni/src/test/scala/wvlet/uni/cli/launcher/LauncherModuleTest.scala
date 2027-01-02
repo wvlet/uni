@@ -118,12 +118,12 @@ end LauncherModuleTest
 class LauncherModuleTest extends UniTest:
   import LauncherModuleTest.*
 
-  private def server: CommandLauncher = CommandLauncher
+  private val server: CommandLauncher = CommandLauncher
     .of[ServerCommand]("server", "Work with a server", category = "Server")
     .addModule[JobCommand]("job", "Manage jobs")
     .addModule[TokenCommand]("token", "Manage tokens", category = "Access")
 
-  private def app: Launcher = Launcher
+  private val app: Launcher = Launcher
     .of[App]
     .withProgramName("app")
     .addModule[FlowCommand]("flow", "Run flows", category = "Project")
@@ -284,6 +284,9 @@ class LauncherModuleTest extends UniTest:
     error("server", "--no-such").getMessage shouldContain "Unknown option: app server --no-such."
     error("server", "job", "list", "--profile", "x").getMessage shouldContain
       "Did you mean `--aws-profile`?"
+    // An option of the parent command
+    error("server", "start", "--loglevl=debug").getMessage shouldContain
+      "Did you mean `--loglevel`?"
     error("init", "shop").getMessage shouldBe
       "Unexpected argument of app init: shop. `app init --help` shows the arguments"
   }
